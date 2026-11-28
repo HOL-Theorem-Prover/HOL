@@ -548,7 +548,13 @@ End
 Definition float_round_to_integral_def[nocompute]:
    float_round_to_integral mode (x: ('t, 'w) float) =
       case float_value x of
-         Float r => integral_round mode r
+         Float r =>
+            let y = integral_round mode r in
+               if float_is_zero y
+                  then if x.Sign = 1w
+                          then float_minus_zero (:'t # 'w)
+                       else float_plus_zero (:'t # 'w)
+               else y
        | NaN => x with Significand := x.Significand || INT_MINw
        | _ => x
 End
@@ -3896,6 +3902,77 @@ Proof
   ‘x.Significand || INT_MINw <> 0w’ by (strip_tac >> fs []) >>
   fs [float_round_to_integral_def, float_is_signalling_def, float_is_nan_def,
       float_value_def, AllCaseEqs()]
+QED
+
+Theorem float_is_integral_abs[local]:
+  float_is_integral (a: ('t, 'w) float) ==> ?n. abs (float_to_real a) = &n
+Proof
+  rw [float_is_integral_def, is_integral_def] >>
+  Cases_on ‘float_value a’ >> fs [] >>
+  ‘r = float_to_real a’ by fs [float_value_def, AllCaseEqs()] >>
+  metis_tac []
+QED
+
+Theorem integral_round_zero:
+  (abs r <= 1 / 2 /\ abs r < threshold (:'t # 'w) ==>
+   float_is_zero (integral_round roundTiesToEven r : ('t, 'w) float)) /\
+  (abs r < 1 /\ abs r <= largest (:'t # 'w) ==>
+   float_is_zero (integral_round roundTowardZero r : ('t, 'w) float)) /\
+  (-1 < r /\ r <= 0 /\ abs r <= largest (:'t # 'w) ==>
+   float_is_zero (integral_round roundTowardPositive r : ('t, 'w) float)) /\
+  (0 <= r /\ r < 1 /\ abs r <= largest (:'t # 'w) ==>
+   float_is_zero (integral_round roundTowardNegative r : ('t, 'w) float))
+Proof
+  rpt conj_tac >> strip_tac
+  >- (‘2 * abs r <= 1’ by (fs [REAL_LE_RDIV_EQ] >> REAL_ASM_ARITH_TAC) >>
+      ‘~(r <= -threshold (:'t # 'w)) /\ ~(r >= threshold (:'t # 'w))’
+        by REAL_ASM_ARITH_TAC >>
+      ‘is_closest float_is_integral r (float_plus_zero (:'t # 'w))’
+        by (rw [is_closest_def, SPECIFICATION, zero_properties] >>
+            drule float_is_integral_abs >> strip_tac >>
+            ‘(n = 0) \/ 1r <= &n’ by (Cases_on ‘n’ >> simp [ADD1]) >>
+            TRY (REAL_ASM_ARITH_TAC >> NO_TAC) >> gvs [ABS_ZERO]) >>
+      simp [integral_round_def, closest_such_def] >>
+      SELECT_ELIM_TAC >> conj_tac
+      >- (qexists_tac ‘float_plus_zero (:'t # 'w)’ >> simp [] >>
+          qexists_tac ‘0’ >> simp []) >>
+      rw [float_is_zero_to_real] >> rename1 ‘float_to_real a = 0’ >>
+      first_x_assum (qspec_then ‘float_plus_zero (:'t # 'w)’ mp_tac) >>
+      impl_tac >- (simp [] >> qexists_tac ‘0’ >> simp []) >>
+      strip_tac >>
+      ‘abs (float_to_real a - r) <= abs r’
+        by (fs [is_closest_def, SPECIFICATION] >>
+            first_x_assum (qspec_then ‘float_plus_zero (:'t # 'w)’ mp_tac) >>
+            simp [zero_properties]) >>
+      ‘&n <= 1r’ by REAL_ASM_ARITH_TAC >>
+      ‘(n = 0) \/ (n = 1)’ by (fs [REAL_OF_NUM_LE] >> decide_tac) >>
+      gvs [ABS_ZERO]) >>
+  ‘!a: ('t, 'w) float.
+     float_is_integral a /\ abs (float_to_real a) < 1 ==> float_is_zero a’
+    by (rw [float_is_zero_to_real] >> drule float_is_integral_abs >>
+        rw [] >> gvs [REAL_OF_NUM_LT, ABS_ZERO]) >>
+  ‘~(r < -largest (:'t # 'w)) /\ ~(r > largest (:'t # 'w))’
+    by REAL_ASM_ARITH_TAC >>
+  simp [integral_round_def, closest_def, closest_such_def] >>
+  SELECT_ELIM_TAC >> conj_tac >>
+  TRY (irule is_closest_exists >> simp [EXTENSION] >>
+       qexists_tac ‘float_plus_zero (:'t # 'w)’ >> simp [zero_properties] >>
+       REAL_ASM_ARITH_TAC >> NO_TAC) >>
+  rw [is_closest_def] >> first_x_assum irule >> simp [] >>
+  first_x_assum (qspec_then ‘float_plus_zero (:'t # 'w)’ mp_tac) >>
+  simp [zero_properties] >> REAL_ASM_ARITH_TAC
+QED
+
+Theorem float_round_to_integral_zero:
+  !mode x: ('t, 'w) float.
+    float_is_zero x ==> (float_round_to_integral mode x = x)
+Proof
+  rpt strip_tac >>
+  ‘(x = float_plus_zero (:'t # 'w)) \/ (x = float_minus_zero (:'t # 'w))’
+    by fs [float_is_zero_to_real, float_to_real_EQ0] >>
+  ‘float_is_zero (integral_round mode 0 : ('t, 'w) float)’
+    by (Cases_on ‘mode’ >> simp [integral_round_zero]) >>
+  gvs [float_round_to_integral_def]
 QED
 
 (* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -  *)

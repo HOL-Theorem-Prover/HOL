@@ -185,3 +185,40 @@ val _ = List.app convtest [
    “FST (fp64_to_fp32_with_flags roundTiesToEven 0x8000000000000001w) =
     clear_flags with <| Precision := T; Underflow_BeforeRounding := T;
                         Underflow_AfterRounding := T |>”, “T”)];
+
+(* A zero result of roundToIntegral has the sign of the operand *)
+local
+  fun disch th = MP th (EQT_ELIM (EVAL (fst (dest_imp (concl th)))))
+  val ir0 = CONJUNCTS binary_ieeeTheory.integral_round_zero
+  fun ir0_CONV tm =
+    EQT_INTRO (tryfind (fn th => disch (PART_MATCH (snd o dest_imp) th tm))
+                 ir0)
+in
+  val rti0_CONV = rti_CONV THENC DEPTH_CONV ir0_CONV THENC EVAL
+end
+val _ = List.app convtest [
+  ("fp32_roundToIntegral roundTiesToEven of -0", rti0_CONV,
+   “fp32_to_float (fp32_roundToIntegral roundTiesToEven 0x80000000w)”, neg0),
+  ("fp32_roundToIntegral roundTowardZero of -0", rti0_CONV,
+   “fp32_to_float (fp32_roundToIntegral roundTowardZero 0x80000000w)”, neg0),
+  ("fp32_roundToIntegral roundTowardPositive of -0", rti0_CONV,
+   “fp32_to_float (fp32_roundToIntegral roundTowardPositive 0x80000000w)”,
+   neg0),
+  ("fp32_roundToIntegral roundTowardNegative of -0", rti0_CONV,
+   “fp32_to_float (fp32_roundToIntegral roundTowardNegative 0x80000000w)”,
+   neg0),
+  ("fp32_roundToIntegral roundTowardNegative of +0", rti0_CONV,
+   “fp32_to_float (fp32_roundToIntegral roundTowardNegative 0w)”, pos0),
+  ("fp32_roundToIntegral roundTiesToEven of -0.5", rti0_CONV,
+   “fp32_to_float (fp32_roundToIntegral roundTiesToEven 0xBF000000w)”, neg0),
+  ("fp32_roundToIntegral roundTowardZero of -0.3", rti0_CONV,
+   “fp32_to_float (fp32_roundToIntegral roundTowardZero 0xBE99999Aw)”, neg0),
+  ("fp32_roundToIntegral roundTowardPositive of -0.3", rti0_CONV,
+   “fp32_to_float (fp32_roundToIntegral roundTowardPositive 0xBE99999Aw)”,
+   neg0),
+  ("fp32_roundToIntegral roundTowardNegative of 0.3", rti0_CONV,
+   “fp32_to_float (fp32_roundToIntegral roundTowardNegative 0x3E99999Aw)”,
+   pos0),
+  ("fp64_roundToIntegral roundTiesToEven of a tiny negative", rti0_CONV,
+   “fp64_to_float (fp64_roundToIntegral roundTiesToEven 0x8000000000000001w)”,
+   neg0_64)];
