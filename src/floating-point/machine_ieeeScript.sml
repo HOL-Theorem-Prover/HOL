@@ -21,8 +21,7 @@ val thms = (List.concat o List.map machine_ieeeLib.mk_fp_encoding)
 
 Definition convert_def:
   convert (to_float: 'a word -> ('b, 'c) float)
-          (from_float: ('d, 'e) float -> 'f word) from_real_with_flags
-          (m: rounding) w =
+          (from_float: ('d, 'e) float -> 'f word) (m: rounding) w =
   let f = to_float w in
   case float_value f of
      Float r =>
@@ -33,7 +32,7 @@ Definition convert_def:
                       else
                         float_minus_zero (:'d # 'e)))
        else
-         from_real_with_flags m r
+         (I ## from_float) (float_round_with_flags m (f.Sign = 1w) r)
    | NaN => (check_for_signalling [f],
              from_float (@fp. float_is_nan fp /\ ~float_is_signalling fp))
    | Infinity =>
@@ -48,34 +47,34 @@ End
 
 Definition fp16_to_fp32_with_flags_def:
   fp16_to_fp32_with_flags =
-  convert fp16_to_float float_to_fp32 real_to_fp32_with_flags roundTiesToEven
+  convert fp16_to_float float_to_fp32 roundTiesToEven
 End
 
 Definition fp16_to_fp64_with_flags_def:
   fp16_to_fp64_with_flags =
-  convert fp16_to_float float_to_fp64 real_to_fp64_with_flags roundTiesToEven
+  convert fp16_to_float float_to_fp64 roundTiesToEven
 End
 
 Definition fp32_to_fp64_with_flags_def:
   fp32_to_fp64_with_flags =
-  convert fp32_to_float float_to_fp64 real_to_fp64_with_flags roundTiesToEven
+  convert fp32_to_float float_to_fp64 roundTiesToEven
 End
 
 (* These can set InvalidOp, Overflow, Precision and Underflow_* *)
 
 Definition fp64_to_fp32_with_flags_def:
   fp64_to_fp32_with_flags =
-  convert fp64_to_float float_to_fp32 real_to_fp32_with_flags
+  convert fp64_to_float float_to_fp32
 End
 
 Definition fp64_to_fp16_with_flags_def:
   fp64_to_fp16_with_flags =
-  convert fp64_to_float float_to_fp16 real_to_fp16_with_flags
+  convert fp64_to_float float_to_fp16
 End
 
 Definition fp32_to_fp16_with_flags_def:
   fp32_to_fp16_with_flags =
-  convert fp32_to_float float_to_fp16 real_to_fp16_with_flags
+  convert fp32_to_float float_to_fp16
 End
 
 (* Versions without flags *)
@@ -95,10 +94,10 @@ Definition fp32_to_fp16_def:   fp32_to_fp16 m = SND o fp32_to_fp16_with_flags m
 End
 
 Theorem convert_nan:
-  !to_float from_float from_real_with_flags m w.
+  !to_float from_float m w.
     float_is_nan (to_float w) ==>
     ?fp. float_is_nan fp /\ ~float_is_signalling fp /\
-         (convert to_float from_float from_real_with_flags m w =
+         (convert to_float from_float m w =
           (check_for_signalling [to_float w], from_float fp))
 Proof
   rpt strip_tac >>

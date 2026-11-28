@@ -168,3 +168,20 @@ val _ = List.app convtest [
   ("fp64_to_fp32_with_flags of an sNaN is invalid", EVAL,
    “FST (fp64_to_fp32_with_flags roundTiesToEven 0x7FF0000000000001w) =
     invalidop_flags”, “T”)];
+
+(* A conversion that rounds a nonzero operand to zero keeps its sign *)
+val _ = List.app convtest [
+  ("fp64_to_fp32 roundTiesToEven of a tiny negative", EVAL,
+   “fp32_to_float (fp64_to_fp32 roundTiesToEven 0x8000000000000001w)”, neg0),
+  ("fp64_to_fp32 roundTowardZero of a tiny negative", EVAL,
+   “fp32_to_float (fp64_to_fp32 roundTowardZero 0x8000000000000001w)”, neg0),
+  ("fp64_to_fp32 roundTiesToEven of -2 pow -150", EVAL,
+   “fp32_to_float (fp64_to_fp32 roundTiesToEven 0xB690000000000000w)”, neg0),
+  ("fp32_to_fp16 roundTiesToEven of a tiny negative", EVAL,
+   “fp16_to_float (fp32_to_fp16 roundTiesToEven 0x80000001w)”, neg0_16),
+  ("fp64_to_fp32 roundTowardZero of a tiny positive", EVAL,
+   “fp32_to_float (fp64_to_fp32 roundTowardZero 1w)”, pos0),
+  ("fp64_to_fp32_with_flags of a tiny negative underflows", EVAL,
+   “FST (fp64_to_fp32_with_flags roundTiesToEven 0x8000000000000001w) =
+    clear_flags with <| Precision := T; Underflow_BeforeRounding := T;
+                        Underflow_AfterRounding := T |>”, “T”)];
