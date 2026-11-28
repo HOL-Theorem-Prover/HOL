@@ -5,7 +5,7 @@
 **simpset**
 
 :   (From `simpLib`.)
-    Typically built by bundling *fragments* together, but is actually a collection of four important components:
+    Typically built by bundling *fragments* together, but is actually a collection of these important components:
 
     -   `mk_rewrs` function.
         This processes “arbitrary” user-provided theorems to turn them into proper rewrites.
@@ -16,11 +16,14 @@
 
     -   `travrules`, a *travrules* value
 
+    -   `strategy`, the settings: loopers and safe solvers, used only by the tactics (`GEN_SIMP_TAC`), and unsafe solvers, a subgoaler, a side-condition depth limit and a term order, which also change how terms are simplified.
+        All are empty in the standard simpsets.
+
 **ssfrag** (a ‘simpset fragment’)
 
 :   (From `simpLib`.)
     A collection of user-provided data that gets pushed into *simpset*s.
-    Includes rewrites, conversions, congruences, AC rewrites, decision procedures, relation-simplification data and an optional `filter`, which is used to adjust the simpset `mk_rewrs` function.
+    Includes rewrites, conversions, congruences, AC rewrites, decision procedures, relation-simplification data, loopers, solvers and an optional `filter`, which is used to adjust the simpset `mk_rewrs` function.
 
 **reducer**
 
@@ -41,6 +44,8 @@
     Their context is the list of theorems that they believe to be relevant (*i.e.*, Presburger terms), and they ignore all of the information provided by `apply` except the context.
 
     Reducers don’t depend on anything else in the simplification code base (though their `conv` and `solver`  continuations will call back into simplifier code).
+
+    Besides `REDUCER`, the constructors `CONTEXT_REDUCER` and `CONFIG_REDUCER` make reducers whose `apply` is also passed the side-condition depth limit and term order (the conditional rewriter is one).
 
 **preorder**
 
@@ -81,7 +86,8 @@
 `SIMP_QCONV`
 
 :   (From `simpLib`.)
-    Calls `TRAVERSE` after building initial context values for all of the embedded reducers (giving a trav_state)
+    Calls `TRAVERSE` after building initial context values for all of the embedded reducers (giving a trav_state).
+    If the simpset has a subgoaler, unsafe solvers, a side-condition depth limit or a term order, it calls `XTRAVERSE` instead.
 
 `TRAVERSE`
 
@@ -95,6 +101,12 @@
     Descent is then the recursive simplification of sub-terms.
     The `...` portion is where decision procedures get to fire, and where weakenprocs get a chance to fire.
     These effectively see the term in bottom-up fashion as a result.
+
+`XTRAVERSE`, `TRAVERSE_WITH_CONTEXT`
+
+:   (From `Traverse`.)
+    The same traversal, also taking a simpset's settings: side conditions go to the subgoaler and then the unsafe solvers, and reducers get the depth limit and term order.
+    With a `ChildFirst` policy, `TRAVERSE_WITH_CONTEXT` simplifies the subterms of a term before rewriting the term itself.
 
 `CONGPROC`
 

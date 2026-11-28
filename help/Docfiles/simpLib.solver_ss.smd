@@ -8,8 +8,10 @@ simpLib.solver_ss : Traverse.ssolver -> simpLib.ssfrag
 
 ------------------------------------------------------------------------
 
-Creates an anonymous fragment containing one unsafe solver.
-Installing it has the same effect as `add_unsafe_solver`.
+Creates a fragment containing one unsafe solver.
+
+Adding `solver_ss solver` to a simpset has the same effect as
+`simpLib.add_unsafe_solver solver`. The fragment is unnamed.
 
 ### Failure
 

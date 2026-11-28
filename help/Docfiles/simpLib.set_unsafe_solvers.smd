@@ -9,8 +9,11 @@ simpLib.set_unsafe_solvers : Traverse.ssolver list ->
 
 ------------------------------------------------------------------------
 
-Replaces the unsafe solver list, retaining only the first solver of each
-name. The safe list is unchanged.
+Replaces the unsafe solvers of a simpset.
+
+`set_unsafe_solvers solvers ss` makes `solvers` the unsafe solvers of
+`ss`, keeping only the first solver of each name. The safe solvers are
+unchanged.
 
 ### Failure
 

@@ -8,11 +8,14 @@ simpLib.remove_solver : string -> simpLib.simpset -> simpLib.simpset
 
 ------------------------------------------------------------------------
 
-Removes all solvers of the given name from both safe and unsafe lists.
+Removes the solvers of a given name from a simpset.
+
+`remove_solver name ss` removes the safe and unsafe solvers called
+`name` from `ss`.
 
 ### Failure
 
-Never fails. Missing names leave the set unchanged.
+Never fails. If there is no such solver, `ss` is returned.
 
 ### Example
 

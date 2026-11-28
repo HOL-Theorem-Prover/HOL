@@ -9,10 +9,13 @@ simpLib.set_term_ord : (term * term -> order) ->
 
 ------------------------------------------------------------------------
 
-Sets the order guarding permutative rewrites. An unbounded rule whose sides
-are equal up to variable permutation applies only when `ord (l,r)` is
-`GREATER`. Use a total, AC-compatible order. Bounded rewrites (`Once`,
-`Ntimes`) are not guarded. The default is `Cond_rewr.ac_term_ord`.
+Sets the order guarding permutative rewrites.
+
+`set_term_ord ord ss` makes a rewrite whose sides are equal up to a
+permutation of variables apply only when `ord (l, r)` is `GREATER`, where
+`l` and `r` are the instantiated sides. The order should be total and
+AC-compatible. Bounded rewrites (`Once`, `Ntimes`) are not guarded. The
+default is `Cond_rewr.ac_term_ord`.
 
 ### Failure
 

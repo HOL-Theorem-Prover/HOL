@@ -21,7 +21,8 @@ To exclude a split rule from a single simplifier call, use
 ### Failure
 
 Fails if the `[split]` attribute has not been enabled with
-`splitLib.enable_split_attribute`, or if the name is malformed.
+`splitLib.enable_split_attribute`, if the name is malformed, or in a
+pinned context.
 
 ### See also
 

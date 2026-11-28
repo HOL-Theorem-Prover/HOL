@@ -44,8 +44,7 @@ Fails if a rule is malformed, or if no rule applies.
 
 ### Comments
 
-To split on a chosen term throughout a goal, use `Cases_on` or
-`CASE_TAC`.
+To split on a chosen term throughout a goal, use `Cases_on`.
 
 ### See also
 

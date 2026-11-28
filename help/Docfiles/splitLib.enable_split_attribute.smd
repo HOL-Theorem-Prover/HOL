@@ -22,15 +22,14 @@ Calling the function again has no effect.
 ### Failure
 
 Fails if a `split` attribute or theorem set has already been registered by
-other code.
+other code, or in a pinned context.
 
 ### Comments
 
-A theory's `[split]` rules are only loaded when the attribute is already
-enabled when the theory is loaded. A script declaring `[split]` rules
-should therefore use the library `splitPersistLib`, which enables the
-attribute when it is loaded, and make it a dependency of the exported
-theory:
+A script declaring `[split]` rules should use the library
+`splitPersistLib`, which enables the attribute when it is loaded, and
+make it a dependency of the exported theory, so that the attribute is
+enabled wherever the theory is loaded:
 
 ``` hol4
 Theory mySplits

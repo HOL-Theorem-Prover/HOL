@@ -30,8 +30,10 @@ call, including the subgoals produced by loopers.
 `GEN_SIMP_TAC_CHILD_FIRST policy` is the same, but simplifies subterms
 before the terms containing them.
 
-`simpLib.ASM_SIMP_TAC` behaves as `GEN_SIMP_TAC {safe = false}` when the
-simpset has solvers or loopers.
+`simpLib.ASM_SIMP_TAC ss ths` is `GEN_SIMP_TAC {safe = false} ss ths`
+when `ss` has solvers, loopers, a subgoaler, a side-condition depth or a
+term order, or `ths` contains a `Split` or an `SF` fragment with loopers
+or solvers.
 
 ### Failure
 

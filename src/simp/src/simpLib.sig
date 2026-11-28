@@ -93,10 +93,7 @@ sig
   val Split       : thm -> thm
   val AC          : thm -> thm -> thm
   val Excl        : string -> thm
-  (* Excludes a rule, looper, solver, split rule or datatype case split
-     from one call; a prefix rule:, looper:, solver:, split: or case: says
-     which.  Without a prefix, the name is first read as by Excl.  The
-     call fails if the target is ambiguous or matches nothing. *)
+  (* As Excl, also for loopers, solvers, split rules and case splits *)
   val ExclX       : string -> thm
   val ExclSF      : string -> thm
   val Req0        : thm -> thm
@@ -276,10 +273,7 @@ sig
 
    val SIMP_PROVE : simpset -> thm list -> term -> thm
    val SIMP_CONV  : simpset -> thm list -> conv
-   (* As SIMP_CONV, but simplifies subterms before the terms containing
-      them, following the policy (see Traverse.child_first_policy).
-      The ETA_CONV rewrite also leaves the abstractions the policy keeps.
-      Exceptions raised by the policy propagate. *)
+   (* As SIMP_CONV, simplifying subterms first *)
    val SIMP_CONV_CHILD_FIRST :
      Traverse.child_first_policy -> simpset -> thm list -> conv
 
@@ -329,11 +323,7 @@ sig
     * These tactics never fail, though they may diverge.
     * ---------------------------------------------------------------------*)
 
-   (* safe chooses the solvers tried on the simplified goal: the safe or
-      the unsafe ones.  Side conditions always use the unsafe solvers.
-      Bounded rewrites in the theorem list, and the simpset's limit on
-      loopers, apply to the whole call, including the subgoals loopers
-      produce; each application of the tactic starts afresh. *)
+   (* safe: finish with the safe solvers rather than the unsafe ones *)
    type simp_mode = {safe : bool}
    val GEN_SIMP_TAC  : simp_mode -> simpset -> thm list -> tactic
    val GEN_SIMP_TAC_CHILD_FIRST :
@@ -360,10 +350,6 @@ sig
    type xsimptac_config =
         {base : simptac_config, concl_in_fixpoint : bool,
          imp_rebuild : bool, imp_premises : bool}
-     (* imp_premises discharges the conclusion's leading implications
-        into the assumptions before the fixpoint, so that a premise
-        written as an antecedent is simplified with the others in
-        context rather than only with the ones before it. *)
    val GEN_GLOBAL_SIMP_TAC :
      simp_mode -> xsimptac_config -> simpset -> thm list -> tactic
    (* As GEN_GLOBAL_SIMP_TAC, simplifying subterms first *)

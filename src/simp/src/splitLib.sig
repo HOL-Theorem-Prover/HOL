@@ -39,15 +39,10 @@ sig
   val goal_split_rule_groups_of :
       Context.t -> term list -> (hol_type * thm list) list
 
-  (* Enables the persistent [split] theorem attribute; see its help entry
-     for use in theory scripts.  Fails if another split attribute is
-     registered.  Repeating the call has no effect, but it must be called
-     again after Context.restore to a point before it. *)
+  (* Enables the persistent [split] theorem attribute *)
   val enable_split_attribute : unit -> unit
 
-  (* Retracts the [split] rule [Thy.]name, in the current theory and its
-     descendants; an unqualified name is in the current theory.  Fails if
-     the attribute is not enabled. *)
+  (* Retracts a [split] rule persistently *)
   val exclude_split : string -> unit
 
   (* The [split] rules; none if the attribute is not enabled *)

@@ -32,6 +32,8 @@ Traverse.sml:  High-level specification of traversal strategy.
                  something changed, then try for another rewrite.  If
                  there is one, loop.  Otherwise, try a decision
                  procedures.  If any succeeds, loop.
+               XTRAVERSE adds the simpset's settings (solvers,
+               subgoaler) and an optional child-first order.
 
 Travrules.sml: Generic datatype for storing information on how to
                traverse terms.  This types stores congruence rule

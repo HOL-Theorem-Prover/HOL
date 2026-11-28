@@ -8,15 +8,11 @@ simpLib.GEN_GLOBAL_SIMP_TAC : simpLib.simp_mode ->
 simpLib.GEN_GLOBAL_SIMP_TAC_CHILD_FIRST :
   Traverse.child_first_policy -> simpLib.simp_mode ->
   simpLib.xsimptac_config -> simpLib.simpset -> thm list -> tactic
-simpLib.GEN_GLOBAL_SIMP_TAC_CHILD_FIRST_BOUND :
-  Traverse.child_first_policy -> simpLib.simp_mode ->
-  simpLib.xsimptac_config -> simpLib.simpset ->
-  simpLib.rewrite_bundle -> thm list -> tactic
 ```
 
 ------------------------------------------------------------------------
 
-Simplifies assumptions and conclusion together to a fixpoint.
+Simplifies the assumptions with each other to a fixpoint, then the conclusion.
 
 ``` hol4
 type simptac_config =
@@ -48,14 +44,9 @@ The looper limit and bounded rewrites in `ths` apply across the whole
 call.
 
 `GEN_GLOBAL_SIMP_TAC_CHILD_FIRST policy` simplifies subterms before the
-terms containing them. The whole-implication rewrites of `imp_premises`
-and `imp_rebuild` are tried at the root only, and their side conditions
-are simplified parent-first: the policy is not charged there, but its
-`keep_abstraction` still decides which eta reductions they may make, and
-an exception it raises still aborts the tactic. The `BOUND` variant also
-takes a rewrite bundle that has already been installed in `ss` with
-`simpLib.install_rewrite_bundle`; it uses the bundle's rewrites without
-compiling them again, so `ths` should not repeat them.
+terms containing them, as `simpLib.SIMP_CONV_CHILD_FIRST` does, except
+that the whole-implication rewrites of `imp_premises` and `imp_rebuild`
+are tried at the root only.
 
 ### Failure
 
@@ -68,14 +59,13 @@ Fails if a requirement or directive in `ths` fails. May diverge.
      {base = {strip = true, elimvars = false,
               droptrues = true, oldestfirst = true},
       concl_in_fixpoint = true, imp_rebuild = false, imp_premises = true};
->>_ val ss = boolSimps.bool_ss;
->> simpLib.GEN_GLOBAL_SIMP_TAC {safe = false} cfg ss []
+>> simpLib.GEN_GLOBAL_SIMP_TAC {safe = false} cfg bool_ss []
      ([], “x = 1 ⇒ y = x ⇒ P y”) (Context.snapshot());
 ```
 
 ### See also
 
 [`simpLib.GEN_SIMP_TAC`](#simpLib.GEN_SIMP_TAC),
-[`simpLib.prepare_rewrite_bundle`](#simpLib.prepare_rewrite_bundle),
+[`bossLib.FULL_SIMP_TAC`](#bossLib.FULL_SIMP_TAC),
 [`simpLib.SIMP_CONV_CHILD_FIRST`](#simpLib.SIMP_CONV_CHILD_FIRST),
 [`simpLib.mk_simpset`](#simpLib.mk_simpset).

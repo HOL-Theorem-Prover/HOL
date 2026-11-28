@@ -55,7 +55,7 @@ sig
      dest_directive, dropping or rejecting a directive it cannot honour
      rather than using it as a rewrite.  Hypothesis-carried wrappers
      (Req0, ReqD, bounds) are reported before the payload's own head.
-     Split and ExclX are honoured by simpLib's tactics. *)
+     Split and ExclX are honoured by simpLib. *)
   datatype directive =
       DAC of thm * thm
     | DCong of thm

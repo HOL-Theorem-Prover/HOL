@@ -34,5 +34,4 @@ Fails if the depth is negative.
 ### See also
 
 [`simpLib.set_subgoaler`](#simpLib.set_subgoaler),
-[`simpLib.set_term_ord`](#simpLib.set_term_ord),
-[`simpLib.xtraversedata_for_ss`](#simpLib.xtraversedata_for_ss).
+[`simpLib.set_term_ord`](#simpLib.set_term_ord).

@@ -1,5 +1,8 @@
->>__ load "simpLib";
 >>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+---
+aliases:
+  - markerLib.ExclX
+---
 ## `ExclX`
 
 ``` hol4
@@ -7,6 +10,12 @@ simpLib.ExclX : string -> thm
 ```
 
 ------------------------------------------------------------------------
+
+<!-- BEGIN aliases-block -->
+
+*Also exported as [`markerLib.ExclX`](#markerLib.ExclX).*
+
+<!-- END aliases-block -->
 
 Excludes named simplifier components from one simplifier call.
 
@@ -38,8 +47,6 @@ with `&&`, rule, looper and solver exclusions remove what the simpset
 contains at that point, while split and case exclusions also suppress
 matching split rules added later.
 
-`simpLib.ExclX` is [`markerLib.ExclX`](#markerLib.ExclX).
-
 ### Failure
 
 Never fails. The simplifier call fails if the target is malformed,
@@ -48,15 +55,13 @@ ambiguous or matches nothing.
 ### Example
 
 ``` hol4
->>_ val ss = boolSimps.bool_ss;
->> QCONV (simpLib.SIMP_CONV ss
-     [simpLib.ExclX "rule:bool$AND_CLAUSES"]) “p ∧ T”;
+>> QCONV (SIMP_CONV bool_ss [simpLib.ExclX "rule:bool$AND_CLAUSES"])
+     “p ∧ T”;
 ```
 
 ### See also
 
 [`simpLib.Excl`](#simpLib.Excl),
-[`markerLib.ExclX`](#markerLib.ExclX),
 [`simpLib.add_looper`](#simpLib.add_looper),
 [`simpLib.add_unsafe_solver`](#simpLib.add_unsafe_solver),
 [`simpLib.add_split`](#simpLib.add_split),

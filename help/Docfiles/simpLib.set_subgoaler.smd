@@ -9,15 +9,18 @@ simpLib.set_subgoaler : Traverse.subgoaler ->
 
 ------------------------------------------------------------------------
 
-Sets the procedure reducing side conditions before unsafe solvers run.
-Its type is `Traverse.simp_prover_ctxt -> term -> thm`; it returns
-`|- c = c'`. If `c'` is `T`, `c` is proved; otherwise unsafe solvers try
-`c'`. The default simplifies recursively; after replacement the default
-cannot be restored by this setter.
+Sets the procedure that simplifies side conditions.
+
+The subgoaler has type `Traverse.subgoaler`, that is
+`Traverse.simp_prover_ctxt -> term -> thm` (see
+`simpLib.add_unsafe_solver`). Given a side condition `c` of a
+conditional rewrite, it returns `|- c = c'`. If `c'` is `T`, `c` is
+proved; otherwise the unsafe solvers are tried on `c'`. Without a
+subgoaler, side conditions are simplified with the simpset itself.
 
 ### Failure
 
-Never fails at installation.
+Never fails.
 
 ### Example
 

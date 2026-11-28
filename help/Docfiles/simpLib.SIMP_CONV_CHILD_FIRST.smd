@@ -47,6 +47,5 @@ Fails if the policy raises an exception. Otherwise, as `SIMP_CONV`.
 
 ### See also
 
-[`simpLib.prepare_child_first`](#simpLib.prepare_child_first),
 [`simpLib.GEN_SIMP_TAC`](#simpLib.GEN_SIMP_TAC),
 [`simpLib.GEN_GLOBAL_SIMP_TAC`](#simpLib.GEN_GLOBAL_SIMP_TAC).
