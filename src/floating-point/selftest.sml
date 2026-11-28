@@ -75,3 +75,29 @@ val _ = List.app convtest [
     clear_flags”, “T”),
   ("int_to_fp32 roundTowardNegative of 0", EVAL,
    “fp32_to_float (int_to_fp32 roundTowardNegative 0)”, pos0)];
+
+(* A fused multiply-subtract result that rounds to zero has the sign of the
+   exact result *)
+val pos0_16 =
+  “<| Sign := 0w; Exponent := 0w; Significand := 0w |> : (10,5)float”
+val neg0_16 =
+  “<| Sign := 1w; Exponent := 0w; Significand := 0w |> : (10,5)float”
+val _ = List.app convtest [
+  ("fp16_mul_sub roundTiesToEven of a tiny negative result", EVAL,
+   “fp16_to_float (fp16_mul_sub roundTiesToEven 0x8001w 0x3400w 0w)”,
+   neg0_16),
+  ("fp16_mul_sub roundTowardZero of a tiny negative result", EVAL,
+   “fp16_to_float (fp16_mul_sub roundTowardZero 0x8001w 0x3400w 0w)”,
+   neg0_16),
+  ("fp16_mul_sub roundTowardZero of a tiny positive result", EVAL,
+   “fp16_to_float (fp16_mul_sub roundTowardZero 0x0001w 0x3400w 0w)”,
+   pos0_16),
+  ("fp16_mul_sub roundTiesToEven of 1 * 1 - 1", EVAL,
+   “fp16_to_float (fp16_mul_sub roundTiesToEven 0x3C00w 0x3C00w 0x3C00w)”,
+   pos0_16),
+  ("float_mul_sub of infinity * 0 - 0 tags its NaN FP_MulSub", EVAL,
+   “SND (float_mul_sub roundTiesToEven (float_plus_infinity (:10 # 5))
+           POS0 POS0) =
+    float_some_qnan
+      (FP_MulSub roundTiesToEven (float_plus_infinity (:10 # 5)) POS0 POS0)”,
+   “T”)];

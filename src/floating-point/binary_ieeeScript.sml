@@ -733,7 +733,7 @@ Definition float_mul_sub_def[nocompute]:
          else if float_is_infinite x /\ float_is_zero y \/
                  float_is_zero x /\ float_is_infinite y \/
                  float_is_infinite z /\ infP /\ (signP = z.Sign) then
-            (invalidop_flags, float_some_qnan (FP_MulAdd mode x y z))
+            (invalidop_flags, float_some_qnan (FP_MulSub mode x y z))
          else if float_is_infinite z /\ (z.Sign = 1w) \/ infP /\ (signP = 0w)
             then (clear_flags, float_plus_infinity (:'t # 'w))
          else if float_is_infinite z /\ (z.Sign = 0w) \/ infP /\ (signP = 1w)
@@ -743,9 +743,11 @@ Definition float_mul_sub_def[nocompute]:
             and r2 = float_to_real z
             in
               float_round_with_flags mode
-                (if (r1 = 0) /\ (r2 = 0) /\ signP <> z.Sign then
-                   signP = 1w
-                 else mode = roundTowardNegative) (r1 - r2)
+                ((r1 - r2 = 0) /\
+                 (if (r1 = 0) /\ (r2 = 0) /\ signP <> z.Sign then
+                    signP = 1w
+                  else mode = roundTowardNegative) \/
+                 r1 - r2 < 0) (r1 - r2)
 End
 
 (* ------------------------------------------------------------------------
