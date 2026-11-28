@@ -176,12 +176,23 @@ fun collect_requirements tac (acc,checked) [] = checked (List.rev acc)
 
 fun mk_require_tac tac = collect_requirements tac ([],tac)
 
+fun add_requirement ({req0=NONE, reqD=NONE, plain=_}, acc) = acc
+  | add_requirement (req, acc) = require_check req o acc
+
 (* Every theorem's checks *)
 fun require_all thl =
-    List.foldl (fn (th,acc) => require_check (requirement th) o acc) I thl
+    List.foldl (fn (th,acc) => add_requirement (requirement th,acc)) I thl
 
 fun mk_require_all_tac tac thl =
-    require_all thl (tac (map (#plain o requirement) thl))
+    let
+      fun collect (th, (plain,checks)) =
+        let val req = requirement th
+        in (#plain req :: plain, add_requirement (req,checks))
+        end
+      val (plain,checks) = List.foldl collect ([],I) thl
+    in
+      checks (tac (List.rev plain))
+    end
 
 (*---------------------------------------------------------------------------*)
 (* Support for abbreviations.                                                *)
@@ -718,7 +729,8 @@ fun marker_head tm = if is_comb tm then marker_head (rator tm) else tm
 fun has_marker_head marker th = same_const marker (marker_head (concl th))
 
 fun dest_wrapper th =
-    case dest_Req0 th of
+    if HOLset.isEmpty (hypset th) then NONE
+    else case dest_Req0 th of
         SOME p => SOME (DReq0 p)
       | NONE =>
         case dest_ReqD th of
@@ -828,8 +840,12 @@ fun process_tacoptions tos asl pretacs aslPs asms =
 
 fun filter_then asms aslPs thltac (gl as (asl0,g)) =
     let
-      val asl = apply_aslPs (free_varsl (g::asl0)) aslPs
-                            (filter (not o is_label) asl0)
+      val asl =
+        case aslPs of
+            AP_NoAsms :: _ => []
+          | [] => filter (not o is_label) asl0
+          | _ => apply_aslPs (free_varsl (g::asl0)) aslPs
+                             (filter (not o is_label) asl0)
     in
       thltac (map ASSUME asl @ asms) gl
     end

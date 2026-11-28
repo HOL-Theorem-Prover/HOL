@@ -322,6 +322,12 @@ val _ =
       ("distinct Req0 then Req0 checks last argument",
        [mk_Req0 NOT_CLAUSES, mk_Req0 AND_CLAUSES], req0err)
     ];
+    List.app (check mk_require_all_tac) [
+      ("all retains earlier ReqD",
+       [mk_ReqD AND_CLAUSES, TRUTH], reqDerr),
+      ("all strips Req0 and ReqD around a bounded rule",
+       [mk_Req0 (mk_ReqD (BoundedRewrites.Once AND_CLAUSES)), TRUTH], req0err)
+    ];
     List.app
       (check (fn tac => fn thl =>
           process_taclist_then_bind {arg = thl}
