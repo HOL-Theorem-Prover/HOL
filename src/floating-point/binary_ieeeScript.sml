@@ -581,7 +581,9 @@ Definition float_sqrt_def:
       else if x = float_minus_zero (:'t # 'w) then
         (clear_flags, float_minus_zero (:'t # 'w))
       else
-        (invalidop_flags, float_some_qnan (FP_Sqrt mode x))
+        case float_value x of
+           NaN => (check_for_signalling [x], float_some_qnan (FP_Sqrt mode x))
+         | _ => (invalidop_flags, float_some_qnan (FP_Sqrt mode x))
 End
 
 Definition float_add_def[nocompute]:

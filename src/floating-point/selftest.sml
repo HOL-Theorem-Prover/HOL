@@ -101,3 +101,18 @@ val _ = List.app convtest [
     float_some_qnan
       (FP_MulSub roundTiesToEven (float_plus_infinity (:10 # 5)) POS0 POS0)”,
    “T”)];
+
+(* The square root of a quiet NaN signals no exception, whatever its sign *)
+val _ = List.app convtest [
+  ("fp32_sqrt_with_flags of -qNaN raises no flags", EVAL,
+   “FST (fp32_sqrt_with_flags roundTiesToEven 0xFFC00000w) = clear_flags”,
+   “T”),
+  ("fp32_sqrt_with_flags of -qNaN, roundTowardNegative", EVAL,
+   “FST (fp32_sqrt_with_flags roundTowardNegative 0xFFFFFFFFw) =
+    clear_flags”, “T”),
+  ("fp64_sqrt_with_flags of -sNaN is invalid", EVAL,
+   “FST (fp64_sqrt_with_flags roundTiesToEven 0xFFF0000000000001w) =
+    invalidop_flags”, “T”),
+  ("fp32_sqrt_with_flags of -1 is invalid", EVAL,
+   “FST (fp32_sqrt_with_flags roundTiesToEven 0xBF800000w) =
+    invalidop_flags”, “T”)];
