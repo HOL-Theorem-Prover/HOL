@@ -3589,7 +3589,8 @@ fun counted_psr traversal cfg ss xdata_of solver_context assumptions g ctxt =
     let
       (* [simplify] runs inside a callback, so what it learns about the
          assumption is smuggled out through this cell. *)
-      val outcome = ref (NONE : {changed:bool, expected:goal list} option)
+      val outcome =
+        ref (NONE : {changed:bool, popped:goal, simplified:term} option)
       fun simplify th =
         assumptions
           (fn asms => fn popped_goal => fn ctxt =>
@@ -3600,22 +3601,39 @@ fun counted_psr traversal cfg ss xdata_of solver_context assumptions g ctxt =
                  CONV_RULE
                    (simp_conv_with_xdata traversal (xdata_of invocation_ss)
                       reducer_context solver_context) th
-               val ordinary =
-                 BF_ASSUME_TAC
-                   (not (#oldestfirst cfg)) simplified popped_goal ctxt
+               val tm = concl simplified
                val _ =
                  outcome :=
-                   SOME {changed=not (aconv (concl th) (concl simplified)),
-                         expected= #1 ordinary}
+                   SOME {changed=not (aconv (concl th) tm),
+                         popped=popped_goal,simplified=tm}
              in
                stdcon cfg simplified popped_goal ctxt
              end)
       val (goals,validation) = popper_of cfg simplify g ctxt
-      val {changed,expected} =
+      val {changed,popped=(popped_asl,popped_w),simplified} =
         case !outcome of
             SOME outcome => outcome
           | NONE => raise ERR ("counted_psr", "missing assumption")
-      val structural = not (same_goals (goals,expected))
+      (* Compare with BF_ASSUME_TAC's single goal, with the same ordered
+         alpha-equivalence as goals_eq, without constructing its assumptions. *)
+      fun matches_appended [] [last] = aconv last simplified
+        | matches_appended (expected::es) (actual::rest) =
+            aconv actual expected andalso matches_appended es rest
+        | matches_appended _ _ = false
+      fun matches_assumptions asl =
+        if #oldestfirst cfg then
+          case asl of
+              first::rest =>
+                aconv first simplified andalso
+                (Portable.pointer_eq (rest,popped_asl) orelse
+                 Portable.list_eq aconv rest popped_asl)
+            | [] => false
+        else matches_appended popped_asl asl
+      val structural =
+        case goals of
+            [(asl,w)] =>
+              not (matches_assumptions asl andalso aconv w popped_w)
+          | _ => true
       val info = {changed=changed orelse structural,
                   structural=structural}
     in
