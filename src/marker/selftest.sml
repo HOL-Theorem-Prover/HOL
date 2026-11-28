@@ -54,11 +54,23 @@ val _ =
     List.app rejects [
       ("TRUTH", fn () => TRUTH),
       ("assumption", fn () => th),
+      ("variable application",
+       fn () => ASSUME (mk_comb (mk_var ("Cong", bool --> bool), “p:bool”))),
+      ("malformed ExcludeX", fn () => ASSUME “marker$ExcludeX T”),
+      ("malformed bound", fn () => ASSUME “bool$BOUNDED T”),
       ("reflexive equation", fn () => REFL “x:'a”),
       ("equation", fn () => ASSUME “x:'a = y”),
       ("implication from a marker", fn () => ASSUME “marker$Req0 ==> p”)
     ]
   end
+
+val _ =
+  shouldfail {
+    checkexn = check_HOL_ERRexn (fn (_, f, _) => f = "dest_var"),
+    printarg = K "dest_directive: malformed IgnAsm raises dest_var",
+    printresult = K "directive result",
+    testfn = dest_directive
+  } (ASSUME “marker$IgnAsm T”)
 
 val _ =
   (tprint "Split parses as a variable";
@@ -692,3 +704,9 @@ val _ = shouldfail {
   printresult = goals_print,
   testfn = (fn g => testtac (UNABBREV_TAC "MISSING_ABBR") g)
 } ([“(P:'a -> bool) x”], “(Q:'a -> bool) x”)
+
+val _ = new_constant ("ExcludeX", bool --> bool)
+val _ =
+  (tprint "dest_directive: same-named constant in another theory";
+   if is_directive (ASSUME “scratch$ExcludeX p”) then die "recognised"
+   else OK ())

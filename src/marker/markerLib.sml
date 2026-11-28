@@ -737,31 +737,35 @@ fun dest_wrapper th =
             SOME p => SOME (DReqD p)
           | NONE => Option.map DBounded (total BoundedRewrites.DEST_BOUNDED th)
 
+fun dest_concl_directive th =
+    let
+      val c = concl th
+      val head = marker_head c
+    in
+      if same_const boolSyntax.equality head then
+        if is_abbr th then SOME (DAbbr (dest_abbr th))
+        else Option.map DLabel (total dest_label_ref th)
+      else if not (is_const head) orelse
+              #Thy (dest_thy_const head) <> "marker" then NONE
+      else if same_const AC_tm head then SOME (DAC (unAC th))
+      else if same_const Cong_tm head then SOME (DCong (unCong th))
+      else if same_const Split_tm head then SOME (DSplit (destSplit th))
+      else if aconv c NoAsms_t then SOME DNoAsms
+      else if same_const IgnAsm_t head then
+        SOME (DIgnAsm (#1 (dest_var (rand c))))
+      else if same_const Excl_t head then Option.map DExcl (destExcl th)
+      else if same_const ExclSF_t head then
+        Option.map DExclSF (destExclSF th)
+      else if same_const FRAG_t head then Option.map DFRAG (destFRAG th)
+      else if same_const ExclX_t head then
+        Option.map DExclX (destExclX th)
+      else NONE
+    end
+
 fun dest_directive th =
     case dest_wrapper th of
         SOME d => SOME d
-      | NONE =>
-        let
-          val c = concl th
-          val head = marker_head c
-        in
-          if same_const AC_tm head then SOME (DAC (unAC th))
-          else if same_const Cong_tm head then SOME (DCong (unCong th))
-          else if same_const Split_tm head then SOME (DSplit (destSplit th))
-          else if aconv c NoAsms_t then SOME DNoAsms
-          else if same_const IgnAsm_t head then
-            SOME (DIgnAsm (#1 (dest_var (rand c))))
-          else if same_const boolSyntax.equality head then
-            if is_abbr th then SOME (DAbbr (dest_abbr th))
-            else Option.map DLabel (total dest_label_ref th)
-          else if same_const Excl_t head then Option.map DExcl (destExcl th)
-          else if same_const ExclSF_t head then
-            Option.map DExclSF (destExclSF th)
-          else if same_const FRAG_t head then Option.map DFRAG (destFRAG th)
-          else if same_const ExclX_t head then
-            Option.map DExclX (destExclX th)
-          else NONE
-        end
+      | NONE => dest_concl_directive th
 
 val is_directive = Option.isSome o dest_directive
 
@@ -777,13 +781,15 @@ datatype tacoptions = TO_NoAsms | TO_IgnAsm of string |
                       TO_thm of thm
 datatype aslP = AP_NoAsms | AP_Ign of string
 
-fun dest_tacmarked th =
-    case dest_directive th of
+fun directive_tacoption th d =
+    case d of
         SOME DNoAsms => TO_NoAsms
       | SOME (DIgnAsm s) => TO_IgnAsm s
       | SOME (DAbbr s) => TO_Abbr s
       | SOME (DLabel s) => TO_Label s
       | _ => TO_thm th
+
+fun dest_tacmarked th = directive_tacoption th (dest_directive th)
 
 fun optcons NONE l = l
   | optcons (SOME x) xs = x::xs
@@ -859,18 +865,18 @@ fun process_taclist_then {arg} thltac (gl as (asl,g)) =
       Tactical.THEN(pre, filter_then asms aslPs (mk_require_tac thltac)) gl
     end
 
-(* As dest_tacmarked, but also recognising an assumption-policy directive
-   under hypothesis-carried wrappers (Req0, ReqD, bounds) *)
+(* Only assumption-policy directives are recognised under wrappers.
+   Without a wrapper, classify the conclusion once as in dest_tacmarked. *)
 fun dest_bound_tacmarked th =
-    case dest_tacmarked th of
-        TO_thm _ =>
+    case dest_wrapper th of
+        NONE => directive_tacoption th (dest_concl_directive th)
+      | SOME _ =>
           if aconv (concl th) NoAsms_t then TO_NoAsms
           else if has_marker_head IgnAsm_t th then
             TO_IgnAsm (#1 (dest_var (rand (concl th))))
           else if is_abbr th then TO_Abbr (dest_abbr th)
           else (case total dest_label_ref th of
                     SOME s => TO_Label s | NONE => TO_thm th)
-      | option => option
 
 (* Bounds on an assumption-policy directive qualify the directive, not a
    rewrite.  Every argument's requirement checks are kept, including those
