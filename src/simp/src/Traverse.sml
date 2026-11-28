@@ -333,17 +333,35 @@ fun mapfilter2 f (h1::t1) (h2::t2) =
 
 (* A function argument written as [\x. f x] names the same head as [f].
    Contracting it before visiting the body keeps that head available to a
-   parent rewrite unless the policy keeps the abstraction. *)
+   parent rewrite unless the policy keeps the abstraction. Walk the
+   application spine from the last argument to the first and lift the
+   equality only after a contraction succeeds. *)
 fun eta_argument (policy : child_first_policy) tm =
-  if is_comb tm then
-    if is_abs (rand tm) andalso
-       not (boolSyntax.is_exists tm orelse
-            boolSyntax.is_forall tm orelse boolSyntax.is_select tm)
-       andalso not (#keep_abstraction policy tm)
-    then
-      (RAND_CONV ETA_CONV ORELSEC RATOR_CONV (eta_argument policy)) tm
-    else RATOR_CONV (eta_argument policy) tm
-  else NO_CONV tm
+  let
+    fun find t =
+      if not (is_comb t) then NONE
+      else
+        let
+          val x = rand t
+          fun in_rator () =
+            case find (rator t) of
+                NONE => NONE
+              | SOME th => SOME (AP_THM th x)
+        in
+          if is_abs x andalso
+             not (boolSyntax.is_exists t orelse
+                  boolSyntax.is_forall t orelse boolSyntax.is_select t)
+             andalso not (#keep_abstraction policy t)
+          then
+            (case (SOME (AP_TERM (rator t) (ETA_CONV x))
+                   handle HOL_ERR _ => NONE) of
+                 SOME th => SOME th
+               | NONE => in_rator ())
+          else in_rator ()
+        end
+  in
+    case find tm of SOME th => th | NONE => NO_CONV tm
+  end
 
 (* ---------------------------------------------------------------------
  * TRAVERSE_IN_CONTEXT
