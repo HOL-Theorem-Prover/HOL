@@ -27,7 +27,7 @@ val say = Lib.say
    val trace_hook : (int * action) Listener.t = Listener.new_listener()
    fun trace x = ignore (Listener.call_listener trace_hook x)
 
-val _ = HOLFlags.create_trace(
+val {get = trace_level, ...} = HOLFlags.create_trace(
       {group = "simplifier", name = "trace"},
       {max = 7, initial = 0}
     );
@@ -62,7 +62,7 @@ fun fudge t = Time.+(t, Time.fromSeconds 10)
 
 val _ = Listener.add_listener trace_hook
         ("default",
-         (fn (n,a) => if n <= HOLFlags.current_trace "simplifier.trace" then
+         (fn (n,a) => if n <= trace_level () then
                         (say "[";
                          say ((Arbnum.toString o #usec o Portable.dest_time o
                                fudge)
