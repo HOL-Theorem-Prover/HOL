@@ -549,7 +549,13 @@ Definition float_round_to_integral_def[nocompute]:
    float_round_to_integral mode (x: ('t, 'w) float) =
       case float_value x of
          Float r => integral_round mode r
+       | NaN => x with Significand := x.Significand || INT_MINw
        | _ => x
+End
+
+Definition float_round_to_integral_with_flags_def:
+   float_round_to_integral_with_flags mode (x: ('t, 'w) float) =
+      (check_for_signalling [x], float_round_to_integral mode x)
 End
 
 Definition float_to_int_def[nocompute]:
@@ -3855,6 +3861,13 @@ QED
 
 (* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -  *)
 
+Theorem word_msb_or_INT_MINw[local]:
+  word_msb ((w: 'a word) || INT_MINw) /\
+  (word_msb w ==> (w || INT_MINw = w) /\ (INT_MINw || w = w))
+Proof
+  srw_tac [WORD_BIT_EQ_ss] [word_msb_def] >> metis_tac []
+QED
+
 Theorem float_round_to_integral_compute:
     (!m. float_round_to_integral m (float_minus_infinity (:'t # 'w)) =
          float_minus_infinity (:'t # 'w)) /\
@@ -3864,7 +3877,25 @@ Theorem float_round_to_integral_compute:
          float_round_to_integral m (float_some_qnan fp_op) =
          float_some_qnan fp_op)
 Proof
-   simp [float_round_to_integral_def, float_values]
+   simp [float_round_to_integral_def, float_values] >> rpt gen_tac >>
+   ‘word_msb (float_some_qnan fp_op).Significand’
+     by metis_tac [some_nan_properties, float_is_signalling_def] >>
+   simp [word_msb_or_INT_MINw]
+QED
+
+Theorem float_round_to_integral_nan:
+  !mode x: ('t, 'w) float.
+    float_is_nan x ==>
+    float_is_nan (float_round_to_integral mode x) /\
+    ~float_is_signalling (float_round_to_integral mode x)
+Proof
+  rpt gen_tac >>
+  Cases_on ‘float_value x’ >> simp [float_is_nan_def] >>
+  ‘word_msb (x.Significand || INT_MINw)’
+     by rewrite_tac [word_msb_or_INT_MINw] >>
+  ‘x.Significand || INT_MINw <> 0w’ by (strip_tac >> fs []) >>
+  fs [float_round_to_integral_def, float_is_signalling_def, float_is_nan_def,
+      float_value_def, AllCaseEqs()]
 QED
 
 (* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -  *)

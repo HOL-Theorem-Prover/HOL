@@ -116,3 +116,33 @@ val _ = List.app convtest [
   ("fp32_sqrt_with_flags of -1 is invalid", EVAL,
    “FST (fp32_sqrt_with_flags roundTiesToEven 0xBF800000w) =
     invalidop_flags”, “T”)];
+
+(* roundToIntegral returns a quiet NaN for a signalling NaN, and its variant
+   with flags signals the invalid exception *)
+val rti_CONV =
+  EVAL THENC PURE_REWRITE_CONV [binary_ieeeTheory.float_round_to_integral_def]
+  THENC EVAL
+val _ = List.app convtest [
+  ("fp32_roundToIntegral of an sNaN is a quiet NaN", rti_CONV,
+   “let r = fp32_roundToIntegral roundTiesToEven 0x7F800001w in
+      fp32_isNan r /\ ~fp32_isSignallingNan r”, “T”),
+  ("fp64_roundToIntegral of an sNaN is a quiet NaN", rti_CONV,
+   “let r = fp64_roundToIntegral roundTowardPositive 0xFFF0000000000001w in
+      fp64_isNan r /\ ~fp64_isSignallingNan r”, “T”),
+  ("fp32_roundToIntegral of a quiet NaN returns it", rti_CONV,
+   “fp32_to_float (fp32_roundToIntegral roundTowardZero 0xFFC00001w)”,
+   “<| Sign := 1w; Exponent := 255w; Significand := 0x400001w |>
+      : (23,8)float”)];
+val _ = List.app convtest [
+  ("fp32_roundToIntegral_with_flags of an sNaN is invalid", EVAL,
+   “FST (fp32_roundToIntegral_with_flags roundTiesToEven 0x7F800001w) =
+    invalidop_flags”, “T”),
+  ("fp32_roundToIntegral_with_flags of a qNaN raises no flags", EVAL,
+   “FST (fp32_roundToIntegral_with_flags roundTiesToEven 0x7FC00000w) =
+    clear_flags”, “T”),
+  ("fp32_roundToIntegral_with_flags of 1.5 raises no flags", EVAL,
+   “FST (fp32_roundToIntegral_with_flags roundTiesToEven 0x3FC00000w) =
+    clear_flags”, “T”),
+  ("fp32_roundToIntegral is SND of its variant with flags", EVAL,
+   “SND (fp32_roundToIntegral_with_flags roundTiesToEven 0x3FC00000w) =
+    fp32_roundToIntegral roundTiesToEven 0x3FC00000w”, “T”)];

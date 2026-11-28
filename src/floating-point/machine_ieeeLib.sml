@@ -428,6 +428,9 @@ in
         val lift3 = lift3 float_to_fp fp_to_float fp_ty float_ty
         val fp_roundToIntegral_def =
           lift1 false false (fp ^ "_roundToIntegral", "float_round_to_integral")
+        val fp_roundToIntegral_with_flags_def =
+          lift1 true true (fp ^ "_roundToIntegral_with_flags",
+                           "float_round_to_integral_with_flags")
         val fp_to_int_def = mk_fp_to_int fp fp_to_float fp_ty float_ty
         val fp_sqrt_def = lift1 false true (fp ^ "_sqrt", "float_sqrt")
         val fp_sqrt_with_flags_def =
@@ -507,7 +510,8 @@ in
            fp_negate_def, fp_isnan_def, fp_issignallingnan_def,
            fp_isintegral_def, fp_iszero_def, fp_isnormal_def,
            fp_issubnormal_def, fp_isfinite_def, fp_isinfinite_def,
-           fp_roundToIntegral_def, fp_sqrt_with_flags_def] @
+           fp_roundToIntegral_def, fp_roundToIntegral_with_flags_def,
+           fp_sqrt_with_flags_def] @
         List.map binop
           [fp_add_with_flags_def, fp_sub_with_flags_def, fp_mul_with_flags_def,
            fp_div_with_flags_def] @
