@@ -885,6 +885,26 @@ in
       thm_to_string (arguments []) fTpTq
   end;
   let
+    val tm = “(g : bool -> bool)
+                ((f : (bool -> bool) -> bool -> bool) (\x. (h : bool -> bool) x)
+                   T)”
+    val eta_app = rator (rand tm)
+    val seen = ref ([] : term list)
+    fun keep t = (seen := t :: !seen; length (!seen) = 1)
+    val {may_reduce_arguments, ...} =
+        prepare_child_first_observed (fn _ => raise Fail "observed query")
+          {charge = fn () => raise Fail "charged query",
+           keep_abstraction = keep} empty_ss
+    fun check result =
+      result andalso
+      (case !seen of
+           [a,b] => aconv a eta_app andalso aconv b eta_app
+         | _ => false)
+  in
+    tprint "Prepared argument query revisits a stateful eta policy";
+    require (check_result check) may_reduce_arguments tm
+  end;
+  let
     val a = ASSUME “(fa:'a -> 'a) x = y”
     and b = ASSUME “(fb:'a -> 'a) x = z”
     val av = ASSUME “(fv:'a -> 'a) x = y”

@@ -3083,18 +3083,32 @@ fun prepare_child_first_with_observer observer
       | opaque_event _ = false
     val opaque = not (null (#dprocs data)) orelse
                  List.exists opaque_event (#history data)
-    fun reducible tm =
-      not (null (Ho_Net.lookup tm (#initial_net data))) orelse
-      (is_comb tm andalso
-       (is_abs (rator tm) orelse can (Traverse.eta_argument policy) tm orelse
-        reducible (rator tm) orelse reducible (rand tm))) orelse
-      (is_abs tm andalso reducible (#2 (dest_abs tm)))
+    fun has_abs_argument t =
+      is_comb t andalso
+      (is_abs (rand t) orelse has_abs_argument (rator t))
+    fun reducible scan_eta t =
+      not (null (Ho_Net.lookup t (#initial_net data))) orelse
+      (if is_comb t then
+         let
+           val (f,x) = dest_comb t
+           (* If the application has no abstraction arguments, its
+              operator prefixes have no eta candidates either. *)
+         in
+           is_abs f orelse
+           (let val scan =
+                  scan_eta andalso (is_abs x orelse has_abs_argument f)
+            in
+              (scan andalso can (Traverse.eta_argument policy) t) orelse
+              reducible scan f orelse reducible true x
+            end)
+         end
+       else is_abs t andalso reducible true (#2 (dest_abs t)))
     fun arguments_reducible tm =
       if is_comb tm then
         (is_abs (rand tm) andalso
          not (#keep_abstraction policy tm)) orelse
-        reducible (rand tm) orelse arguments_reducible (rator tm)
-      else if is_abs tm then reducible (#2 (dest_abs tm))
+        reducible true (rand tm) orelse arguments_reducible (rator tm)
+      else if is_abs tm then reducible true (#2 (dest_abs tm))
       else false
   in
     {normalize = fn premises => scoped (observed (child premises)),
