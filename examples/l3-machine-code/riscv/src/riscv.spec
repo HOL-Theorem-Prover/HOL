@@ -934,6 +934,9 @@ bits(64) FP64_FromFP32(a::bits(32)) =
 -- the largest finite value, n + 1 is the pattern of an infinity, which
 -- FP32_Scaled and FP64_Scaled read as the next power of two; the exact
 -- value is then below halfway, since at it roundTiesToEven overflows.
+-- When roundTiesToEven overflows, n is an infinity, which is the result
+-- under RMM too: only a finite n is stepped, since n + 1 is then the
+-- pattern of a NaN.
 
 -- the flags and the value of an operation
 type fp32_result = ieee_flags * bits(32)
@@ -955,18 +958,21 @@ int FP64_Scaled(a::bits(64)) =
 ; if a<63> then -n else n
 }
 
--- n, or n + 1 if x / k is halfway between them and n is nearer zero
+-- n, or n + 1 if n is finite, x / k is halfway between them and n is
+-- nearer zero
 bits(32) FP32_NearestAway(n::bits(32), x::int, k::int) =
 { a = absInt(x)
 ; m = absInt(FP32_Scaled(n))
-; if m * k < a and 2 * a == (m + absInt(FP32_Scaled(n + 1))) * k
+; if FP32_IsFinite(n) and m * k < a and
+     2 * a == (m + absInt(FP32_Scaled(n + 1))) * k
   then n + 1 else n
 }
 
 bits(64) FP64_NearestAway(n::bits(64), x::int, k::int) =
 { a = absInt(x)
 ; m = absInt(FP64_Scaled(n))
-; if m * k < a and 2 * a == (m + absInt(FP64_Scaled(n + 1))) * k
+; if FP64_IsFinite(n) and m * k < a and
+     2 * a == (m + absInt(FP64_Scaled(n + 1))) * k
   then n + 1 else n
 }
 

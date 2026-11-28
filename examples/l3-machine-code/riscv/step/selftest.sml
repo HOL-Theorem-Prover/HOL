@@ -65,6 +65,9 @@
    and a misaligned constant address.  ECALL,
    EBREAK and MRET step: their theorems take the trap to M-mode
    (riscv_stepTheory.NextRISCV_trap) or return from it (NextRISCV_mret).
+
+   Last, the model's arithmetic under RMM is evaluated where
+   roundTiesToEven overflows (see there).
    ------------------------------------------------------------------------ *)
 
 open HolKernel Parse boolLib bossLib testutils riscv_stepLib
@@ -873,3 +876,63 @@ val () =
          else (must_not_step name h "edge case"; OK ())
        end)
     edge_cases
+
+(* ------------------------------------------------------------------------
+   RMM where roundTiesToEven overflows
+
+   The model computes the result under RMM from the result under
+   roundTiesToEven, which is then an infinity; that is the result under RMM
+   too.  The operands make the exact value 2^128 + 2^104 for a single and
+   2^1024 + 2^971 for a double, halfway between the values that the
+   patterns of the infinity and of the NaN after it would have, and the
+   values next to it.  Every case must give the infinity of its sign, with
+   the overflow and inexact flags.
+   ------------------------------------------------------------------------ *)
+
+local
+  open riscvTheory
+  val () =
+    computeLib.add_funs
+      [FP32_AddR_def, FP32_MulR_def, FP64_AddR_def, FP64_ToFP32R_def,
+       FP32_TiesAway_def, FP64_TiesAway_def, FP32_NearestAway_def,
+       FP64_NearestAway_def, FP32_Scaled_def, FP64_Scaled_def, absInt_def,
+       FP32_ZeroSign_def, FP64_Sign_def, ieeeRounding_def]
+  val _ = binary_ieeeLib.add_ieee_to_compset (computeLib.the_compset ())
+  val infinities =
+    [binary_ieeeTheory.float_plus_infinity_def,
+     binary_ieeeTheory.float_minus_infinity_def,
+     binary_ieeeTheory.float_negate_def, machine_ieeeTheory.float_to_fp32_def,
+     machine_ieeeTheory.float_to_fp64_def]
+  val value = utilsLib.rhsc o (EVAL THENC REWRITE_CONV infinities THENC EVAL)
+  val inf32 = ``0x7F800000w : word32``
+  val neg_inf32 = ``0xFF800000w : word32``
+  val inf64 = ``0x7FF0000000000000w : word64``
+  val neg_inf64 = ``0xFFF0000000000000w : word64``
+in
+  val () =
+    List.app
+      (fn (name, tm, inf) =>
+         (tprint ("RMM overflow: " ^ name);
+          if Teq (value ``(FST ^tm).Overflow /\ (FST ^tm).Precision /\
+                          (SND ^tm = ^inf)``)
+          then OK () else fail (name ^ ": not the infinity")))
+      [("fadd.s of 2^127 + 2^104 and 2^127",
+        ``FP32_AddR (RMM, 0x7F000001w, 0x7F000000w)``, inf32),
+       ("fadd.s of their negations",
+        ``FP32_AddR (RMM, 0xFF000001w, 0xFF000000w)``, neg_inf32),
+       ("fadd.s of 2^127 + 2^105 and 2^127",
+        ``FP32_AddR (RMM, 0x7F000002w, 0x7F000000w)``, inf32),
+       ("fadd.s of the largest value and half a unit of it",
+        ``FP32_AddR (RMM, 0x7F7FFFFFw, 0x73000000w)``, inf32),
+       ("fmul.s of 24929 * 2^104 and 673",
+        ``FP32_MulR (RMM, 0x7AC2C200w, 0x44284000w)``, inf32),
+       ("fadd.d of 2^1023 + 2^971 and 2^1023",
+        ``FP64_AddR (RMM, 0x7FE0000000000001w, 0x7FE0000000000000w)``, inf64),
+       ("fadd.d of their negations",
+        ``FP64_AddR (RMM, 0xFFE0000000000001w, 0xFFE0000000000000w)``,
+        neg_inf64),
+       ("fcvt.s.d of 2^128 + 2^104",
+        ``FP64_ToFP32R (RMM, 0x47F0000010000000w)``, inf32),
+       ("fcvt.s.d of its negation",
+        ``FP64_ToFP32R (RMM, 0xC7F0000010000000w)``, neg_inf32)]
+end
