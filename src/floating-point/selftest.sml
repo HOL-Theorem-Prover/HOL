@@ -146,3 +146,25 @@ val _ = List.app convtest [
   ("fp32_roundToIntegral is SND of its variant with flags", EVAL,
    “SND (fp32_roundToIntegral_with_flags roundTiesToEven 0x3FC00000w) =
     fp32_roundToIntegral roundTiesToEven 0x3FC00000w”, “T”)];
+
+(* Conversions of a NaN give a quiet NaN *)
+val qnan_choice = prove (
+  “float_is_nan (@fp: ('t, 'w) float.
+                   float_is_nan fp /\ ~float_is_signalling fp) /\
+   ~float_is_signalling (@fp: ('t, 'w) float.
+                           float_is_nan fp /\ ~float_is_signalling fp)”,
+  SELECT_ELIM_TAC >> metis_tac [binary_ieeeTheory.some_nan_properties])
+val cvt_nan_CONV = EVAL THENC REWRITE_CONV [CONV_RULE EVAL qnan_choice]
+val _ = List.app convtest [
+  ("fp64_to_fp32 of an sNaN is a quiet NaN", cvt_nan_CONV,
+   “let r = fp64_to_fp32 roundTiesToEven 0x7FF0000000000001w in
+      fp32_isNan r /\ ~fp32_isSignallingNan r”, “T”),
+  ("fp32_to_fp16 of an sNaN is a quiet NaN", cvt_nan_CONV,
+   “let r = fp32_to_fp16 roundTowardNegative 0xFF800001w in
+      fp16_isNan r /\ ~fp16_isSignallingNan r”, “T”),
+  ("fp32_to_fp64 of a qNaN is a quiet NaN", cvt_nan_CONV,
+   “let r = fp32_to_fp64 0xFFC00000w in
+      fp64_isNan r /\ ~fp64_isSignallingNan r”, “T”),
+  ("fp64_to_fp32_with_flags of an sNaN is invalid", EVAL,
+   “FST (fp64_to_fp32_with_flags roundTiesToEven 0x7FF0000000000001w) =
+    invalidop_flags”, “T”)];

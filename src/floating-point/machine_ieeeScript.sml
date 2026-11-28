@@ -34,7 +34,8 @@ Definition convert_def:
                         float_minus_zero (:'d # 'e)))
        else
          from_real_with_flags m r
-   | NaN => (check_for_signalling [f], from_float (@fp. float_is_nan fp))
+   | NaN => (check_for_signalling [f],
+             from_float (@fp. float_is_nan fp /\ ~float_is_signalling fp))
    | Infinity =>
        (clear_flags,
         from_float (if f.Sign = 0w then
@@ -92,3 +93,18 @@ Definition fp64_to_fp16_def:   fp64_to_fp16 m = SND o fp64_to_fp16_with_flags m
 End
 Definition fp32_to_fp16_def:   fp32_to_fp16 m = SND o fp32_to_fp16_with_flags m
 End
+
+Theorem convert_nan:
+  !to_float from_float from_real_with_flags m w.
+    float_is_nan (to_float w) ==>
+    ?fp. float_is_nan fp /\ ~float_is_signalling fp /\
+         (convert to_float from_float from_real_with_flags m w =
+          (check_for_signalling [to_float w], from_float fp))
+Proof
+  rpt strip_tac >>
+  ‘float_value (to_float w) = NaN’
+     by (Cases_on ‘float_value (to_float w)’ >>
+         fs [binary_ieeeTheory.float_is_nan_def]) >>
+  simp [convert_def] >>
+  SELECT_ELIM_TAC >> metis_tac [binary_ieeeTheory.some_nan_properties]
+QED
