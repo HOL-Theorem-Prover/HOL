@@ -57,3 +57,21 @@ val _ = tprint "fma signedness of zeroes (1)"
 val _ = require_msg (check_result (aconv neg0)) term_to_string
                     (rhs o concl o EVAL)
                     “SND $ float_mul_add roundTiesToEven ^fma1 ^fma2 ^fma3”;
+
+(* Conversions keep the sign of a zero; an integer zero converts to +0 *)
+val pos0 =
+  “<| Sign := 0w; Exponent := 0w; Significand := 0w |> : (23,8)float”
+val neg0_64 =
+  “<| Sign := 1w; Exponent := 0w; Significand := 0w |> : (52,11)float”
+val _ = List.app convtest [
+  ("fp32_to_fp64 of -0", EVAL,
+   “fp64_to_float (fp32_to_fp64 0x80000000w)”, neg0_64),
+  ("fp64_to_fp32 roundTiesToEven of -0", EVAL,
+   “fp32_to_float (fp64_to_fp32 roundTiesToEven 0x8000000000000000w)”, neg0),
+  ("fp64_to_fp32 roundTowardNegative of +0", EVAL,
+   “fp32_to_float (fp64_to_fp32 roundTowardNegative 0w)”, pos0),
+  ("fp64_to_fp32_with_flags of -0 raises no flags", EVAL,
+   “FST (fp64_to_fp32_with_flags roundTiesToEven 0x8000000000000000w) =
+    clear_flags”, “T”),
+  ("int_to_fp32 roundTowardNegative of 0", EVAL,
+   “fp32_to_float (int_to_fp32 roundTowardNegative 0)”, pos0)];

@@ -127,10 +127,13 @@ local
          val a = Term.mk_var ("a", intSyntax.int_ty)
          val s = "int_to_" ^ fp
          val v = Term.mk_var (s, ty)
+         val m = boolSyntax.mk_cond
+                   (boolSyntax.mk_eq (a, intSyntax.zero_tm),
+                    roundTiesToEven_tm, mode)
       in
          Definition.new_definition (s ^ "_def",
             v & mode & a ==
-            real_to_fp & mode & (intrealSyntax.real_of_int_tm & a))
+            real_to_fp & m & (intrealSyntax.real_of_int_tm & a))
       end
    val int_option_ty = optionSyntax.mk_option intSyntax.int_ty
    fun mk_fp_to_int fp fp_to_float fp_ty float_ty =

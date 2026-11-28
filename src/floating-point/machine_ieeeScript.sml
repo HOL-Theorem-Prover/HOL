@@ -25,7 +25,15 @@ Definition convert_def:
           (m: rounding) w =
   let f = to_float w in
   case float_value f of
-     Float r => from_real_with_flags m r
+     Float r =>
+       if r = 0 then
+         (clear_flags,
+          from_float (if f.Sign = 0w then
+                        float_plus_zero (:'d # 'e)
+                      else
+                        float_minus_zero (:'d # 'e)))
+       else
+         from_real_with_flags m r
    | NaN => (check_for_signalling [f], from_float (@fp. float_is_nan fp))
    | Infinity =>
        (clear_flags,
