@@ -1109,22 +1109,6 @@ val extract_over_add =
   |> SIMP_RULE (srw_ss()) []
   |> GSYM
 
-val jal = uprove
-  `aligned 2 (pc: word64) /\ ~word_lsb (imm: word20) ==>
-   aligned 2 (pc + sw2sw imm << 1)`
-  (
-  simp [alignmentTheory.aligned_extract] \\ blastLib.BBLAST_TAC
-  )
-
-val jalr = uprove
-  `(b \/ aligned 2 x) /\ ~(imm: word12 ' 1) ==>
-   aligned 2 (if b then sw2sw imm && 0xFFFFFFFFFFFFFFFEw : word64
-              else x + sw2sw imm && 0xFFFFFFFFFFFFFFFEw)`
-  (
-  rw [alignmentTheory.aligned_extract]
-  \\ blastLib.FULL_BBLAST_TAC
-  )
-
 Theorem Decode_IMP_DecodeAny:
     (Decode w = i) ==> (DecodeAny rvc (Word w) = i)
 Proof
@@ -1763,7 +1747,7 @@ QED
 local
   val l =
     [GPR, in32BitMode, haveRVC, PC, wordsTheory.word_len_def,
-     branchTo, translateAddr_Machine, jal, jalr, aligned2, aligned3w,
+     branchTo, translateAddr_Machine, aligned2, aligned3w,
      dataAddr1, dataAddr2, dataAddr4, dataAddr8, curPrivilege,
      matchLoadReservation, write'ReserveLoad_def,
      aligned_select_word_s, aligned_select_word_z, aligned_select_word,

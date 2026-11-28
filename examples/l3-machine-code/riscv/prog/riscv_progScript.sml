@@ -238,7 +238,9 @@ QED
 
 (* With C, the alignment of a JAL target follows from that of pc, and that
    of a JALR target holds because JALR clears bit 0; riscv_introduction
-   removes both from the merged conditions of a spec. *)
+   removes both from the merged conditions of a spec.  Without C, the
+   alignment of a JALR target is the condition on its bit 1 that the spec
+   already has. *)
 Theorem jal_aligned:
    (aligned 1 (pc: word64) ==> aligned 1 (pc + w << 1)) = T
 Proof
@@ -247,10 +249,13 @@ Proof
 QED
 
 Theorem jalr_aligned:
-   ~(a: word12) ' 1 /\ (b \/ aligned 1 (v: word64)) /\
-   (c ==> aligned 1 (if b then sw2sw a && 0xFFFFFFFFFFFFFFFEw
-                     else v + sw2sw a && 0xFFFFFFFFFFFFFFFEw)) =
-   ~(a: word12) ' 1 /\ (b \/ aligned 1 (v: word64))
+   ((aligned 1 (pc: word64) ==>
+     aligned 1 (if b then 0xFFFFFFFFFFFFFFFEw && x
+                else 0xFFFFFFFFFFFFFFFEw && y : word64)) = T) /\
+   (aligned 2 (if b then 0xFFFFFFFFFFFFFFFEw && x
+               else 0xFFFFFFFFFFFFFFFEw && y : word64) =
+    ~word_bit 1 (if b then 0xFFFFFFFFFFFFFFFEw && x
+                 else 0xFFFFFFFFFFFFFFFEw && y))
 Proof
   rw [alignmentTheory.aligned_extract]
   \\ blastLib.FULL_BBLAST_TAC
