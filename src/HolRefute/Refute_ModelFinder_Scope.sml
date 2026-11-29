@@ -360,6 +360,39 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
                   end
           end
 
+  (* The type a box stands for, boxes inside it
+     unboxed too. *)
+  fun unboxed ty =
+    if Type.is_vartype ty then ty
+    else
+      let val {Thy, Tyop, Args} = Type.dest_thy_type ty
+      in
+        if MFH.is_funbox_type ty then
+          Type.--> (unboxed (List.nth (Args, 0)), unboxed (List.nth (Args, 1)))
+        else if MFH.is_pairbox_type ty then
+          pairSyntax.mk_prod
+            (unboxed (List.nth (Args, 0)), unboxed (List.nth (Args, 1)))
+        else Type.mk_thy_type {Thy = Thy, Tyop = Tyop, Args = map unboxed Args}
+      end
+
+  (* The candidate cards of a function box: the
+     window, with the box's exact card last where it is known and fits the
+     cap, unless a row of [upd_card] names the type. *)
+  fun box_cards context cards_assigns ty =
+    let
+      val window = lookup_type_ints_assign cards_assigns ty
+      val named = List.exists
+        (fn (SOME pattern, _) => type_matches pattern ty | _ => false)
+        cards_assigns
+      val exact = MFH.bounded_exact_card_of_type context []
+        (max_word_atoms + 1) 0 [] (unboxed ty)
+    in
+      if named orelse exact < 1 orelse exact > max_word_atoms orelse
+         List.exists (fn card => card = exact) window
+      then window
+      else window @ [exact]
+    end
+
   fun block_for_type context binarize cards_assigns maxes_assigns
         iters_assigns bitss bisim_depths ty =
     if MFH.is_bisim_iterator_type ty then
@@ -383,6 +416,8 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
       (* A word carrier, and [:char] as one of width 8: searched cards, the
          exact carrier last. *)
       [(Card ty, word_cards cards_assigns ty)]
+    else if MFH.is_funbox_type ty then
+      [(Card ty, box_cards context cards_assigns ty)]
     else
       (Card ty, lookup_type_ints_assign cards_assigns ty) ::
       (case MFH.binarized_and_boxed_data_type_constrs context binarize ty of

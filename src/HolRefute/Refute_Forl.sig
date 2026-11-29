@@ -167,9 +167,11 @@ signature Refute_Forl = sig
      its time ran out, [Failed] when it failed; [message] holds what it
      reported besides results, [errors] the solver's errors counted by
      message.  Problems are numbered from 0 in the submitted list.
-     [cancel] stops the solver; [close] cancels it if it still runs,
-     removes its files and returns how many finished results were never
-     delivered. *)
+     Submitting does no I/O: the Kodkodi backend writes the batch and
+     starts the solver at the first [next], which the call's timer may
+     interrupt.  [cancel] stops the solver, or keeps it from starting;
+     [close] cancels it if it still runs, removes its files and returns
+     how many finished results were never delivered. *)
   datatype ending =
       Finished
     | Cut

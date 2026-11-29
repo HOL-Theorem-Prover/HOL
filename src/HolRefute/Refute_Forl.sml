@@ -990,6 +990,10 @@ structure Refute_Forl :> Refute_Forl = struct
      printed them. *)
   datatype result = Found of int * raw_bound list | Refuted of int
 
+  (* An ill-formed section ends the parse, but the
+     results read before it (newest first) are kept with the reason. *)
+  exception Malformed of result list * string
+
   fun read_next_outcomes input_truncated index (input, results, truncated) =
     let
       val (prefix, section) = Substring.position outcome_marker input
@@ -1031,6 +1035,7 @@ structure Refute_Forl :> Refute_Forl = struct
         (* Nothing legible follows a cut section, so stop on an empty
            remainder and let the caller's exit status settle the run. *)
         handle Truncated => (Substring.full "", results, true)
+             | SYNTAX (_, reason) => raise Malformed (results, reason)
     end
 
   fun read_next_problems input_truncated (input, results, truncated) =
@@ -1055,21 +1060,21 @@ structure Refute_Forl :> Refute_Forl = struct
                 (* No delimiter after the number means the header itself
                    was cut short, not that it is ill-formed. *)
                 if Substring.isSubstring " " after_marker then
-                  raise SYNTAX
-                    ("Refute_Forl.read_next_problems",
-                     "expected number after \"PROBLEM\"")
+                  raise Malformed
+                    (results, "expected number after \"PROBLEM\"")
                 else (results, true)
         end
     end
 
-  (* The results of the transcript in the order printed, and whether it
-     stops mid-section. *)
+  (* The results of the transcript in the order printed, whether it stops
+     mid-section, and why it stops early where a section is ill-formed. *)
   fun parse_output input_truncated text =
     let val (results, truncated) =
       read_next_problems input_truncated (Substring.full text, [], false)
     in
-      (rev results, truncated)
+      (rev results, truncated, NONE)
     end
+    handle Malformed (results, reason) => (rev results, false, SOME reason)
 
   fun trim_line text =
     if String.isSuffix "\r\n" text then
@@ -1408,7 +1413,8 @@ structure Refute_Forl :> Refute_Forl = struct
       end) ()
 
   (* A solver session replaces the blocking
-     [solve_any_problem].  [submit] starts one batch; [next] blocks until
+     [solve_any_problem].  [submit] starts one batch (the Kodkodi backend
+     writes it and starts the solver at the first [next]); [next] blocks until
      the solver has finished another problem, the solver has ended, or the
      deadline has passed, and returns that one event; [cancel] stops the
      solver; [close] cancels it if it still runs, removes its files and
@@ -1451,27 +1457,40 @@ structure Refute_Forl :> Refute_Forl = struct
     end
 
   (* Each distinct stderr line is an error message; the first 16 are kept,
-     and the lines of any others are counted together as other errors. *)
+     and the lines of any others are counted together as other errors.  The
+     frames of a Java stack trace are not messages of their own.  Lines are
+     told apart whole and quoted only once counted. *)
   val max_error_messages = 16
+
+  fun stack_frame line =
+    let val text = Substring.string (Substring.dropl Char.isSpace
+                                       (Substring.full line))
+    in
+      String.isPrefix "at " text orelse
+      (String.isPrefix "... " text andalso String.isSuffix " more" text)
+    end
 
   fun error_counts error_text =
     let
       fun clean line =
         remove_prefix "Error: "
           (remove_prefix "Solve error: " (remove_suffix "." line))
-      val lines = List.filter (fn line => line <> "" andalso line <> "EXIT")
+      val lines = List.filter
+        (fn line => line <> "" andalso line <> "EXIT" andalso
+                    not (stack_frame line))
         (List.map clean (trim_split_lines error_text))
-      fun add line [] = [(quote_output line, 1)]
+      fun add line [] = [(line, 1)]
         | add line ((message, n) :: rest) =
-            if message = quote_output line then (message, n + 1) :: rest
+            if message = line then (message, n + 1) :: rest
             else (message, n) :: add line rest
       fun count (line, table) =
-        if List.exists (fn (message, _) => message = quote_output line) table
+        if List.exists (fn (message, _) => message = line) table
            orelse length table < max_error_messages
         then add line table
         else add "other errors" table
     in
-      List.foldl count [] lines
+      List.map (fn (message, n) => (quote_output message, n))
+        (List.foldl count [] lines)
     end
 
   fun kodkodi_session
@@ -1545,8 +1564,12 @@ structure Refute_Forl :> Refute_Forl = struct
             else
               (List.app remove paths;
                OS.FileSys.rmDir directory handle OS.SysErr _ => ())
-          val arguments =
-            ["-max-msecs", IntInf.toString milliseconds] @
+          (* The solver's own limit is set when it starts, from what is
+             left of the deadline then. *)
+          fun arguments () =
+            ["-max-msecs", IntInf.toString (IntInf.max (1,
+               Time.toMilliseconds (deadline - Time.now ()) -
+               fudge_milliseconds))] @
             (if solve_all then ["-solve-all"] else []) @
             ["-max-solutions", Int.toString max_solutions] @
             (* Start every batch problem; a
@@ -1558,20 +1581,32 @@ structure Refute_Forl :> Refute_Forl = struct
              override such as [./kodkodi].  Every path Kodkodi touches is
              absolute -- the ones below, and the CNF file it writes for an
              external solver -- so nothing lands in the cwd. *)
-          val command =
+          fun command () =
             (* POSIX -f uses 512-byte blocks and covers CNFs too.  Keep
                this disk limit separate from the transcript read.  Capture
                setup errors too, with a non-timeout status. *)
             "{ ulimit -f " ^
             IntInf.toString (IntInf.fromInt max_file_size * 2048) ^
             " || exit 125; exec " ^ launcher_command () ^ " " ^
-            String.concatWith " " arguments ^ "; } < " ^
+            String.concatWith " " (arguments ()) ^ "; } < " ^
             shell_quote input_path ^ " > " ^ shell_quote output_path ^
             " 2> " ^ shell_quote error_path
-          val process =
-            (write_problems input_path (List.map #2 indexed_problems);
-             spawn command code_path)
-            handle error => (remove_files (); Exn.reraise error)
+          (* The batch is written and the solver
+             started when the session is first polled, so that submitting
+             is cheap and the caller can mask interrupts from the
+             submission until its handler is in place without masking the
+             writing of the batch, which the call's timer may interrupt.
+             Only starting the process and recording it is masked; [close]
+             removes the files whatever stopped the writing. *)
+          val process = ref (NONE : (TextIO.instream, TextIO.outstream)
+                                      Unix.proc option)
+          val stopped = ref false
+          fun start () =
+            if Option.isSome (!process) orelse !stopped then ()
+            else
+              (write_problems input_path (List.map #2 indexed_problems);
+               Thread_Attributes.uninterruptible (fn _ => fn () =>
+                 process := SOME (spawn (command ()) code_path)) ())
           val reaped = ref false
           (* [deviation from upstream] [Unix.reap] closes the process's
              pipes before it waits, so one cut short by the call's timer
@@ -1579,18 +1614,22 @@ structure Refute_Forl :> Refute_Forl = struct
              timer's one interrupt.  The wait is not interrupted, a pending
              interrupt is raised once it is done, and none is swallowed. *)
           fun reap () =
-            if !reaped then 0
-            else
-              Thread_Attributes.uninterruptible (fn _ => fn () =>
-                let val status = Unix.reap process
-                in reaped := true; exit_code status end) ()
+            case (!reaped, !process) of
+                (false, SOME proc) =>
+                  Thread_Attributes.uninterruptible (fn _ => fn () =>
+                    let val status = Unix.reap proc
+                    in reaped := true; exit_code status end) ()
+              | _ => 0
+          (* A session cancelled before it started never starts. *)
           fun cancel () =
-            if !reaped then ()
-            else
-              ((Unix.kill (process, Posix.Signal.term)
-                  handle Interrupt => raise Interrupt | _ => ());
-               (ignore (reap ())
-                  handle Interrupt => raise Interrupt | _ => ()))
+            case (!reaped, !process) of
+                (_, NONE) => stopped := true
+              | (true, _) => ()
+              | (false, SOME proc) =>
+                  ((Unix.kill (proc, Posix.Signal.term)
+                      handle Interrupt => raise Interrupt | _ => ());
+                   (ignore (reap ())
+                      handle Interrupt => raise Interrupt | _ => ()))
           (* The transcript, read as it grows. *)
           val descriptor = ref (NONE : Posix.FileSys.file_desc option)
           val chunks = ref ([] : string list)
@@ -1643,7 +1682,8 @@ structure Refute_Forl :> Refute_Forl = struct
           fun parse_new input_truncated =
             let
               val text = String.concat (rev (!chunks))
-              val (results, truncated) = parse_output input_truncated text
+              val (results, truncated, malformed) =
+                parse_output input_truncated text
               val fresh = List.drop (results, !parsed_count)
               val events = List.map (fn Found (index, instance) =>
                                          Sat (reindex index, instance)
@@ -1654,6 +1694,7 @@ structure Refute_Forl :> Refute_Forl = struct
               queue := !queue @ events;
               if List.exists (fn Sat _ => true | _ => false) events
               then model_seen := true else ();
+              Option.app (fn reason => parse_message := reason) malformed;
               truncated
             end
             handle SYNTAX (_, reason) => (parse_message := reason; false)
@@ -1720,6 +1761,7 @@ structure Refute_Forl :> Refute_Forl = struct
                        SOME event => event
                      | NONE =>
                          let
+                           val _ = start ()
                            val _ = if read_more () then
                                      ignore (parse_new true) else ()
                          in
@@ -1731,7 +1773,7 @@ structure Refute_Forl :> Refute_Forl = struct
                                    (* [deviation from upstream] A session
                                       cancelled before it ended has no
                                       status to wait for. *)
-                                   if !reaped orelse
+                                   if !reaped orelse !stopped orelse
                                       Time.>= (Time.now (), deadline) then
                                      (finish NONE; next ())
                                    else

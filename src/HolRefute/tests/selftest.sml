@@ -2988,6 +2988,13 @@ in
         run 4 == NoCounterexample
       end)
 
+  (* With no row naming the box, its exact card (4) is searched last, so
+     the same goal is settled. *)
+  val _ = level2_test "a box's exact card is searched last"
+    (fn () =>
+      refute (arity_config |> upd_card [(NONE, [2])]) box_guard_goal
+        == NoCounterexample)
+
   (* The binders that preprocessing makes get the
      rule the goal's binders get: after preprocessing no bound variable has
      an unboxed function type.  [preprocessed] is what a goal's terms are
@@ -6733,6 +6740,18 @@ local
     MFH.make_context
       (#mf (mf |> upd_box [(SOME num_fun_ty, SOME true)])) []
   val plain_context = MFH.make_context (#mf mf) []
+
+  (* A carrier too small for every literal holds the goal's first. *)
+  val _ = test "a goal's word literals come ahead of the definitions'"
+    (fn () =>
+      let
+        val context = MFH.make_context (#mf mf) []
+        val _ = MFH.set_word_literals context [``(x : word8) = 200w``]
+          [``(y : word8) = 3w``, ``(z : word8) = 1w``,
+           ``(z : word8) = 200w``]
+      in
+        MFH.word_literals_of context ``:word8`` = [200, 1, 3]
+      end)
 
   (* t0 = x, t(k+1) = f tk tk: 2^k leaves, 2k+2 distinct nodes. *)
   fun dag depth =

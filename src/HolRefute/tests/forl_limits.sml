@@ -108,11 +108,21 @@ val _ =
   else if mode = "errors" then
     let
       val (events, ended) = solve 256 [problem, problem, problem]
+      (* Messages are quoted to 80 characters. *)
+      val long = CharVector.tabulate (80, fn _ => #"0") ^ "..."
     in
       check "errors are counted by message and the batch ended by itself"
         (events = [Unsat 0] andalso #ending ended = Finished andalso
-         #errors ended = [("boom", 2), ("other", 1)])
+         #errors ended = [("boom", 2), ("other", 1),
+                          ("java.lang.IllegalStateException: bad", 1),
+                          (long, 1), (long, 1)])
     end
+  else if mode = "malformed" then
+    check "a result before an unreadable block is kept"
+      (case solve 256 [problem, problem] of
+           ([Unsat 0], {message, ...}) =>
+             String.isSubstring "unknown outcome" message
+         | _ => false)
   else if mode = "limit" then
     let
       val limitfile = valOf (OS.Process.getEnv "FORL_LIMITFILE")

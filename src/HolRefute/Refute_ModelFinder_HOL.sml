@@ -6611,7 +6611,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
             Refute_ModelFinder_Util.reasonable_power 2 width
 
   (* The word and char literals of the terms, by type: the centres of a
-     carrier's value list. *)
+     carrier's value list, sorted. *)
   fun word_literal_values terms =
     let
       fun literal term =
@@ -6648,8 +6648,30 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         (List.foldl add [] entries)
     end
 
-  fun set_word_literals ({word_literals, ...} : mf_context) terms =
-    word_literals := word_literal_values terms
+  (* The goal's own literals of a type come
+     first, then those only the definitions and other facts hold, so that a
+     card too small for all of them still holds the goal's. *)
+  fun set_word_literals ({word_literals, ...} : mf_context) goal_terms
+        other_terms =
+    let
+      val goal = word_literal_values goal_terms
+      val other = word_literal_values other_terms
+      fun of_type table ty =
+        case List.find (fn (t, _) => Type.compare (t, ty) = EQUAL) table of
+            SOME (_, values) => values
+          | NONE => []
+      val types = map #1 goal @
+        List.filter (fn ty => null (of_type goal ty)) (map #1 other)
+      fun ordered ty =
+        let val first = of_type goal ty
+        in
+          first @ List.filter
+            (fn value => not (List.exists (fn v => v = value) first))
+            (of_type other ty)
+        end
+    in
+      word_literals := map (fn ty => (ty, ordered ty)) types
+    end
 
   fun word_literals_of ({word_literals, ...} : mf_context) ty =
     case List.find (fn (other, _) => Type.compare (other, ty) = EQUAL)

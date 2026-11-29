@@ -31,6 +31,15 @@ case "$FORL_LIMIT_CASE" in
   errors)
     first
     printf 'Solve error: boom.\nSolve error: boom.\nSolve error: other.\n' >&2
+    # A stack trace's frames, and two lines alike in their quoted prefix.
+    printf 'java.lang.IllegalStateException: bad\n\tat a.B.c(B.java:1)\n\tat a.B.d(B.java:2)\n\t... 3 more\n' >&2
+    long=$(printf '%090d' 0)
+    printf '%s\n%s\n' "${long}x" "${long}y" >&2
+    exit 0 ;;
+  malformed)
+    # A result, then a block the parser cannot read.
+    first
+    printf '*** PROBLEM 2 ***\n---OUTCOME---\nGARBLED\n\n'
     exit 0 ;;
   limit)
     ulimit -f > "$FORL_LIMITFILE"
@@ -59,7 +68,7 @@ else
 fi
 LAUNCHER
 chmod +x "$scratch/launcher"
-for mode in stdout stdout_marker stderr stream deadline errors limit split; do
+for mode in stdout stdout_marker stderr stream deadline errors malformed limit split; do
   FORL_LIMIT_CASE="$mode" HOL4_KODKODI_EXEC="$scratch/launcher" \
     FORL_PIDFILE="$scratch/pid" FORL_LIMITFILE="$scratch/limit" \
     "$HOLDIR/bin/hol" --gcthreads=1 run forl_limits

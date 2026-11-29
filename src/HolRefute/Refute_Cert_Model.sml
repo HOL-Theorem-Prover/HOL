@@ -128,15 +128,21 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
           then Tactical.TRY tactic goal
           else Tactical.ALL_TAC goal
 
-  (* A replay step that holds more than
-     [replay_live_heap_limit] bytes of live heap is interrupted, the way the
-     deadline interrupts one that runs too long.  A leaf evaluation that
-     diverges grows its terms until the heap is full and the collector
-     thrashes to the deadline, which on a goal whose model is found early
-     costs the rest of the call and every later goal in the same process.
-     The heap is only inspected when it is larger than the limit, after a
-     full collection, so garbage does not count. *)
+  (* A replay step during which the live heap
+     grows more than [replay_live_heap_limit] bytes above what it was when
+     the replay started is interrupted, the way the deadline interrupts one
+     that runs too long.  A leaf evaluation that diverges grows its terms
+     until the heap is full and the collector thrashes to the deadline,
+     which on a goal whose model is found early costs the rest of the call
+     and every later goal in the same process.  What the session already
+     held is not the replay's, so it does not count.  The heap is only
+     inspected when it is larger than the limit, after a full collection,
+     so garbage does not count either. *)
   val replay_live_heap_limit = Int.toLarge 3 * 1024 * 1024 * 1024
+
+  fun live_heap () =
+    let val stats = PolyML.Statistics.getLocalStats ()
+    in #sizeHeap stats - #sizeHeapFreeLastGC stats end
 
   fun live_heap_exceeds limit =
     #sizeHeap (PolyML.Statistics.getLocalStats ()) > limit andalso
@@ -327,6 +333,7 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
         {original, env, hints, policy, budget, deadline} =
     let
       val hint_terms = map #term (hints : replay_hint list)
+      val heap_limit = live_heap () + replay_live_heap_limit
       val {remaining, generated_candidates, function_states,
            attempted_candidates, case_branches, induction_attempts,
            candidate_trace, ...} = budget : budget
@@ -362,7 +369,7 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
           val _ = check_deadline stage depth
           val result =
             (case deadline of
-                NONE => with_heap_limit replay_live_heap_limit operation input
+                NONE => with_heap_limit heap_limit operation input
               | SOME limit =>
                   let val allowance = Time.- (limit, Time.now ())
                   in
@@ -371,7 +378,7 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
                         "replay deadline exhausted"
                     else
                       Timeout.apply allowance
-                        (with_heap_limit replay_live_heap_limit operation) input
+                        (with_heap_limit heap_limit operation) input
                   end
                   handle Timeout.TIMEOUT _ =>
                     fail DeadlineExhausted stage depth

@@ -331,7 +331,7 @@ signature Refute_ModelFinder_HOL = sig
   val typical_card_of_type : hol_type -> int
   (* value-list carriers of words *)
   val is_word_fragment : (hol_type * int) list -> hol_type -> bool
-  val set_word_literals : mf_context -> term list -> unit
+  val set_word_literals : mf_context -> term list -> term list -> unit
   val word_literals_of : mf_context -> hol_type -> IntInf.int list
   val note_unknown_op : mf_context -> string -> unit
   val is_finite_type : mf_context -> hol_type -> bool

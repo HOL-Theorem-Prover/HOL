@@ -775,8 +775,9 @@ fun run_instance deadline started (config : Refute_Core.config)
     val (sel_names, nonsel_names) = List.partition
       (MFN.is_sel o MFNT.nickname_of) const_names
     (* The word literals of the problem are the
-       centres of its fragment word carriers' value lists. *)
-    val _ = MFH.set_word_literals context (nondef_ts @ def_ts @ need_ts)
+       centres of its fragment word carriers' value lists, the goal's
+       ahead of the definitions'. *)
+    val _ = MFH.set_word_literals context nondef_ts (def_ts @ need_ts)
     val all_types = ground_types context binarize
       (nondef_ts @ def_ts @ need_ts)
     val unique_scope = #card_mode mf = Refute_Core.FixedBound andalso
@@ -1127,10 +1128,15 @@ fun run_instance deadline started (config : Refute_Core.config)
             val _ = kodkod_calls := !kodkod_calls + 1
             val _ = enter_phase progress "solving"
           in
+          let
+            val raw_problems = map raw_problem problems
+          in
           (* Interrupts stay masked from the
              submission until the handler below is in place, so no
-             interrupt can leave the solver running with nobody to close
-             its session; the search itself runs unmasked. *)
+             interrupt can leave a session with nobody to close it.
+             Submitting does no I/O: the batch is written and the solver
+             started at the first [next], in the search, which runs
+             unmasked, as does rendering the problems above. *)
           Thread_Attributes.uninterruptible (fn restore => fn () =>
           let
             val session = KK.submit
@@ -1138,7 +1144,7 @@ fun run_instance deadline started (config : Refute_Core.config)
                deadline = deadline, max_threads = #max_threads mf,
                max_file_size = #max_file_size mf,
                max_solutions = max_solutions,
-               problems = map raw_problem problems}
+               problems = raw_problems}
             val indices = Portable.upto 0 (length problems - 1)
             (* Problems whose result arrived, and sound problems that need
                no solving since their liberal sibling is unsatisfiable. *)
@@ -1392,6 +1398,7 @@ fun run_instance deadline started (config : Refute_Core.config)
                                          | _ => 0);
                Exn.reraise error)
           end) ()
+          end
           end
       end
 
