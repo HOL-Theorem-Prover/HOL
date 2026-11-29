@@ -116,7 +116,8 @@ val _ =
       val (events, ended) = solve_for 4 256 [problem, problem]
       val elapsed = seconds_since start
     in
-      check "everything finished before the deadline counts, then the batch is cut"
+      check
+        "everything finished before the deadline counts, then the batch is cut"
         (events = [Unsat 0] andalso #ending ended = Cut andalso
          elapsed >= 3.0 andalso elapsed < 20.0 andalso not (alive ()))
     end
@@ -152,7 +153,8 @@ val _ =
       val _ = solve 256 [problem]
       val default = limit_of limitfile
     in
-      check "the child's file-size limit is the option's value, in 512-byte blocks"
+      check
+        "the child's file-size limit is the option's value, in 512-byte blocks"
         (small = Int.toString (77 * 2048) andalso
          default = Int.toString (256 * 2048))
     end

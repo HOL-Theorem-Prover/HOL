@@ -34,7 +34,8 @@ signature Refute_ModelFinder_Nut = sig
 
   (* [SignedLess] is the signed order at a value-list carrier *)
   datatype op2 =
-    All | Exist | Or | And | Less | SignedLess | DefEq | Eq | Triad | Composition |
+    All | Exist | Or | And | Less | SignedLess | DefEq | Eq | Triad |
+      Composition |
     Apply | Lambda
 
   datatype op3 = Let | If

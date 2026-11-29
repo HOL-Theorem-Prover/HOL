@@ -969,7 +969,8 @@ structure Refute_Core :> Refute_Core = struct
             case Refute_Gen.enumerate (Term.type_of variable) of
                 SOME values =>
                   if length values <= budget then
-                    let val body = expand (budget div Int.max (1, length values)) body
+                    let val body = expand (budget div Int.max (1, length
+                      values)) body
                     in
                       boolSyntax.list_mk_conj
                         (map (fn value => Term.subst
@@ -986,7 +987,8 @@ structure Refute_Core :> Refute_Core = struct
             case Refute_Gen.enumerate (Term.type_of variable) of
                 SOME values =>
                   if length values <= budget then
-                    let val body = expand (budget div Int.max (1, length values)) body
+                    let val body = expand (budget div Int.max (1, length
+                      values)) body
                     in
                       boolSyntax.list_mk_disj
                         (map (fn value => Term.subst

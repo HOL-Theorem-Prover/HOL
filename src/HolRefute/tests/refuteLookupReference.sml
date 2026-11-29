@@ -60,7 +60,8 @@ struct
             scan ();
             List.exists (fn ({original = source, replacement} : MFH.ersatz) =>
               KernelSig.name_compare (source, original_key) = EQUAL andalso
-              KernelSig.name_compare (replacement, candidate_key) = EQUAL andalso
+              KernelSig.name_compare (replacement, candidate_key) = EQUAL
+                andalso
               Term.type_of original = Term.type_of candidate) ersatz_table
           end handle Feedback.HOL_ERR _ => false
 

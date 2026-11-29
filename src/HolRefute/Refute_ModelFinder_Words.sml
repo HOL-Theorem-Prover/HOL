@@ -33,7 +33,8 @@ fun from_bits bs =
   #1 (foldl (fn (b, (acc, i)) =>
                (if b then acc + IntInf.pow (2, i) else acc, i + 1))
         (0 : IntInf.int, 0) bs)
-fun popcount a = if a = 0 then 0 else IntInf.mod (a, 2) + popcount (IntInf.div (a, 2))
+fun popcount a = if a = 0 then 0 else IntInf.mod (a, 2) + popcount (IntInf.div
+  (a, 2))
 
 (* The unspecified divisor is 0: HOL's [DIV] and [MOD] leave it open. *)
 fun divide a b = if b = 0 then NONE else SOME (IntInf.div (a, b))
@@ -351,7 +352,8 @@ val rows : row list =
             val low = IntInf.mod (a, modulus k)
             val extended = IntInf.max (modulus wa - modulus k, 0) + low
           in
-            SOME (wrap wa (if bit a (Int.max (k - 1, 0)) then extended else low))
+            SOME (wrap wa (if bit a (Int.max (k - 1, 0)) then extended else
+              low))
           end
        | _ => raise Match),
    make "word_exp_tailrec" [Word, Word, Word] Word

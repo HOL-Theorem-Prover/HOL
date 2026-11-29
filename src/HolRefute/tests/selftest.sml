@@ -1207,7 +1207,8 @@ val _ = test "interrupting the caller unwinds the backends" (fn () =>
 (* A call that its caller's timeout ends with
    [Thread.kill] leaves the output scope it held; the next call takes it
    over instead of waiting on it for good. *)
-val _ = test "a call ended by Thread.kill does not block the next call" (fn () =>
+val _ = test "a call ended by Thread.kill does not block the next call" (fn ()
+  =>
   let
     val enabled = ref false
     val started = ref false
@@ -2762,7 +2763,8 @@ fun progress_has needles outcome =
         String.isSubstring needle reason) needles
     | NONE => false
 
-val _ = mf_test "a size rejection names the relation, the limit, phase and counts"
+val _ = mf_test
+  "a size rejection names the relation, the limit, phase and counts"
   (fn () =>
     let val result =
       refute (arity_config |> upd_card [(NONE, [256])]) arity_goal
@@ -2780,7 +2782,9 @@ val _ = mf_test "a size rejection names the relation, the limit, phase and count
 val boxed_arity_goal =
   ``(r : num set -> num set -> num set -> num set -> bool) a b c d``
 
-val _ = mf_test "a relation over boxed sets past the limit is rejected, naming the relation and the limit"
+val _ = mf_test
+  "a relation over boxed sets past the limit is rejected,\
+  \ naming the relation and the limit"
   (fn () =>
     let
       val result = refute
@@ -2844,7 +2848,8 @@ in
   val bound_goal =
     ``(!(g : 'a -> 'a -> 'a -> bool). g x y z) ==>
       (h : 'a -> 'a -> 'a -> bool) x y z``
-  val _ = mf_test "a size rejection met in assembly rejects the larger scopes unassembled"
+  val _ = mf_test
+    "a size rejection met in assembly rejects the larger scopes unassembled"
     (fn () =>
       let
         fun run cards =
@@ -2860,10 +2865,12 @@ in
         val (result, calls) = run [2, 3, 4, 5, 6]
       in
         calls = fitting + 2 andalso
-        unknown_with "2 problems rejected: arity 64 of source bound variable" result
+        unknown_with "2 problems rejected: arity 64 of source bound variable"
+          result
         andalso
         unknown_with "4 problems rejected: cardinalities no smaller than \
-          \those of a scope that was rejected: arity 64 of source bound variable"
+          \those of a scope that was rejected: arity 64 of source bound \
+          \variable"
           result
       end)
 
@@ -2884,11 +2891,13 @@ in
       (?(g : 'a -> 'a -> 'a -> bool). g x y z)``
   val l_bound_goal =
     ``(\(g : 'a -> 'a -> 'a -> bool). g x y z) = (\g. ~ g x y z)``
-  val _ = level2_test "a universal over a function-typed binder reaches the solver"
+  val _ = level2_test
+    "a universal over a function-typed binder reaches the solver"
     (fn () =>
       reaches_solver
         (refute (arity_config |> upd_card [(NONE, [4])]) bound_goal))
-  val _ = level2_test "an existential over a function-typed binder reaches the solver"
+  val _ = level2_test
+    "an existential over a function-typed binder reaches the solver"
     (fn () =>
       reaches_solver
         (refute (arity_config |> upd_card [(NONE, [4])]) e_bound_goal))
@@ -2926,11 +2935,14 @@ in
         reaches_solver outcome andalso
         not (unknown_with "source bound variable" outcome)
       end)
-  val _ = wide_binder_test "a universal over a wide tuple-typed binder reaches the solver"
+  val _ = wide_binder_test
+    "a universal over a wide tuple-typed binder reaches the solver"
     u_wide_goal
-  val _ = wide_binder_test "an existential over a wide tuple-typed binder reaches the solver"
+  val _ = wide_binder_test
+    "an existential over a wide tuple-typed binder reaches the solver"
     e_wide_goal
-  val _ = wide_binder_test "a lambda over a wide tuple-typed binder reaches the solver"
+  val _ = wide_binder_test
+    "a lambda over a wide tuple-typed binder reaches the solver"
     l_wide_goal
 
   (* A successor relation is keyed by its atom
@@ -2942,7 +2954,8 @@ in
   val _ = Datatype.Datatype `suc_tree = SucLeaf | SucNode suc_tree suc_tree`
   val high_offset_goal =
     ``(!t : suc_chain. t = SucEnd) /\ (!t : suc_tree. t = SucLeaf)``
-  val _ = mf_test "a successor relation at an atom offset above 49 is assembled and solved"
+  val _ = mf_test
+    "a successor relation at an atom offset above 49 is assembled and solved"
     (fn () =>
       let
         val result = refute (arity_config
@@ -2953,20 +2966,24 @@ in
         not (unknown_with "squeeze" result)
       end)
 
-  val _ = mf_test "successor relations are distinct per (card, offset) and read back"
+  val _ = mf_test
+    "successor relations are distinct per (card, offset) and read back"
     (fn () =>
       let
         val keys = [(8, 0), (8, 50), (50, 8), (8, 120), (3, 4000), (8, 0)]
-        val relations = map Refute_ModelFinder_Peephole.suc_rel_for_atom_seq keys
+        val relations = map Refute_ModelFinder_Peephole.suc_rel_for_atom_seq
+          keys
         val distinct = List.foldl (fn (r, seen) =>
           if List.exists (fn s => s = r) seen then seen else r :: seen)
           [] relations
       in
         ListPair.allEq (fn (key, relation) =>
-          Refute_ModelFinder_Peephole.atom_seq_for_suc_rel relation = key) (keys, relations) andalso
+          Refute_ModelFinder_Peephole.atom_seq_for_suc_rel relation = key)
+            (keys, relations) andalso
         hd relations = List.last relations andalso
         length distinct = 5 andalso
-        List.all (fn (_, relation) => relation <= Refute_ModelFinder_Peephole.suc_rels_base) relations
+        List.all (fn (_, relation) => relation <=
+          Refute_ModelFinder_Peephole.suc_rels_base) relations
       end)
 
   (* A universal over a box below its exact card (the four functions of
@@ -2975,7 +2992,9 @@ in
      counterexample to the goal, which holds; only the exact card concludes
      that there is none. *)
   val box_guard_goal = ``(!(g : bool -> bool). g = I) ==> F``
-  val _ = level2_test "a universal over a box below its exact card keeps the incomplete-type guard"
+  val _ = level2_test
+    "a universal over a box below its exact card\
+    \ keeps the incomplete-type guard"
     (fn () =>
       let
         val box_ty = ``:(bool, bool) refute$funbox``
@@ -3038,7 +3057,8 @@ in
     let val terms = preprocessed goal
     in not (null terms) andalso null (unboxed_in terms) end
 
-  val _ = level2_test "the box invariant check fires on a hand-built term with an unboxed binder"
+  val _ = level2_test
+    "the box invariant check fires on a hand-built term with an unboxed binder"
     (fn () =>
       let
         val unboxed = ``\(f : num -> num). f 0 = 0``
@@ -3058,7 +3078,8 @@ in
 
   (* Every goal of the selftests is preprocessed with the invariant asserted
      (see the top of this file); the counter says it was looked at. *)
-  val _ = level2_test "the box invariant check runs on every preprocessed problem"
+  val _ = level2_test
+    "the box invariant check runs on every preprocessed problem"
     (fn () =>
       let
         val _ = MFHb.reset_sharing_counts ()
@@ -3074,7 +3095,8 @@ in
   val _ = level2_test "TC over sets has no binder over an unboxed function type"
     (fn () => invariant_holds
       ``TC (R : (num -> bool) -> (num -> bool) -> bool) s t ==> TC R t s``)
-  val _ = level2_test "inv, O and COND over sets have no binder over an unboxed function type"
+  val _ = level2_test
+    "inv, O and COND over sets have no binder over an unboxed function type"
     (fn () =>
       List.all invariant_holds
         [``inv (R : (num -> bool) -> (num -> bool) -> bool) a b ==> R a b``,
@@ -3088,7 +3110,8 @@ in
   val bx_app_def = TotalDefn.Define
     `(bx_app (g : num -> num) 0 (h : num -> num) = h 0) /\
      (bx_app g (SUC n) h = bx_app g n (\x. g (h x)))`
-  val _ = level2_test "the close_form quantifiers of function-typed stand-in variables are boxed"
+  val _ = level2_test
+    "the close_form quantifiers of function-typed stand-in variables are boxed"
     (fn () =>
       let
         val terms = preprocessed
@@ -3116,7 +3139,8 @@ in
         else Term.is_const candidate andalso
              #Name (Term.dest_thy_const candidate) = name
     in List.exists walk terms end
-  val _ = level2_test "a constructor of function type is eta-expanded over a boxed binder"
+  val _ = level2_test
+    "a constructor of function type is eta-expanded over a boxed binder"
     (fn () =>
       let
         val terms = preprocessed
@@ -3125,7 +3149,9 @@ in
         not (null terms) andalso null (unboxed_in terms) andalso
         not (bare_in "BxFun" terms)
       end)
-  val _ = level2_test "a built-in taking a relation, with no argument, is eta-expanded over a boxed binder"
+  val _ = level2_test
+    "a built-in taking a relation, with no argument, is eta-expanded\
+    \ over a boxed binder"
     (fn () =>
       let
         val terms = preprocessed
@@ -3136,7 +3162,9 @@ in
         not (bare_in "TC" terms)
       end)
 
-  val _ = mf_test "no scope of the window fitting stops the search, naming the relation and the limit"
+  val _ = mf_test
+    "no scope of the window fitting stops the search,\
+    \ naming the relation and the limit"
     (fn () =>
       let
         val (result, calls) =
@@ -3165,7 +3193,8 @@ local
     (MFK.check_expression_arities names universe formula; NONE)
     handle Refute_ModelFinder_Util.TOO_LARGE (_, message) => SOME message
 in
-  val _ = test "an expression past the tuple limit is rejected naming its relations"
+  val _ = test
+    "an expression past the tuple limit is rejected naming its relations"
     (fn () =>
       case message_for 72 (F.No (F.Product (a, b))) of
           SOME message =>
@@ -3233,7 +3262,8 @@ in
 
   (* With binary integers, more scopes and the constructors checked too: the
      instance's stages still ran fewer times than there are scopes. *)
-  val _ = mf_test "the stages that do not depend on the scope run once per instance"
+  val _ = mf_test
+    "the stages that do not depend on the scope run once per instance"
     (fn () =>
       let
         val (_, calls, instance, scope, variant) = staged true [2, 3]
@@ -3313,7 +3343,8 @@ in
       in
         lets shared = 2 andalso MFNT.expand_shared shared = root andalso
         (case shared of
-             MFNT.Op3 (MFNT.Let, _, _, _, value, MFNT.Op2 (_, _, _, bound, _)) =>
+             MFNT.Op3 (MFNT.Let, _, _, _, value, MFNT.Op2 (_, _, _, bound, _))
+               =>
                value = q andalso
                (case bound of
                     MFNT.Op2 (MFNT.Exist, _, _, _,
@@ -3668,7 +3699,8 @@ val _ = mf_test "word operations of the registry are encoded exactly" (fn () =>
   List.all (fn goal => refute word_cfg goal |> cex_where kodkod_genuine)
     [``w2w (w : 3 word) = (0w : 4 word)``, ``(w : 3 word) #<< 1 <> w``,
      ``word_msb (w : 3 word) = F``, ``(w : 3 word) ** 2w <> 1w``,
-     ``((2 >< 1) (w : 3 word) : 2 word) <> 0w``, ``word_reverse (w : 3 word) <> w``,
+     ``((2 >< 1) (w : 3 word) : 2 word) <> 0w``,
+       ``word_reverse (w : 3 word) <> w``,
      ``(((w : 3 word) @@ (v : 3 word)) : 6 word) <> 0w``])
 
 (* A goal declined through [NOT_SUPPORTED] (the path every real
@@ -4558,7 +4590,8 @@ val no_box = upd_box [(NONE, SOME false)]
 (* Sets are boxes, whose card is searched: a box
    over [n] atoms is exact at 2^n, which a row asking for exactness names. *)
 fun set_box_exact n =
-  upd_card [(SOME ``:('a, bool) refute$funbox``, [List.foldl (fn (_, p) => 2 * p) 1 (List.tabulate (n, fn i => i))]),
+  upd_card [(SOME ``:('a, bool) refute$funbox``, [List.foldl (fn (_, p) => 2 *
+    p) 1 (List.tabulate (n, fn i => i))]),
             (NONE, [n])]
 val no_specialize = upd_specialize false
 val no_star = upd_star_linear_preds false
@@ -5966,8 +5999,8 @@ local
     Name = "word_replicate" andalso List.hd args = 0
 
   (* A quotient by the zero word is an unknown value in the row.  EVAL
-     leaves [x // 0w] as [n2w (x DIV 0)] but gives [0w] for [0w // 0w] in this session, so no EVAL value is
-     compared there. *)
+     leaves [x // 0w] as [n2w (x DIV 0)] but gives [0w] for [0w // 0w] in
+     this session, so no EVAL value is compared there. *)
   fun by_zero ({Name, ...} : W.row) args =
     (Name = "word_div" orelse Name = "word_quot") andalso List.nth (args, 1) = 0
 
@@ -6001,15 +6034,19 @@ local
               (* EVAL leaves a numeral above the width as it is ([2w] at
                  one bit), so a word result is compared modulo 2^width *)
               Option.map (fn v => if #res row = W.Word
-                                  then IntInf.mod (v, pow2 (List.last word_widths))
+                                  then IntInf.mod (v, pow2 (List.last
+                                    word_widths))
                                   else v)
                 (value_of (#res row)
-                   (boolSyntax.rhs (Thm.concl (bossLib.EVAL applied)))) = expected
+                   (boolSyntax.rhs (Thm.concl (bossLib.EVAL applied)))) =
+                     expected
         in
           agrees orelse
-          (print ("\n  " ^ #Name row ^ " at widths " ^ ints (map IntInf.fromInt widths) ^
+          (print ("\n  " ^ #Name row ^ " at widths " ^ ints (map IntInf.fromInt
+            widths) ^
                   " on " ^ ints args ^ " disagrees with EVAL: the row gives " ^
-                  (case expected of SOME v => IntInf.toString v | NONE => "unknown") ^
+                  (case expected of SOME v => IntInf.toString v | NONE =>
+                    "unknown") ^
                   ", EVAL gives " ^
                   Parse.term_to_string
                     (boolSyntax.rhs (Thm.concl (bossLib.EVAL applied))) ^ "\n");
@@ -6065,7 +6102,8 @@ in
     List.all (fn n => length (List.filter (fn m => m = n) registry_names) = 1)
       registry_names)
 
-  val _ = test "negation, complement and the signed orders are rows of their own"
+  val _ = test
+    "negation, complement and the signed orders are rows of their own"
     (fn () =>
       List.all (fn name => Option.isSome (W.find_row {Thy = "words",
                                                       Name = name}))
@@ -6124,7 +6162,8 @@ in
           | SOME c =>
               map component_shape (positions c) =
               map SOME (#args row @ [#res row])
-              orelse (print ("\n  " ^ #Name row ^ " has other shapes\n"); false))
+              orelse (print ("\n  " ^ #Name row ^ " has other shapes\n");
+                false))
         string_rows)
 
   val _ = test "every value-level constant of wordsTheory has a row or a reason"
@@ -6141,7 +6180,8 @@ in
         print ("\n  " ^ Int.toString (length value_constants) ^
                " value-level constants, " ^
                Int.toString (length (List.filter (fn (row : W.row) =>
-                 #Thy row = "words") W.rows)) ^ " rows, " ^ Int.toString (length exclusions) ^ " excluded\n");
+                 #Thy row = "words") W.rows)) ^ " rows, " ^ Int.toString (length
+                   exclusions) ^ " excluded\n");
         app (fn c => print ("  no row and no reason: " ^ name_of c ^ "\n"))
           missing;
         app (fn (n, _) => print ("  stale exclusion: " ^ n ^ "\n")) stale;
@@ -6249,7 +6289,8 @@ in
   val _ = mf_test "a 256-bit goal is searched with no 2^256 refusal" (fn () =>
     refute mf ``(w : 256 word) <> 5w``
     |> cex_where (fn c => found c andalso
-                          binding_is c ``w : 256 word`` ``5w : 256 word``) andalso
+                          binding_is c ``w : 256 word`` ``5w : 256 word``)
+                            andalso
     not (mentions "atoms" (refute mf ``!a b : 256 word. a + b = b + a``)))
 
   (* 2^64 is beyond ML's int; it still selects
@@ -6348,7 +6389,8 @@ in
            each read from their table; none is an unknown value *)
         List.all (fn (name, ok) =>
           ok orelse (print ("\n  failed: " ^ name ^ "\n"); false))
-          [("shift", finds ``(a : word8) << 1 <> 2w`` ``a : word8`` ``1w : word8``),
+          [("shift", finds ``(a : word8) << 1 <> 2w`` ``a : word8``
+            ``1w : word8``),
            ("conversion", finds ``(w2w (a : word8) : word16) + 1w <> 1w``
               ``a : word8`` ``0w : word8``),
            ("msb", finds ``word_msb (a : word8) ==> a <> 255w``
@@ -6377,7 +6419,8 @@ in
       |> cex_where (fn c => found c andalso scope_of c chr_ty = SOME 2 andalso
                             binding_is c ``c : char`` ``#"a"``))
 
-  val _ = mf_test "a char literal the list lacks is unrepresentable, not a value"
+  val _ = mf_test
+    "a char literal the list lacks is unrepresentable, not a value"
     (fn () =>
       (* #"a" is absent from the one-value list: read as a value it would
          give a model that the replay rejects *)
@@ -6445,10 +6488,12 @@ local
     List.exists (String.isSubstring "does not fit") (reasons_of outcome)
   val n_five = ``5n``
 in
-  val _ = mf_test "dimindex of a numeral type is a numeral, with no carrier for the type"
+  val _ = mf_test
+    "dimindex of a numeral type is a numeral, with no carrier for the type"
     (fn () =>
       refute mf ``(n : num) < dimindex (:256) ==> n <> 5``
-      |> cex_where (fn c => found c andalso binding_is c ``n : num`` n_five andalso
+      |> cex_where (fn c => found c andalso binding_is c ``n : num`` n_five
+        andalso
                             scope_of c ``:256`` = NONE))
 
   val _ = mf_test "dimword of a numeral type is its exact power of two"
@@ -6459,27 +6504,33 @@ in
                             scope_of c ``:8`` = NONE) andalso
       bounds_clean (refute mf ``(n : num) < dimword (:8) ==> n <> 256``))
 
-  val _ = mf_test "an int literal beyond ML's int is unrepresentable, not a declined goal"
+  val _ = mf_test
+    "an int literal beyond ML's int is unrepresentable, not a declined goal"
     (fn () =>
       let val outcome = refute mf (term_of ("(i : int) = " ^ big ^ "i"))
       in not (declined outcome) andalso is_cex outcome end)
 
-  val _ = mf_test "a num literal beyond ML's int is unrepresentable, not a declined goal"
+  val _ = mf_test
+    "a num literal beyond ML's int is unrepresentable, not a declined goal"
     (fn () =>
       let val outcome = refute mf (term_of ("(n : num) <> " ^ big))
       in not (declined outcome) andalso bounds_clean outcome end)
 
-  val _ = mf_test "a num literal above the fragment compares as above every value"
+  val _ = mf_test
+    "a num literal above the fragment compares as above every value"
     (fn () =>
       List.all (fn goal =>
         refute mf (term_of goal)
         |> cex_where (fn c => found c andalso binding_is c ``n : num`` n_five))
         ["(n : num) < " ^ big ^ " ==> n <> 5",
          "(n : num) <= " ^ big ^ " ==> n <> 5"] andalso
-      bounds_clean (refute mf (term_of ("" ^ big ^ " < (n : num) ==> n <> 5"))) andalso
-      bounds_clean (refute mf (term_of ("" ^ big ^ " <= (n : num) ==> n <> 5"))))
+      bounds_clean (refute mf (term_of ("" ^ big ^ " < (n : num) ==> n <> 5")))
+        andalso
+      bounds_clean (refute mf (term_of ("" ^ big ^
+        " <= (n : num) ==> n <> 5"))))
 
-  val _ = mf_test "a num literal above the binary range compares as above every value"
+  val _ = mf_test
+    "a num literal above the binary range compares as above every value"
     (fn () =>
       List.all (fn goal =>
         refute (mf |> upd_binary_ints (SOME true) |> upd_bits [3])
@@ -6506,7 +6557,8 @@ structure KK = Refute_Forl
 fun scripted calls events after (req : KK.request) : KK.session =
   let
     val pending = ref (events req)
-    val _ = calls := !calls @ ["submit " ^ Int.toString (length (#problems req))]
+    val _ = calls := !calls @ ["submit " ^ Int.toString (length (#problems
+      req))]
     fun note text = calls := !calls @ [text]
   in
     {next = fn () =>
@@ -6853,7 +6905,8 @@ val _ = test "the shared boxing pass agrees with the unshared one" (fn () =>
     val inc = ``\m : num. m + 1``
     val terms =
       [boolSyntax.mk_eq (f, id),
-       boolSyntax.mk_eq (pairSyntax.mk_pair (f, g), pairSyntax.mk_pair (id, inc)),
+       boolSyntax.mk_eq (pairSyntax.mk_pair (f, g), pairSyntax.mk_pair (id,
+         inc)),
        ``!(f : num -> num) (g : num -> num). (f, g) = (g, f)``,
        ``?(f : num -> num). f 1 = 2 /\ (!k. f k = f (k + 1))``,
        boolSyntax.mk_eq
@@ -6907,7 +6960,8 @@ end
 
 (* Every boxing call the selftest's model-finder goals make was compared
    with the unshared pass's by the hook installed after [mf_test]. *)
-val _ = mf_test "every boxing call of the selftest agrees with the unshared pass"
+val _ = mf_test
+  "every boxing call of the selftest agrees with the unshared pass"
   (fn () => !box_compared > 0 andalso null (!box_disagreed))
 
 (* ------------------------------------------------------------------- *)
@@ -7153,7 +7207,8 @@ val _ = mf_test "a goal ended in a preprocessing pass names the pass and counts"
            ``zz_cached (x : num) = x + x``) ()
     in
       unknown_with "timed out" result andalso
-      progress_has ["phase reached: preprocessing (choosing binary integers over ",
+      progress_has
+        ["phase reached: preprocessing (choosing binary integers over ",
                     " axioms and ", " definitions)"] result
     end)
 
@@ -7171,7 +7226,8 @@ val _ = mf_test "a goal ended in a pass over the definitions names the count"
            ``zz_rec (n : num) = zz_cached n``) ()
     in
       unknown_with "timed out" result andalso
-      progress_has ["phase reached: preprocessing (boxing the definitions, 1 of "]
+      progress_has
+        ["phase reached: preprocessing (boxing the definitions, 1 of "]
         result
     end)
 end

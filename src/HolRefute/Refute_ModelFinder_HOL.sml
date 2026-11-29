@@ -5073,7 +5073,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       | NONE =>
           let val constructors = uncached_data_type_constrs ty
           in
-            constr_cache := Redblackmap.insert (!constr_cache, ty, constructors);
+            constr_cache := Redblackmap.insert (!constr_cache, ty,
+              constructors);
             constructors
           end
 
@@ -7432,7 +7433,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                 answer
               end
     in
-      {case_info = fn constant => KNametab.lookup case_index (const_key constant),
+      {case_info = fn constant => KNametab.lookup case_index (const_key
+        constant),
        whacked = whacked, replacement = replacement,
        ersatz_call = ersatz_call, record_get = record_get,
        record_update = record_update, definition = definition}

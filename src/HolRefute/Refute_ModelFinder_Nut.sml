@@ -1567,7 +1567,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                 (fn () => then_order (type_rep_order (ty, r) (ty', r') ())
                    (fn () => then_order (nut_compare (x, x'))
                       (fn () => nut_compare (y, y'))))
-          | (Op3 (operator, ty, r, x, y, z), Op3 (operator', ty', r', x', y', z')) =>
+          | (Op3 (operator, ty, r, x, y, z), Op3 (operator', ty', r', x', y',
+            z')) =>
               then_order (Int.compare (op3_rank operator, op3_rank operator'))
                 (fn () => then_order (type_rep_order (ty, r) (ty', r') ())
                    (fn () => then_order (nut_compare (x, x'))
@@ -2393,7 +2394,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     (case nut of Op1 _ => true | Op2 _ => true | Op3 _ => true | _ => false)
     andalso (case rep_of nut of MFR.Formula _ => true | _ => false)
 
-  fun indexed items = ListPair.zip (List.tabulate (length items, fn i => i), items)
+  fun indexed items = ListPair.zip (List.tabulate (length items, fn i => i),
+    items)
 
   (* [share_nut cache nut] is [nut], a canonical DAG, as a tree: a Formula
      node that two or more registered positions of the DAG hold becomes a

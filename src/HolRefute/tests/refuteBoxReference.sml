@@ -35,7 +35,8 @@ struct
       end
     else if Term.is_comb term then
       let val (function, argument) = Term.dest_comb term
-      in Term.mk_comb (reference_eta_contract function, reference_eta_contract argument) end
+      in Term.mk_comb (reference_eta_contract function, reference_eta_contract
+        argument) end
     else
       term
 
@@ -76,7 +77,8 @@ struct
         val function_ty = Type.-->(domain, range)
         val function = reference_coerce_term context function_ty old_ty term
       in
-        reference_construct_value context (boxed_constructor context new_ty) [function]
+        reference_construct_value context (boxed_constructor context new_ty)
+          [function]
       end
     else if is_funbox_type old_ty then
       let
@@ -94,7 +96,8 @@ struct
         val (old_domain, old_range) = Type.dom_rng old_ty
         val variable = Term.variant (Term.all_vars term)
           (Term.mk_var ("x", new_domain))
-        val old_argument = reference_coerce_term context old_domain new_domain variable
+        val old_argument = reference_coerce_term context old_domain new_domain
+          variable
         val body = Term.mk_comb (term, old_argument)
       in
         Term.mk_abs (variable,
@@ -122,7 +125,8 @@ struct
       in
         if is_pair_type new_ty then pairSyntax.mk_pair
           (List.nth (coerced, 0), List.nth (coerced, 1))
-        else reference_construct_value context (boxed_constructor context new_ty)
+        else reference_construct_value context (boxed_constructor context
+          new_ty)
           coerced
       end
     else
