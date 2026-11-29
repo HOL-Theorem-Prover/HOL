@@ -393,6 +393,22 @@ fun check_values who what ok values =
           ignore (foldl add (Redblackset.empty IntInf.compare) values)
         end
 
+(* Whether the row leaves the value at some
+   argument tuple of the columns unspecified in HOL (a zero divisor, say):
+   that entry is unknown, not merely outside the result's carrier. *)
+fun has_unspecified_entry (row : row) (columns : column list) =
+  let
+    val shapes = #args row @ [#res row]
+    val widths = List.mapPartial (fn (Word, {width, ...} : column) => SOME width
+                                   | (Char, {width, ...} : column) => SOME width
+                                   | _ => NONE) (ListPair.zip (shapes, columns))
+    fun any prefix [] = not (Option.isSome (#sem row widths (rev prefix)))
+      | any prefix (values :: rest) =
+          List.exists (fn v => any (v :: prefix) rest) values
+  in
+    any [] (map #values (List.take (columns, length (#args row))))
+  end
+
 fun build_table (row : row) (columns : column list) =
   let
     val who = "Refute_ModelFinder_Words.build_table"

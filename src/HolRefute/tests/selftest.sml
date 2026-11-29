@@ -2988,6 +2988,13 @@ in
         run 4 == NoCounterexample
       end)
 
+  (* A word table's unspecified entry ([x // 0w]) is unknown: even at the
+     exact carrier the goal is no NoCounterexample, which HOL can't prove. *)
+  val _ = level2_test "an unspecified word-table entry vetoes exhaustion"
+    (fn () =>
+      List.all (fn goal => not (refute arity_config goal == NoCounterexample))
+        [``!x : word1. x // 0w <> x``, ``!x : word1. word_mod x 0w <> x``])
+
   (* With no row naming the box, its exact card (4) is searched last, so
      the same goal is settled. *)
   val _ = level2_test "a box's exact card is searched last"
@@ -6628,6 +6635,25 @@ val _ = mf_test "an unnumbered solver error is counted and tied to the problems"
       unknown_with "7 problems ended with no result" result andalso
       progress_has ["solver errors 2"] result andalso
       not (bounds_clean result)
+    end)
+
+val _ = mf_test "a solver that fails ties its unfinished problems to the error"
+  (fn () =>
+    let
+      val calls = ref []
+      val failed = KK.Ended {ending = KK.Failed "boom", message = "boom",
+                             errors = [("boom", 1)]}
+      val submits = ref 0
+      fun events (req : KK.request) =
+        (submits := !submits + 1;
+         if !submits = 1 then [KK.Unsat 0, failed]
+         else List.tabulate (length (#problems req), KK.Unsat) @
+              [KK.Ended {ending = KK.Finished, message = "", errors = []}])
+      val result = KK.with_backend (scripted calls events (fn _ => failed))
+        (fn () => refute mf true_goal)
+    in
+      is_unknown result andalso
+      unknown_with "7 problems ended with no result" result
     end)
 
 (* The solver's `File too large` is a solver error, counted by its message:

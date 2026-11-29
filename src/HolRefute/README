@@ -146,12 +146,18 @@ refuses by name).  `k` comes from the card
 window (1 to 10 by default), with the exact `2^w` carrier last where it
 fits 1024 atoms (256 for `:char`); an explicit `upd_card` entry is
 honoured as given.  A
-literal outside the list is unrepresentable; an operation with a row in
-`Refute_ModelFinder_Words` (`ORD`, `CHR` and the character orders
-included) is computed from its table, and one without
-(or a result outside the list) is an unknown value, named in the
-reasons.  So is `word_exp` with an exponent above 1024, never computed.
-A carrier below its exact size never supports `NoCounterexample`.
+literal outside the list is unrepresentable.  On a carrier below its
+exact size, an operation with a row in `Refute_ModelFinder_Words`
+(`ORD`, `CHR` and the character orders included) is computed from its
+table, and one without (or a result outside the list) is an unknown
+value, named in the reasons.  On an exact carrier, addition,
+subtraction, multiplication, the bitwise and shift operations, the
+orders, `n2w`/`w2n` and `ORD`/`CHR` keep Kodkod's integer encoding, and
+the other rows (division, remainder, `word_log2`, ...) are read from
+their tables.  So is `word_exp` with an exponent above 1024, never
+computed.  A carrier below its exact size never supports
+`NoCounterexample`, nor does a table entry HOL leaves unspecified (a
+zero divisor, `word_log2 0w`).
 A typedef over `:num` or `:int` also disables smart binarization.
 
 Only the equations a user wrote are harvested for a function: HOL4

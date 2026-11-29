@@ -259,6 +259,13 @@ fun check_table_size size =
   else
     ()
 
+(* The number of argument tuples of a word
+   table, cut off past the limit. *)
+fun table_tuples (row : Refute_ModelFinder_Words.row) columns =
+  List.foldl (fn ({values, ...} : Refute_ModelFinder_Words.column, count) =>
+      Int.min (count * length values, max_table_size + 1))
+    1 (List.take (columns, length (#args row)))
+
 fun tabulate_func1 debug universe_card (card, offset) f =
   let
     val _ = check_table_size card
@@ -2234,11 +2241,7 @@ fun kodkod_formula_from_nut offsets
                               ("Refute_ModelFinder_Kodkod.to_r (WordTable)",
                                [candidate])
               val schema = MFR.atom_schema_of_rep representation
-              (* the number of argument tuples, cut off past the limit *)
-              val tuples = List.foldl (fn ({values, ...} : Words.column, count) =>
-                  Int.min (count * length values, max_table_size + 1))
-                1 (List.take (columns, length (#args row)))
-              val _ = check_table_size tuples
+              val _ = check_table_size (table_tuples row columns)
                 handle Util.TOO_LARGE (location, message) =>
                   raise Util.TOO_LARGE
                     (location, "word operation " ^ name ^ ": " ^ message)
@@ -3348,6 +3351,16 @@ fun assemble_variant_in
     val nondef_us = map (choose_shared false) nondef_us
     val need_us = map
       (MFNT.choose_reps_in_nut scope unsound rep_table false) need_us
+    (* An entry a word table leaves unspecified
+       (a zero divisor) is an absent optional too, so it vetoes exhaustion
+       the same way.  A table too large to emit is rejected anyway. *)
+    fun unspecified_table (MFNT.Cst (MFNT.WordTable (name, columns), _, _)) =
+          (case Words.find_named name of
+               SOME row =>
+                 table_tuples row columns <= max_table_size andalso
+                 Words.has_unspecified_entry row columns
+             | NONE => false)
+      | unspecified_table _ = false
     (* [refute$unknown] at a formula position is weakened by polarity, and
        [choose_reps_in_nut] flips that polarity for the unsound problem, so
        the liberal reading really is the permissive one.  At a value
@@ -3362,7 +3375,7 @@ fun assemble_variant_in
             (case representation of
                  MFR.Formula _ => false
                | _ => true)
-        | _ => false))
+        | _ => unspecified_table item))
       (def_us @ nondef_us @ need_us)
     val (free_rels, sel_rels, other_rels, pool, rel_table) = renaming ()
     val def_us = map (MFNT.rename_vars_in_nut pool rel_table) def_us

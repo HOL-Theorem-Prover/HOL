@@ -1659,14 +1659,28 @@ structure Refute_Forl :> Refute_Forl = struct
                            got)
                         else
                           let
-                            val chunk = Byte.bytesToString
-                              (Posix.IO.readVec (fd, Int.min (65536, room)))
+                            (* A chunk is read and
+                               kept under one mask: an interrupt between the
+                               two would lose bytes the descriptor has
+                               already passed.  A regular file's read does
+                               not block. *)
+                            val chunk =
+                              Thread_Attributes.uninterruptible
+                                (fn _ => fn () =>
+                                   let
+                                     val chunk = Byte.bytesToString
+                                       (Posix.IO.readVec
+                                          (fd, Int.min (65536, room)))
+                                   in
+                                     if chunk = "" then ()
+                                     else
+                                       (chunks := chunk :: !chunks;
+                                        bytes_read :=
+                                          !bytes_read + String.size chunk);
+                                     chunk
+                                   end) ()
                           in
-                            if chunk = "" then got
-                            else
-                              (chunks := chunk :: !chunks;
-                               bytes_read := !bytes_read + String.size chunk;
-                               loop true)
+                            if chunk = "" then got else loop true
                           end
                       end
                   in

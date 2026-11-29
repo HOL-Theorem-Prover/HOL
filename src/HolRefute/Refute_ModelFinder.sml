@@ -1321,6 +1321,9 @@ fun run_instance deadline started (config : Refute_Core.config)
                     KK.Cut => raise Timeout.TIMEOUT Time.zeroTime
                   | KK.Failed text =>
                       (add_error ("Kodkod error: " ^ text);
+                       (* The problems with no result are tied to the
+                          error the solver ended on. *)
+                       bump (#unresolved progress) unfinished;
                        last_donno := donno + 1;
                        (found, max_potential, max_genuine, donno + 1))
                   | KK.Finished =>
