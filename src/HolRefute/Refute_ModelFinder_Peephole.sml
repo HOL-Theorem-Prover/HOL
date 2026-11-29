@@ -98,8 +98,11 @@ in
       | NONE =>
           let val j = suc_rels_base - 2 * Redblackmap.numItems (!by_pair)
           in
-            by_pair := Redblackmap.insert (!by_pair, x, j);
-            by_index := Redblackmap.insert (!by_index, j, x);
+            (* both maps or neither: an interrupt between the two would
+               leave the pair with no way back *)
+            Thread_Attributes.uninterruptible (fn _ => fn () =>
+              (by_pair := Redblackmap.insert (!by_pair, x, j);
+               by_index := Redblackmap.insert (!by_index, j, x))) ();
             (2, j)
           end)
 

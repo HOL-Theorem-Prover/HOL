@@ -1702,15 +1702,24 @@ structure Refute_Forl :> Refute_Forl = struct
               val (results, truncated, malformed) =
                 parse_output input_truncated text
               val fresh = List.drop (results, !parsed_count)
-              val events = List.map (fn Found (index, instance) =>
-                                         Sat (reindex index, instance)
-                                      | Refuted index =>
-                                         Unsat (reindex index)) fresh
+              (* A result naming no submitted
+                 problem ends the transcript there, as an ill-formed
+                 section does: the results before it are kept. *)
+              fun convert (Found (index, instance)) =
+                    Sat (reindex index, instance)
+                | convert (Refuted index) = Unsat (reindex index)
+              fun take_valid [] events = (rev events, NONE)
+                | take_valid (result :: rest) events =
+                    take_valid rest (convert result :: events)
+                    handle SYNTAX (_, reason) => (rev events, SOME reason)
+              val (events, bad_index) = take_valid fresh []
+              val malformed =
+                case bad_index of SOME _ => bad_index | NONE => malformed
             in
               (* the cursor and the queue move
                  together: the drain re-parses only past the cursor *)
               Thread_Attributes.uninterruptible (fn _ => fn () =>
-                (parsed_count := length results;
+                (parsed_count := !parsed_count + length events;
                  queue := !queue @ events)) ();
               if List.exists (fn Sat _ => true | _ => false) events
               then model_seen := true else ();
