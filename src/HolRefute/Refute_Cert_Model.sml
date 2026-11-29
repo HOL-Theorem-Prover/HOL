@@ -158,11 +158,13 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
       val finished = ref false
       val interrupted = ref false
       val lock = Mutex.mutex ()
+      (* A replay worker killed outright never sets [finished]. *)
+      fun stopped () = !finished orelse not (Thread.isActive self)
       fun watch () =
-        if !finished then ()
+        if stopped () then ()
         else
           (OS.Process.sleep (Time.fromMilliseconds 500);
-           if !finished then ()
+           if stopped () then ()
            else if live_heap_exceeds limit then
              (Mutex.lock lock;
               (if !finished then ()

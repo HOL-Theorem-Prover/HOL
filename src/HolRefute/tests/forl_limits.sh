@@ -28,6 +28,12 @@ case "$FORL_LIMIT_CASE" in
     echo $$ > "$FORL_PIDFILE"
     first
     exec /bin/sleep 60 ;;
+  stubborn)
+    # A descendant that ignores TERM and outlives the launcher.
+    /bin/sh -c 'trap "" TERM; exec /bin/sleep 60' &
+    echo $! > "$FORL_PIDFILE"
+    first
+    exec /bin/sleep 60 ;;
   errors)
     first
     printf 'Solve error: boom.\nSolve error: boom.\nSolve error: other.\n' >&2
@@ -68,7 +74,8 @@ else
 fi
 LAUNCHER
 chmod +x "$scratch/launcher"
-for mode in stdout stdout_marker stderr stream deadline errors malformed limit split; do
+for mode in stdout stdout_marker stderr stream stubborn deadline errors malformed \
+    limit split; do
   FORL_LIMIT_CASE="$mode" HOL4_KODKODI_EXEC="$scratch/launcher" \
     FORL_PIDFILE="$scratch/pid" FORL_LIMITFILE="$scratch/limit" \
     "$HOLDIR/bin/hol" --gcthreads=1 run forl_limits

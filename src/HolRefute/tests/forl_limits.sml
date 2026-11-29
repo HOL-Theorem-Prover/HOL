@@ -95,6 +95,21 @@ val _ =
         (first = Unsat 0 andalso early andalso running);
       check "cancel stops the solver" (not (alive ()) andalso leftover = 0)
     end
+  else if mode = "stubborn" then
+    let
+      val session = session_for 60 256 [problem, problem]
+      val first = #next session ()
+      val running = alive ()
+      val _ = #cancel session ()
+      val _ = #close session ()
+      fun gone tries =
+        not (alive ()) orelse
+        (tries > 0 andalso (OS.Process.sleep (Time.fromMilliseconds 100);
+                            gone (tries - 1)))
+    in
+      check "cancel stops a descendant that ignores TERM"
+        (first = Unsat 0 andalso running andalso gone 30)
+    end
   else if mode = "deadline" then
     let
       val start = Time.now ()

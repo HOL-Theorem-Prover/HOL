@@ -355,58 +355,65 @@ fun isa_norm_frac (left, right) =
     let val divisor = isa_zgcd (left, right)
     in (isa_div (left, divisor), isa_div (right, divisor)) end
 
+(* A table too large for its scope names its
+   relation, as a word table names its operation. *)
+fun named name tuples =
+  (name, tuples ())
+  handle Util.TOO_LARGE (location, message) =>
+    raise Util.TOO_LARGE (location, "relation " ^ name ^ ": " ^ message)
+
 fun tabulate_built_in_rel debug universe_card nat_card int_card main_j0
       (index as (arity, _)) =
   let
     val _ = check_arity "" universe_card arity
   in
     if index = MFP.not3_rel then
-      ("not3", tabulate_func1 debug universe_card (2, main_j0)
+      named "not3" (fn () => tabulate_func1 debug universe_card (2, main_j0)
         (fn value => 1 - value))
     else if index = MFP.suc_rel then
-      ("suc", tabulate_func1 debug universe_card
+      named "suc" (fn () => tabulate_func1 debug universe_card
         (universe_card - main_j0 - 1, main_j0) (fn value => value + 1))
     else if index = MFP.nat_add_rel then
-      ("nat_add", tabulate_nat_op2 debug universe_card
+      named "nat_add" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0) (op +))
     else if index = MFP.int_add_rel then
-      ("int_add", tabulate_int_op2 debug universe_card
+      named "int_add" (fn () => tabulate_int_op2 debug universe_card
         (int_card, main_j0) (op +))
     else if index = MFP.nat_subtract_rel then
-      ("nat_subtract", tabulate_op2 debug universe_card
+      named "nat_subtract" (fn () => tabulate_op2 debug universe_card
         (nat_card, main_j0) main_j0
         (fn (left, right) => Util.nat_minus left right))
     else if index = MFP.int_subtract_rel then
-      ("int_subtract", tabulate_int_op2 debug universe_card
+      named "int_subtract" (fn () => tabulate_int_op2 debug universe_card
         (int_card, main_j0) (op -))
     else if index = MFP.nat_multiply_rel then
-      ("nat_multiply", tabulate_nat_op2 debug universe_card
+      named "nat_multiply" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0) (op *))
     else if index = MFP.int_multiply_rel then
-      ("int_multiply", tabulate_int_op2 debug universe_card
+      named "int_multiply" (fn () => tabulate_int_op2 debug universe_card
         (int_card, main_j0) (op *))
     else if index = MFP.nat_divide_rel then
-      ("nat_divide", tabulate_nat_op2 debug universe_card
+      named "nat_divide" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0) isa_div)
     else if index = MFP.int_divide_rel then
-      ("int_divide", tabulate_int_op2 debug universe_card
+      named "int_divide" (fn () => tabulate_int_op2 debug universe_card
         (int_card, main_j0) isa_div)
     else if index = MFP.nat_less_rel then
-      ("nat_less", tabulate_nat_op2 debug universe_card
+      named "nat_less" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0)
         (fn pair => Util.int_from_bool (#1 pair < #2 pair)))
     else if index = MFP.int_less_rel then
-      ("int_less", tabulate_int_op2 debug universe_card
+      named "int_less" (fn () => tabulate_int_op2 debug universe_card
         (int_card, main_j0)
         (fn pair => Util.int_from_bool (#1 pair < #2 pair)))
     else if index = MFP.gcd_rel then
-      ("gcd", tabulate_nat_op2 debug universe_card
+      named "gcd" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0) isa_gcd)
     else if index = MFP.lcm_rel then
-      ("lcm", tabulate_nat_op2 debug universe_card
+      named "lcm" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0) isa_lcm)
     else if index = MFP.norm_frac_rel then
-      ("norm_frac", tabulate_int_op2_2 debug universe_card
+      named "norm_frac" (fn () => tabulate_int_op2_2 debug universe_card
         (int_card, main_j0) isa_norm_frac)
     else
       raise Util.ARG
@@ -417,11 +424,13 @@ fun tabulate_built_in_rel debug universe_card nat_card int_card main_j0
 fun bound_for_built_in_rel debug universe_card nat_card int_card main_j0
       (index as (arity, relation)) =
   if arity = 2 andalso relation <= MFP.suc_rels_base then
-    let val (card, offset) = MFP.atom_seq_for_suc_rel index
+    let
+      val (card, offset) = MFP.atom_seq_for_suc_rel index
+      val (nickname, tuples) = named "suc" (fn () =>
+        tabulate_func1 debug universe_card (card - 1, offset)
+          (fn value => value + 1))
     in
-      ([(index, "suc")],
-       [TupleSet (tabulate_func1 debug universe_card
-          (card - 1, offset) (fn value => value + 1))])
+      ([(index, nickname)], [TupleSet tuples])
     end
   else
     let

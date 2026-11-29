@@ -211,7 +211,9 @@ then `Ended` (the solver finished, was cut at the deadline, or failed, with
 its errors counted by message); `cancel` stops the solver and `close` removes
 its files.  The search uses each result as it arrives, stops and cancels on a
 model, and reports in `Unknown` the batches where problems that never
-finished starved the ones behind them.
+finished starved the ones behind them.  A model that has arrived when the
+deadline fires is not reconstructed, since that would run past the deadline:
+`Unknown` counts it as "finished but unused".
 
 Module layout
 -------------
