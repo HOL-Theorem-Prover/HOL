@@ -7,6 +7,7 @@ open refuteTheory refuteTableZooTheory refuteUnusedTheory
 open Refute
 open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
+local open byteTheory in end
 
 (* Seven deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
@@ -3026,6 +3027,74 @@ val _ = test "native code refutes a zero premise" (fn () =>
       [(NativeSML, "native"), (Compute, "compute")])
     [``(n : num) = 0 ==> F``, ``(n : num) = SUC m ==> F``,
      ``(n : num) <> 0``, ``(if b then 1 else 0) = (0 : num) ==> b``])
+
+(* Native code compiles the word-width constants at a numeral index type as
+   the numbers they denote, a field [word_slice_alt] and the rotations at
+   any width, and a polymorphic record's constructor at the record's
+   instance.  Before, [dimindex_def] reached [CARD univ] and was declined,
+   the [FCP] definitions of [word_slice_alt], [word_ror] and [word_rol] had
+   no TypeBase information, and the record's generic constructor declared a
+   datatype over ['a]. *)
+local
+  fun native_certifies goal =
+    refute native goal
+    |> cex_where (fn c => native_genuine c andalso certifies goal c)
+  val _ = Datatype.Datatype
+    `rf_native_desc = <| rf_valid : 'a -> bool ; rf_width : num |>`
+  val _ = TotalDefn.Define
+    `rf_native_uint n = <| rf_valid := (\x : num. x < n) ; rf_width := n |>`
+  val _ = Datatype.Datatype
+    `rf_native_order = <| rf_a : num ; rf_b : num ; rf_c : bool |>`
+  (* record literals written out of declaration order, and one whose
+     outer update overrides an inner one *)
+  val _ = TotalDefn.Define
+    `rf_native_swap n = <| rf_b := 2 ; rf_a := n ; rf_c := T |>`
+  val _ = TotalDefn.Define
+    `rf_native_mixed n c = <| rf_c := c ; rf_b := 2 ; rf_a := n |>`
+  val _ = TotalDefn.Define
+    `rf_native_twice n = <| rf_a := n ; rf_b := 2 ; rf_c := T |> with rf_a := 3`
+in
+  val _ = test "native code evaluates word-width constants" (fn () =>
+    List.all native_certifies
+      [``x = fcp$dimindex (:256) ==> x <> 256``,
+       ``x = words$dimword (:160) ==> x <> 2 ** 160``,
+       ``x = words$INT_MIN (:8) ==> x <> 128``,
+       ``x = words$INT_MAX (:256) ==> x <> 2 ** 255 - 1``,
+       ``x = words$UINT_MAX (:8) ==> x <> 255``])
+  (* bounds inside, past and at the width; each counterexample is the
+     all-ones word, whose field an inclusive [h] would get wrong *)
+  val _ = test "native code evaluates word_slice_alt" (fn () =>
+    List.all native_certifies
+      [``byte$word_slice_alt 7 2 (w : word12) <> 0x7Cw``,
+       ``byte$word_slice_alt 20 9 (w : word12) <> 0xE00w``,
+       ``byte$word_slice_alt 12 0 (w : word12) <> 0xFFFw``,
+       ``byte$word_slice_alt 3 3 (w : word12) <> 0w``])
+  (* by less than, more than and exactly the width *)
+  val _ = test "native code evaluates word rotations" (fn () =>
+    List.all native_certifies
+      [``w = 0xABCw ==> words$word_ror (w : word12) 4 <> 0xCABw``,
+       ``w = 0xABCw ==> words$word_ror (w : word12) 16 <> 0xCABw``,
+       ``w = 0xABCw ==> words$word_rol (w : word12) 4 <> 0xBCAw``,
+       ``w = 0xABCw ==> words$word_rol (w : word12) 12 <> 0xABCw``,
+       ``w = 0x0123456789ABCDEFw ==>
+         words$word_rol (w : word64) 8 <> 0x23456789ABCDEF01w``])
+  val _ = test "native code builds a polymorphic record at its instance"
+    (fn () => native_certifies ``(rf_native_uint 256).rf_valid n ==> F``)
+  val _ = test "native code builds a record literal in declaration order"
+    (fn () => List.all native_certifies
+      [``(rf_native_swap n).rf_a <> 1``,
+       ``(rf_native_mixed n c).rf_a <> 1``,
+       ``(rf_native_twice n).rf_a <> 3``])
+  (* A boolean primitive compiled to an infix comparison must stay one
+     operand when it heads a list cons. *)
+  val _ = test "native code conses a boolean comparison primitive"
+    (fn () => List.all native_certifies
+      [``HD (ODD n :: l) ==> F``,
+       ``HD (EVEN n :: l) ==> F``,
+       ``HD (word_lsb (w : word8) :: l) ==> F``,
+       ``HD (word_msb (w : word8) :: l) ==> F``,
+       ``HD (NULL (s : string) :: l) ==> F``])
+end
 
 (* Compute defines its enumerator programs inside the theory bracket, so
    the smart-generator goal is what actually drives the revert. *)
