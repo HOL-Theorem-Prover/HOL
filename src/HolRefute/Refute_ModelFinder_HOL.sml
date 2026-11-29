@@ -1390,7 +1390,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* [userdefs] names each registered definition presentation: a
      [DefnBase.register_defn] on an existing theorem changes the tables
-     without any theory delta. *)
+     without any theory delta.  It reads them through [live_userdefs],
+     for the stale entries described there. *)
   type theory_stamp =
     {generation : unit ref, sets : thm list list,
      userdefs : KernelSig.kernelname list}
@@ -1400,7 +1401,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      sets = map (fn set => #getDB set ())
        [Refute_Core.refute_unfold, Refute_Core.refute_simp,
         Refute_Core.refute_psimp],
-     userdefs = map #thmname (DefnBase.current_userdefs ())}
+     userdefs = map #thmname (live_userdefs ())}
 
   fun same_theory_stamp (left : theory_stamp) (right : theory_stamp) =
     #generation left = #generation right andalso
