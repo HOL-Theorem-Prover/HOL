@@ -231,6 +231,7 @@ signature Refute_ModelFinder_HOL = sig
   val unrolled_inductive_pred_const : mf_context -> bool -> term -> term
   val fixpoint_bound_const : mf_context -> bool -> term -> term
   val boxed_type_args : hol_type -> hol_type list
+  val unbox_type : hol_type -> hol_type
   val unarize_unbox_etc_type : hol_type -> hol_type
   val uniterize_unarize_unbox_etc_type : hol_type -> hol_type
   val type_matches_unboxed : hol_type * hol_type -> bool

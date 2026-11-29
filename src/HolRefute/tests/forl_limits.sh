@@ -30,8 +30,11 @@ case "$FORL_LIMIT_CASE" in
     exec /bin/sleep 60 ;;
   stubborn)
     # A descendant that ignores TERM and outlives the launcher.
-    /bin/sh -c 'trap "" TERM; exec /bin/sleep 60' &
-    echo $! > "$FORL_PIDFILE"
+    # It writes its own pid once its trap is set, so a cancel can't come
+    # before the trap; the file may hold an earlier mode's pid.
+    rm -f "$FORL_PIDFILE"
+    /bin/sh -c 'trap "" TERM; echo $$ > "$FORL_PIDFILE"; exec /bin/sleep 60' &
+    while [ ! -s "$FORL_PIDFILE" ]; do /bin/sleep 0.01; done
     first
     exec /bin/sleep 60 ;;
   errors)

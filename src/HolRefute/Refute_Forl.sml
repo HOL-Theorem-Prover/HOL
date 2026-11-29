@@ -1051,10 +1051,13 @@ structure Refute_Forl :> Refute_Forl = struct
             (Substring.takel (fn character => character <> #" ")
               after_marker)
         in
-          case Int.fromString number of
-              SOME one_based =>
+          case (Option.map (fn one_based => one_based - 1)
+                  (Int.fromString number)
+                handle Overflow =>
+                  raise Malformed (results, "problem number out of range")) of
+              SOME index =>
                 read_next_problems input_truncated
-                  (read_next_outcomes input_truncated (one_based - 1)
+                  (read_next_outcomes input_truncated index
                     (after_marker, results, truncated))
             | NONE =>
                 (* No delimiter after the number means the header itself

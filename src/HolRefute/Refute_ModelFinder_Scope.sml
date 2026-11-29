@@ -360,21 +360,6 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
                   end
           end
 
-  (* The type a box stands for, boxes inside it
-     unboxed too. *)
-  fun unboxed ty =
-    if Type.is_vartype ty then ty
-    else
-      let val {Thy, Tyop, Args} = Type.dest_thy_type ty
-      in
-        if MFH.is_funbox_type ty then
-          Type.--> (unboxed (List.nth (Args, 0)), unboxed (List.nth (Args, 1)))
-        else if MFH.is_pairbox_type ty then
-          pairSyntax.mk_prod
-            (unboxed (List.nth (Args, 0)), unboxed (List.nth (Args, 1)))
-        else Type.mk_thy_type {Thy = Thy, Tyop = Tyop, Args = map unboxed Args}
-      end
-
   (* The candidate cards of a function box: the
      window, with the box's exact card last where it is known and fits the
      cap, unless a row of [upd_card] names the type. *)
@@ -385,7 +370,7 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
         (fn (SOME pattern, _) => type_matches pattern ty | _ => false)
         cards_assigns
       val exact = MFH.bounded_exact_card_of_type context []
-        (max_word_atoms + 1) 0 [] (unboxed ty)
+        (max_word_atoms + 1) 0 [] (MFH.unbox_type ty)
     in
       if named orelse exact < 1 orelse exact > max_word_atoms orelse
          List.exists (fn card => card = exact) window

@@ -3011,8 +3011,16 @@ in
      exact carrier the goal is no NoCounterexample, which HOL can't prove. *)
   val _ = level2_test "an unspecified word-table entry vetoes exhaustion"
     (fn () =>
-      List.all (fn goal => not (refute arity_config goal == NoCounterexample))
-        [``!x : word1. x // 0w <> x``, ``!x : word1. word_mod x 0w <> x``])
+      let
+        val exact = arity_config |> upd_card [(SOME ``:word1``, [2])]
+      in
+        (* the control: a table with no such entry is exhausted *)
+        refute exact ``!x : word1. x + 0w = x`` == NoCounterexample andalso
+        List.all (fn goal =>
+          unknown_with "no counterexample within the tested scopes"
+            (refute exact goal))
+          [``!x : word1. x // 0w <> x``, ``!x : word1. word_mod x 0w <> x``]
+      end)
 
   (* With no row naming the box, its exact card (4) is searched last, so
      the same goal is settled. *)
@@ -6831,6 +6839,31 @@ local
            ``(z : word8) = 200w``]
       in
         MFH.word_literals_of context ``:word8`` = [200, 1, 3]
+      end)
+
+  (* A selected axiom's literal is not the goal's: at card 2 the carrier
+     holds 0 and 300, so x = 300 is reachable, whatever 5w the axiom
+     names. *)
+  val _ = mf_test "a selected axiom's word literal comes after the goal's"
+    (fn () =>
+      let
+        val w16 = ``:word16``
+        val _ = Theory.new_constant ("zz_wl_k", w16)
+        val k = prim_mk_const {Thy = current_theory (), Name = "zz_wl_k"}
+        fun take_out () = Theory.delete_binding "zz_wl_axiom"
+        val _ = Theory.new_axiom ("zz_wl_axiom",
+                  mk_neg (mk_eq (k, wordsSyntax.mk_wordii (5, 16))))
+        val x = mk_var ("x", w16)
+        val goal = mk_imp (mk_neg (mk_eq (x, k)),
+          mk_neg (mk_eq (x, wordsSyntax.mk_wordii (300, 16))))
+        val result =
+          refute (mf |> upd_card [(SOME w16, [2]), (NONE, [1])]
+                     |> upd_user_axioms (SOME true)) goal
+          handle e => (take_out (); raise e)
+        val _ = take_out ()
+      in
+        result |> cex_where (fn c => kodkod_genuine c andalso
+          binding_is c x (wordsSyntax.mk_wordii (300, 16)))
       end)
 
   (* t0 = x, t(k+1) = f tk tk: 2^k leaves, 2k+2 distinct nodes. *)

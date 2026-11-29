@@ -4464,6 +4464,22 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     {Thy = Refute_ModelFinder_Names.refute_theory,
      Tyop = Refute_ModelFinder_Names.pairbox_tyop, Args = [left, right]}
 
+  (* [ty] with every function and pair box replaced by the type it boxes. *)
+  fun unbox_type ty =
+    if Type.is_vartype ty then ty
+    else
+      let val {Thy, Tyop, Args} = Type.dest_thy_type ty
+      in
+        if is_funbox_type ty then
+          Type.--> (unbox_type (List.nth (Args, 0)),
+                    unbox_type (List.nth (Args, 1)))
+        else if is_pairbox_type ty then
+          pairSyntax.mk_prod
+            (unbox_type (List.nth (Args, 0)), unbox_type (List.nth (Args, 1)))
+        else
+          Type.mk_thy_type {Thy = Thy, Tyop = Tyop, Args = map unbox_type Args}
+      end
+
   fun unarize_unbox_etc_type ty =
     if ty = unsigned_bitword_type then num_type
     else if ty = signed_bitword_type then int_type

@@ -27,23 +27,6 @@ type rich_problem = MFK.rich_problem
 
 (* Display of kodkod witnesses, through the backend's [render] hook. *)
 
-fun unbox_display_type ty =
-  if Type.is_vartype ty then ty
-  else
-    let val {Thy, Tyop, Args} = Type.dest_thy_type ty
-    in
-      if MFH.is_funbox_type ty then
-        Type.-->(unbox_display_type (List.nth (Args, 0)),
-          unbox_display_type (List.nth (Args, 1)))
-      else if MFH.is_pairbox_type ty then
-        pairSyntax.mk_prod
-          (unbox_display_type (List.nth (Args, 0)),
-           unbox_display_type (List.nth (Args, 1)))
-      else
-        Type.mk_thy_type {Thy = Thy, Tyop = Tyop,
-          Args = map unbox_display_type Args}
-    end
-
 fun is_boxed_type ty = MFH.is_funbox_type ty orelse MFH.is_pairbox_type ty
 
 (* The predicate an iterator type variable [:'<prefix>p] counts for. *)
@@ -65,7 +48,7 @@ fun format_scope_assignment (ty, card) =
         if MFH.is_bisim_iterator_type ty then
           "bisim_depth = " ^ Int.toString (card - 1)
         else
-          "card " ^ Refute_Core.type_name (unbox_display_type ty) ^ " = " ^
+          "card " ^ Refute_Core.type_name (MFH.unbox_type ty) ^ " = " ^
           Int.toString card
 
 fun format_scope NONE = ""
@@ -111,7 +94,7 @@ fun format_types types =
   if null types then "" else
     "\nTypes:\n" ^ String.concatWith "\n" (map
       (fn (ty, values, complete) =>
-        "  " ^ Refute_Core.type_name (unbox_display_type ty) ^
+        "  " ^ Refute_Core.type_name (MFH.unbox_type ty) ^
         (if is_boxed_type ty then " [boxed]" else "") ^ " = {" ^
         String.concatWith ", " (map Refute_Core.format_term values) ^
         (if complete then "" else
@@ -774,8 +757,13 @@ fun run_instance deadline started (config : Refute_Core.config)
       (MFN.is_sel o MFNT.nickname_of) const_names
     (* The word literals of the problem are the
        centres of its fragment word carriers' value lists, the goal's
-       ahead of the definitions'. *)
-    val _ = MFH.set_word_literals context nondef_ts (def_ts @ need_ts)
+       ahead of the selected axioms' and the definitions'.  The negated
+       goal heads [nondef_ts]. *)
+    val _ =
+      case nondef_ts of
+          goal :: axioms =>
+            MFH.set_word_literals context [goal] (axioms @ def_ts @ need_ts)
+        | [] => MFH.set_word_literals context [] (def_ts @ need_ts)
     val all_types = ground_types context binarize
       (nondef_ts @ def_ts @ need_ts)
     val unique_scope = #card_mode mf = Refute_Core.FixedBound andalso
