@@ -11,7 +11,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   type const_table = term list KNametab.table
   type special_fun = (term * int list * term list) * term
-  (* [deviation from upstream] The caches of one context are maps; the
+  (* The caches of one context are maps; the
      well-foundedness cache numbers its entries, so that they are reported
      in the order they were proved. *)
   type wf_cache =
@@ -38,7 +38,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      members : kname list,
      rules : term list,
      cases : term list}
-  (* [deviation from upstream] indexed table or map in place of a list scan *)
   type fixpoint_cache = fixpoint_group option KNametab.table
   type type_operator = {Thy : string, Tyop : string}
   type ersatz = {original : kname, replacement : kname}
@@ -261,7 +260,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun install_input origin descriptor class =
     set_entry (Refute_RegistrationData.operator descriptor) class origin
       (SOME descriptor)
-  (* [deviation from upstream] How often a definition was looked up in the
+  (* How often a definition was looked up in the
      tables, how often a registry was enumerated and how often the properties
      of a constant were searched for, which the selftests
      read. *)
@@ -310,15 +309,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      ersatz_table : ersatz list,
      whack_weakening : bool ref,
      choice_guard_inserted : bool ref,
-     (* [deviation from upstream] indexed table or map in place of a list scan *)
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
      skolems : skolem_info list ref,
-     (* [deviation from upstream] indexed table or map in place of a list scan *)
      special_funs : special_funs ref,
      wf_cache : wf_cache ref,
-     (* [deviation from upstream] indexed table or map in place of a list scan *)
      constr_cache : (hol_type, term list) Redblackmap.dict ref,
      (* The word and char literals of the problem by
         type, and the word operations that had no table row at a fragment
@@ -931,7 +927,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      ({Thy = "string", Name = "char_gt"}, 2),
      ({Thy = "string", Name = "char_ge"}, 2)]
 
-  (* [deviation from upstream] The tables above are searched by key a few
+  (* The tables above are searched by key a few
      times per constant occurrence, so each is indexed once, at load; the
      first row of a key wins, as it did in the list. *)
   fun first_row_index rows =
@@ -949,14 +945,11 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       KNametab.cons_list (key, (ty, arity)) table)
       KNametab.empty built_in_typed_consts
 
-  (* [deviation from upstream] indexed table or map in place of a list scan *)
   fun keyed_built_in_arity index key = KNametab.lookup index key
 
-  (* [deviation from upstream] indexed table or map in place of a list scan *)
   val generic_built_in_arity = keyed_built_in_arity generic_index
 
   fun typed_built_in_arity key ty =
-    (* [deviation from upstream] indexed table or map in place of a list scan *)
     Option.map #2 (List.find (fn (other_ty, _) => ty = other_ty)
       (rev (KNametab.lookup_list typed_index key)))
 
@@ -968,14 +961,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun word_built_in_arity key ty =
     if #Thy key <> "words" then NONE
     else if Option.isSome (word_op_dimension ty) then
-      (* [deviation from upstream] indexed table or map in place of a list scan *)
       keyed_built_in_arity word_index key
     else NONE
 
   fun char_built_in_arity key ty =
     if #Thy key <> "string" then NONE
     else if is_char_op_type ty then
-      (* [deviation from upstream] indexed table or map in place of a list scan *)
       keyed_built_in_arity char_index key
     else NONE
 
@@ -1166,7 +1157,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         latest :: _ => normalized_rhs_of latest
       | [] => NONE
 
-  (* [deviation from upstream] indexed table or map in place of a list scan *)
   fun tick counter = counter := !counter + 1
 
   fun raw_def_of_const_ext (unfold_table, fallback_table) constant =
@@ -1182,7 +1172,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
              | NONE => Option.map (fn definition => (false, definition))
                  (get_def_of_const fallback_table constant))
 
-  (* [deviation from upstream] indexed table or map in place of a list scan *)
   (* The definition of a constant instance, whether it is inlined whatever
      its size, and its size; looked up in the tables once. *)
   fun def_info_of_const ({lookups, ...} : mf_context) constant =
@@ -1764,13 +1753,11 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
            to ignore a definition the equation can be derived from. *)
         fun cache_derived () =
           let val derived = derived_fixpoint_group context constant
-          (* [deviation from upstream] indexed table or map in place of a list scan *)
           in
             fixpoint_cache := KNametab.update (key, derived) (!fixpoint_cache);
             derived
           end
       in
-        (* [deviation from upstream] indexed table or map in place of a list scan *)
         case KNametab.lookup (!fixpoint_cache) key of
             SOME result => result
           | NONE =>
@@ -1801,7 +1788,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                            {kind = kind, stem = stem, members = members,
                             rules = rules, cases = cases}
                          fun install (member, entries) =
-                           (* [deviation from upstream] indexed table or map in place of a list scan *)
                            KNametab.update (member, SOME group) entries
                          val _ = fixpoint_cache :=
                            List.foldl install (!fixpoint_cache) members
@@ -1920,7 +1906,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun is_fixpoint_pred_const context constant =
     Term.is_const constant andalso is_raw_inductive_pred context constant
 
-  (* [deviation from upstream] Most constants have no row in either table,
+  (* Most constants have no row in either table,
      so the key is looked up before the properties are searched for the
      ones that match this instance, which is what costs.  Both keys a
      lookup may use are tried, the constant's and its original's. *)
@@ -1935,7 +1921,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   (* A constant instance that has such properties keeps them: tables only
      gain rows, so a yes is remembered. *)
   fun is_raw_equational_fun
-        (* [deviation from upstream] indexed table or map in place of a list scan *)
         (context as {simp_table, psimp_table, counts, equational_memo, ...}
            : mf_context) constant =
     Redblackmap.peek (!equational_memo, constant) = SOME () orelse
@@ -2464,12 +2449,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         else wf_override wfs constant
       fun cached [] = NONE
         | cached (member :: rest) =
-            (* [deviation from upstream] indexed table or map in place of a list scan *)
             (case Redblackmap.peek (#entries (!wf_cache), member) of
                  SOME (_, (_, result)) => SOME result
                | NONE => cached rest)
       fun remember kind result = wf_cache :=
-        (* [deviation from upstream] indexed table or map in place of a list scan *)
         List.foldl (fn (member, {entries, next}) =>
           {entries = Redblackmap.insert
              (entries, member, (next, (kind = Gfp, result))),
@@ -2539,7 +2522,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
               "was proved well-founded; Refute can compute it efficiently\n"
             else
               "could not be proved well-founded; Refute might need to " ^
-              (* [deviation from upstream] indexed table or map in place of a list scan *)
               "unroll it\n")))
         (map (fn (constant, (_, value)) => (constant, value))
            (Listsort.sort (fn ((_, (left, _)), (_, (right, _))) =>
@@ -5086,13 +5068,11 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   fun data_type_constrs
         ({constr_cache, ...} : mf_context) ty =
-    (* [deviation from upstream] indexed table or map in place of a list scan *)
     case Redblackmap.peek (!constr_cache, ty) of
         SOME constructors => constructors
       | NONE =>
           let val constructors = uncached_data_type_constrs ty
           in
-            (* [deviation from upstream] indexed table or map in place of a list scan *)
             constr_cache := Redblackmap.insert (!constr_cache, ty, constructors);
             constructors
           end
@@ -5374,7 +5354,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       end)
       (first_unregistered_typedef terms)
 
-  (* [deviation from upstream] The accessors and updaters of every record
+  (* The accessors and updaters of every record
      type, by key, the position of the field in its record; indexed once
      per context.  The first type in the type base that has the field
      wins, as in the search it replaces. *)
@@ -5395,7 +5375,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
               (add #accessor accessors, add #fupd updaters)
             end
         in
-          (* [deviation from upstream] indexed table or map in place of a list scan *)
           List.foldl add_field (accessors, updaters)
             (Lib.enumerate 0 (TypeBasePure.fields_of info))
         end handle HOL_ERR _ => (accessors, updaters)
@@ -5406,7 +5385,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         KNametab.lookup table (original_const_key term)
         handle HOL_ERR _ => NONE
     in
-      (* [deviation from upstream] indexed table or map in place of a list scan *)
       (lookup accessors, lookup updaters)
     end handle HOL_ERR _ => (K NONE, K NONE)
 
@@ -5948,7 +5926,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     {eta : (term, term) Redblackmap.dict ref,
      coerce : (coerce_key, term) Redblackmap.dict ref}
 
-  (* [deviation from upstream] A term of more than [limit] nodes as a tree,
+  (* A term of more than [limit] nodes as a tree,
      found without walking more than [limit] of them. *)
   val sharing_threshold = 500
   fun exceeds_tree_size limit term =
@@ -5965,7 +5943,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
          else ())
     in (walk term; false) handle Exceeded => true end
 
-  (* [deviation from upstream] The parts of [LET (\v. body) value]. *)
+  (* The parts of [LET (\v. body) value]. *)
   fun let_parts term =
     if boolSyntax.is_let term then
       let val (abstraction, value) = boolSyntax.dest_let term
@@ -5976,7 +5954,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       end
     else NONE
 
-  (* [deviation from upstream] The variable of a shared coercion. *)
+  (* The variable of a shared coercion. *)
   val let_counter = ref 0
   fun fresh_let_variable ty =
     (let_counter := !let_counter + 1;
@@ -6107,7 +6085,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                     end
             end
 
-  (* [deviation from upstream] Coercing a pair-typed value copies it into
+  (* Coercing a pair-typed value copies it into
      every selector, and nested copies of a function result make a term that
      is small as a DAG but exponential as a tree, which kernel operations
      walk as one.  A large value is bound once instead, as Nitpick's [s_let]
@@ -6491,7 +6469,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     end
 
   fun optimized_record_get context accessor record =
-    (* [deviation from upstream] indexed table or map in place of a list scan *)
     case dest_record_get context accessor of
         SOME index =>
           let
@@ -6504,7 +6481,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       | NONE => raise err "optimized_record_get" "not a record accessor"
 
   fun optimized_record_update context updater update record =
-    (* [deviation from upstream] indexed table or map in place of a list scan *)
     case dest_record_update context updater of
         SOME updated_index =>
           let
@@ -6877,7 +6853,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       Term.list_mk_abs (arguments, Term.list_mk_comb (term, arguments))
     end
 
-  (* [deviation from upstream] The ersatz table by original constant, the
+  (* The ersatz table by original constant, the
      first row of a constant winning, and by original and replacement
      together. *)
   fun ersatz_lookups ({registry_scans, ...} : lookup_counts) table =
@@ -6910,7 +6886,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
             (KNametab.lookup_list pairs (const_key original))
         end handle HOL_ERR _ => false
     in
-      (* [deviation from upstream] indexed table or map in place of a list scan *)
       (replacement, ersatz_call)
     end
 
@@ -7004,7 +6979,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun choice_predicate_provably_empty
         ({choice_empty_cache, choice_predicate_attempts, ...} : mf_context)
         predicate =
-    (* [deviation from upstream] indexed table or map in place of a list scan *)
     case Redblackmap.peek (!choice_empty_cache, predicate) of
         SOME cached => cached
       | NONE =>
@@ -7022,7 +6996,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                Lib.can bossLib.DECIDE
                  (boolSyntax.mk_neg (choice_predicate_nonempty predicate)))
           in
-            (* [deviation from upstream] indexed table or map in place of a list scan *)
             choice_empty_cache :=
               Redblackmap.insert (!choice_empty_cache, predicate, result);
             result
@@ -7043,12 +7016,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       | _ => NONE
 
   fun unfold_defs_in_term
-        (* [deviation from upstream] indexed table or map in place of a list scan *)
         (context as {total_consts, whack_weakening, choice_guard_inserted,
                      lookups, ...}
            : mf_context) term =
     let
-      (* [deviation from upstream] indexed table or map in place of a list scan *)
       val {case_info, whacked, replacement, ...} = !lookups
       fun retyped_frac_constant candidate =
         Term.is_var candidate andalso
@@ -7110,7 +7081,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
             else if is_never_unfold_const constant then
               Term.list_mk_comb (constant, process_args depth arguments)
             else
-              (* [deviation from upstream] indexed table or map in place of a list scan *)
               case case_info constant of
                   SOME (constructor_count, scrutinee_index) =>
                     let val needed = constructor_count + 1
@@ -7212,7 +7182,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                       raise Refute_ModelFinder_Util.NOT_SUPPORTED
                         ("(non-co)constructors of codatatypes (\"" ^
                          raw_constructor_name constant ^ "\")")
-                    (* [deviation from upstream] indexed table or map in place of a list scan *)
                     else if is_record_get context constant then
                       if null arguments then
                         do_term depth (eta_expand constant 1)
@@ -7221,7 +7190,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                           (optimized_record_get context constant
                              (do_term depth (hd arguments)),
                            process_args depth (tl arguments))
-                    (* [deviation from upstream] indexed table or map in place of a list scan *)
                     else if is_record_update context constant then
                       if length arguments < 2 then
                         do_term depth
@@ -7238,7 +7206,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                       Term.list_mk_comb
                         (constant, process_args depth arguments)
                     else
-                      (* [deviation from upstream] indexed table or map in place of a list scan *)
                       case def_info_of_const context constant of
                           SOME (force, definition, size) =>
                             if depth >= unfold_max_depth then
@@ -7255,7 +7222,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                                   else
                                     def_inline_threshold_for_non_booleans
                               in
-                                (* [deviation from upstream] indexed table or map in place of a list scan *)
                                 if not force andalso size > threshold then
                                   Term.list_mk_comb (constant,
                                     process_args depth arguments)
@@ -7372,7 +7338,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                (Refute_ModelFinder_Kodkod.sml); it is accounted for by
                the same sound/unsound problem pair each scope generates
                (run_batch, Refute_ModelFinder.sml). *)
-            (* [deviation from upstream] indexed table or map in place of a list scan *)
             case replacement constant of
                 SOME replacement =>
                   if depth >= unfold_max_depth then
@@ -7415,7 +7380,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
            nondef_table = const_nondef_table nondefs}
         end))
 
-  (* [deviation from upstream] The registries the unfolding asks about per
+  (* The registries the unfolding asks about per
      constant occurrence, each enumerated once, here, into a table, and the
      definition of a constant instance looked up once and kept. *)
   fun indexed_lookups
@@ -7479,7 +7444,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                      choice_spec_table},
            nondefs, nondef_table} = empty_context_fields ()
       val max_bisim_depth = List.foldl Int.max (~1) (#bisim_depth mf)
-      (* [deviation from upstream] indexed table or map in place of a list scan *)
       val registered_cases = case_names ()
       val ersatz_table = current_ersatz_table ()
       val counts = {definitions = ref 0, registry_scans = ref 0,
@@ -7501,7 +7465,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        needs = #need mf,
        tac_timeout = Time.fromReal (#tac_timeout mf),
        evals = evals,
-       (* [deviation from upstream] indexed table or map in place of a list scan *)
        case_names = registered_cases,
        def_tables = def_tables,
        nondef_table = nondef_table,
@@ -7511,19 +7474,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        choice_spec_table = choice_spec_table,
        intro_table = ref KNametab.empty,
        case_table = ref KNametab.empty,
-       (* [deviation from upstream] indexed table or map in place of a list scan *)
        fixpoint_cache = ref KNametab.empty,
        iterator_table = ref [],
-       (* [deviation from upstream] indexed table or map in place of a list scan *)
        ersatz_table = ersatz_table,
        whack_weakening = ref false,
        choice_guard_inserted = ref false,
-       (* [deviation from upstream] indexed table or map in place of a list scan *)
        choice_empty_cache = ref (Redblackmap.mkDict Term.compare),
        choice_predicate_attempts = ref 0,
        prefix_origins = ref [],
        skolems = ref [],
-       (* [deviation from upstream] indexed table or map in place of a list scan *)
        special_funs = ref {entries = [], count = 0,
                            index = Redblackmap.mkDict Term.compare},
        wf_cache = ref {entries = Redblackmap.mkDict Term.compare, next = 0},

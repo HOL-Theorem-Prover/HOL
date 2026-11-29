@@ -9,7 +9,7 @@ signature Refute_ModelFinder_HOL = sig
 
   type special_fun = (term * int list * term list) * term
 
-  (* [deviation from upstream] The caches of one context are maps. *)
+  (* The caches of one context are maps. *)
   type wf_cache =
     {entries : (term, int * (bool * bool)) Redblackmap.dict, next : int}
 
@@ -36,7 +36,6 @@ signature Refute_ModelFinder_HOL = sig
      rules : term list,
      cases : term list}
 
-  (* [deviation from upstream] indexed table or map in place of a list scan *)
   type fixpoint_cache = fixpoint_group option KNametab.table
 
   type type_operator = {Thy : string, Tyop : string}
@@ -57,7 +56,7 @@ signature Refute_ModelFinder_HOL = sig
 
   type frac_info = {tyop : type_operator, ersatz : ersatz list}
 
-  (* [deviation from upstream] How often a definition was looked up in the
+  (* How often a definition was looked up in the
      tables, how often a registry was enumerated and how often the
      properties of a constant were searched for. *)
   type lookup_counts =
@@ -105,15 +104,12 @@ signature Refute_ModelFinder_HOL = sig
      ersatz_table : ersatz list,
      whack_weakening : bool ref,
      choice_guard_inserted : bool ref,
-     (* [deviation from upstream] indexed table or map in place of a list scan *)
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
      skolems : skolem_info list ref,
-     (* [deviation from upstream] indexed table or map in place of a list scan *)
      special_funs : special_funs ref,
      wf_cache : wf_cache ref,
-     (* [deviation from upstream] indexed table or map in place of a list scan *)
      constr_cache : (hol_type, term list) Redblackmap.dict ref,
      (* the goal's word literals per width, and the operations
         met as unknown values *)
@@ -182,7 +178,6 @@ signature Refute_ModelFinder_HOL = sig
      rules : term list,
      stem : string} option
   val is_raw_equational_fun : mf_context -> term -> bool
-  (* [deviation from upstream] indexed table or map in place of a list scan *)
   val raw_def_of_const_ext :
     const_table * const_table -> term -> (bool * term) option
   val indexed_lookups :
@@ -274,7 +269,6 @@ signature Refute_ModelFinder_HOL = sig
   val mate_of_rep_fun : term -> term
   val first_unregistered_typedef : term list -> hol_type option
   val unregistered_typedef_reason : term list -> string option
-  (* [deviation from upstream] indexed table or map in place of a list scan *)
   val is_record_get : mf_context -> term -> bool
   val tick : int ref -> unit
   val is_named_const : KernelSig.kernelname -> term -> bool

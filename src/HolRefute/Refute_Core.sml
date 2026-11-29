@@ -2325,7 +2325,7 @@ structure Refute_Core :> Refute_Core = struct
       finish result
     end
 
-  (* [deviation from upstream] The output scope is owned by one thread for a
+  (* The output scope is owned by one thread for a
      whole call, but a call the caller's timeout cannot stop is ended with
      [Thread.kill], which neither unwinds a mutex held across the call nor
      restores [Feedback]'s output flags.  A mutex held that way stayed

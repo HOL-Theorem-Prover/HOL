@@ -1442,7 +1442,6 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       recurse [] body
     end
 
-  (* [deviation from upstream] indexed table or map in place of a list scan *)
   fun is_ersatz_call ({lookups, ...} : context) original candidate =
     #ersatz_call (!lookups) original candidate
 
@@ -1563,7 +1562,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
     ListPair.allEq (fn (left, right) => Term.aconv left right)
       (arguments1, arguments2)
 
-  (* [deviation from upstream] The special functions of a function, by the
+  (* The special functions of a function, by the
      function, newest first. *)
   fun special_cache_lookup ({index, ...} : MFH.special_funs)
         (key as (original, indices, arguments)) =
@@ -1687,7 +1686,6 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                     | NONE =>
                         let
                           val special = MFN.mk_special
-                            (* [deviation from upstream] indexed table or map in place of a list scan *)
                             (#count (!special_funs) + 1)
                             (function_name original) special_type
                           val axiom_extra_args = axiom_bounds
@@ -1696,7 +1694,6 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                               fixed_indices fixed_args_in_axiom
                               axiom_extra_args) old_axioms
                           val _ = special_funs :=
-                            (* [deviation from upstream] indexed table or map in place of a list scan *)
                             add_special_fun (!special_funs) (key, special)
                           val _ = MFH.add_simps simp_table special new_axioms
                         in
@@ -1795,7 +1792,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
   fun special_congruence_axioms
         (context as {special_funs, ...} : context) seen =
     let
-      (* [deviation from upstream] The groups by function, each triple
+      (* The groups by function, each triple
          consed on, the group of the last triple first: kept by function in
          a map with the position of its last triple, and listed by that
          position, latest first. *)
@@ -2127,7 +2124,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         SOME {Thy, Name, ...} => Thy ^ MFN.name_sep ^ Name
       | NONE => #1 (Term.dest_var term)
 
-  (* [deviation from upstream] The uncurry table is a map from a constant
+  (* The uncurry table is a map from a constant
      to the fewest arguments it was seen with. *)
   fun empty_uncurry_table () = Redblackmap.mkDict Term.compare
 
@@ -2161,7 +2158,6 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
 
   fun uncurry_term table term =
     let
-      (* [deviation from upstream] indexed table or map in place of a list scan *)
       fun lookup candidate = Redblackmap.peek (table, candidate)
       fun recurse candidate arguments =
         if Term.is_comb candidate then
@@ -2448,7 +2444,6 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
               MFH.box_type context MFH.InConstr ty
             else if (case Lib.total Term.dest_var candidate of
                         SOME (name, _) => MFN.is_sel name
-                      (* [deviation from upstream] indexed table or map in place of a list scan *)
                       | NONE => MFH.is_record_get context candidate) then
               MFH.box_type context MFH.InSel ty
             else MFH.box_type context MFH.InExpr ty
@@ -2584,7 +2579,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       |> close_form_boxed context
     end
 
-  (* [deviation from upstream] A test sees each preprocessed problem: it is
+  (* A test sees each preprocessed problem: it is
      given a function that makes a fresh context for the problem, the
      context that was used, the negated goal and the result. *)
   val preprocess_check :
@@ -2674,7 +2669,6 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
             List.foldl (fn (term, table) =>
               (pass (counted "building the uncurry table" (!done) total);
                done := !done + 1;
-               (* indexed table or map in place of a list scan *)
                add_to_uncurry_table context term table))
               (empty_uncurry_table ()) uncurry_terms
           end

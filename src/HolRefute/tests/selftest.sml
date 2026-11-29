@@ -24,7 +24,7 @@ local open Refute_Rat Refute_Real in end
    its counters, [Refute_ModelFinder_Preproc.box_check]), called by "the
    boxing pass works on shared terms" and "the shared boxing pass agrees
    with the unshared one": how often a memo computed cannot be observed
-   through a verdict.  [deviation from upstream] The sixth is the lookups
+   through a verdict.  The sixth is the lookups
    the unfolding and the preprocessing consult ([Refute_ModelFinder_HOL]'s
    context counters and swappable [lookups], [preprocess_check], and the
    scanning reference in [refuteLookupReference.sml]): "how often a
@@ -278,7 +278,7 @@ val _ = Refute_ModelFinder_Preproc.box_check :=
       else box_disagreed := Parse.term_to_string input :: !box_disagreed
     end)
 
-(* [deviation from upstream] Every preprocessed problem from here on is
+(* Every preprocessed problem from here on is
    compared with the one the same problem gets when the unfolding asks its
    questions about a constant the way it did before they were answered from
    tables built once (the lookup reference module). *)
@@ -1204,7 +1204,7 @@ val _ = test "interrupting the caller unwinds the backends" (fn () =>
       end)
   end)
 
-(* [deviation from upstream] A call that its caller's timeout ends with
+(* A call that its caller's timeout ends with
    [Thread.kill] leaves the output scope it held; the next call takes it
    over instead of waiting on it for good. *)
 val _ = test "a call ended by Thread.kill does not block the next call" (fn () =>
@@ -6911,7 +6911,7 @@ val _ = mf_test "every boxing call of the selftest agrees with the unshared pass
   (fn () => !box_compared > 0 andalso null (!box_disagreed))
 
 (* ------------------------------------------------------------------- *)
-(* [deviation from upstream] Definition lookup and registries, once per *)
+(* Definition lookup and registries, once per *)
 (* context.                                                             *)
 (* ------------------------------------------------------------------- *)
 

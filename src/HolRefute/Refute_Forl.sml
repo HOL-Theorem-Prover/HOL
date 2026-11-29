@@ -1608,7 +1608,7 @@ structure Refute_Forl :> Refute_Forl = struct
                Thread_Attributes.uninterruptible (fn _ => fn () =>
                  process := SOME (spawn (command ()) code_path)) ())
           val reaped = ref false
-          (* [deviation from upstream] [Unix.reap] closes the process's
+          (* [Unix.reap] closes the process's
              pipes before it waits, so one cut short by the call's timer
              could not be repeated, and a catch-all around it swallowed the
              timer's one interrupt.  The wait is not interrupted, a pending
@@ -1799,7 +1799,7 @@ structure Refute_Forl :> Refute_Forl = struct
                              case code_file () of
                                  SOME code => (finish (SOME code); next ())
                                | NONE =>
-                                   (* [deviation from upstream] A session
+                                   (* A session
                                       cancelled before it ended has no
                                       status to wait for. *)
                                    if !reaped orelse !stopped orelse

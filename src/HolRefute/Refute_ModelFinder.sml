@@ -724,7 +724,6 @@ fun run_instance deadline started (config : Refute_Core.config)
     val (_, _, pnf) = Refute_Cert.normalize_to_pnf Conv.QCONV closure
     val prefix_origins = Refute_Skolem.mark_source_ambiguities original
       (Refute_Skolem.prefix_binders pnf)
-    (* [deviation from upstream] indexed table or map in place of a list scan *)
     fun fresh_context () =
       let val context = MFH.make_context context_mf eval_terms
       in #prefix_origins context := prefix_origins; context end
@@ -735,13 +734,12 @@ fun run_instance deadline started (config : Refute_Core.config)
     val _ = case fixpoint_refusal of
         SOME reason => raise Util.NOT_SUPPORTED reason
       | NONE => ()
-    (* [deviation from upstream] indexed table or map in place of a list scan *)
     val preprocessed as
         (nondef_ts, def_ts, need_ts, got_all_mono_user_axioms,
          no_poly_user_axioms, binarize) =
       MFP.preprocess_formulas_noting (preprocessing_pass progress deadline)
         context [] negated
-    (* [deviation from upstream] a test's check of the result *)
+    (* a test's check of the result *)
     val _ = (!MFP.preprocess_check) fresh_context context negated preprocessed
     val _ = check_deadline deadline
     val _ = enter_phase progress "preprocessing (scanning for typedefs)"
@@ -1013,7 +1011,6 @@ fun run_instance deadline started (config : Refute_Core.config)
           MFM.reconstruct_both
           {context = context, formats = #format mf,
            scope = #scope extension, atoms = #atoms mf,
-           (* [deviation from upstream] indexed table or map in place of a list scan *)
            special_funs = #entries (!(#special_funs context)),
            real_frees = real_frees,
            eval_terms = eval_terms,
@@ -1177,7 +1174,7 @@ fun run_instance deadline started (config : Refute_Core.config)
                note_unsat index;
                false)
 
-            (* [deviation from upstream] A model kept after the call's
+            (* A model kept after the call's
                deadline ends the search: carrying on would only wait for
                the solver's next result with no time left to use it. *)
             fun past_deadline () = Time.>= (Time.now (), deadline)

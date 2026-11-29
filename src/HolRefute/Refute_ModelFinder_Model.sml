@@ -2276,7 +2276,7 @@ fun certify {executable, original, eval_terms,
     val model = SOME (model_report reconstructed)
     val base = replace_cex cex (fallback_certainty sound genuine reasons)
       bindings evals NONE model
-    (* [deviation from upstream] A replay deadline that has passed keeps the
+    (* A replay deadline that has passed keeps the
        model uncertified at once: copying the problem and instantiating the
        model into it first took seconds on a large one, past the call's own
        deadline. *)
