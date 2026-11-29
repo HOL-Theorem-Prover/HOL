@@ -6217,23 +6217,26 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         ("incompatible types " ^ Parse.type_to_string old_ty ^ " and " ^
          Parse.type_to_string new_ty)
 
+  fun unbox_application (head, arguments) =
+    if not (Term.is_const head) then NONE
+    else if is_named_const {Thy = "refute", Name = "FunBox"} head andalso
+            length arguments = 1 then
+      SOME (hd arguments)
+    else if is_named_const {Thy = "refute", Name = "PairBox"} head andalso
+            length arguments = 2 then
+      SOME (pairSyntax.mk_pair
+        (List.nth (arguments, 0), List.nth (arguments, 1)))
+    else NONE
+
   fun unarize_unbox_etc_term term =
     let
       fun recurse environment candidate =
         let val (head, arguments) = HolKernel.strip_comb candidate
         in
-          if Term.is_const head andalso
-             is_named_const {Thy = "refute", Name = "FunBox"} head andalso
-             length arguments = 1 then
-            recurse environment (hd arguments)
-          else if Term.is_const head andalso
-                  is_named_const
-                    {Thy = "refute", Name = "PairBox"} head andalso
-                  length arguments = 2 then
-            pairSyntax.mk_pair
-              (recurse environment (List.nth (arguments, 0)),
-               recurse environment (List.nth (arguments, 1)))
-          else if Term.is_abs candidate then
+          case unbox_application (head, arguments) of
+              SOME value => recurse environment value
+            | NONE =>
+          if Term.is_abs candidate then
             let
               val (variable, body) = Term.dest_abs candidate
               val (name, ty) = Term.dest_var variable

@@ -780,13 +780,19 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
               List.foldl rebuild ([], flat_values) argument_tys
             val _ = if null remaining then () else
               raise err "term_for_data_type" "unused selector values"
+            val arguments = map MFH.unarize_unbox_etc_term (rev arguments)
             (* Nested bitwords are already decoded to num or int.  Undoing
                that decoding on the constructor's own type is what lets a
-               binarized Abs be a registered constant again. *)
-            val value = Term.list_mk_comb
-              (MFH.restore_retyped_constant
-                 (MFH.unarize_unbox_etc_term constructor),
-               map MFH.unarize_unbox_etc_term (rev arguments))
+               binarized Abs be a registered constant again.
+               A box constructor has no unboxed
+               type of its own, so its atom decodes to the value it boxes. *)
+            val value =
+              case MFH.unbox_application (constructor, arguments) of
+                  SOME unboxed => unboxed
+                | NONE => Term.list_mk_comb
+                    (MFH.restore_retyped_constant
+                       (MFH.unarize_unbox_etc_term constructor),
+                     arguments)
           in
             if co andalso Term.free_in cycle value then safe_the value
             else value

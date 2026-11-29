@@ -5123,7 +5123,9 @@ val _ = mf_group "Refute_Nits" (cards [1, 2, 3, 4, 5, 6] o upd_max_potential 0)
     V ExpectGenuine, CNone),
    ("T3 recursor equation", ``zoo_ref_t3_CASE (ZooRefE x) e = e x``,
     cards [1, 2, 3, 4], V ExpectUnknown, CAny),
-   ("T3 recursor", ``zoo_ref_t3_CASE x e = z``, I, V ExpectGenuine, CNone),
+   (* CSome: the model's FunBox atoms read back
+      as plain functions, so the kernel replays it. *)
+   ("T3 recursor", ``zoo_ref_t3_CASE x e = z``, I, V ExpectGenuine, CSome),
    ("BinTree leaf equation", ``zoo_ref_rec_bintree l n (ZooRefLeaf x) = l x``,
     I, V ExpectUnknown, CAny),
    ("BinTree node equation",

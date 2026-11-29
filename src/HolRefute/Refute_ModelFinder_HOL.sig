@@ -316,6 +316,9 @@ signature Refute_ModelFinder_HOL = sig
   val constr_expand : mf_context -> hol_type -> term -> term
   val boxed_constructor : mf_context -> hol_type -> term
   val coerce_term : mf_context -> hol_type -> hol_type -> term -> term
+  (* a box constructor applied to its arguments
+     as the value it boxes: [FunBox f] as [f], [PairBox a b] as [(a, b)] *)
+  val unbox_application : term * term list -> term option
   val unarize_unbox_etc_term : term -> term
   val optimized_quot_type_axioms : mf_context -> hol_type -> term list
   val optimized_typedef_axioms : hol_type -> term list
