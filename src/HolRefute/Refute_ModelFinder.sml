@@ -1362,7 +1362,10 @@ fun run_instance deadline started (config : Refute_Core.config)
                  fun drain () =
                    case #next session () of
                        KK.Unsat index => (ignore (on_unsat index); drain ())
-                     | KK.Sat _ => (bump (#unused progress) 1; drain ())
+                     | KK.Sat (index, _) =>
+                         (received := index :: !received;
+                          bump (#finished progress) 1;
+                          bump (#unused progress) 1; drain ())
                      | KK.Ended {errors, ...} =>
                          List.app (fn (text, count) =>
                            add_solver_error progress text count) errors
@@ -1391,10 +1394,11 @@ fun run_instance deadline started (config : Refute_Core.config)
             handle error =>
               (* The search's own timer may fire before the solver's
                  session reports the cut (it then interrupts the search),
-                 so starvation is noted here for either. *)
+                 so starvation is noted here for either, after the drain
+                 has received what the solver had finished. *)
               ((case error of
-                    Timeout.TIMEOUT _ => (note_cut (); use_finished ())
-                  | Interrupt => (note_cut (); use_finished ())
+                    Timeout.TIMEOUT _ => (use_finished (); note_cut ())
+                  | Interrupt => (use_finished (); note_cut ())
                   | _ => ());
                bump (#unused progress)
                  (#close session () handle Interrupt => raise Interrupt

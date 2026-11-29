@@ -1639,11 +1639,14 @@ structure Refute_Forl :> Refute_Forl = struct
             case !descriptor of
                 SOME fd => SOME fd
               | NONE =>
-                  (let val fd = Posix.FileSys.openf
-                         (output_path, Posix.FileSys.O_RDONLY,
-                          Posix.FileSys.O.flags [])
-                   in descriptor := SOME fd; SOME fd end
-                   handle OS.SysErr _ => NONE)
+                  (* opened and kept under one
+                     mask, so that [close] sees every descriptor opened *)
+                  Thread_Attributes.uninterruptible (fn _ => fn () =>
+                    let val fd = Posix.FileSys.openf
+                          (output_path, Posix.FileSys.O_RDONLY,
+                           Posix.FileSys.O.flags [])
+                    in descriptor := SOME fd; SOME fd end
+                    handle OS.SysErr _ => NONE) ()
           fun read_more () =
             case input_descriptor () of
                 NONE => false
@@ -1704,8 +1707,11 @@ structure Refute_Forl :> Refute_Forl = struct
                                       | Refuted index =>
                                          Unsat (reindex index)) fresh
             in
-              parsed_count := length results;
-              queue := !queue @ events;
+              (* the cursor and the queue move
+                 together: the drain re-parses only past the cursor *)
+              Thread_Attributes.uninterruptible (fn _ => fn () =>
+                (parsed_count := length results;
+                 queue := !queue @ events)) ();
               if List.exists (fn Sat _ => true | _ => false) events
               then model_seen := true else ();
               Option.app (fn reason => parse_message := reason) malformed;

@@ -49,8 +49,9 @@ signature Refute_ModelFinder_Scope = sig
   val offset_of_type : ('a, 'b) Redblackmap.dict * 'b -> 'a -> 'b
   val spec_of_type : scope -> hol_type -> int * int
   val max_word_width : scope -> int
-  (* The values the atoms of a fragment word type stand for, atom [j] being
-     the [j]th; NONE for an exact carrier, whose atom [j] is [n2w j]. *)
+  (* The values the atoms of a fragment word type
+     stand for, atom [j] being the [j]th; NONE for an exact carrier, whose
+     atom [j] is [n2w j]. *)
   val word_values : scope -> hol_type -> IntInf.int list option
   val word_value_index : scope -> hol_type -> IntInf.int -> int option
   val scopes_equivalent : scope * scope -> bool
