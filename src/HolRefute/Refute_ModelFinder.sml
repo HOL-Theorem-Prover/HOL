@@ -353,14 +353,20 @@ fun problem_for_scope assemble reject_problem reject_too_large unsound =
        | Util.TOO_SMALL reason => (reject_problem reason; NONE)
 
 (* [bigger] has at least the cardinality of every
-   type that [smaller] has.  What does not fit at [smaller] does not fit at
-   [bigger]: relation arities grow with cardinalities and the arity limit
-   shrinks with the universe. *)
+   type that [smaller] has, and each of those types is exact in both or in
+   neither.  What does not fit at [smaller] does not fit at [bigger]:
+   relation arities grow with cardinalities and the arity limit shrinks
+   with the universe, as long as no representation changes.  A type that
+   becomes exact changes its sets' representations
+   ([Refute_ModelFinder_Rep.best_set_rep_for_type]), which can make a
+   relation narrower. *)
 fun scope_at_least (bigger : MFS.scope, smaller : MFS.scope) =
   List.all (fn (ty, card) =>
     case List.find (fn (other, _) => Util.same_type ty other)
            (#card_assigns bigger) of
-        SOME (_, larger) => larger >= card
+        SOME (_, larger) =>
+          larger >= card andalso
+          MFS.is_exact_type bigger true ty = MFS.is_exact_type smaller true ty
       | NONE => false) (#card_assigns smaller)
 
 fun metadata (_, metadata : MFK.problem_metadata) = metadata
@@ -1120,6 +1126,13 @@ fun run_instance deadline started (config : Refute_Core.config)
             val _ = check_deadline deadline
             val _ = kodkod_calls := !kodkod_calls + 1
             val _ = enter_phase progress "solving"
+          in
+          (* Interrupts stay masked from the
+             submission until the handler below is in place, so no
+             interrupt can leave the solver running with nobody to close
+             its session; the search itself runs unmasked. *)
+          Thread_Attributes.uninterruptible (fn restore => fn () =>
+          let
             val session = KK.submit
               {debug = #debug mf, overlord = #overlord mf,
                deadline = deadline, max_threads = #max_threads mf,
@@ -1364,7 +1377,7 @@ fun run_instance deadline started (config : Refute_Core.config)
                 | KK.Ended {ending, message, errors} =>
                     finish ending message errors
           in
-            (let val result = loop ()
+            (let val result = restore loop ()
              in ignore (#close session ()); result end)
             handle error =>
               (* The search's own timer may fire before the solver's
@@ -1378,18 +1391,28 @@ fun run_instance deadline started (config : Refute_Core.config)
                  (#close session () handle Interrupt => raise Interrupt
                                          | _ => 0);
                Exn.reraise error)
+          end) ()
           end
       end
 
     (* The search stops when the first scope of
        the window cannot fit: every other scope has at least its
-       cardinalities, when each [card] list ascends.  It is raised with the
-       reason the first scope was rejected for. *)
+       cardinalities, when each [card] list ascends, and no type can become
+       exact in a later scope (see [scope_at_least]): each of the first
+       scope's types is exact there already or has no finite exact
+       cardinality.  It is raised with the reason the first scope was
+       rejected for. *)
     val scopes_tried = ref 0
     val window_ascends =
       List.all (fn (_, cards) =>
         ListPair.all (op <=) (cards, List.drop (cards, 1))
         handle Subscript => true) (#card mf)
+    fun exactness_settled (scope : MFS.scope) =
+      List.all (fn (ty, _) =>
+        MFS.is_exact_type scope true ty orelse
+        not (MFH.is_finite_type context ty orelse
+             List.exists (Util.same_type ty) finitizable_types))
+        (#card_assigns scope)
     val too_large_scopes =
       ref ([] : (bool option * MFS.scope * (string * string)) list)
 
@@ -1468,7 +1491,8 @@ fun run_instance deadline started (config : Refute_Core.config)
             NONE => (problems, donno)
           | SOME (Too_large reason) =>
               (reject_problem reason; lost_since begun;
-               if first andalso window_ascends then raise NO_SCOPE_FITS reason
+               if first andalso window_ascends andalso exactness_settled scope
+               then raise NO_SCOPE_FITS reason
                else (problems, donno + length flags))
           | SOME (Fits assemble) =>
               List.foldl (fn (flag, result) => add assemble flag result)

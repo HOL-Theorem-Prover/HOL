@@ -164,12 +164,22 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
                      Standard_Thread.interrupt_unsynchronized self));
               Mutex.unlock lock)
            else watch ())
-      fun stop () =
-        (Mutex.lock lock; finished := true; Mutex.unlock lock;
-         if !interrupted then Thread.testInterrupt () else ())
-      val _ = Thread.fork (watch, [Thread.EnableBroadcastInterrupt false])
-      val result = Exn.capture operation input
-      val _ = (stop () handle Interrupt => ())
+      (* The watcher is started and stopped with
+         interrupts masked, so no interrupt can leave it running after the
+         operation; only the operation runs unmasked.  A pending interrupt
+         is consumed only when the watcher sent one. *)
+      val result =
+        Thread_Attributes.uninterruptible (fn restore => fn () =>
+          let
+            val _ =
+              Thread.fork (watch, [Thread.EnableBroadcastInterrupt false])
+            val result = Exn.capture (restore operation) input
+          in
+            Mutex.lock lock; finished := true; Mutex.unlock lock; result
+          end) ()
+      val _ = if !interrupted then
+                (Thread.testInterrupt () handle Interrupt => ())
+              else ()
     in
       case result of
           Exn.Res value => value

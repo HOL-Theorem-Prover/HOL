@@ -7029,6 +7029,17 @@ val _ = mf_test "an axiom added after a call is seen by the next call"
       added = before + 1 andalso removed = before
     end)
 
+(* A tool may register a definition and then delete its constant; DefnBase
+   keeps the registration.  The caches' stamp must not fail on it. *)
+val _ = mf_test "a deleted constant's registered definition breaks no call"
+  (fn () =>
+    let
+      val _ = Define `zz_scratch_defined (x : num) = x + 7`
+      val _ = Theory.delete_const "zz_scratch_defined"
+    in
+      Option.isSome (first_cex (call ``zz_cached (x : num) = x``))
+    end)
+
 val _ = mf_test "a second call on an unchanged theory scans no ancestor"
   (fn () =>
     let

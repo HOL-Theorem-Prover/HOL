@@ -1450,7 +1450,8 @@ structure Refute_Forl :> Refute_Forl = struct
            (fn Ended _ => false | _ => true) (!remaining))}
     end
 
-  (* Each distinct stderr line is an error message; the first 16 are kept. *)
+  (* Each distinct stderr line is an error message; the first 16 are kept,
+     and the lines of any others are counted together as other errors. *)
   val max_error_messages = 16
 
   fun error_counts error_text =
@@ -1468,7 +1469,7 @@ structure Refute_Forl :> Refute_Forl = struct
         if List.exists (fn (message, _) => message = quote_output line) table
            orelse length table < max_error_messages
         then add line table
-        else table
+        else add "other errors" table
     in
       List.foldl count [] lines
     end

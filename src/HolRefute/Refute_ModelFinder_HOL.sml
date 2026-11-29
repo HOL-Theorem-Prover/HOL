@@ -5978,23 +5978,22 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     (let_counter := !let_counter + 1;
      Term.mk_var ("shared_" ^ Int.toString (!let_counter), ty))
 
-  val active_memo : sharing_memo option ref = ref NONE
+  (* The memo of the pass running on this thread: overlapping calls on
+     other threads each have their own, and one call's context never
+     answers another's. *)
+  val active_memo : sharing_memo Thread_Data.var = Thread_Data.var ()
 
   fun with_sharing_memo work =
-    let
-      val saved = !active_memo
-      val _ = active_memo := SOME
-        {eta = ref (Redblackmap.mkDict Term.compare),
-         coerce = ref (Redblackmap.mkDict compare_coerce_key)}
-      val result = work () handle exn => (active_memo := saved; raise exn)
-      val _ = active_memo := saved
-    in result end
+    Thread_Data.setmp active_memo
+      (SOME {eta = ref (Redblackmap.mkDict Term.compare),
+             coerce = ref (Redblackmap.mkDict compare_coerce_key)})
+      work ()
 
   (* Eta-contraction, as upstream's; the memo only skips repeated nodes. *)
   fun eta_contract term =
     let
       fun contract term =
-        case !active_memo of
+        case Thread_Data.get active_memo of
             NONE => step term
           | SOME {eta, ...} =>
               let val _ = tally eta_counts
@@ -6085,7 +6084,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun coerce_term context new_ty old_ty term =
     if new_ty = old_ty then term
     else
-      case !active_memo of
+      case Thread_Data.get active_memo of
           NONE => coerce_step context new_ty old_ty term
         | SOME {coerce, ...} =>
             let
