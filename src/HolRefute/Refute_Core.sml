@@ -2356,17 +2356,25 @@ structure Refute_Core :> Refute_Core = struct
                     take ())
       end)
 
+  (* The scope is claimed and its release installed with interrupts
+     masked, so an interrupt can't leave a claim nobody releases; the wait
+     for the scope and [f] itself stay interruptible. *)
   fun with_quiet_scope f =
     let
-      fun acquire () =
-        if claim_quiet_scope () then ()
-        else (OS.Process.sleep (Time.fromMilliseconds 10); acquire ())
       fun release () =
         Multithreading.synchronized "Refute quiet output" quiet_guard
           (fn () => quiet_owner := NONE)
+      fun attempt () =
+        Thread_Attributes.uninterruptible (fn restore => fn () =>
+          if claim_quiet_scope () then
+            SOME (Portable.finally release (restore f) ())
+          else NONE) ()
+      fun wait () =
+        case attempt () of
+            SOME result => result
+          | NONE => (OS.Process.sleep (Time.fromMilliseconds 10); wait ())
     in
-      acquire ();
-      Portable.finally release f ()
+      wait ()
     end
 
   fun refute_problem ctxt (cfg : config) problem =

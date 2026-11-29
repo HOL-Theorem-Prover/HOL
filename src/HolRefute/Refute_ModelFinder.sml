@@ -1244,11 +1244,10 @@ fun run_instance deadline started (config : Refute_Core.config)
                     (* Upstream caps sound-model harvesting at two rounds
                        per batch unconditionally (its [not first_time]
                        cut-off).  Here the cap applies only in the
-                       incremental case; the 1/1 path ignores
-                       [first_time]. *)
+                       incremental case, where the second round still
+                       harvests every model it returns ([finish] does not
+                       resubmit it); the 1/1 path ignores [first_time]. *)
                     (max_genuine <= 0 andalso max_potential <= 0) orelse
-                    (incremental andalso not first_time andalso
-                     max_potential <= 0) orelse
                     past_deadline ()
                   end
               end
@@ -1286,6 +1285,12 @@ fun run_instance deadline started (config : Refute_Core.config)
 
             fun finish ending message errors =
               let
+                (* A cut session's errors are counted by [use_finished],
+                   which the [Timeout.TIMEOUT] handler runs and which reads
+                   the same terminal event again. *)
+                val _ = case ending of
+                    KK.Cut => raise Timeout.TIMEOUT Time.zeroTime
+                  | _ => ()
                 val _ = List.app (fn (text, count) =>
                   add_solver_error progress text count) errors
                 val unfinished = length (List.filter
@@ -1313,6 +1318,8 @@ fun run_instance deadline started (config : Refute_Core.config)
                             (add_error
                                "Kodkodi returned an incomplete result";
                              (found, max_potential, max_genuine, donno + 1))
+                        else if incremental andalso not first_time andalso
+                                max_potential <= 0 then state
                         else
                           let val remaining = remaining_problems state
                               val _ = resubmitted := true

@@ -145,9 +145,7 @@ signature Refute_Forl = sig
 
   exception SYNTAX of string * string
 
-  (* The third component reports a transcript that stops mid-section, i.e.
-     one the solver was killed before it finished writing.  The solutions
-     and unsat indices returned beside it are the ones it did write. *)
+  (* The first solver error in Kodkodi's stderr, as reported to the user. *)
   val first_error : string -> string
 
   (* Shared with Refute_ForlSat, which loads after this structure. *)

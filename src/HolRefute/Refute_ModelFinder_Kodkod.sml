@@ -2239,6 +2239,9 @@ fun kodkod_formula_from_nut offsets
                   Int.min (count * length values, max_table_size + 1))
                 1 (List.take (columns, length (#args row)))
               val _ = check_table_size tuples
+                handle Util.TOO_LARGE (location, message) =>
+                  raise Util.TOO_LARGE
+                    (location, "word operation " ^ name ^ ": " ^ message)
               val table = Words.build_table row columns
               fun atom (position, (_, offset)) = KK.Atom (position + offset)
               fun tuple (positions, result) =
