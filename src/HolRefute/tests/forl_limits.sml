@@ -131,6 +131,12 @@ val _ =
         (small = Int.toString (77 * 2048) andalso
          default = Int.toString (256 * 2048))
     end
+  else if mode = "split" then
+    check "a satisfiable block split across two reads is one model"
+      (case solve 256 [problem, problem] of
+           ([Unsat 0, Sat (1, [((2, 0), [[0, 0]])])],
+            {ending = Finished, message = "", ...}) => true
+         | _ => false)
   else
     let
       val expected = if mode = "stderr" then "stderr" else "output"

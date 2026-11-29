@@ -36,6 +36,13 @@ case "$FORL_LIMIT_CASE" in
     ulimit -f > "$FORL_LIMITFILE"
     first
     exit 0 ;;
+  split)
+    # A satisfiable block written in two pieces, a second apart.
+    first
+    printf '*** PROBLEM 2 ***\n---OUTCOME---\nSATISFIABLE\n\n---INSTANCE---\nrelations: {r0 = [['
+    sleep 1
+    printf 'A0, A0]]}\n\n'
+    exit 0 ;;
 esac
 first
 if [ "$FORL_LIMIT_CASE" = stdout ]; then
@@ -52,7 +59,7 @@ else
 fi
 LAUNCHER
 chmod +x "$scratch/launcher"
-for mode in stdout stdout_marker stderr stream deadline errors limit; do
+for mode in stdout stdout_marker stderr stream deadline errors limit split; do
   FORL_LIMIT_CASE="$mode" HOL4_KODKODI_EXEC="$scratch/launcher" \
     FORL_PIDFILE="$scratch/pid" FORL_LIMITFILE="$scratch/limit" \
     "$HOLDIR/bin/hol" --gcthreads=1 run forl_limits

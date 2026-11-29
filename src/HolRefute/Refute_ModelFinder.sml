@@ -1323,9 +1323,10 @@ fun run_instance deadline started (config : Refute_Core.config)
               end
 
             (* At the deadline, what the solver had already finished still
-               counts: an unsatisfiable result completes its scope.  There
-               is no time left to reconstruct a model, so one that arrives
-               here is counted as unused. *)
+               counts: an unsatisfiable result completes its scope, and the
+               errors it reported are counted.  There is no time left to
+               reconstruct a model, so one that arrives here is counted as
+               unused, which the Unknown's header reports. *)
             fun use_finished () =
               (#cancel session ();
                let
@@ -1333,7 +1334,9 @@ fun run_instance deadline started (config : Refute_Core.config)
                    case #next session () of
                        KK.Unsat index => (ignore (on_unsat index); drain ())
                      | KK.Sat _ => (bump (#unused progress) 1; drain ())
-                     | KK.Ended _ => ()
+                     | KK.Ended {errors, ...} =>
+                         List.app (fn (text, count) =>
+                           add_solver_error progress text count) errors
                in
                  drain ()
                end) handle Interrupt => raise Interrupt | _ => ()
@@ -1373,9 +1376,13 @@ fun run_instance deadline started (config : Refute_Core.config)
 
     (* The search stops when the first scope of
        the window cannot fit: every other scope has at least its
-       cardinalities.  It is raised with the reason the first scope was
-       rejected for. *)
+       cardinalities, when each [card] list ascends.  It is raised with the
+       reason the first scope was rejected for. *)
     val scopes_tried = ref 0
+    val window_ascends =
+      List.all (fn (_, cards) =>
+        ListPair.all (op <=) (cards, List.drop (cards, 1))
+        handle Subscript => true) (#card mf)
     val too_large_scopes =
       ref ([] : (bool option * MFS.scope * (string * string)) list)
 
@@ -1454,7 +1461,7 @@ fun run_instance deadline started (config : Refute_Core.config)
             NONE => (problems, donno)
           | SOME (Too_large reason) =>
               (reject_problem reason; lost_since begun;
-               if first then raise NO_SCOPE_FITS reason
+               if first andalso window_ascends then raise NO_SCOPE_FITS reason
                else (problems, donno + length flags))
           | SOME (Fits assemble) =>
               List.foldl (fn (flag, result) => add assemble flag result)

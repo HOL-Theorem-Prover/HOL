@@ -6236,6 +6236,14 @@ in
                           binding_is c ``w : 256 word`` ``5w : 256 word``) andalso
     not (mentions "atoms" (refute mf ``!a b : 256 word. a + b = b + a``)))
 
+  (* 2^64 is beyond ML's int; it still selects
+     its own atom of the carrier built around it *)
+  val _ = mf_test "a word literal beyond ML's int is a carrier value" (fn () =>
+    refute mf ``(w : 256 word) <> 18446744073709551616w``
+    |> cex_where (fn c => found c andalso
+                          binding_is c ``w : 256 word``
+                            ``18446744073709551616w : 256 word``))
+
   val _ = mf_test "an explicit upd_card entry for a word type is honoured"
     (fn () =>
       refute (cards 3) ``(w : word8) <> 200w``
@@ -7004,10 +7012,18 @@ val _ = mf_test "an axiom added after a call is seen by the next call"
     let
       val _ = call ``zz_cached (x : num) = x + x``
       val before = length (MFH.all_nondefs_of ())
-      val _ = Theory.new_axiom ("zz_late_axiom", ``(zz_late_free : num) = 3``)
-      val added = length (MFH.all_nondefs_of ())
-      (* The axiom would change every later goal; take it out again. *)
-      val _ = Theory.delete_binding "zz_late_axiom"
+      (* About a constant of its own, so that no other goal reads it, and
+         taken out again whatever happens in between. *)
+      val _ = Theory.new_constant ("zz_late_const", numSyntax.num)
+      val late = mk_eq (prim_mk_const {Thy = current_theory (),
+                                       Name = "zz_late_const"},
+                        numSyntax.term_of_int 3)
+      fun take_out () = Theory.delete_binding "zz_late_axiom"
+      val added =
+        (Theory.new_axiom ("zz_late_axiom", late);
+         length (MFH.all_nondefs_of ()))
+        handle e => (take_out (); raise e)
+      val _ = take_out ()
       val removed = length (MFH.all_nondefs_of ())
     in
       added = before + 1 andalso removed = before

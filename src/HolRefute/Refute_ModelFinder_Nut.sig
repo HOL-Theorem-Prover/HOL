@@ -9,6 +9,9 @@ signature Refute_ModelFinder_Nut = sig
   datatype cst =
     False | True | Iden | Num of int | Unknown | Unrep | Suc | Add |
     Oversized |
+    (* A word literal beyond ML's [int], looked up
+       in its word carrier's values. *)
+    WordValue of IntInf.int |
     Subtract | Multiply | Divide | Gcd | Lcm | Fracs | NormFrac |
     NatToInt | IntToNat |
     (* Word operations with no arithmetic reading.  [Add], [Subtract] and

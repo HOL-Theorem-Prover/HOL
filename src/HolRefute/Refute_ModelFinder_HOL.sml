@@ -1397,16 +1397,23 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         else Synchronized.change theory_generation (fn n => n + 1)
       end)
 
-  type theory_stamp = {generation : int, sets : thm list list}
+  (* [userdefs] names each registered definition presentation: a
+     [DefnBase.register_defn] on an existing theorem changes the tables
+     without any theory delta. *)
+  type theory_stamp =
+    {generation : int, sets : thm list list,
+     userdefs : KernelSig.kernelname list}
 
   fun theory_stamp () : theory_stamp =
     {generation = Synchronized.value theory_generation,
      sets = map (fn set => #getDB set ())
        [Refute_Core.refute_unfold, Refute_Core.refute_simp,
-        Refute_Core.refute_psimp]}
+        Refute_Core.refute_psimp],
+     userdefs = map #thmname (DefnBase.current_userdefs ())}
 
   fun same_theory_stamp (left : theory_stamp) (right : theory_stamp) =
     #generation left = #generation right andalso
+    #userdefs left = #userdefs right andalso
     ListPair.allEq (fn (lefts, rights) =>
       ListPair.allEq (fn (l, r) =>
         Portable.pointer_eq (l, r) orelse

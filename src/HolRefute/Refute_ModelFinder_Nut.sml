@@ -32,6 +32,9 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     (* A [num] or [int] literal beyond ML's [int],
        which no carrier holds. *)
     Oversized |
+    (* A word literal beyond ML's [int], looked up
+       in its word carrier's values. *)
+    WordValue of IntInf.int |
     Subtract | Multiply | Divide | Gcd | Lcm | Fracs | NormFrac |
     NatToInt | IntToNat |
     (* Word operations with no arithmetic reading.  [Add], [Subtract] and
@@ -85,6 +88,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     | string_for_cst Unknown = "Unknown"
     | string_for_cst Unrep = "Unrep"
     | string_for_cst Oversized = "Oversized"
+    | string_for_cst (WordValue value) = "WordValue " ^ IntInf.toString value
     | string_for_cst Suc = "Suc"
     | string_for_cst Add = "Add"
     | string_for_cst Subtract = "Subtract"
@@ -452,11 +456,16 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
      [aux], which would rebuild all 25 table entries and the four lookup
      closures at every subterm of every encoded term. *)
 
-  (* Atom [j] of a word carrier denotes [n2w j], so a literal is a
-     [Num] at the word type once reduced modulo the width. *)
-  fun word_literal_value term =
+  (* A word literal's value reduced modulo the width: a [Num] at the word
+     type, or a [WordValue] beyond ML's [int]. *)
+  fun word_literal_cst term =
     case Lib.total wordsSyntax.dest_mod_word_literal term of
-        SOME (value, _) => Lib.total Arbnum.toInt value
+        SOME (value, _) =>
+          (case Lib.total Arbnum.toInt value of
+               SOME small => SOME (Num small)
+             | NONE =>
+                 SOME (WordValue (Option.valOf
+                   (IntInf.fromString (Arbnum.toString value)))))
       | NONE => NONE
 
   fun key_lookup table head =
@@ -763,9 +772,9 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                             Cst (Oversized, Term.type_of candidate,
                               MFR.Any))
                  | NONE =>
-              case word_literal_value candidate of
-                  SOME value =>
-                    Cst (Num value, Term.type_of candidate, MFR.Any)
+              case word_literal_cst candidate of
+                  SOME constant =>
+                    Cst (constant, Term.type_of candidate, MFR.Any)
                 | NONE =>
               case char_literal_value candidate of
                   SOME value =>
@@ -1487,6 +1496,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       case constant of
           False => 0 | True => 1 | Iden => 2 | Num _ => 3 | Unknown => 4
         | Unrep => 5 | Suc => 6 | Add => 7 | Oversized => 8 | Subtract => 9
+        | WordValue _ => 32
         | Multiply => 10 | Divide => 11 | Gcd => 12 | Lcm => 13
         | Fracs => 14 | NormFrac => 15 | NatToInt => 16 | IntToNat => 17
         | NatToWord => 18 | WordToNat => 19 | WordAnd => 20 | WordOr => 21
@@ -1503,6 +1513,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     fun cst_compare (left, right) =
       case (left, right) of
           (Num m, Num n) => Int.compare (m, n)
+        | (WordValue m, WordValue n) => IntInf.compare (m, n)
         | (WordRow m, WordRow n) => String.compare (m, n)
         | (WordTable (m, xs), WordTable (n, ys)) =>
             then_order (String.compare (m, n))
@@ -1870,6 +1881,17 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                     if representable then Cst (Num value, ty, atom)
                     else Cst (Unrep, ty, MFR.Opt atom)
                   end
+            | Cst (WordValue value, ty, _) =>
+                (* as a [Num] on a word carrier *)
+                let
+                  val (cardinality, offset) = MFS.spec_of_type scope ty
+                  val atom = MFR.Atom (cardinality, offset)
+                in
+                  case (if MFH.is_word_fragment card_assigns ty
+                        then MFS.word_value_index scope ty value else NONE) of
+                      SOME index => Cst (Num index, ty, atom)
+                    | NONE => Cst (Unrep, ty, MFR.Opt atom)
+                end
             | Cst (Oversized, ty, _) =>
                 (* No carrier holds a literal
                    beyond ML's [int]. *)

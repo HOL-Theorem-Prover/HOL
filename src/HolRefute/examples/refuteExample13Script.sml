@@ -67,7 +67,7 @@ QED
    value, and the search names it, so an inconclusive report is never
    evidence that the conjecture holds. *)
 
-Theorem widening_a_word_never_gives_zero:
+Theorem widening_a_word_always_gives_zero:
   w2w (w : word3) = (0w : word4)
 Proof
   MODEL_REFUTE_TAC >> cheat
