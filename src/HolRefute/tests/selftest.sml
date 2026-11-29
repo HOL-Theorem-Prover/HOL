@@ -7074,6 +7074,33 @@ val _ = mf_test "an axiom added after a call is seen by the next call"
       added = before + 1 andalso removed = before
     end)
 
+(* Restoring a context fires no theory event: each context reads the axioms
+   it has, whichever of them filled the cache first. *)
+val _ = mf_test "a restored context reads its own axioms"
+  (fn () =>
+    let
+      val _ = Theory.new_constant ("zz_restored_const", numSyntax.num)
+      val axiom = mk_eq (prim_mk_const {Thy = current_theory (),
+                                        Name = "zz_restored_const"},
+                         numSyntax.term_of_int 4)
+      val before = length (MFH.all_nondefs_of ())
+      val earlier = Context.snapshot ()
+      fun count_in context =
+        (Context.restore context; length (MFH.all_nondefs_of ()))
+    in
+      Portable.finally (fn () => Context.restore earlier) (fn () =>
+        let
+          val _ = Theory.new_axiom ("zz_restored_axiom", axiom)
+          val later = Context.snapshot ()
+          val with_axiom = length (MFH.all_nondefs_of ())
+          val restored = count_in earlier
+          val again = count_in later
+        in
+          with_axiom = before + 1 andalso restored = before andalso
+          again = before + 1
+        end) ()
+    end)
+
 (* A tool may register a definition and then delete its constant; DefnBase
    keeps the registration.  The caches' stamp must not fail on it. *)
 val _ = mf_test "a deleted constant's registered definition breaks no call"

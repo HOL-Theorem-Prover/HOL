@@ -1375,13 +1375,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   (* The theory-wide tables are built from the
      whole theory ancestry, which takes seconds on a large theory, so they
      are kept across calls.  What they were built from is the theory (every
-     event of the theory database but a temporary binding changes
-     [theory_generation]) and the three theorem sets they read.  A call
-     finds its tables again only when neither changed, and otherwise builds
-     them anew.  [ancestry_scans] counts the builds, which the selftests
-     read. *)
-  val theory_generation : int Synchronized.var =
-    Synchronized.var "Refute theory generation" 0
+     event of the theory database but a temporary binding gives
+     [theory_generation] a fresh value) and the three theorem sets they
+     read.  A call finds its tables again only when neither changed, and
+     otherwise builds them anew.  The generation and the caches live in the
+     context, so a restored or pinned context, which fires no theory event,
+     reads only what was built in it.  [ancestry_scans] counts the builds,
+     which the selftests read. *)
+  val theory_generation : unit ref Refute_Session.state =
+    Refute_Session.state "theory_generation" (ref ())
 
   val _ = Theory.register_hook
     ("Refute_ModelFinder_HOL.theory_generation", fn delta =>
@@ -1394,18 +1396,18 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
             | _ => false
       in
         if temporary then ()
-        else Synchronized.change theory_generation (fn n => n + 1)
+        else Refute_Session.publish theory_generation (fn _ => ref ())
       end)
 
   (* [userdefs] names each registered definition presentation: a
      [DefnBase.register_defn] on an existing theorem changes the tables
      without any theory delta. *)
   type theory_stamp =
-    {generation : int, sets : thm list list,
+    {generation : unit ref, sets : thm list list,
      userdefs : KernelSig.kernelname list}
 
   fun theory_stamp () : theory_stamp =
-    {generation = Synchronized.value theory_generation,
+    {generation = Refute_Session.read theory_generation,
      sets = map (fn set => #getDB set ())
        [Refute_Core.refute_unfold, Refute_Core.refute_simp,
         Refute_Core.refute_psimp],
@@ -1423,15 +1425,16 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* Concurrent calls may build the same value twice; either is right for
      the stamp it was taken under, and the later store wins. *)
-  fun cached_over_theory (cell : (theory_stamp * 'a) option Synchronized.var)
+  fun cached_over_theory
+        (cell : (theory_stamp * 'a) option Refute_Session.state)
         (build : unit -> 'a) : 'a =
     let
       val stamp = theory_stamp ()
       fun rebuild () =
         let val value = build ()
-        in Synchronized.change cell (fn _ => SOME (stamp, value)); value end
+        in Refute_Session.update cell (fn _ => SOME (stamp, value)); value end
     in
-      case Synchronized.value cell of
+      case Refute_Session.read cell of
           SOME (stored, value) =>
             if same_theory_stamp stored stamp then value else rebuild ()
         | NONE => rebuild ()
@@ -1442,8 +1445,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      simp_table : const_table, psimp_table : const_table,
      choice_spec_table : term list KNametab.table}
 
-  val tables_cache : (theory_stamp * tables) option Synchronized.var =
-    Synchronized.var "Refute tables cache" NONE
+  val tables_cache : (theory_stamp * tables) option Refute_Session.state =
+    Refute_Session.state "tables_cache" NONE
 
   fun make_tables () = cached_over_theory tables_cache build_tables
 
@@ -1455,8 +1458,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* Shared by every backend of one Refute call. *)
   (* kept across calls, see [make_tables] *)
-  val nondefs_cache : (theory_stamp * term list) option Synchronized.var =
-    Synchronized.var "Refute nondefs cache" NONE
+  val nondefs_cache :
+      (theory_stamp * term list) option Refute_Session.state =
+    Refute_Session.state "nondefs_cache" NONE
 
   fun all_nondefs_of () =
     Refute_Core.call_memo nondefs_key (fn () =>
@@ -7392,8 +7396,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* kept across calls, see [make_tables] *)
   val context_fields_cache :
-      (theory_stamp * context_fields) option Synchronized.var =
-    Synchronized.var "Refute context fields cache" NONE
+      (theory_stamp * context_fields) option Refute_Session.state =
+    Refute_Session.state "context_fields_cache" NONE
 
   (* The tables depend on the theory alone, not on registrations, so one
      build serves every context of a call, harvest restarts included. *)
