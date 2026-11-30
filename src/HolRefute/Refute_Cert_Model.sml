@@ -307,7 +307,8 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
                       fail DeadlineExhausted stage depth
                         "replay deadline exhausted"
                     else
-                      Timeout.apply allowance operation input
+                      Refute_ModelFinder_Util.apply_within_wall_time
+                        allowance operation input
                   end
                   handle Timeout.TIMEOUT _ =>
                     fail DeadlineExhausted stage depth

@@ -2698,8 +2698,9 @@ structure Refute_Core :> Refute_Core = struct
       val _ = Private.say 2
         ("Refute backend started (weight " ^ Int.toString (#weight backend) ^
          "): " ^ name ^ "\n")
-      fun timed_run () = Timeout.apply (#remaining search_context ())
-        (#run backend cfg) instances
+      fun timed_run () =
+        Refute_ModelFinder_Util.apply_within_wall_time
+          (#remaining search_context ()) (#run backend cfg) instances
       val backend_diagnostics = ref ((fn () => [] : string list), Lib.I)
       val raw_result = Thread_Data.setmp active_backend_diagnostics
         (SOME backend_diagnostics) (Thread_Data.setmp active_backend_result
@@ -2779,7 +2780,8 @@ structure Refute_Core :> Refute_Core = struct
               else Excluded backend
             end
       in
-        Timeout.apply (#remaining search_context ()) attempt ()
+        Refute_ModelFinder_Util.apply_within_wall_time
+          (#remaining search_context ()) attempt ()
         handle Timeout.TIMEOUT _ => AdmissionTimeout name
              | Interrupt => raise Interrupt
              | error => AdmissionError (name, error)
@@ -2839,8 +2841,8 @@ structure Refute_Core :> Refute_Core = struct
               unknown)
           else
             let
-          val forms = Timeout.apply (#remaining search_context ())
-            (preprocess_forms cfg) problem
+          val forms = Refute_ModelFinder_Util.apply_within_wall_time
+            (#remaining search_context ()) (preprocess_forms cfg) problem
           fun registration_instances registration =
             instances_for_form (#input registration) forms
           val context = Refute_Session.current ()

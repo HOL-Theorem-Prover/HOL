@@ -370,7 +370,8 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
   fun run_before limit action =
     let val remaining = Time.- (limit, Time.now ())
     in
-      if positive_time remaining then Timeout.apply remaining action ()
+      if positive_time remaining then
+        Refute_ModelFinder_Util.apply_within_wall_time remaining action ()
       else raise Deadline
     end
 
