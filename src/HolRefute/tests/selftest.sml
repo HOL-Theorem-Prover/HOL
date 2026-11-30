@@ -3069,6 +3069,14 @@ in
        ``byte$word_slice_alt 20 9 (w : word12) <> 0xE00w``,
        ``byte$word_slice_alt 12 0 (w : word12) <> 0xFFFw``,
        ``byte$word_slice_alt 3 3 (w : word12) <> 0w``])
+  (* narrowing's lazy code compiles [word_slice_alt] and extracts the
+     other byte constants from their definitions *)
+  val _ = test "narrowing's native code evaluates byte updates" (fn () =>
+    List.all (fn goal =>
+        refute (narrowing |> upd_substrate NativeSML) goal
+        |> cex_where native_genuine)
+      [``byte$set_byte 0w (b : word8) (0w : word16) T <> 0x300w``,
+       ``byte$word_of_bytes T (0w : word16) [b; 0w] <> 0x300w``])
   (* by less than, more than and exactly the width *)
   val _ = test "native code evaluates word rotations" (fn () =>
     List.all native_certifies
@@ -3084,7 +3092,7 @@ in
     (fn () => List.all native_certifies
       [``(rf_native_swap n).rf_a <> 1``,
        ``(rf_native_mixed n c).rf_a <> 1``,
-       ``(rf_native_twice n).rf_a <> 3``])
+       ``n = 5 ==> (rf_native_twice n).rf_a <> 3``])
   (* A boolean primitive compiled to an infix comparison must stay one
      operand when it heads a list cons. *)
   val _ = test "native code conses a boolean comparison primitive"

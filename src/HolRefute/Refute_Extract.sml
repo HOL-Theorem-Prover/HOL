@@ -1075,13 +1075,8 @@ structure Refute_Extract :> Refute_Extract = struct
     (* [byte$word_slice_alt]: the half-open field [l, h), [h] past the
        width reading as the width *)
     "fun refute_word_slice_alt width h l w =\n" ^
-    "  let val h = IntInf.min (h, IntInf.fromInt width)\n" ^
-    "      val w = refute_norm width w\n" ^
-    "  in\n" ^
-    "    if h <= l then 0\n" ^
-    "    else IntInf.mod (w, IntInf.pow (2, IntInf.toInt h)) -\n" ^
-    "         IntInf.mod (w, IntInf.pow (2, IntInf.toInt l))\n" ^
-    "  end\n" ^
+    "  if IntInf.min (h, IntInf.fromInt width) <= l then 0\n" ^
+    "  else refute_word_slice width (h - 1) l w\n" ^
     (* rotations by any amount, taken modulo the width as
        [words$word_ror_def] does *)
     "fun refute_word_ror width w amount =\n" ^
@@ -2464,10 +2459,13 @@ structure Refute_Extract :> Refute_Extract = struct
                   delay "refute_from (refute_i + 1)" ^
                   ") in refute_from 0 end")))
             end
+        (* only this byte constant is a primitive; the others are
+           extracted from their definitions *)
+        | ("byte", "word_slice_alt") => SOME (flat ())
         | (thy, _) =>
             if Lib.mem thy
               ["num", "arithmetic", "prim_rec", "integer", "words",
-               "integer_word", "byte"]
+               "integer_word"]
             then SOME (flat ())
             else NONE
     end
