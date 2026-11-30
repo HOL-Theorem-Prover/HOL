@@ -1472,6 +1472,121 @@ val _ = test "non-executable goals report the gate reason" (fn () =>
   unknown_with "GSPEC" (refute (exhaustive |> upd_size 4)
                           ``!x : num. x IN {y | y < 3}``))
 
+(* A quantifier over the members of a set the goal spells out, directly
+   or through non-recursive definitions (an [if] or a case whose branches
+   are set literals or [{}], a predicate applied to a set literal,
+   [set l]), is finite: the gate expands it, under every Quickcheck back
+   end and substrate.  One over a set variable, [UNIV] or a recursively
+   defined set stays refused. *)
+local
+  val _ = new_definition ("rf_set_pair_def",
+    ``rf_set_pair (k : num) = {k; k + 1}``)
+  val _ = new_definition ("rf_set_foot_def",
+    ``rf_set_foot (b : bool) (d : (num # num # unit) option) =
+        if b then option_CASE d {} (\(p, q, u : unit). {p; q})
+        else rf_set_pair 7``)
+  val _ = new_definition ("rf_set_list_def",
+    ``rf_set_list (b : bool) (l : num list) = if b then set l else {0}``)
+  val _ = new_definition ("rf_set_sep_def",
+    ``rf_set_sep (st : num list) (s : num set) <=>
+        (!l r. l IN s /\ ~MEM l st /\ MEM r st ==> l + 1 <> r) /\
+        (!l l'. l IN s /\ l' IN s /\ ~MEM l st /\ ~MEM l' st /\ l <> l' ==>
+                l + 1 <> l')``)
+  val _ = new_definition ("rf_set_wrap_def",
+    ``rf_set_wrap (s : num set) <=> rf_set_sep [5] s``)
+  val _ = Prim_rec.new_recursive_definition
+    {name = "rf_set_upto_def", rec_axiom = prim_recTheory.num_Axiom,
+     def = ``(rf_set_upto 0 = {0}) /\
+             (!n. rf_set_upto (SUC n) = (n + 1) INSERT rf_set_upto n)``}
+  val _ = TotalDefn.Define
+    `(rf_set_even [] = {} : num set) /\
+     (rf_set_even (h :: t) = h INSERT rf_set_odd t) /\
+     (rf_set_odd [] = {} : num set) /\
+     (rf_set_odd (h :: t) = rf_set_even t)`
+  val configs =
+    List.concat (map (fn backend =>
+      map (fn substrate =>
+        default_config |> only [backend] |> quiet |> upd_substrate substrate)
+        [NativeSML, Compute]) [Exhaustive, Random])
+  fun refuted_everywhere goal =
+    List.all (fn cfg =>
+      case refute cfg goal of
+          Counterexample (c :: _) => certifies goal c
+        | _ => false) configs
+  fun refused_everywhere reason goal =
+    List.all (fn cfg => unknown_with reason (refute cfg goal)) configs
+  val binder = "not executable: unexpanded binder"
+in
+  val _ = test "quantifiers over a set literal are expanded" (fn () =>
+    refuted_everywhere
+      ``!a b : num. (!x. x IN {a; b} ==> x < 3) ==> a + b < 3`` andalso
+    refuted_everywhere ``!a b : num. ?x. x IN {a; b} /\ 5 < x`` andalso
+    refuted_everywhere ``!a : num. !x. x IN {a} /\ 2 < a ==> x < 4`` andalso
+    refuted_everywhere
+      ``!a : num. ?s. s IN {{a; 5}} /\ ?x. x IN s /\ a < x`` andalso
+    refuted_everywhere
+      ``!a : num. ?s. s IN {{a}; {5}} /\ 0 < a /\ ?x. x IN s /\ a < x``
+    andalso
+    refuted_everywhere
+      ``!a : num. (!s. s IN {{a}; {5}} ==> !x. x IN s ==> x < 7) ==>
+                  a < 3`` andalso
+    refuted_everywhere
+      ``!a : num. (?s. s IN {{a}; {5}} /\ ?x. x IN s /\ a < x) /\ 0 < a``
+    andalso
+    refuted_everywhere
+      ``!a : num. ?s. s IN {{a}; {5}} /\ !x. x IN s ==> x < 3`` andalso
+    refuted_everywhere ``!a b : num. 0 < a /\ ?x. x IN {a; b} /\ 5 < x``
+    andalso
+    refuted_everywhere
+      ``!a b : num. (0 < a ==> !x. x IN {a; b} ==> x < 3) ==> a + b < 3``)
+
+  (* narrowing searches the strict normal form; with an existential
+     left in its prefix, the certificate replays that normalization
+     ([Refute_Cert.normalize_to_pnf]) under the case tree that
+     exhausts it *)
+  val _ = test "narrowing refutes an expanded set quantifier, certified"
+    (fn () =>
+      List.all (fn goal =>
+        case refute narrowing goal of
+            Counterexample (c :: _) => is_genuine c andalso certifies goal c
+          | _ => false)
+        [``?y : rg_enum. !x. x IN {rx_enum_code y; 5} ==> x < 3``,
+         ``?y : rg_enum. ?s. s IN {{rx_enum_code y}; {5}} /\
+                             !x. x IN s ==> x = 3``,
+         ``?y : rg_enum. !w. w IN rf_set_pair (rx_enum_code y) ==> w < 1``,
+         ``?y : rg_enum. rf_set_sep [] {rx_enum_code y; rx_enum_code y + 1}``])
+
+  val _ = test "quantifiers over a defined finite set are expanded" (fn () =>
+    refuted_everywhere
+      ``!b d. (!w. w IN rf_set_foot b d ==> w < 8) ==> ~b`` andalso
+    refuted_everywhere ``!d. ?w. w IN rf_set_foot T d /\ 5 < w`` andalso
+    refuted_everywhere
+      ``!b l. (!w. w IN rf_set_list b l ==> w < 3) ==> ~b \/ l = []``
+    andalso
+    refuted_everywhere
+      ``!b l. (!w. w IN (if b then set l else {0}) ==> w < 3) ==> l = []``
+    andalso
+    refuted_everywhere ``!l. ?w. w IN rf_set_list T l /\ 5 < w``)
+
+  val _ = test "a predicate on a set literal is unfolded and expanded"
+    (fn () =>
+      refuted_everywhere ``!a b. rf_set_sep [] {a; b}`` andalso
+      refuted_everywhere ``!a. rf_set_wrap {a}`` andalso
+      refuted_everywhere ``!a b. ~MEM a [b] ==> rf_set_wrap {a; b}``)
+
+  val _ = test "quantifiers over an unbounded set stay refused" (fn () =>
+    refused_everywhere binder ``!s : num set. ?x. x IN s /\ 3 < x`` andalso
+    refused_everywhere binder ``?x : num. x IN UNIV /\ 3 < x`` andalso
+    refused_everywhere binder ``!n. ?x. x IN rf_set_upto n /\ 3 < x`` andalso
+    refused_everywhere binder
+      ``!m. ?x. x IN rf_set_even [4; 1; 7] /\ m < x`` andalso
+    refused_everywhere binder
+      ``!s : num set. (!x. x IN s ==> x < 3) ==> ~(5 IN s)`` andalso
+    refused_everywhere binder ``(!x : num. x IN UNIV ==> x < 3) ==> F`` andalso
+    refused_everywhere "not executable: $!"
+      ``!s : num set. ~rf_set_sep [] s``)
+end
+
 (* [&] builds integers as [{}] builds sets: the compset has no rules
    keyed on it, yet a goal using it runs, on every Quickcheck back end and
    substrate at level 2. *)
