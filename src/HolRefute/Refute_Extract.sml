@@ -308,6 +308,28 @@ structure Refute_Extract :> Refute_Extract = struct
          | Overflow =>
       reject ("word width is too large: " ^ type_name ty)
 
+  (* A word-width constant at a numeral index type, [dimindex (:256)] say,
+     is the number it denotes.  Unfolding it instead reaches [CARD univ]
+     through [fcp$dimindex_def], which has no equations. *)
+  fun width_constant term =
+    let
+      val (head, _) = Term.dest_comb term
+      val {Thy, Name, Ty} = Term.dest_thy_const head
+      fun width () = fcpLib.index_to_num
+        (hd (#2 (Type.dest_type (#1 (Type.dom_rng Ty)))))
+      fun power k = Arbnum.pow (Arbnum.two, k)
+    in
+      case (Thy, Name) of
+          ("fcp", "dimindex") => SOME (width ())
+        | ("words", "dimword") => SOME (power (width ()))
+        | ("words", "UINT_MAX") => SOME (Arbnum.less1 (power (width ())))
+        | ("words", "INT_MIN") => SOME (power (Arbnum.less1 (width ())))
+        | ("words", "INT_MAX") =>
+            SOME (Arbnum.less1 (power (Arbnum.less1 (width ()))))
+        | _ => NONE
+    end
+    handle Feedback.HOL_ERR _ => NONE
+
   val is_char_list = Refute_EvalSML.is_char_list_type
 
   fun typebase_constructors ty =
@@ -1103,6 +1125,24 @@ structure Refute_Extract :> Refute_Extract = struct
     "    else IntInf.mod (w, IntInf.pow (2, IntInf.toInt h + 1)) -\n" ^
     "         IntInf.mod (w, IntInf.pow (2, IntInf.toInt l))\n" ^
     "  end\n" ^
+    (* [byte$word_slice_alt]: the half-open field [l, h), [h] past the
+       width reading as the width *)
+    "fun refute_word_slice_alt width h l w =\n" ^
+    "  if IntInf.min (h, IntInf.fromInt width) <= l then 0\n" ^
+    "  else refute_word_slice width (h - 1) l w\n" ^
+    (* rotations by any amount, taken modulo the width as
+       [words$word_ror_def] does *)
+    "fun refute_word_ror width w amount =\n" ^
+    "  let val k = IntInf.toInt (IntInf.mod (amount, IntInf.fromInt width))\n" ^
+    "      val w = refute_norm width w\n" ^
+    "  in\n" ^
+    "    if k = 0 then w\n" ^
+    "    else IntInf.orb (IntInf.~>> (w, Word.fromInt k),\n" ^
+    "      refute_norm width (IntInf.<< (w, Word.fromInt (width - k))))\n" ^
+    "  end\n" ^
+    "fun refute_word_rol width w amount =\n" ^
+    "  refute_word_ror width w\n" ^
+    "    (IntInf.fromInt width - IntInf.mod (amount, IntInf.fromInt width))\n" ^
     "fun refute_last [] = raise Refute_EvalSML.Stuck \"LAST []\"\n" ^
     "  | refute_last [x] = x\n" ^
     "  | refute_last (_ :: xs) = refute_last xs\n" ^
@@ -2090,9 +2130,9 @@ structure Refute_Extract :> Refute_Extract = struct
       | ("arithmetic", "MAX") => SOME (with2 (fn (a, b) =>
           parens ("if " ^ a ^ " < " ^ b ^ " then " ^ b ^ " else " ^ a)))
       | ("arithmetic", "EVEN") => SOME (with1 (fn a =>
-          "IntInf.mod (" ^ a ^ ", 2) = 0"))
+          parens ("IntInf.mod (" ^ a ^ ", 2) = 0")))
       | ("arithmetic", "ODD") => SOME (with1 (fn a =>
-          "IntInf.mod (" ^ a ^ ", 2) = 1"))
+          parens ("IntInf.mod (" ^ a ^ ", 2) = 1")))
       | ("arithmetic", "DIV2") => SOME (with1 (fn a =>
           "IntInf.div (" ^ a ^ ", 2)"))
       | ("arithmetic", "FUNPOW") => SOME (call "refute_funpow" 3 arguments)
@@ -2142,7 +2182,7 @@ structure Refute_Extract :> Refute_Extract = struct
       | ("pair", "UNCURRY") => SOME (with2 (fn (f, pair) =>
           atom f ^ " " ^ parens pair))
       | ("list", "NULL") => SOME (with1 (fn a =>
-            if string_list () then "String.size " ^ parens a ^ " = 0"
+            if string_list () then parens ("String.size " ^ parens a ^ " = 0")
             else parens ("case " ^ a ^ " of [] => true | _ => false")))
       | ("list", "HD") => SOME (with1 (fn a =>
             if string_list () then parens ("if String.size " ^ parens a ^
@@ -2283,12 +2323,12 @@ structure Refute_Extract :> Refute_Extract = struct
       | ("words", "word_lsr") => SOME (width_call "refute_word_lsr" 2)
       | ("words", "word_asr") => SOME (width_call "refute_word_asr" 2)
       | ("words", "word_lsb") => SOME (with1 (fn value =>
-          "IntInf.mod (" ^ value ^ ", 2) = 1"))
+          parens ("IntInf.mod (" ^ value ^ ", 2) = 1")))
       | ("words", "word_msb") =>
           let val width = word_result_width head argument_terms
           in SOME (with1 (fn value =>
-            "refute_signed " ^ Int.toString width ^ " " ^ atom value ^
-            " < 0")) end
+            parens ("refute_signed " ^ Int.toString width ^ " " ^
+              atom value ^ " < 0"))) end
       | ("words", "word_lt") => SOME (compare true "<")
       | ("words", "word_le") => SOME (compare true "<=")
       | ("words", "word_gt") => SOME (compare true ">")
@@ -2321,6 +2361,10 @@ structure Refute_Extract :> Refute_Extract = struct
          under partial application. *)
       | ("words", "word_bits") => SOME (width_call "refute_word_bits" 3)
       | ("words", "word_slice") => SOME (width_call "refute_word_slice" 3)
+      | ("byte", "word_slice_alt") =>
+          SOME (width_call "refute_word_slice_alt" 3)
+      | ("words", "word_ror") => SOME (width_call "refute_word_ror" 2)
+      | ("words", "word_rol") => SOME (width_call "refute_word_rol" 2)
       | ("words", "word_extract") =>
           let
             val output_width = word_result_width head argument_terms
@@ -2516,6 +2560,9 @@ structure Refute_Extract :> Refute_Extract = struct
                   delay "refute_from (refute_i + 1)" ^
                   ") in refute_from 0 end")))
             end
+        (* only this byte constant is a primitive; the others are
+           extracted from their definitions *)
+        | ("byte", "word_slice_alt") => SOME (flat ())
         | (thy, _) =>
             if Lib.mem thy
               ["num", "arithmetic", "prim_rec", "integer", "words",
@@ -2532,7 +2579,7 @@ structure Refute_Extract :> Refute_Extract = struct
   datatype term_form =
       FVar | FCond | FLet | FNumeral | FIntLit | FChar | FString
     | FWord | FPair | FList | FPabs | FAbs | FOne | FRecord | FCase
-    | FApp
+    | FWidth of Arbnum.num | FApp
 
   fun classify term =
     if Term.is_var term then FVar
@@ -2550,7 +2597,9 @@ structure Refute_Extract :> Refute_Extract = struct
     else if oneSyntax.is_one term then FOne
     else if Refute_TypeBase.is_record term then FRecord
     else if Refute_TypeBase.is_case term then FCase
-    else FApp
+    else case width_constant term of
+        SOME n => FWidth n
+      | NONE => FApp
 
   (* [strip_anylet] presents a binding whose value is an abstraction in
      function-definition form, [f x y = e] (pairSyntax's [dest_anylet] does
@@ -2712,6 +2761,7 @@ structure Refute_Extract :> Refute_Extract = struct
                   list_value stringSyntax.string_ty chars
                 end)
         | FWord => delay (num_literal (wordsSyntax.dest_word_literal term))
+        | FWidth n => delay (num_literal n)
         | FPair =>
             let
               val (left, right) = pairSyntax.dest_pair term
@@ -2754,10 +2804,27 @@ structure Refute_Extract :> Refute_Extract = struct
         | FRecord =>
             let
               val (record_ty, fields) = Refute_TypeBase.dest_record term
-              val constructor = hd (Refute_TypeBase.constructors_of record_ty)
+              (* instantiated at the record's type, as [FPair]'s
+                 constructor is: the generic one declares a datatype over
+                 the record's type variables *)
+              val constructor = TypeBasePure.cinst record_ty
+                (hd (Refute_TypeBase.constructors_of record_ty))
+              (* [fields] is in the order of the term's updates,
+                 outermost first; the constructor takes the declared
+                 order.  The outermost update of a field wins, and a
+                 field no update sets (a partial record over ARB) leaves
+                 the term to [FApp]. *)
+              val declared = TypeBasePure.fields_of
+                (valOf (Refute_TypeBase.fetch record_ty))
+              val values = List.map (fn (name, _) =>
+                Option.map #2
+                  (List.find (fn (field, _) => field = name) fields))
+                declared
             in
-              constructor_expression context constructor
-                (List.map (expression context o #2) fields)
+              if List.all Option.isSome values then
+                constructor_expression context constructor
+                  (List.map (expression context o valOf) values)
+              else application_expression ()
             end
         | FApp => application_expression ()
         | FLet => raise Fail "common let expression"
