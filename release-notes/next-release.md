@@ -290,6 +290,10 @@ Bugs fixed
     Under `Timeout.apply`, whose timer interrupts once, the interrupt became an ordinary `HOL_ERR`, or the search carried on past the deadline.
     The handlers now catch only the exceptions they expect (mostly `HOL_ERR`), so `Interrupt` passes through.
 
+-   The dependent rewriting tactics (`dep_rewrite`, *e.g.*, `DEP_REWRITE_TAC`) caught `Interrupt` in their catch-all failure handlers.
+    An interrupt arriving while they ran the rewriting tactic, matched a theorem or proved a side condition became an ordinary failure; under the repeating tactics that failure only ended the current pass, so an interrupted `DEP_REWRITE_TAC` could run on, as in GitHub issue #763.
+    The handlers now catch only `HOL_ERR`.
+
 New theories
 ------------
 
