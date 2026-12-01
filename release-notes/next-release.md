@@ -286,13 +286,9 @@ Bugs fixed
     With `Timeout.apply`, a tactic that returned just before its deadline could leave a slow restore half done.
     The restores (and the matching ones in `Context.with_context`, `Context.in_proof` and `Context.Data.with_slot_value`) now run with interrupts deferred, on the new `Portable.bracket`; an interrupt that arrives meanwhile is delivered once the restore is done.
 
--   The arithmetic decision procedure (`ARITH_CONV`, `ARITH_ss`) and `congLib` caught `Interrupt` in their catch-all failure handlers.
-    Under `Timeout.apply`, whose timer interrupts once, the interrupt became an ordinary `HOL_ERR`, or the search carried on past the deadline.
+-   The arithmetic decision procedure (`ARITH_CONV`, `ARITH_ss`), `congLib` and the dependent rewriting tactics (`dep_rewrite`, *e.g.*, `DEP_REWRITE_TAC`) caught `Interrupt` in their catch-all failure handlers.
+    Under `Timeout.apply`, whose timer interrupts once, the interrupt became an ordinary `HOL_ERR`, or the search carried on past the deadline; an interrupted `DEP_REWRITE_TAC` could run on, as in GitHub issue #763.
     The handlers now catch only the exceptions they expect (mostly `HOL_ERR`), so `Interrupt` passes through.
-
--   The dependent rewriting tactics (`dep_rewrite`, *e.g.*, `DEP_REWRITE_TAC`) caught `Interrupt` in their catch-all failure handlers.
-    An interrupt arriving while they ran the rewriting tactic, matched a theorem or proved a side condition became an ordinary failure; under the repeating tactics that failure only ended the current pass, so an interrupted `DEP_REWRITE_TAC` could run on, as in GitHub issue #763.
-    The handlers now catch only `HOL_ERR`.
 
 New theories
 ------------
