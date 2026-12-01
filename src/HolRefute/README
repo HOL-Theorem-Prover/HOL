@@ -210,11 +210,28 @@ and deadline results include each distinct reason with its rejection
 count. Successful searches print these summaries at verbosity 2;
 counterexample statistics include `problems_rejected`.
 
-Native carriers: a word of concrete width `w` has exactly `2^w` atoms
-(refused above 1024), `:char` 256; both are exact, never scope-searched,
-and turn smart binarization off (forcing it refuses by name).  Every word
-constant outside the encoded tier is refused by name.  A typedef over
-`:num` or `:int` also disables smart binarization.
+Native carriers: a word of concrete width `w` is on a value-list
+carrier: `k` atoms stand for the `k` values nearest 0 and the goal's word
+literals of that type on the two-sided ring, nearest first.  `:char` is
+the same carrier at width 8 (values around code 0 and the goal's
+character literals), and turns smart binarization off (forcing it
+refuses by name).  `k` comes from the card
+window (1 to 10 by default), with the exact `2^w` carrier last where it
+fits 1024 atoms (256 for `:char`); an explicit `upd_card` entry is
+honoured as given.  A
+literal outside the list is unrepresentable.  On a carrier below its
+exact size, an operation with a row in `Refute_ModelFinder_Words`
+(`ORD`, `CHR` and the character orders included) is computed from its
+table, and one without (or a result outside the list) is an unknown
+value, named in the reasons.  On an exact carrier, addition,
+subtraction, multiplication, the bitwise and shift operations, the
+orders, `n2w`/`w2n` and `ORD`/`CHR` keep Kodkod's integer encoding, and
+the other rows (division, remainder, `word_log2`, ...) are read from
+their tables.  So is `word_exp` with an exponent above 1024, never
+computed.  A carrier below its exact size never supports
+`NoCounterexample`, nor does a table entry HOL leaves unspecified (a
+zero divisor, `word_log2 0w`).
+A typedef over `:num` or `:int` also disables smart binarization.
 
 Only the equations a user wrote are harvested for a function: HOL4
 completes a non-exhaustive pattern set with `ARB`, but that completion
@@ -251,6 +268,25 @@ prefers a configured native or external solver and falls back to SAT4J
 solvers, then SAT4J); JNI solvers are offered when their libraries exist
 under `jni/<platform>`, and Isabelle's `*_HOME` variables select external
 solvers.  No JVM is started at load or build time.
+
+`upd_max_file_size n` sets `mf.max_file_size`, the maximum size in MiB of
+each regular file Kodkodi or its solver writes (positive; default 1024).
+This includes temporary DIMACS CNFs and captured stdout/stderr. A
+50-problem batch can therefore use up to 50 GiB for CNFs alone; choose
+this limit together with `batch_size` for the available disk space. The
+limit is per file, not an aggregate disk quota. Each stdout/stderr read
+still stops at 16 MiB and reports truncation, retaining completed results
+from that prefix. Large CNFs do not consume the transcript read budget.
+
+The model finder talks to Kodkodi through a session (`Refute_Forl.submit`):
+one batch goes in, one event comes out per finished problem (`Sat`, `Unsat`),
+then `Ended` (the solver finished, was cut at the deadline, or failed, with
+its errors counted by message); `cancel` stops the solver and `close` removes
+its files.  The search uses each result as it arrives, stops and cancels on a
+model, and reports in `Unknown` the batches where problems that never
+finished starved the ones behind them.  A model that has arrived when the
+deadline fires is not reconstructed, since that would run past the deadline:
+`Unknown` counts it as "finished but unused".
 
 Module layout
 -------------

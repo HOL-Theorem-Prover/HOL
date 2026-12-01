@@ -6,6 +6,7 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
   val name_sep = "$"
 
   val numeral_prefix = reserved_prefix ^ "num" ^ name_sep
+  val oversized_prefix = reserved_prefix ^ "oversized" ^ name_sep
   val sel_prefix = reserved_prefix ^ "sel"
   val discr_prefix = reserved_prefix ^ "is" ^ name_sep
   val lfp_iterator_prefix = reserved_prefix ^ "lfpit" ^ name_sep
@@ -160,6 +161,11 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
 
   fun mk_numeral value ty =
     mk_reserved_var (numeral_prefix ^ Int.toString value) ty
+
+  (* A numeral beyond ML's [int]; the name carries
+     the value, so two different ones are never the same variable. *)
+  fun mk_oversized digits ty =
+    mk_reserved_var (oversized_prefix ^ digits) ty
 
   fun mk_discriminator constructor ty =
     mk_reserved_var (discr_prefix ^ constructor) ty
@@ -327,6 +333,21 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
   fun variable_name variable = #1 (Term.dest_var variable)
 
   fun is_reserved_name name = String.isPrefix reserved_prefix name
+
+  (* The binders that preprocessing makes after the
+     boxing pass (the lambdas of a coercion, the variables of an extensional
+     equation) are named with [generated_binder_prefix], which is not a
+     reserved name, so that a binder that comes from the goal or a
+     definition can be told from one preprocessing made.  Binders of
+     reserved names are generated too. *)
+  val generated_binder_prefix = "generated_"
+
+  fun mk_generated_binder name ty =
+    Term.mk_var (generated_binder_prefix ^ name, ty)
+
+  fun is_generated_binder_name name =
+    is_reserved_name name orelse
+    String.isPrefix generated_binder_prefix name
 
   fun reserved_frees term =
     List.filter (is_reserved_name o variable_name)

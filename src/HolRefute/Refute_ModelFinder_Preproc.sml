@@ -77,7 +77,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
     else
       candidate
 
-  fun close_form term =
+  fun close_form_with quantify term =
     let
       (* Isabelle's close_form closes schematic Vars, never user Frees.
          HOL4 gives each generated schematic family a reserved free name. *)
@@ -87,8 +87,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           if closable variable then add_aconv variable result else result)
           seen (Term.free_vars_lr candidate)
       fun close_new old current body =
-        boolSyntax.list_mk_forall
-          (List.drop (current, length old), body)
+        quantify (List.drop (current, length old), body)
       fun recurse seen candidate =
         if boolSyntax.is_imp_only candidate then
           let
@@ -105,6 +104,33 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
     in
       recurse [] term
     end
+
+  fun close_form term = close_form_with boolSyntax.list_mk_forall term
+
+  (* The quantifier [close_form] puts on a
+     schematic variable of function type is over the box type of the
+     variable, and the body reads the variable through the coercion from the
+     box to the function type, as it reads a binder of the goal. *)
+  fun close_form_boxed context =
+    let
+      fun quantify (variables, body) =
+        List.foldr (fn (variable, body) =>
+          let val ty = Term.type_of variable
+          in
+            if MFH.is_fun_type ty then
+              let
+                val box_ty = MFH.box_type context MFH.InFunLHS ty
+                val (name, _) = Term.dest_var variable
+                val variable' = Term.variant (Term.free_vars body)
+                  (Term.mk_var (name, box_ty))
+                val replacement = MFH.coerce_term context ty box_ty variable'
+              in
+                boolSyntax.mk_forall (variable',
+                  substitute variable replacement body)
+              end
+            else boolSyntax.mk_forall (variable, body)
+          end) body variables
+    in close_form_with quantify end
 
   fun generated_or_constant_name term =
     case Lib.total Term.dest_thy_const term of
@@ -184,8 +210,17 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       val lookup = AList.lookup (Lib.uncurry Term.aconv)
       fun recurse environment candidate =
         case MFH.numeral_value candidate of
-            SOME value => MFN.mk_numeral (MFH.int_of_numeral value)
-              (MFH.binarize_nat_and_int_in_type (Term.type_of candidate))
+            SOME value =>
+              let val ty = MFH.binarize_nat_and_int_in_type
+                (Term.type_of candidate)
+              in
+                (* A numeral beyond ML's [int] is
+                   a variable that only names its value, left for the
+                   encoder to find unrepresentable. *)
+                case MFH.int_of_numeral value of
+                    SOME small => MFN.mk_numeral small ty
+                  | NONE => MFN.mk_oversized (Arbint.toString value) ty
+              end
           | NONE =>
               if Term.is_abs candidate then
                 let
@@ -1053,6 +1088,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       recurse term
     end
 
+  val after_boxing = simplify_constrs_and_sels
+
   fun distribute_quantifiers term =
     if boolSyntax.is_forall term then
       let
@@ -1405,18 +1442,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       recurse [] body
     end
 
-  fun is_ersatz_call ({ersatz_table, ...} : context) original candidate =
-    if not (Term.is_const candidate) then false
-    else
-      let
-        val original_key = MFH.const_key original
-        val candidate_key = MFH.const_key candidate
-      in
-        List.exists (fn ({original = source, replacement} : MFH.ersatz) =>
-          MFH.same_key source original_key andalso
-          MFH.same_key replacement candidate_key andalso
-          Term.type_of original = Term.type_of candidate) ersatz_table
-      end handle HOL_ERR _ => false
+  fun is_ersatz_call ({lookups, ...} : context) original candidate =
+    #ersatz_call (!lookups) original candidate
 
   fun static_args_in_term context original term =
     let
@@ -1535,9 +1562,26 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
     ListPair.allEq (fn (left, right) => Term.aconv left right)
       (arguments1, arguments2)
 
-  fun special_cache_lookup entries key =
-    AList.lookup (fn (key, stored) => special_fun_aconv (stored, key))
-      entries key
+  (* The special functions of a function, by the
+     function, newest first. *)
+  fun special_cache_lookup ({index, ...} : MFH.special_funs)
+        (key as (original, indices, arguments)) =
+    case Redblackmap.peek (index, original) of
+        NONE => NONE
+      | SOME stored =>
+          Option.map #2 (List.find (fn (stored_key, _) =>
+            special_fun_aconv ((original, #1 stored_key, #2 stored_key), key))
+            stored)
+
+  fun add_special_fun ({entries, count, index} : MFH.special_funs)
+        (key as (original, indices, arguments), special) =
+    {entries = (key, special) :: entries,
+     count = count + 1,
+     index = Redblackmap.insert (index, original,
+       ((indices, arguments), special) ::
+       (case Redblackmap.peek (index, original) of
+            SOME stored => stored
+          | NONE => []))}
 
   fun specialize_consts_in_term
         (context as {specialize, special_funs, simp_table, ...} : context)
@@ -1642,7 +1686,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                     | NONE =>
                         let
                           val special = MFN.mk_special
-                            (length (!special_funs) + 1)
+                            (#count (!special_funs) + 1)
                             (function_name original) special_type
                           val axiom_extra_args = axiom_bounds
                           val new_axioms = map
@@ -1650,7 +1694,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                               fixed_indices fixed_args_in_axiom
                               axiom_extra_args) old_axioms
                           val _ = special_funs :=
-                            (key, special) :: !special_funs
+                            add_special_fun (!special_funs) (key, special)
                           val _ = MFH.add_simps simp_table special new_axioms
                         in
                           Term.list_mk_comb (special, extra_args)
@@ -1748,15 +1792,28 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
   fun special_congruence_axioms
         (context as {special_funs, ...} : context) seen =
     let
-      fun add_group (((original, indices, terms), special), groups) =
-        case List.find (fn (other, _) => same_function original other)
-               groups of
-            NONE => (original, [(indices, terms, special)]) :: groups
-          | SOME (_, triples) =>
-              (original, (indices, terms, special) :: triples) ::
-              List.filter (fn (other, _) =>
-                not (same_function original other)) groups
-      val raw_groups = List.foldl add_group [] (!special_funs)
+      (* The groups by function, each triple
+         consed on, the group of the last triple first: kept by function in
+         a map with the position of its last triple, and listed by that
+         position, latest first. *)
+      fun add_group ((position, ((original, indices, terms), special)),
+                     groups) =
+        let
+          val triples =
+            case Redblackmap.peek (groups, original) of
+                SOME (_, triples) => triples
+              | NONE => []
+        in
+          Redblackmap.insert (groups, original,
+            (position, (indices, terms, special) :: triples))
+        end
+      val raw_groups =
+        map (fn (original, (_, triples)) => (original, triples))
+          (Listsort.sort (fn ((_, (left, _)), (_, (right, _))) =>
+             Int.compare (right, left))
+             (Redblackmap.listItems
+                (List.foldl add_group (Redblackmap.mkDict Term.compare)
+                   (Lib.enumerate 0 (#entries (!special_funs))))))
       val groups = List.mapPartial (fn (original, triples) =>
         if MFH.is_equational_fun_surely_complete context original then NONE
         else
@@ -2067,14 +2124,17 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         SOME {Thy, Name, ...} => Thy ^ MFN.name_sep ^ Name
       | NONE => #1 (Term.dest_var term)
 
+  (* The uncurry table is a map from a constant
+     to the fewest arguments it was seen with. *)
+  fun empty_uncurry_table () = Redblackmap.mkDict Term.compare
+
   fun add_to_uncurry_table context term table =
     let
       fun update constant arity entries =
-        case List.find (Term.aconv constant o #1) entries of
-            NONE => (constant, arity) :: entries
-          | SOME (_, old) =>
-              (constant, Int.min (old, arity)) ::
-              List.filter (not o Term.aconv constant o #1) entries
+        case Redblackmap.peek (entries, constant) of
+            NONE => Redblackmap.insert (entries, constant, arity)
+          | SOME old =>
+              Redblackmap.insert (entries, constant, Int.min (old, arity))
       fun skippable candidate =
         MFH.is_built_in_const candidate orelse
         MFH.is_nonfree_constr candidate orelse
@@ -2098,8 +2158,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
 
   fun uncurry_term table term =
     let
-      fun lookup candidate =
-        AList.lookup (Lib.uncurry Term.aconv) table candidate
+      fun lookup candidate = Redblackmap.peek (table, candidate)
       fun recurse candidate arguments =
         if Term.is_comb candidate then
           let val (function, argument) = Term.dest_comb candidate
@@ -2162,21 +2221,98 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       recurse term []
     end
 
-  (* [deviation from upstream] [shared] lists the variables of the
-     nondefinitions; see the variable case below. *)
-  fun box_fun_and_pair_in_term context def shared original =
+  (* A constructor or built-in constant applied to
+     fewer arguments than it takes, one of the missing arguments having a
+     function type, is eta-expanded before boxing, so that its binders are
+     boxed like any binder of the goal.  The encoder would otherwise expand
+     it itself, over the unboxed types of the signature.  One result per
+     distinct subterm. *)
+  fun eta_expand_partial context original =
+    let
+      val memo = ref (Redblackmap.mkDict Term.compare)
+      fun arity head =
+        if MFH.is_constr head then
+          SOME (length (MFH.constructor_arg_types head))
+        else if Term.is_const head then MFH.arity_of_built_in_const head
+        else NONE
+      fun domains 0 _ = []
+        | domains count ty =
+            let val (domain, range) = Type.dom_rng ty
+            in domain :: domains (count - 1) range end
+      fun walk candidate =
+        if Term.is_comb candidate orelse Term.is_abs candidate then
+          (case Redblackmap.peek (!memo, candidate) of
+               SOME result => result
+             | NONE =>
+                 let val result = step candidate
+                 in memo := Redblackmap.insert (!memo, candidate, result);
+                    result
+                 end)
+        else step candidate
+      and step candidate =
+        if Term.is_abs candidate then
+          let val (variable, body) = Term.dest_abs candidate
+          in Term.mk_abs (variable, walk body) end
+        else
+          let
+            val (head, arguments) = HolKernel.strip_comb candidate
+            val head' = if Term.is_abs head then walk head else head
+            val rebuilt = Term.list_mk_comb (head', map walk arguments)
+            val supplied = length arguments
+          in
+            case arity head of
+                SOME total =>
+                  if total > supplied andalso
+                     List.exists MFH.is_fun_type
+                       (List.drop (domains total (Term.type_of head),
+                                   supplied))
+                  then MFH.eta_expand rebuilt (total - supplied)
+                  else rebuilt
+              | NONE => rebuilt
+          end
+    in walk original end
+
+  fun polarity_index Util.Pos = 0
+    | polarity_index Util.Neg = 1
+    | polarity_index Util.Neut = 2
+
+  (* Boxing works on shared terms, one result per
+     distinct (subterm, polarity) under one environment of renamed binders,
+     one per distinct (term, type) in the coercions.  An environment carries
+     its own table, since a binder's replacement changes what its body
+     becomes.  [shared] lists the variables of the nondefinitions; see the
+     variable case below. *)
+  fun box_fun_and_pair_core context def shared original =
+    MFH.with_sharing_memo (fn () =>
     let
       val original_vars = Term.all_vars original
-      fun positive_existential polarity existential =
+      fun boxes_by_polarity polarity existential =
+        polarity = Util.Neut orelse
         (polarity = Util.Pos andalso existential) orelse
         (polarity = Util.Neg andalso not existential)
+      (* A pair-typed binder with more leaves
+         than a relation has columns is boxed whatever its polarity. *)
+      fun is_wide_tuple ty =
+        MFH.is_pair_type ty andalso
+        length (MFH.factor_types ty) > Refute_Forl.max_arity 2
       fun type_size ty =
         if Type.is_vartype ty then 1
         else 1 + List.foldl (op +) 0
           (map type_size (#Args (Type.dest_thy_type ty)))
-      val env_lookup = AList.lookup (Lib.uncurry Term.aconv)
-      fun rebind environment variable new_ty body =
+      type environment =
+        {pairs : (term * term) list,
+         memo : ((term * int), term) Redblackmap.dict ref}
+      fun new_environment pairs : environment =
+        {pairs = pairs,
+         memo = ref (Redblackmap.mkDict (fn ((t1, p1), (t2, p2)) =>
+           case Term.compare (t1, t2) of
+               EQUAL => Int.compare (p1, p2)
+             | order => order))}
+      fun env_lookup ({pairs, ...} : environment) =
+        AList.lookup (Lib.uncurry Term.aconv) pairs
+      fun rebind ({pairs, ...} : environment) variable new_ty body =
         let
+          val environment = pairs
           val (name, _) = Term.dest_var variable
           (* A changed binder type may coincide with a free representation
              variable.  Also avoid replacements of outer binders whose
@@ -2184,16 +2320,27 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           val variable' = Term.variant
             (original_vars @ map #2 environment)
             (Term.mk_var (name, new_ty))
-        in (variable', body, (variable, variable') :: environment) end
+        in
+          (variable', body,
+           new_environment ((variable, variable') :: environment))
+        end
       fun quantifier environment polarity existential candidate =
         let
           val (variable, body) =
             if existential then boolSyntax.dest_exists candidate
             else boolSyntax.dest_forall candidate
           val old_ty = Term.type_of variable
+          (* A function-typed binder is boxed, whatever the quantifier and
+             its polarity: a universal over a box below its exact card keeps
+             the incomplete-type guard of [choose_reps_in_nut].  Other types
+             keep the polarity rule: a boxed pair-typed universal is one box
+             atom that is never split. *)
           val new_ty =
-            if polarity = Util.Neut orelse
-               positive_existential polarity existential then
+            (* a wide tuple is boxed (see [is_wide_tuple]) *)
+            if is_wide_tuple old_ty then
+              MFH.box_type context MFH.InPair old_ty
+            else if MFH.is_fun_type old_ty orelse
+               boxes_by_polarity polarity existential then
               MFH.box_type context MFH.InFunLHS old_ty
             else old_ty
           val (variable', body', environment') =
@@ -2245,6 +2392,34 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
             (callable, MFH.coerce_term context domain_ty old_argument_ty
               argument')
         end
+      (* A built-in keeps its signature, with each
+         type variable instantiated by a type that has a function type in it
+         taken as the box type a bound variable of that type has: [TC] over
+         sets is [TC] over the boxes of sets.  An operand of function type
+         stays an unboxed value, as the encoder reads it, and no coercion
+         between the signature and a boxed operand makes a binder over an
+         unboxed function type. *)
+      and built_in_signature candidate ty =
+        case Lib.total Term.dest_thy_const candidate of
+            NONE => ty
+          | SOME {Thy, Name, ...} =>
+              let
+                fun has_function candidate_ty =
+                  MFH.is_fun_type candidate_ty orelse
+                  (not (Type.is_vartype candidate_ty) andalso
+                   List.exists has_function
+                     (#Args (Type.dest_thy_type candidate_ty)))
+                val generic = Term.type_of
+                  (Term.prim_mk_const {Thy = Thy, Name = Name})
+                val boxed = map (fn {redex, residue} =>
+                  {redex = redex,
+                   residue =
+                     if has_function residue then
+                       MFH.box_type context MFH.InFunLHS residue
+                     else residue})
+                  (Type.match_type generic ty)
+              in Type.type_subst boxed generic end
+              handle HOL_ERR _ => ty
       and constant candidate =
         let
           val ty = Term.type_of candidate
@@ -2264,18 +2439,38 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
               in
                 Type.-->(Type.-->(boxed_result, Type.bool), boxed_result)
               end
-            else if MFH.is_built_in_const candidate then ty
+            else if MFH.is_built_in_const candidate then
+              built_in_signature candidate ty
             else if MFH.is_nonfree_constr candidate then
               MFH.box_type context MFH.InConstr ty
             else if (case Lib.total Term.dest_var candidate of
                         SOME (name, _) => MFN.is_sel name
-                      | NONE => MFH.is_record_get candidate) then
+                      | NONE => MFH.is_record_get context candidate) then
               MFH.box_type context MFH.InSel ty
             else MFH.box_type context MFH.InExpr ty
         in
           MFH.retype_constant "box" candidate new_ty
         end
-      and recurse environment polarity candidate =
+      and recurse (environment : environment) polarity candidate =
+        if Term.is_comb candidate orelse Term.is_abs candidate then
+          let
+            val _ = MFH.tally MFH.box_counts
+            val key = (candidate, polarity_index polarity)
+          in
+            case Redblackmap.peek (!(#memo environment), key) of
+                SOME result => result
+              | NONE =>
+                  let
+                    val _ = MFH.enter MFH.box_counts
+                    val result = recurse_step environment polarity candidate
+                  in
+                    #memo environment :=
+                      Redblackmap.insert (!(#memo environment), key, result);
+                    result
+                  end
+          end
+        else recurse_step environment polarity candidate
+      and recurse_step environment polarity candidate =
         if boolSyntax.is_forall candidate then
           quantifier environment polarity false candidate
         else if boolSyntax.is_exists candidate then
@@ -2310,8 +2505,17 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         else if Term.is_abs candidate then
           let
             val (variable, body) = Term.dest_abs candidate
+            (* A function-typed lambda binder is boxed like a quantifier's. *)
+            val variable_ty = Term.type_of variable
             val (variable', body', environment') =
-              rebind environment variable (Term.type_of variable) body
+              rebind environment variable
+                (* a wide tuple is boxed *)
+                (if is_wide_tuple variable_ty then
+                   MFH.box_type context MFH.InPair variable_ty
+                 else if MFH.is_fun_type variable_ty then
+                   MFH.box_type context MFH.InFunLHS variable_ty
+                 else variable_ty)
+                body
           in
             Term.mk_abs (variable', recurse environment' Util.Neut body')
           end
@@ -2357,8 +2561,19 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         else if Term.is_const candidate then constant candidate
         else candidate
     in
-      recurse [] Util.Pos original
-    end
+      recurse (new_environment []) Util.Pos original
+    end)
+
+  (* Tests compare each result with the
+     unshared implementation's; it is called with the context, the
+     definition flag, the shared variables, the pass's input and its
+     output. *)
+  val box_check : (context -> bool -> term list -> term -> term -> unit) ref =
+    ref (fn _ => fn _ => fn _ => fn _ => fn _ => ())
+
+  fun box_fun_and_pair_in_term context def shared original =
+    let val result = box_fun_and_pair_core context def shared original
+    in (!box_check) context def shared original result; result end
 
   fun do_tail context def destroy_constrs term =
     let
@@ -2379,22 +2594,61 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       |> simplify_constrs_and_sels context
       |> distribute_quantifiers
       |> push_quantifiers_inward
-      |> close_form
+      |> close_form_boxed context
     end
 
-  fun preprocess_formulas
+  (* A test sees each preprocessed problem: it is
+     given a function that makes a fresh context for the problem, the
+     context that was used, the negated goal and the result. *)
+  val preprocess_check :
+    ((unit -> context) -> context -> term ->
+     term list * term list * term list * bool * bool * bool -> unit) ref =
+    ref (fn _ => fn _ => fn _ => fn _ => ())
+
+  (* The passes of preprocessing report to
+     [note] before each starts, the passes over the axioms before each
+     axiom, and [note] may end the call there.  [pass_observer] sees the
+     same text after it; a test makes a pass slow with it. *)
+  val pass_observer : (string -> unit) ref = ref (fn _ => ())
+
+  fun counted pass done total =
+    pass ^ ", " ^ Int.toString done ^ " of " ^ Int.toString total
+
+  fun preprocess_formulas_noting (note : string -> unit)
         (context as
           {binary_ints, boxes, destroy_constrs, needs, ...} : context)
         assumptions negated =
     let
-      val prepared = negated
-        |> MFH.unfold_defs_in_term context
+      (* a pass reports to [note] *)
+      fun pass text = (note text; !pass_observer text)
+      (* [f] over [items], each counted before it starts. *)
+      fun map_counted name f items =
+        let
+          val total = length items
+          val done = ref 0
+        in
+          map (fn item =>
+            (pass (counted name (!done) total);
+             done := !done + 1;
+             f item)) items
+        end
+      (* the passes over the goal, one by one *)
+      val _ = pass "unfolding the goal"
+      val unfolded = MFH.unfold_defs_in_term context negated
+      val _ = pass "closing and skolemizing the goal"
+      val skolemized = unfolded
         |> close_form
         |> skolemize_term_and_more context max_skolem_depth
-        |> specialize_consts_in_term context false 0
+      val _ = pass "specializing constants of the goal"
+      val prepared = specialize_consts_in_term context false 0 skolemized
+      (* a pass reports before it starts *)
+      val _ = pass "collecting axioms"
       val (nondefinitions, definitions, got_all_mono_user_axioms,
            no_poly_user_axioms) =
         axioms_for_term context assumptions prepared
+      val _ = pass ("choosing binary integers over " ^
+        Int.toString (length nondefinitions) ^ " axioms and " ^
+        Int.toString (length definitions) ^ " definitions")
       (* A concrete-width word is its own numeric carrier: the encoder reads
          a word atom's value from its universe index, which is its Kodkod
          integer only while [int_bounds] stays sequential - that is, while
@@ -2425,15 +2679,28 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         else all_axioms
       val uncurry_table =
         if box then
-          List.foldl (fn (term, table) =>
-            add_to_uncurry_table context term table) [] uncurry_terms
-        else []
+          let
+            val total = length uncurry_terms
+            val done = ref 0
+          in
+            (* each term is counted *)
+            List.foldl (fn (term, table) =>
+              (pass (counted "building the uncurry table" (!done) total);
+               done := !done + 1;
+               add_to_uncurry_table context term table))
+              (empty_uncurry_table ()) uncurry_terms
+          end
+        else empty_uncurry_table ()
       fun before_box term =
         let
           val binarized =
             if binarize then binarize_nat_and_int_in_term term else term
         in
-          if box then uncurry_term uncurry_table binarized else binarized
+          if box then
+            binarized
+            |> eta_expand_partial context
+            |> uncurry_term uncurry_table
+          else binarized
         end
       (* [deviation from upstream] Binarization and uncurrying retype
          variables, and [box_fun_and_pair_in_term] tells a shared variable
@@ -2454,19 +2721,30 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         else before_box term
       val need_ts =
         case needs of
-            SOME terms => map (fn term =>
+            (* counted *)
+            SOME terms => map_counted "boxing the needed values" (fn term =>
               do_middle false (MFH.unfold_defs_in_term context term)) terms
           (* Upstream leaves automatic needed-value inference as a FIXME.
              NONE therefore deliberately enables no needed-value reasoning. *)
           | NONE => []
-      val nondefinitions' = map (fn term =>
+      (* the axioms and definitions are counted *)
+      val nondefinitions' = map_counted "boxing the axioms" (fn term =>
         do_tail context false destroy_constrs (do_middle false term))
         nondefinitions
-      val definitions' = map (fn term =>
+      val definitions' = map_counted "boxing the definitions" (fn term =>
         do_tail context true destroy_constrs (do_middle true term))
         definitions
+      (* the box invariant is checked on the result *)
+      val _ = pass "checking the box invariant"
+      (* nothing is boxed when the configuration turns boxing off *)
+      val _ = if box then MFH.check_boxed_binders
+                (nondefinitions' @ definitions' @ need_ts) else ()
     in
       (nondefinitions', definitions', need_ts, got_all_mono_user_axioms,
        no_poly_user_axioms, binarize)
     end
+
+  (* the unnoted form *)
+  fun preprocess_formulas context assumptions negated =
+    preprocess_formulas_noting (fn _ => ()) context assumptions negated
 end

@@ -11,7 +11,17 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   type const_table = term list KNametab.table
   type special_fun = (term * int list * term list) * term
-  type wf_cache = (term * (bool * bool)) list
+  (* The caches of one context are maps; the
+     well-foundedness cache numbers its entries, so that they are reported
+     in the order they were proved. *)
+  type wf_cache =
+    {entries : (term, int * (bool * bool)) Redblackmap.dict, next : int}
+
+  (* Every special function made so far, newest first, and the same by the
+     function each specializes. *)
+  type special_funs =
+    {entries : special_fun list, count : int,
+     index : (term, ((int list * term list) * term) list) Redblackmap.dict}
   type iterator_info =
     {pred : term, preds : term list, arg_tys : hol_type list,
      arg_tyss : hol_type list list, gfp : bool, token : string}
@@ -31,7 +41,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      (* Derived from a [p = lfp F] (or [gfp]) definition, whose leastness
         is the definition's. *)
      derived : bool}
-  type fixpoint_cache = (kname * fixpoint_group option) list
+  type fixpoint_cache = fixpoint_group option KNametab.table
   type type_operator = {Thy : string, Tyop : string}
   type ersatz = {original : kname, replacement : kname}
   datatype registration_origin = Explicit | Harvested
@@ -257,6 +267,26 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun install_input origin descriptor class =
     set_entry (Refute_RegistrationData.operator descriptor) class origin
       (SOME descriptor)
+  (* How often a definition was looked up in the
+     tables, how often a registry was enumerated and how often the properties
+     of a constant were searched for, which the selftests
+     read. *)
+  type lookup_counts =
+    {definitions : int ref, registry_scans : int ref,
+     equational_checks : int ref}
+
+  (* The questions the unfolding asks per constant occurrence.  A context
+     answers them from tables built once ([indexed_lookups]); a test can
+     put others in the context's cell. *)
+  type lookups =
+    {case_info : term -> (int * int) option,
+     whacked : term -> bool,
+     replacement : term -> term option,
+     ersatz_call : term -> term -> bool,
+     record_get : term -> int option,
+     record_update : term -> int option,
+     definition : term -> (bool * term * int) option}
+
   type mf_context =
     {max_bisim_depth : int,
      boxes : (hol_type option * bool option) list,
@@ -291,13 +321,21 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      definition_successors : (term, term list) Redblackmap.dict ref,
      underdetermined : term list ref,
      choice_guard_inserted : bool ref,
-     choice_empty_cache : (term * bool) list ref,
+     choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
      skolems : skolem_info list ref,
-     special_funs : special_fun list ref,
+     special_funs : special_funs ref,
      wf_cache : wf_cache ref,
-     constr_cache : (hol_type * term list) list ref}
+     constr_cache : (hol_type, term list) Redblackmap.dict ref,
+     (* The word and char literals of the problem by
+        type, and the word operations that had no table row at a fragment
+        carrier, which became unknown values. *)
+     word_literals : (hol_type * IntInf.int list) list ref,
+     unknown_ops : string list ref,
+     counts : lookup_counts,
+     lookups : lookups ref,
+     equational_memo : (term, unit) Redblackmap.dict ref}
 
   (* Upstream's ground theorem hash and vestigial unrolled-predicate ref are
      deliberately absent: nothing in this port reads either. *)
@@ -796,6 +834,19 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     let val (domains, range) = boolSyntax.strip_fun ty
     in List.exists is_char_type (domains @ [range]) end
 
+  (* The width of a value-list carrier: a word
+     type's own, and 8 for [:char], whose values are the codes below 256. *)
+  fun carrier_width ty =
+    case word_dimension ty of
+        SOME width => SOME width
+      | NONE => if is_char_type ty then SOME 8 else NONE
+
+  (* The value a char literal stands for. *)
+  fun char_literal_code term =
+    if is_char_literal term then
+      Lib.total numSyntax.int_of_term (#2 (Term.dest_comb term))
+    else NONE
+
   (* The built-in orders on [num] and [int], with their carrier and
      whether they are strict. *)
   val order_consts =
@@ -840,7 +891,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      direct tier of D4: literals through [n2w]/[w2n], the modular ring, the
      unsigned and signed orders, and the bitwise/shift group.  Everything else
      at a word type is refused by name in [unfold_defs_in_term]. *)
-  val word_built_in_consts =
+  val word_tier_consts =
     [({Thy = "words", Name = "n2w"}, 0),
      ({Thy = "words", Name = "w2n"}, 0),
      ({Thy = "words", Name = "word_add"}, 0),
@@ -863,6 +914,20 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      ({Thy = "words", Name = "word_gt"}, 2),
      ({Thy = "words", Name = "word_ge"}, 2)]
 
+  (* Every row of the word operation registry is
+     built in too: an operation with a row is encoded from its table, not
+     unfolded and not an unknown value. *)
+  val word_built_in_consts =
+    word_tier_consts @
+    List.mapPartial (fn (row : Refute_ModelFinder_Words.row) =>
+      let val key = {Thy = #Thy row, Name = #Name row}
+      in
+        if #Thy row <> "words" orelse
+           List.exists (fn (other, _) => same_key key other)
+             word_tier_consts then NONE
+        else SOME (key, 0)
+      end) Refute_ModelFinder_Words.rows
+
   (* The direct tier at [:char]: the two morphisms, which are the carrier's
      numbering, and the four orders, which are that numbering's order.
      Everything else on characters is an ordinary definition and unfolds. *)
@@ -874,15 +939,31 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      ({Thy = "string", Name = "char_gt"}, 2),
      ({Thy = "string", Name = "char_ge"}, 2)]
 
-  fun key_lookup key table = Lib.op_assoc1 same_key key table
+  (* The tables above are searched by key a few
+     times per constant occurrence, so each is indexed once, at load; the
+     first row of a key wins, as it did in the list. *)
+  fun first_row_index rows =
+    List.foldl (fn ((key, value), table) =>
+      if KNametab.defined table key then table
+      else KNametab.update (key, value) table) KNametab.empty rows
 
-  fun keyed_built_in_arity table key = key_lookup key table
+  val generic_index = first_row_index built_in_consts
+  val word_index = first_row_index word_built_in_consts
+  val char_index = first_row_index char_built_in_consts
 
-  val generic_built_in_arity = keyed_built_in_arity built_in_consts
+  (* Buckets are newest-first, as [KNametab.cons_list] leaves them. *)
+  val typed_index =
+    List.foldl (fn (((key, ty), arity), table) =>
+      KNametab.cons_list (key, (ty, arity)) table)
+      KNametab.empty built_in_typed_consts
+
+  fun keyed_built_in_arity index key = KNametab.lookup index key
+
+  val generic_built_in_arity = keyed_built_in_arity generic_index
 
   fun typed_built_in_arity key ty =
-    AList.lookup (fn ((key, ty), (other, other_ty)) =>
-      same_key key other andalso ty = other_ty) built_in_typed_consts (key, ty)
+    Option.map #2 (List.find (fn (other_ty, _) => ty = other_ty)
+      (rev (KNametab.lookup_list typed_index key)))
 
   (* Both carriers' tables are single-theory, so the theory name decides
      before the type guard runs.  That matters: these two are reached
@@ -892,13 +973,13 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun word_built_in_arity key ty =
     if #Thy key <> "words" then NONE
     else if Option.isSome (word_op_dimension ty) then
-      keyed_built_in_arity word_built_in_consts key
+      keyed_built_in_arity word_index key
     else NONE
 
   fun char_built_in_arity key ty =
     if #Thy key <> "string" then NONE
     else if is_char_op_type ty then
-      keyed_built_in_arity char_built_in_consts key
+      keyed_built_in_arity char_index key
     else NONE
 
   (* The four built-in tables searched in one order, first hit wins.  A
@@ -910,12 +991,14 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        fn () => word_built_in_arity key ty,
        fn () => char_built_in_arity key ty]
 
-  (* Outside the direct tier a word operation is refused by name rather than
-     unfolded: the definitions of width changes, bit fields and rotations run
-     through [fcp] indexing, which no encoder reads, so unfolding them only
+  (* Outside the direct tier a word operation is not unfolded: the
+     definitions of width changes, bit fields and rotations run through
+     [fcp] indexing, which no encoder reads, so unfolding them only
      replaces a precise complaint with an obscure one.  The net is every
-     word-typed constant of the word and fcp theories that the tier omits. *)
-  fun unencoded_word_reason constant =
+     word-typed constant of the word and fcp theories that the tier omits.
+     Such an operation is an unknown value named
+     in the outcome's reasons, not a declined goal; it was refused by name. *)
+  fun unencoded_word_op constant =
     let
       val {Thy, Name, ...} = Term.dest_thy_const constant
       val key = {Thy = Thy, Name = Name}
@@ -923,9 +1006,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     in
       if (Thy = "words" orelse Thy = "fcp") andalso
          Option.isSome (word_op_dimension ty) andalso
-         not (List.exists (fn (other, _) => same_key key other)
-                word_built_in_consts) then
-        SOME ("word operation " ^ Thy ^ "$" ^ Name ^ " is not encoded")
+         not (KNametab.defined word_index key) then
+        (* the name only; the reason is worded where it is reported *)
+        SOME (Thy ^ "$" ^ Name)
       else NONE
     end handle HOL_ERR _ => NONE
 
@@ -1090,9 +1173,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         latest :: _ => normalized_rhs_of latest
       | [] => NONE
 
-  fun def_of_const_ext
-        ({def_tables = (unfold_table, fallback_table), ...} : mf_context)
-        constant =
+  fun tick counter = counter := !counter + 1
+
+  fun raw_def_of_const_ext (unfold_table, fallback_table) constant =
     case Lib.total Term.dest_var constant of
         SOME (name, _) =>
           if Refute_ModelFinder_Names.is_reserved_name name andalso
@@ -1104,6 +1187,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                SOME definition => SOME (true, definition)
              | NONE => Option.map (fn definition => (false, definition))
                  (get_def_of_const fallback_table constant))
+
+  (* The definition of a constant instance, whether it is inlined whatever
+     its size, and its size; looked up in the tables once. *)
+  fun def_info_of_const ({lookups, ...} : mf_context) constant =
+    #definition (!lookups) constant
+
+  fun def_of_const_ext context constant =
+    Option.map (fn (force, definition, _) => (force, definition))
+      (def_info_of_const context constant)
 
   fun def_of_const context = Option.map #2 o def_of_const_ext context
 
@@ -1244,8 +1336,13 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     standard_user_props presentations
     |> List.mapPartial (equationalize_term "user definition")
 
-  fun make_tables () =
+  (* how often the theory ancestry was scanned *)
+  val ancestry_scans : int ref = ref 0
+
+  (* built once per theory state, see below *)
+  fun build_tables () =
     let
+      val _ = ancestry_scans := !ancestry_scans + 1
       val presentations = live_userdefs ()
       val fallback_props = standard_user_props presentations @
         raw_standard_props presentations
@@ -1280,6 +1377,85 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        choice_spec_table = choice_table}
     end
 
+  (* The theory-wide tables are built from the
+     whole theory ancestry, which takes seconds on a large theory, so they
+     are kept across calls.  What they were built from is the theory (every
+     event of the theory database but a temporary binding gives
+     [theory_generation] a fresh value) and the three theorem sets they
+     read.  A call finds its tables again only when neither changed, and
+     otherwise builds them anew.  The generation and the caches live in the
+     context, so a restored or pinned context, which fires no theory event,
+     reads only what was built in it.  [ancestry_scans] counts the builds,
+     which the selftests read. *)
+  val theory_generation : unit ref Refute_Session.state =
+    Refute_Session.state "theory_generation" (ref ())
+
+  val _ = Theory.register_hook
+    ("Refute_ModelFinder_HOL.theory_generation", fn delta =>
+      let
+        val temporary =
+          case delta of
+              TheoryDelta.NewBinding (name, _) => Theory.is_temp_binding name
+            | TheoryDelta.UpdBinding (name, _) => Theory.is_temp_binding name
+            | TheoryDelta.DelBinding name => Theory.is_temp_binding name
+            | _ => false
+      in
+        if temporary then ()
+        else Refute_Session.publish theory_generation (fn _ => ref ())
+      end)
+
+  (* [userdefs] names each registered definition presentation: a
+     [DefnBase.register_defn] on an existing theorem changes the tables
+     without any theory delta.  It reads them through [live_userdefs],
+     for the stale entries described there. *)
+  type theory_stamp =
+    {generation : unit ref, sets : thm list list,
+     userdefs : KernelSig.kernelname list}
+
+  fun theory_stamp () : theory_stamp =
+    {generation = Refute_Session.read theory_generation,
+     sets = map (fn set => #getDB set ())
+       [Refute_Core.refute_unfold, Refute_Core.refute_simp,
+        Refute_Core.refute_psimp],
+     userdefs = map #thmname (live_userdefs ())}
+
+  fun same_theory_stamp (left : theory_stamp) (right : theory_stamp) =
+    #generation left = #generation right andalso
+    #userdefs left = #userdefs right andalso
+    ListPair.allEq (fn (lefts, rights) =>
+      ListPair.allEq (fn (l, r) =>
+        Portable.pointer_eq (l, r) orelse
+        (Term.aconv (Thm.concl l) (Thm.concl r) andalso
+         HOLset.equal (Thm.hypset l, Thm.hypset r))) (lefts, rights))
+      (#sets left, #sets right)
+
+  (* Concurrent calls may build the same value twice; either is right for
+     the stamp it was taken under, and the later store wins. *)
+  fun cached_over_theory
+        (cell : (theory_stamp * 'a) option Refute_Session.state)
+        (build : unit -> 'a) : 'a =
+    let
+      val stamp = theory_stamp ()
+      fun rebuild () =
+        let val value = build ()
+        in Refute_Session.update cell (fn _ => SOME (stamp, value)); value end
+    in
+      case Refute_Session.read cell of
+          SOME (stored, value) =>
+            if same_theory_stamp stored stamp then value else rebuild ()
+        | NONE => rebuild ()
+    end
+
+  type tables =
+    {def_tables : const_table * const_table,
+     simp_table : const_table, psimp_table : const_table,
+     choice_spec_table : term list KNametab.table}
+
+  val tables_cache : (theory_stamp * tables) option Refute_Session.state =
+    Refute_Session.state "tables_cache" NONE
+
+  fun make_tables () = cached_over_theory tables_cache build_tables
+
   val core_theories = "bool" :: Theory.ancestry "bool"
 
   fun is_core_theory theory = Lib.mem theory core_theories
@@ -1287,11 +1463,18 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   val nondefs_key : term list Refute_Core.call_key = Refute_Core.call_key ()
 
   (* Shared by every backend of one Refute call. *)
+  (* kept across calls, see [make_tables] *)
+  val nondefs_cache :
+      (theory_stamp * term list) option Refute_Session.state =
+    Refute_Session.state "nondefs_cache" NONE
+
   fun all_nondefs_of () =
     Refute_Core.call_memo nondefs_key (fn () =>
-      oldest_first_theories ()
-      |> List.filter (not o is_core_theory)
-      |> List.concat o map (map (theorem_term o #2) o axioms_of))
+      cached_over_theory nondefs_cache (fn () =>
+        (ancestry_scans := !ancestry_scans + 1;
+         oldest_first_theories ()
+         |> List.filter (not o is_core_theory)
+         |> List.concat o map (map (theorem_term o #2) o axioms_of))))
 
   fun is_poly_term term = not (null (Term.type_vars_in_term term))
 
@@ -1636,9 +1819,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
            to ignore a definition the equation can be derived from. *)
         fun cache_derived () =
           let val derived = derived_fixpoint_group context constant
-          in fixpoint_cache := (key, derived) :: !fixpoint_cache; derived end
+          in
+            fixpoint_cache := KNametab.update (key, derived) (!fixpoint_cache);
+            derived
+          end
       in
-        case key_lookup key (!fixpoint_cache) of
+        case KNametab.lookup (!fixpoint_cache) key of
             SOME result => result
           | NONE =>
               if kind = NoFp then cache_derived ()
@@ -1673,9 +1859,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                            {kind = kind, stem = stem, members = members,
                             rules = rules, cases = cases, derived = false}
                          fun install (member, entries) =
-                           (member, SOME group) ::
-                           List.filter (fn (other, _) =>
-                             not (same_key other member)) entries
+                           KNametab.update (member, SOME group) entries
                          val _ = fixpoint_cache :=
                            List.foldl install (!fixpoint_cache) members
                          val _ = intro_table := List.foldl
@@ -1789,11 +1973,33 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun is_fixpoint_pred_const context constant =
     Term.is_const constant andalso is_raw_inductive_pred context constant
 
+  (* Most constants have no row in either table,
+     so the key is looked up before the properties are searched for the
+     ones that match this instance, which is what costs.  Both keys a
+     lookup may use are tried, the constant's and its original's. *)
+  fun has_entries table constant =
+    (case Lib.total const_key constant of
+         SOME key => KNametab.defined table key
+       | NONE => false) orelse
+    (case Lib.total original_const_key constant of
+         SOME key => KNametab.defined table key
+       | NONE => false)
+
+  (* A constant instance that has such properties keeps them: tables only
+     gain rows, so a yes is remembered. *)
   fun is_raw_equational_fun
-        (context as {simp_table, psimp_table, ...} : mf_context) constant =
-    not (is_fixpoint_pred_const context constant) andalso
-    (not (null (def_props_for_const (!simp_table) constant)) orelse
-     not (null (def_props_for_const psimp_table constant)))
+        (context as {simp_table, psimp_table, counts, equational_memo, ...}
+           : mf_context) constant =
+    Redblackmap.peek (!equational_memo, constant) = SOME () orelse
+    ((has_entries (!simp_table) constant orelse
+      has_entries psimp_table constant) andalso
+     (tick (#equational_checks counts);
+      not (is_fixpoint_pred_const context constant)) andalso
+     (not (null (def_props_for_const (!simp_table) constant)) orelse
+      not (null (def_props_for_const psimp_table constant))) andalso
+     (equational_memo :=
+        Redblackmap.insert (!equational_memo, constant, ());
+      true))
 
   fun is_equational_fun context constant =
     is_raw_equational_fun context constant orelse
@@ -2847,13 +3053,14 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         else wf_override wfs constant
       fun cached [] = NONE
         | cached (member :: rest) =
-            (case List.find (fn (other, _) => Term.aconv other member)
-                    (!wf_cache) of
+            (case Redblackmap.peek (#entries (!wf_cache), member) of
                  SOME (_, (_, result)) => SOME result
                | NONE => cached rest)
       fun remember kind result = wf_cache :=
-        List.foldl (fn (member, entries) =>
-          (member, (kind = Gfp, result)) :: entries)
+        List.foldl (fn (member, {entries, next}) =>
+          {entries = Redblackmap.insert
+             (entries, member, (next, (kind = Gfp, result))),
+           next = next + 1})
           (!wf_cache) members
     in
       case override of
@@ -2916,7 +3123,11 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
               "was proved well-founded; Refute can compute it efficiently\n"
             else
               "could not be proved well-founded; Refute might need to " ^
-              "unroll it\n"))) (rev (!wf_cache))
+              "unroll it\n")))
+        (map (fn (constant, (_, value)) => (constant, value))
+           (Listsort.sort (fn ((_, (left, _)), (_, (right, _))) =>
+              Int.compare (left, right))
+              (Redblackmap.listItems (#entries (!wf_cache)))))
 
   fun is_equational_fun_surely_complete context constant =
     case equational_fun_axioms context constant of
@@ -4408,12 +4619,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     else
       [ty]
 
-  fun int_of_numeral value =
-    Arbint.toInt value
-    handle Overflow =>
-      raise Util.TOO_LARGE
-        ("Refute_ModelFinder_HOL.int_of_numeral",
-         "numeral does not fit in int")
+  (* A numeral beyond ML's [int] is
+     unrepresentable at any carrier, so it is no error here. *)
+  fun int_of_numeral value = SOME (Arbint.toInt value) handle Overflow => NONE
 
   fun is_funbox_type ty =
     Refute_ModelFinder_Names.is_refute_type
@@ -4858,6 +5066,22 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     {Thy = Refute_ModelFinder_Names.refute_theory,
      Tyop = Refute_ModelFinder_Names.pairbox_tyop, Args = [left, right]}
 
+  (* [ty] with every function and pair box replaced by the type it boxes. *)
+  fun unbox_type ty =
+    if Type.is_vartype ty then ty
+    else
+      let val {Thy, Tyop, Args} = Type.dest_thy_type ty
+      in
+        if is_funbox_type ty then
+          Type.--> (unbox_type (List.nth (Args, 0)),
+                    unbox_type (List.nth (Args, 1)))
+        else if is_pairbox_type ty then
+          pairSyntax.mk_prod
+            (unbox_type (List.nth (Args, 0)), unbox_type (List.nth (Args, 1)))
+        else
+          Type.mk_thy_type {Thy = Thy, Tyop = Tyop, Args = map unbox_type Args}
+      end
+
   fun unarize_unbox_etc_type ty =
     if ty = unsigned_bitword_type then num_type
     else if ty = signed_bitword_type then int_type
@@ -4925,8 +5149,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   fun is_boxing_worth_it context position ty =
     if is_fun_type ty then
-      (position = InPair orelse position = InFunLHS) andalso
-      not (is_boolean_type (#2 (boolSyntax.strip_fun ty)))
+      (* A function type is boxed whatever its
+         result, so sets and relations are boxes too: a set argument is one
+         atom instead of a column per element, which keeps relations under
+         Kodkod's tuple limit.  Decided here once, from the shape of the
+         type. *)
+      position = InPair orelse position = InFunLHS
     else if is_pair_type ty then
       let val (left, right) = pairSyntax.dest_prod ty
       in
@@ -5459,12 +5687,13 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   fun data_type_constrs
         ({constr_cache, ...} : mf_context) ty =
-    case List.find (fn (cached, _) => cached = ty) (!constr_cache) of
-        SOME (_, constructors) => constructors
+    case Redblackmap.peek (!constr_cache, ty) of
+        SOME constructors => constructors
       | NONE =>
           let val constructors = uncached_data_type_constrs ty
           in
-            constr_cache := (ty, constructors) :: !constr_cache;
+            constr_cache := Redblackmap.insert (!constr_cache, ty,
+              constructors);
             constructors
           end
 
@@ -5745,29 +5974,48 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       end)
       (first_unregistered_typedef terms)
 
-  fun find_field which term =
+  (* The accessors and updaters of every record
+     type, by key, the position of the field in its record; indexed once
+     per context.  The first type in the type base that has the field
+     wins, as in the search it replaces. *)
+  fun record_field_indexes ({registry_scans, ...} : lookup_counts) =
     let
-      val key = original_const_key term
-      fun search_type info =
+      val _ = tick registry_scans
+      fun add_type (info, (accessors, updaters)) =
         let
-          val ty = TypeBasePure.ty_of info
-          fun search (_, []) = NONE
-            | search (index, (field, data) :: rest) =
-                if same_key (original_const_key (which data)) key then
-                  SOME {record_ty = ty, index = index,
-                        field = field, info = data}
-                else search (index + 1, rest)
+          fun add_field ((index, (_, data)), (accessors, updaters)) =
+            let
+              fun add which table =
+                let val key = original_const_key (which data)
+                in
+                  if KNametab.defined table key then table
+                  else KNametab.update (key, index) table
+                end
+            in
+              (add #accessor accessors, add #fupd updaters)
+            end
         in
-          search (0, TypeBasePure.fields_of info)
-        end
+          List.foldl add_field (accessors, updaters)
+            (Lib.enumerate 0 (TypeBasePure.fields_of info))
+        end handle HOL_ERR _ => (accessors, updaters)
+      val (accessors, updaters) =
+        List.foldl add_type (KNametab.empty, KNametab.empty)
+          (Refute_TypeBase.elts ())
+      fun lookup table term =
+        KNametab.lookup table (original_const_key term)
+        handle HOL_ERR _ => NONE
     in
-      Lib.get_first search_type (Refute_TypeBase.elts ())
-    end handle HOL_ERR _ => NONE
+      (lookup accessors, lookup updaters)
+    end handle HOL_ERR _ => (K NONE, K NONE)
 
-  fun dest_record_get term = find_field #accessor term
-  fun dest_record_update term = find_field #fupd term
-  fun is_record_get term = Option.isSome (dest_record_get term)
-  fun is_record_update term = Option.isSome (dest_record_update term)
+  fun dest_record_get ({lookups, ...} : mf_context) term =
+    #record_get (!lookups) term
+  fun dest_record_update ({lookups, ...} : mf_context) term =
+    #record_update (!lookups) term
+  fun is_record_get context term =
+    Option.isSome (dest_record_get context term)
+  fun is_record_update context term =
+    Option.isSome (dest_record_update context term)
 
   fun is_named_const expected term =
     same_key (original_const_key term) expected handle HOL_ERR _ => false
@@ -6193,25 +6441,199 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       search term
     end
 
-  fun eta_contract term =
-    if Term.is_abs term then
-      let
-        val (variable, body) = Term.dest_abs term
-        val contracted_body = eta_contract body
+  (* The boxing pass and its coercions work on
+     shared terms.  A term the pass builds shares its subterms (a coercion
+     of a pair copies its operand once per component), so a walk that treats
+     it as a tree is exponential in the depth of the sharing; upstream's
+     terms are ML values and are walked as trees too.  While
+     [with_sharing_memo] runs, [eta_contract] and [coerce_term] answer a
+     term they have seen from a table keyed by [Term.compare] (which
+     short-cuts a physically shared node), so each distinct node is entered
+     once.  The counters say how often each memo was asked and how often it
+     had to compute. *)
+  type sharing_counts = {lookups : int ref, entered : int ref}
+  fun new_sharing_counts () : sharing_counts =
+    {lookups = ref 0, entered = ref 0}
+  val box_counts = new_sharing_counts ()
+  val coerce_counts = new_sharing_counts ()
+  val eta_counts = new_sharing_counts ()
+
+  (* The box invariant: after preprocessing no
+     bound variable has a function type that is not boxed.  The pass over
+     the preprocessed terms counts the binders it looks at ([checked], each
+     distinct abstraction of a term once) and those that break the rule
+     ([unboxed]); with [strict_binder_check] set, as the selftests do, a
+     violation raises. *)
+  val binder_checked = ref 0
+  val binder_unboxed = ref 0
+  val strict_binder_check = ref false
+
+  fun reset_sharing_counts () =
+    (List.app (fn ({lookups, entered} : sharing_counts) =>
+                 (lookups := 0; entered := 0))
+       [box_counts, coerce_counts, eta_counts];
+     binder_checked := 0; binder_unboxed := 0)
+
+  fun sharing_summary () =
+    let
+      fun show name ({lookups, entered} : sharing_counts) =
+        name ^ " " ^ Int.toString (!lookups) ^ " entries, " ^
+        Int.toString (!entered) ^ " distinct subterms"
+    in
+      "boxing pass: " ^ show "boxing" box_counts ^ "; " ^
+      show "coercions" coerce_counts ^ "; " ^ show "eta_contract" eta_counts ^
+      "; binder check: " ^ Int.toString (!binder_checked) ^
+      " binders checked, " ^ Int.toString (!binder_unboxed) ^ " unboxed"
+    end
+
+  fun tally ({lookups, ...} : sharing_counts) = lookups := !lookups + 1
+  fun enter ({entered, ...} : sharing_counts) = entered := !entered + 1
+
+  (* The binders of [term] that break the box
+     invariant, one per distinct abstraction; every binder looked at is
+     counted in [binder_checked]. *)
+  fun unboxed_binders term =
+    let
+      val seen = ref (Redblackset.empty Term.compare)
+      val found = ref []
+      fun walk candidate =
+        if Term.is_comb candidate orelse Term.is_abs candidate then
+          if Redblackset.member (!seen, candidate) then ()
+          else
+            (seen := Redblackset.add (!seen, candidate);
+             if Term.is_abs candidate then
+               let val (variable, body) = Term.dest_abs candidate
+               in
+                 binder_checked := !binder_checked + 1;
+                 if is_fun_type (Term.type_of variable) then
+                   found := variable :: !found
+                 else ();
+                 walk body
+               end
+             else
+               let val (function, argument) = Term.dest_comb candidate
+               in walk function; walk argument end)
+        else ()
+    in
+      walk term; rev (!found)
+    end
+
+  fun check_boxed_binders terms =
+    let
+      val unboxed = List.concat (map unboxed_binders terms)
+    in
+      binder_unboxed := !binder_unboxed + length unboxed;
+      if !strict_binder_check andalso not (null unboxed) then
+        raise err "check_boxed_binders"
+          ("bound variable of unboxed function type after preprocessing: " ^
+           String.concatWith ", " (map (fn variable =>
+             #1 (Term.dest_var variable) ^ " : " ^
+             Parse.type_to_string (Term.type_of variable))
+             (List.take (unboxed, Int.min (3, length unboxed)))))
+      else ()
+    end
+
+  type coerce_key = term * hol_type * hol_type
+  fun compare_coerce_key ((t1, a1, b1) : coerce_key, (t2, a2, b2)) =
+    case Term.compare (t1, t2) of
+        EQUAL =>
+          (case Type.compare (a1, a2) of
+               EQUAL => Type.compare (b1, b2)
+             | order => order)
+      | order => order
+
+  type sharing_memo =
+    {eta : (term, term) Redblackmap.dict ref,
+     coerce : (coerce_key, term) Redblackmap.dict ref}
+
+  (* A term of more than [limit] nodes as a tree,
+     found without walking more than [limit] of them. *)
+  val sharing_threshold = 500
+  fun exceeds_tree_size limit term =
+    let
+      val count = ref 0
+      exception Exceeded
+      fun walk term =
+        (count := !count + 1;
+         if !count > limit then raise Exceeded
+         else if Term.is_comb term then
+           let val (function, argument) = Term.dest_comb term
+           in walk function; walk argument end
+         else if Term.is_abs term then walk (#2 (Term.dest_abs term))
+         else ())
+    in (walk term; false) handle Exceeded => true end
+
+  (* The parts of [LET (\v. body) value]. *)
+  fun let_parts term =
+    if boolSyntax.is_let term then
+      let val (abstraction, value) = boolSyntax.dest_let term
       in
-        if Term.is_comb contracted_body andalso
-           Term.aconv (#2 (Term.dest_comb contracted_body)) variable andalso
-           not (Term.free_in variable
-             (#1 (Term.dest_comb contracted_body))) then
-          eta_contract (#1 (Term.dest_comb contracted_body))
-        else
-          Term.mk_abs (variable, contracted_body)
+        case Lib.total Term.dest_abs abstraction of
+            SOME (variable, body) => SOME (variable, body, value)
+          | NONE => NONE
       end
-    else if Term.is_comb term then
-      let val (function, argument) = Term.dest_comb term
-      in Term.mk_comb (eta_contract function, eta_contract argument) end
-    else
-      term
+    else NONE
+
+  (* The variable of a shared coercion. *)
+  val let_counter = ref 0
+  fun fresh_let_variable ty =
+    (let_counter := !let_counter + 1;
+     Term.mk_var ("shared_" ^ Int.toString (!let_counter), ty))
+
+  (* The memo of the pass running on this thread: overlapping calls on
+     other threads each have their own, and one call's context never
+     answers another's. *)
+  val active_memo : sharing_memo Thread_Data.var = Thread_Data.var ()
+
+  fun with_sharing_memo work =
+    Thread_Data.setmp active_memo
+      (SOME {eta = ref (Redblackmap.mkDict Term.compare),
+             coerce = ref (Redblackmap.mkDict compare_coerce_key)})
+      work ()
+
+  (* Eta-contraction, as upstream's; the memo only skips repeated nodes. *)
+  fun eta_contract term =
+    let
+      fun contract term =
+        case Thread_Data.get active_memo of
+            NONE => step term
+          | SOME {eta, ...} =>
+              let val _ = tally eta_counts
+              in
+                case Redblackmap.peek (!eta, term) of
+                    SOME result => result
+                  | NONE =>
+                      let val _ = enter eta_counts
+                          val result = step term
+                      in
+                        eta := Redblackmap.insert (!eta, term, result);
+                        result
+                      end
+              end
+      and step term =
+        let
+        in
+          if Term.is_abs term then
+            let
+              val (variable, body) = Term.dest_abs term
+              val contracted_body = contract body
+            in
+              if Term.is_comb contracted_body andalso
+                 Term.aconv (#2 (Term.dest_comb contracted_body)) variable
+                 andalso
+                 not (Term.free_in variable
+                   (#1 (Term.dest_comb contracted_body))) then
+                contract (#1 (Term.dest_comb contracted_body))
+              else
+                Term.mk_abs (variable, contracted_body)
+            end
+          else if Term.is_comb term then
+            let val (function, argument) = Term.dest_comb term
+            in Term.mk_comb (contract function, contract argument) end
+          else
+            term
+        end
+    in contract term end
 
   fun construct_value context constructor raw_arguments =
     let val arguments = map eta_contract raw_arguments
@@ -6263,7 +6685,67 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   fun coerce_term context new_ty old_ty term =
     if new_ty = old_ty then term
-    else if is_funbox_type new_ty then
+    else
+      case Thread_Data.get active_memo of
+          NONE => coerce_step context new_ty old_ty term
+        | SOME {coerce, ...} =>
+            let
+              val _ = tally coerce_counts
+              val key = (term, new_ty, old_ty)
+            in
+              case Redblackmap.peek (!coerce, key) of
+                  SOME result => result
+                | NONE =>
+                    let
+                      val _ = enter coerce_counts
+                      val result = coerce_step context new_ty old_ty term
+                    in
+                      coerce := Redblackmap.insert (!coerce, key, result);
+                      result
+                    end
+            end
+
+  (* Coercing a pair-typed value copies it into
+     every selector, and nested copies of a function result make a term that
+     is small as a DAG but exponential as a tree, which kernel operations
+     walk as one.  A large value is bound once instead, as Nitpick's [s_let]
+     does for a pulled-out constructor, and the coercion goes through
+     [LET], [COND] and the binding. *)
+  and shares_coercion context new_ty old_ty term =
+    Option.isSome (let_parts term) orelse
+    (boolSyntax.is_cond term andalso exceeds_tree_size sharing_threshold term)
+    orelse
+    (is_pairbox_type old_ty andalso
+     not (is_nonfree_constr (#1 (HolKernel.strip_comb term))) andalso
+     exceeds_tree_size sharing_threshold term)
+
+  and shared_coercion context new_ty old_ty term =
+    case let_parts term of
+        SOME (variable, body, value) =>
+          let
+            val body' = coerce_term context new_ty old_ty body
+          in
+            if Term.aconv body' variable then value
+            else boolSyntax.mk_let (Term.mk_abs (variable, body'), value)
+          end
+      | NONE =>
+          if boolSyntax.is_cond term then
+            let val (condition, left, right) = boolSyntax.dest_cond term
+            in
+              boolSyntax.mk_cond (condition,
+                coerce_term context new_ty old_ty left,
+                coerce_term context new_ty old_ty right)
+            end
+          else
+            let
+              val variable = fresh_let_variable old_ty
+              val body = coerce_step context new_ty old_ty variable
+            in
+              boolSyntax.mk_let (Term.mk_abs (variable, body), term)
+            end
+
+  and coerce_step context new_ty old_ty term =
+    if is_funbox_type new_ty then
       let
         val arguments = boxed_type_args new_ty
         val domain = List.nth (arguments, 0)
@@ -6287,14 +6769,22 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       let
         val (new_domain, new_range) = Type.dom_rng new_ty
         val (old_domain, old_range) = Type.dom_rng old_ty
+        (* a generated binder, named as one *)
         val variable = Term.variant (Term.all_vars term)
-          (Term.mk_var ("x", new_domain))
+          (Refute_ModelFinder_Names.mk_generated_binder "x" new_domain)
         val old_argument = coerce_term context old_domain new_domain variable
-        val body = Term.mk_comb (term, old_argument)
+        (* The application is reduced when [term] is an abstraction, so that
+           coercing its result to a pair does not copy the unreduced redex
+           into each component; the passes after boxing reduce it anyway. *)
+        val body = s_betapply (term, old_argument)
       in
         Term.mk_abs (variable,
           coerce_term context new_range old_range body)
       end
+    else if (is_pair_type new_ty orelse is_pairbox_type new_ty) andalso
+            (is_pair_type old_ty orelse is_pairbox_type old_ty) andalso
+            shares_coercion context new_ty old_ty term then
+      shared_coercion context new_ty old_ty term
     else if (is_pair_type new_ty orelse is_pairbox_type new_ty) andalso
             (is_pair_type old_ty orelse is_pairbox_type old_ty) then
       let
@@ -6325,23 +6815,26 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         ("incompatible types " ^ Parse.type_to_string old_ty ^ " and " ^
          Parse.type_to_string new_ty)
 
+  fun unbox_application (head, arguments) =
+    if not (Term.is_const head) then NONE
+    else if is_named_const {Thy = "refute", Name = "FunBox"} head andalso
+            length arguments = 1 then
+      SOME (hd arguments)
+    else if is_named_const {Thy = "refute", Name = "PairBox"} head andalso
+            length arguments = 2 then
+      SOME (pairSyntax.mk_pair
+        (List.nth (arguments, 0), List.nth (arguments, 1)))
+    else NONE
+
   fun unarize_unbox_etc_term term =
     let
       fun recurse environment candidate =
         let val (head, arguments) = HolKernel.strip_comb candidate
         in
-          if Term.is_const head andalso
-             is_named_const {Thy = "refute", Name = "FunBox"} head andalso
-             length arguments = 1 then
-            recurse environment (hd arguments)
-          else if Term.is_const head andalso
-                  is_named_const
-                    {Thy = "refute", Name = "PairBox"} head andalso
-                  length arguments = 2 then
-            pairSyntax.mk_pair
-              (recurse environment (List.nth (arguments, 0)),
-               recurse environment (List.nth (arguments, 1)))
-          else if Term.is_abs candidate then
+          case unbox_application (head, arguments) of
+              SOME value => recurse environment value
+            | NONE =>
+          if Term.is_abs candidate then
             let
               val (variable, body) = Term.dest_abs candidate
               val (name, ty) = Term.dest_var variable
@@ -6596,8 +7089,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     end
 
   fun optimized_record_get context accessor record =
-    case dest_record_get accessor of
-        SOME {index, ...} =>
+    case dest_record_get context accessor of
+        SOME index =>
           let
             val record_ty = Term.type_of record
             val constructor = hd (data_type_constrs context record_ty)
@@ -6608,8 +7101,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       | NONE => raise err "optimized_record_get" "not a record accessor"
 
   fun optimized_record_update context updater update record =
-    case dest_record_update updater of
-        SOME {index = updated_index, ...} =>
+    case dest_record_update context updater of
+        SOME updated_index =>
           let
             val input_ty = Term.type_of record
             val output_ty = result_type_after 2 (Term.type_of updater)
@@ -6647,10 +7140,24 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           (numeric_type_card index_ty))
       (cart_type_parts ty)
 
+  (* The cardinality assignments of a scope as a
+     map, built once per assignment list. *)
+  val card_assignments = Refute_ModelFinder_Util.identity_memo
+    (fn (assigns : (hol_type * int) list) =>
+      List.foldr (fn ((ty, card), table) =>
+        Redblackmap.insert (table, ty, card))
+        (Redblackmap.mkDict Type.compare) assigns)
+
+  fun card_assignment assigns ty =
+    Redblackmap.peek (card_assignments assigns, ty)
+
   fun card_of_type assigns ty =
     if is_boolean_type ty then 2
     else if is_itself_type ty then 1
-    else if is_char_type ty then char_card
+    (* [:char] is on a value-list carrier like a
+       word: its assigned card, which is below 256 unless it is exact. *)
+    else if is_char_type ty then
+      Option.getOpt (card_assignment assigns ty, char_card)
     else
       case Lib.total Type.dom_rng ty of
           SOME (domain, range) =>
@@ -6675,17 +7182,109 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                  | NONE =>
                      (case word_dimension ty of
                           SOME width =>
-                            Refute_ModelFinder_Util.reasonable_power 2 width
+                            (* A word type is on a
+                               value-list carrier: its assigned card, which
+                               is below 2^width unless the carrier is exact. *)
+                            (case card_assignment assigns ty of
+                                 SOME card => card
+                               | NONE =>
+                                   Refute_ModelFinder_Util.reasonable_power
+                                     2 width)
                         | NONE =>
                             (case cart_type_card ty of
                                  SOME (element, dimension) =>
                                    Refute_ModelFinder_Util.reasonable_power
                                      (card_of_type assigns element) dimension
                                | NONE =>
-                                   (case assignment_lookup assigns ty of
+                                   (case card_assignment assigns ty of
                                         SOME card => card
                                       | NONE => raise err "card_of_type"
                                           "type has no exact cardinality"))))
+
+  (* A word type's atoms stand for a list of
+     concrete values.  The carrier is exact when it holds every word
+     (card = 2^width, atom [j] being [n2w j]) and a fragment below that.  A
+     width above 30 never has an exact card in an int-sized universe. *)
+  fun is_word_fragment assigns ty =
+    case carrier_width ty of
+        NONE => false
+      | SOME width =>
+          width > 30 orelse
+          card_of_type assigns ty <
+            Refute_ModelFinder_Util.reasonable_power 2 width
+
+  (* The word and char literals of the terms, by type: the centres of a
+     carrier's value list, sorted. *)
+  fun word_literal_values terms =
+    let
+      fun literal term =
+        case Lib.total wordsSyntax.dest_mod_word_literal term of
+            SOME (value, _) =>
+              (case (word_dimension (Term.type_of term),
+                     IntInf.fromString (Arbnum.toString value)) of
+                   (SOME _, SOME int) => SOME (Term.type_of term, int)
+                 | _ => NONE)
+          | NONE =>
+              Option.map (fn code => (Term.type_of term, IntInf.fromInt code))
+                (char_literal_code term)
+      fun walk term found =
+        case literal term of
+            SOME entry => entry :: found
+          | NONE =>
+              (case Lib.total Term.dest_comb term of
+                   SOME (rator, rand) => walk rand (walk rator found)
+                 | NONE =>
+                     (case Lib.total Term.dest_abs term of
+                          SOME (_, body) => walk body found
+                        | NONE => found))
+      val entries = List.foldl (fn (term, found) => walk term found) [] terms
+      fun add ((ty, value), table) =
+        case List.partition (fn (other, _) => Type.compare (other, ty) = EQUAL)
+                table of
+            ([(_, values)], rest) =>
+              if List.exists (fn v => v = value) values then table
+              else (ty, value :: values) :: rest
+          | _ => (ty, [value]) :: table
+    in
+      map (fn (ty, values) =>
+             (ty, Listsort.sort IntInf.compare values))
+        (List.foldl add [] entries)
+    end
+
+  (* The goal's own literals of a type come
+     first, then those only the definitions and other facts hold, so that a
+     card too small for all of them still holds the goal's. *)
+  fun set_word_literals ({word_literals, ...} : mf_context) goal_terms
+        other_terms =
+    let
+      val goal = word_literal_values goal_terms
+      val other = word_literal_values other_terms
+      fun of_type table ty =
+        case List.find (fn (t, _) => Type.compare (t, ty) = EQUAL) table of
+            SOME (_, values) => values
+          | NONE => []
+      val types = map #1 goal @
+        List.filter (fn ty => null (of_type goal ty)) (map #1 other)
+      fun ordered ty =
+        let val first = of_type goal ty
+        in
+          first @ List.filter
+            (fn value => not (List.exists (fn v => v = value) first))
+            (of_type other ty)
+        end
+    in
+      word_literals := map (fn ty => (ty, ordered ty)) types
+    end
+
+  fun word_literals_of ({word_literals, ...} : mf_context) ty =
+    case List.find (fn (other, _) => Type.compare (other, ty) = EQUAL)
+           (!word_literals) of
+        SOME (_, values) => values
+      | NONE => []
+
+  fun note_unknown_op ({unknown_ops, ...} : mf_context) name =
+    if List.exists (fn other => other = name) (!unknown_ops) then ()
+    else unknown_ops := name :: !unknown_ops
 
   fun bounded_power maximum base exponent =
     let
@@ -6874,16 +7473,40 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       Term.list_mk_abs (arguments, Term.list_mk_comb (term, arguments))
     end
 
-  fun replacement_for table constant =
-    let val key = const_key constant
+  (* The ersatz table by original constant, the
+     first row of a constant winning, and by original and replacement
+     together. *)
+  fun ersatz_lookups ({registry_scans, ...} : lookup_counts) table =
+    let
+      val _ = tick registry_scans
+      val replacements =
+        List.foldl (fn ({original, replacement} : ersatz, index) =>
+          if KNametab.defined index original then index
+          else KNametab.update (original, replacement) index)
+          KNametab.empty table
+      val pairs =
+        List.foldl (fn ({original, replacement} : ersatz, index) =>
+          KNametab.cons_list (original, replacement) index)
+          KNametab.empty table
+      fun replacement constant =
+        case KNametab.lookup replacements (const_key constant) of
+            SOME {Thy, Name} =>
+              SOME (retype_constant "ersatz"
+                (Term.prim_mk_const {Thy = Thy, Name = Name})
+                (Term.type_of constant))
+          | NONE => NONE
+      fun ersatz_call original candidate =
+        Term.is_const candidate andalso
+        let
+          val candidate_key = const_key candidate
+        in
+          List.exists (fn replacement =>
+            same_key replacement candidate_key andalso
+            Term.type_of original = Term.type_of candidate)
+            (KNametab.lookup_list pairs (const_key original))
+        end handle HOL_ERR _ => false
     in
-      case List.find (fn ({original, ...} : ersatz) =>
-             same_key original key) table of
-          SOME {replacement = {Thy, Name}, ...} =>
-            SOME (retype_constant "ersatz"
-              (Term.prim_mk_const {Thy = Thy, Name = Name})
-              (Term.type_of constant))
-        | NONE => NONE
+      (replacement, ersatz_call)
     end
 
   fun gspec_expansion function =
@@ -6976,9 +7599,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun choice_predicate_provably_empty
         ({choice_empty_cache, choice_predicate_attempts, ...} : mf_context)
         predicate =
-    case List.find (fn (other, _) => Term.aconv other predicate)
-           (!choice_empty_cache) of
-        SOME (_, cached) => cached
+    case Redblackmap.peek (!choice_empty_cache, predicate) of
+        SOME cached => cached
       | NONE =>
           let
             val eligible =
@@ -6994,33 +7616,39 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                Lib.can bossLib.DECIDE
                  (boolSyntax.mk_neg (choice_predicate_nonempty predicate)))
           in
-            choice_empty_cache := (predicate, result) :: !choice_empty_cache;
+            choice_empty_cache :=
+              Redblackmap.insert (!choice_empty_cache, predicate, result);
             result
           end
 
+  (* [dimindex(:N)] and [dimword(:N)] at a numeral
+     type [:N] are the numerals [N] and [2 ** N], read by the kernel
+     conversion before any definition is unfolded.  Unfolded, [dimword] would
+     become the cardinality of the universe of [:N], which is a carrier of [N]
+     atoms. *)
+  fun numeral_type_size candidate =
+    case Lib.total boolSyntax.dest_strip_comb candidate of
+        SOME (name, [_]) =>
+          if name = "fcp$dimindex" orelse name = "words$dimword" then
+            Option.map (boolSyntax.rhs o Thm.concl)
+              (Lib.total wordsLib.SIZES_CONV candidate)
+          else NONE
+      | _ => NONE
+
   fun unfold_defs_in_term
-        (context as {case_names, ersatz_table, whacks, total_consts,
-                     whack_weakening, choice_guard_inserted, ...}
+        (context as {total_consts, whack_weakening, choice_guard_inserted,
+                     lookups, ...}
            : mf_context) term =
     let
-      fun whack_matches pattern candidate =
-        case (Lib.total Term.dest_thy_const pattern,
-              Lib.total Term.dest_thy_const candidate) of
-            (SOME {Thy = pattern_thy, Name = pattern_name, ...},
-             SOME {Thy = actual_thy, Name = actual_name, ...}) =>
-              pattern_thy = actual_thy andalso
-              pattern_name = actual_name andalso
-              type_matches_unboxed
-                (Term.type_of pattern, Term.type_of candidate)
-          | _ => Term.aconv pattern candidate
-      fun whacked candidate =
-        List.exists (fn pattern => whack_matches pattern candidate) whacks
+      val {case_info, whacked, replacement, ...} = !lookups
       fun retyped_frac_constant candidate =
         Term.is_var candidate andalso
         Option.isSome (frac_target_for_constant candidate)
       fun process_args depth arguments = map (do_term depth) arguments
       and do_term depth candidate =
         if is_numeral candidate then candidate
+        else if Option.isSome (numeral_type_size candidate) then
+          valOf (numeral_type_size candidate)
         else if Term.is_abs candidate then
           let val (variable, body) = Term.dest_abs candidate
           in Term.mk_abs (variable, do_term depth body) end
@@ -7044,9 +7672,13 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         let
           val key = const_key constant
           fun ordinary () =
-            case unencoded_word_reason constant of
-                SOME reason =>
-                  raise Refute_ModelFinder_Util.NOT_SUPPORTED reason
+            case unencoded_word_op constant of
+                SOME name =>
+                  (* An unknown value of the
+                     application's type, with the constant named. *)
+                  (note_unknown_op context name;
+                   unknown_value
+                     (Term.type_of (Term.list_mk_comb (constant, arguments))))
               | NONE =>
             if same_key key {Thy = "relation", Name = "RTC"} orelse
                same_key key {Thy = "relation", Name = "RC"} then
@@ -7069,9 +7701,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
             else if is_never_unfold_const constant then
               Term.list_mk_comb (constant, process_args depth arguments)
             else
-              case List.find (fn (other, _) => same_key key other)
-                     case_names of
-                  SOME (_, (constructor_count, scrutinee_index)) =>
+              case case_info constant of
+                  SOME (constructor_count, scrutinee_index) =>
                     let val needed = constructor_count + 1
                     in
                       if length arguments < needed then
@@ -7171,7 +7802,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                       raise Refute_ModelFinder_Util.NOT_SUPPORTED
                         ("(non-co)constructors of codatatypes (\"" ^
                          raw_constructor_name constant ^ "\")")
-                    else if is_record_get constant then
+                    else if is_record_get context constant then
                       if null arguments then
                         do_term depth (eta_expand constant 1)
                       else
@@ -7179,7 +7810,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                           (optimized_record_get context constant
                              (do_term depth (hd arguments)),
                            process_args depth (tl arguments))
-                    else if is_record_update constant then
+                    else if is_record_update context constant then
                       if length arguments < 2 then
                         do_term depth
                           (eta_expand (Term.list_mk_comb
@@ -7195,8 +7826,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                       Term.list_mk_comb
                         (constant, process_args depth arguments)
                     else
-                      case def_of_const_ext context constant of
-                          SOME (force, definition) =>
+                      case def_info_of_const context constant of
+                          SOME (force, definition, size) =>
                             if depth >= unfold_max_depth then
                               raise Refute_ModelFinder_Util.TOO_LARGE
                                 ("Refute_ModelFinder_HOL.unfold_defs_in_term",
@@ -7211,8 +7842,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                                   else
                                     def_inline_threshold_for_non_booleans
                               in
-                                if not force andalso
-                                   Term.term_size definition > threshold then
+                                if not force andalso size > threshold then
                                   Term.list_mk_comb (constant,
                                     process_args depth arguments)
                                 else
@@ -7328,7 +7958,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                (Refute_ModelFinder_Kodkod.sml); it is accounted for by
                the same sound/unsound problem pair each scope generates
                (run_batch, Refute_ModelFinder.sml). *)
-            case replacement_for ersatz_table constant of
+            case replacement constant of
                 SOME replacement =>
                   if depth >= unfold_max_depth then
                     raise Refute_ModelFinder_Util.TOO_LARGE
@@ -7342,24 +7972,92 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       do_term 0 term
     end
 
-  val context_fields_key :
+  (* the tables and axiom list of a call, kept *)
+  type context_fields =
     {tables : {def_tables : const_table * const_table,
                simp_table : const_table, psimp_table : const_table,
                choice_spec_table : term list KNametab.table},
-     nondefs : term list, nondef_table : const_table} Refute_Core.call_key =
+     nondefs : term list, nondef_table : const_table}
+
+  val context_fields_key : context_fields Refute_Core.call_key =
     Refute_Core.call_key ()
+
+  (* kept across calls, see [make_tables] *)
+  val context_fields_cache :
+      (theory_stamp * context_fields) option Refute_Session.state =
+    Refute_Session.state "context_fields_cache" NONE
 
   (* The tables depend on the theory alone, not on registrations, so one
      build serves every context of a call, harvest restarts included. *)
   fun empty_context_fields () =
     Refute_Core.call_memo context_fields_key (fn () =>
-      let
-        val tables = make_tables ()
-        val nondefs = all_nondefs_of ()
-      in
-        {tables = tables, nondefs = nondefs,
-         nondef_table = const_nondef_table nondefs}
-      end)
+      cached_over_theory context_fields_cache (fn () =>
+        let
+          val tables = make_tables ()
+          val nondefs = all_nondefs_of ()
+        in
+          {tables = tables, nondefs = nondefs,
+           nondef_table = const_nondef_table nondefs}
+        end))
+
+  (* The registries the unfolding asks about per
+     constant occurrence, each enumerated once, here, into a table, and the
+     definition of a constant instance looked up once and kept. *)
+  fun indexed_lookups
+        (counts as {definitions, registry_scans, ...} : lookup_counts)
+        def_tables case_names whacks ersatz_table : lookups =
+    let
+      val case_index =
+        (tick registry_scans;
+         List.foldl (fn ((key, info), index) =>
+           if KNametab.defined index key then index
+           else KNametab.update (key, info) index)
+           KNametab.empty case_names)
+      (* A constant is whacked by a constant of the same name and a type
+         that matches; any other term by an alpha-equivalent one. *)
+      val (constant_whacks, other_whacks) =
+        (tick registry_scans; List.partition Term.is_const whacks)
+      val whack_index =
+        List.foldl (fn (pattern, index) =>
+          let val {Thy, Name, ...} = Term.dest_thy_const pattern
+          in KNametab.cons_list ({Thy = Thy, Name = Name}, pattern) index end)
+          KNametab.empty constant_whacks
+      fun whacked candidate =
+        case Lib.total Term.dest_thy_const candidate of
+            SOME {Thy, Name, ...} =>
+              List.exists (fn pattern =>
+                type_matches_unboxed
+                  (Term.type_of pattern, Term.type_of candidate))
+                (KNametab.lookup_list whack_index {Thy = Thy, Name = Name})
+          | NONE =>
+              List.exists (fn pattern => Term.aconv pattern candidate)
+                other_whacks
+      val (replacement, ersatz_call) =
+        ersatz_lookups counts ersatz_table
+      val (record_get, record_update) = record_field_indexes counts
+      val definition_memo = ref (Redblackmap.mkDict Term.compare)
+      fun definition constant =
+        case Redblackmap.peek (!definition_memo, constant) of
+            SOME answer => answer
+          | NONE =>
+              let
+                val _ = tick definitions
+                val answer =
+                  Option.map (fn (force, definition) =>
+                    (force, definition, Term.term_size definition))
+                    (raw_def_of_const_ext def_tables constant)
+              in
+                definition_memo :=
+                  Redblackmap.insert (!definition_memo, constant, answer);
+                answer
+              end
+    in
+      {case_info = fn constant => KNametab.lookup case_index (const_key
+        constant),
+       whacked = whacked, replacement = replacement,
+       ersatz_call = ersatz_call, record_get = record_get,
+       record_update = record_update, definition = definition}
+    end
 
   fun make_context (mf : Refute_Core.mf_config) evals =
     let
@@ -7367,6 +8065,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                      choice_spec_table},
            nondefs, nondef_table} = empty_context_fields ()
       val max_bisim_depth = List.foldl Int.max (~1) (#bisim_depth mf)
+      val registered_cases = case_names ()
+      val ersatz_table = current_ersatz_table ()
+      val counts = {definitions = ref 0, registry_scans = ref 0,
+                    equational_checks = ref 0}
     in
       (* Mirrors Nitpick's params -> hol_context copy: config fields keep
          the option names (box, wf, ...), context fields hol_context's. *)
@@ -7384,7 +8086,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        needs = #need mf,
        tac_timeout = Time.fromReal (#tac_timeout mf),
        evals = evals,
-       case_names = case_names (),
+       case_names = registered_cases,
        def_tables = def_tables,
        nondef_table = nondef_table,
        nondefs = nondefs,
@@ -7393,21 +8095,28 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        choice_spec_table = choice_spec_table,
        intro_table = ref KNametab.empty,
        case_table = ref KNametab.empty,
-       fixpoint_cache = ref [],
+       fixpoint_cache = ref KNametab.empty,
        iterator_table = ref [],
-       ersatz_table = current_ersatz_table (),
+       ersatz_table = ersatz_table,
        whack_weakening = ref false,
        fixpoint_checks = ref [],
        definition_successors = ref (Redblackmap.mkDict Term.compare),
        underdetermined = ref [],
        choice_guard_inserted = ref false,
-       choice_empty_cache = ref [],
+       choice_empty_cache = ref (Redblackmap.mkDict Term.compare),
        choice_predicate_attempts = ref 0,
        prefix_origins = ref [],
        skolems = ref [],
-       special_funs = ref [],
-       wf_cache = ref [],
-       constr_cache = ref []}
+       special_funs = ref {entries = [], count = 0,
+                           index = Redblackmap.mkDict Term.compare},
+       wf_cache = ref {entries = Redblackmap.mkDict Term.compare, next = 0},
+       constr_cache = ref (Redblackmap.mkDict Type.compare),
+       word_literals = ref [],
+       unknown_ops = ref [],
+       equational_memo = ref (Redblackmap.mkDict Term.compare),
+       counts = counts,
+       lookups = ref (indexed_lookups counts def_tables registered_cases
+                        (#whack mf) ersatz_table)}
     end
 
   fun registration_api f x =

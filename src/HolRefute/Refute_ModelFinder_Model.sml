@@ -418,7 +418,8 @@ fun sort_terms pairs =
 fun make_fun (context as {scope, ...} : context) actual_domain_ty
       display_domain_ty display_range_ty pairs =
   let
-    val complete = MFS.is_complete_type (#data_types scope) false
+    (* completeness is of the scope *)
+    val complete = MFS.is_complete_type scope false
       actual_domain_ty
     val origin =
       if complete then FunctionDefault else IncompleteFunctionFallback
@@ -446,8 +447,9 @@ fun make_set (context as {scope, ...} : context) maybe_opt actual_element_ty
       (fn (_, value) =>
         not (Term.aconv value boolSyntax.T) andalso
         not (Term.aconv value boolSyntax.F)) pairs
+    (* completeness is of the scope *)
     val incomplete =
-      not (MFS.is_complete_type (#data_types scope) false actual_element_ty)
+      not (MFS.is_complete_type scope false actual_element_ty)
     val elements =
       if maybe_opt andalso incomplete then
         present @ [fresh_replay_hole context DisplayUnrepresented
@@ -653,14 +655,32 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
               intSyntax.term_of_int
                 (Arbint.fromInt (MFP.int_for_atom (card, 0) atom))
             else if MFH.is_word_type ty then
-              (* Atom [j] of a word carrier denotes [n2w j], which prints in
-                 the surface literal form. *)
-              wordsSyntax.mk_n2w
-                (numSyntax.term_of_int atom, wordsSyntax.dest_word_type ty)
+              (* Atom [j] of an exact word carrier denotes [n2w j], which
+                 prints in the surface literal form.
+                 Atom [j] of a fragment carrier
+                 denotes the [j]th value of its list. *)
+              let
+                val value =
+                  case MFS.word_values scope ty of
+                      SOME values => List.nth (values, atom)
+                    | NONE => IntInf.fromInt atom
+              in
+                wordsSyntax.mk_n2w
+                  (numSyntax.mk_numeral (Arbnum.fromString
+                     (IntInf.toString value)),
+                   wordsSyntax.dest_word_type ty)
+              end
             else if MFH.is_char_type ty then
-              (* Atom [j] denotes [CHR j], which the printer renders as the
-                 character literal. *)
-              stringSyntax.mk_chr (numSyntax.term_of_int atom)
+              (* Atom [j] of an exact carrier denotes [CHR j], which the
+                 printer renders as the character literal.
+                 Atom [j] of a fragment carrier
+                 denotes the [j]th value of its list. *)
+              stringSyntax.mk_chr
+                (numSyntax.mk_numeral (Arbnum.fromString
+                   (IntInf.toString
+                      (case MFS.word_values scope ty of
+                           SOME values => List.nth (values, atom)
+                         | NONE => IntInf.fromInt atom))))
             else
               case MFS.data_type_spec data_types ty of
                   SOME spec =>
@@ -760,13 +780,19 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
               List.foldl rebuild ([], flat_values) argument_tys
             val _ = if null remaining then () else
               raise err "term_for_data_type" "unused selector values"
+            val arguments = map MFH.unarize_unbox_etc_term (rev arguments)
             (* Nested bitwords are already decoded to num or int.  Undoing
                that decoding on the constructor's own type is what lets a
-               binarized Abs be a registered constant again. *)
-            val value = Term.list_mk_comb
-              (MFH.restore_retyped_constant
-                 (MFH.unarize_unbox_etc_term constructor),
-               map MFH.unarize_unbox_etc_term (rev arguments))
+               binarized Abs be a registered constant again.
+               A box constructor has no unboxed
+               type of its own, so its atom decodes to the value it boxes. *)
+            val value =
+              case MFH.unbox_application (constructor, arguments) of
+                  SOME unboxed => unboxed
+                | NONE => Term.list_mk_comb
+                    (MFH.restore_retyped_constant
+                       (MFH.unarize_unbox_etc_term constructor),
+                     arguments)
           in
             if co andalso Term.free_in cycle value then safe_the value
             else value
@@ -2250,8 +2276,15 @@ fun certify {executable, original, eval_terms,
     val model = SOME (model_report reconstructed)
     val base = replace_cex cex (fallback_certainty sound genuine reasons)
       bindings evals NONE model
+    (* A replay deadline that has passed keeps the
+       model uncertified at once: copying the problem and instantiating the
+       model into it first took seconds on a large one, past the call's own
+       deadline. *)
+    val expired = case deadline of
+        SOME limit => Time.>= (Time.now (), limit)
+      | NONE => false
   in
-    case if executable andalso codatatypes_ok andalso
+    case if not expired andalso executable andalso codatatypes_ok andalso
             private_codatatypes_ok then
            certification_copy (#scope cex) private_types original eval_terms
              private_bindings replay_hints replay_sidecar

@@ -29,6 +29,12 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
 
   datatype cst =
     False | True | Iden | Num of int | Unknown | Unrep | Suc | Add |
+    (* A [num] or [int] literal beyond ML's [int],
+       which no carrier holds. *)
+    Oversized |
+    (* A word literal beyond ML's [int], looked up
+       in its word carrier's values. *)
+    WordValue of IntInf.int |
     Subtract | Multiply | Divide | Gcd | Lcm | Fracs | NormFrac |
     NatToInt | IntToNat |
     (* Word operations with no arithmetic reading.  [Add], [Subtract] and
@@ -36,6 +42,13 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
        direct tier reduces to those. *)
     NatToWord | WordToNat | WordAnd | WordOr | WordXor |
     WordShl | WordShr | WordAsr |
+    (* Negation and complement of a word, which
+       an exact carrier reads as [0w - x] and [~1w - x]; and the table of a
+       registry row: the operation of a row with no encoding of its own
+       ([WordRow], by name), and its table, the row's name and the values
+       each position's atoms stand for. *)
+    WordNeg | WordNot | WordRow of string |
+    WordTable of string * Refute_ModelFinder_Words.column list |
     (* The two morphisms of the [:char] carrier: the numbering that makes
        atom [j] denote [CHR j], and its inverse. *)
     NatToChar | CharToNat
@@ -44,9 +57,10 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     Not | Finite | Converse | Closure | SingletonSet | IsUnknown |
     SafeThe | First | Second | Cast
 
+  (* [SignedLess] is the signed order at a value-list carrier *)
   datatype op2 =
-    All | Exist | Or | And | Less | DefEq | Eq | Triad | Composition |
-    Apply | Lambda
+    All | Exist | Or | And | Less | SignedLess | DefEq | Eq | Triad |
+    Composition | Apply | Lambda
 
   datatype op3 = Let | If
 
@@ -73,6 +87,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     | string_for_cst (Num value) = "Num " ^ Int.toString value
     | string_for_cst Unknown = "Unknown"
     | string_for_cst Unrep = "Unrep"
+    | string_for_cst Oversized = "Oversized"
+    | string_for_cst (WordValue value) = "WordValue " ^ IntInf.toString value
     | string_for_cst Suc = "Suc"
     | string_for_cst Add = "Add"
     | string_for_cst Subtract = "Subtract"
@@ -92,6 +108,16 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     | string_for_cst WordShl = "WordShl"
     | string_for_cst WordShr = "WordShr"
     | string_for_cst WordAsr = "WordAsr"
+    | string_for_cst WordNeg = "WordNeg"
+    | string_for_cst WordNot = "WordNot"
+    | string_for_cst (WordRow name) = "WordRow " ^ name
+    | string_for_cst (WordTable (name, columns)) =
+        "WordTable " ^ name ^ " " ^
+        String.concatWith " "
+          (map (fn ({width, values} : Refute_ModelFinder_Words.column) =>
+                  Int.toString width ^ "[" ^
+                  String.concatWith "," (map IntInf.toString values) ^ "]")
+             columns)
     | string_for_cst NatToChar = "NatToChar"
     | string_for_cst CharToNat = "CharToNat"
 
@@ -111,6 +137,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     | string_for_op2 Or = "Or"
     | string_for_op2 And = "And"
     | string_for_op2 Less = "Less"
+    | string_for_op2 SignedLess = "SignedLess"
     | string_for_op2 DefEq = "DefEq"
     | string_for_op2 Eq = "Eq"
     | string_for_op2 Triad = "Triad"
@@ -249,6 +276,22 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                accumulator arguments) selectors
       | _ => f nut accumulator
 
+  (* Like [fold_nut] with a test, in the same
+     order, but it stops at the first leaf that passes. *)
+  fun exists_leaf p nut =
+    case nut of
+        Op1 (_, _, _, first) => exists_leaf p first
+      | Op2 (_, _, _, first, second) =>
+          exists_leaf p first orelse exists_leaf p second
+      | Op3 (_, _, _, first, second, third) =>
+          exists_leaf p first orelse exists_leaf p second orelse
+          exists_leaf p third
+      | Tuple (_, _, nuts) => List.exists (exists_leaf p) nuts
+      | Construct (selectors, _, _, arguments) =>
+          List.exists (exists_leaf p) arguments orelse
+          List.exists (exists_leaf p) selectors
+      | _ => p nut
+
   fun map_nut f nut =
     case nut of
         Op1 (operator, ty, representation, first) =>
@@ -349,6 +392,11 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
           else NONE
       | NONE => NONE
 
+  fun is_oversized_numeral term =
+    case Lib.total Term.dest_var term of
+        SOME (name, _) => String.isPrefix MFN.oversized_prefix name
+      | NONE => false
+
   fun factorize (ty, term) =
     if MFH.is_pair_type ty then
       let
@@ -390,7 +438,9 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
           | NONE => rev result
       fun add (arg_ty, (index, avoids, variables)) =
         let
-          val candidate = Term.mk_var ("x" ^ Int.toString index, arg_ty)
+          (* a generated binder, named as one *)
+          val candidate = MFN.mk_generated_binder
+            ("x" ^ Int.toString index) arg_ty
           val variable = Term.variant avoids candidate
         in
           (index + 1, variable :: avoids, variable :: variables)
@@ -406,11 +456,16 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
      [aux], which would rebuild all 25 table entries and the four lookup
      closures at every subterm of every encoded term. *)
 
-  (* Atom [j] of a word carrier denotes [n2w j], so a literal is a
-     [Num] at the word type once reduced modulo the width. *)
-  fun word_literal_value term =
+  (* A word literal's value reduced modulo the width: a [Num] at the word
+     type, or a [WordValue] beyond ML's [int]. *)
+  fun word_literal_cst term =
     case Lib.total wordsSyntax.dest_mod_word_literal term of
-        SOME (value, _) => Lib.total Arbnum.toInt value
+        SOME (value, _) =>
+          (case Lib.total Arbnum.toInt value of
+               SOME small => SOME (Num small)
+             | NONE =>
+                 SOME (WordValue (Option.valOf
+                   (IntInf.fromString (Arbnum.toString value)))))
       | NONE => NONE
 
   fun key_lookup table head =
@@ -500,6 +555,22 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       fn width => Util.reasonable_power 2 width - 1)]
   val word_subtract_base_of = word_key_lookup word_subtract_bases
 
+  (* The registry's other rows reach the encoder
+     as [WordRow] constants, to be read from their tables once the carriers
+     are known. *)
+  val word_row_csts =
+    List.mapPartial (fn (row : Refute_ModelFinder_Words.row) =>
+      let val key = {Thy = #Thy row, Name = #Name row}
+      in
+        if #Thy row <> "words" orelse
+           List.exists (fn (other, _) => other = key)
+             (map (fn (key, _) => (key, ())) word_csts @
+              map (fn (key, _) => (key, ())) word_subtract_bases @
+              map (fn (key, _) => (key, ())) word_orders)
+        then NONE else SOME (key, #Name row)
+      end) Refute_ModelFinder_Words.rows
+  val word_row_of = word_key_lookup word_row_csts
+
   (* [value - x] at a word type: complementation is [~1w - x] and
      negation is [0w - x], neither needing a primitive of its own. *)
   fun word_subtract_from word_ty value =
@@ -522,15 +593,15 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
         operand)
     end
 
+  (* A signed order is its own operator, read
+     as the unsigned order of operands shifted by the sign bit at an exact
+     carrier and from its table at a fragment one, where it is chosen. *)
   fun word_comparison (signed, swap, negate) left right =
     let
       val (first, second) =
         if swap then (right, left) else (left, right)
-      val (first, second) =
-        if signed then
-          (word_add_sign_bit first, word_add_sign_bit second)
-        else (first, second)
-      val less = Op2 (Less, Type.bool, MFR.Any, first, second)
+      val less = Op2 (if signed then SignedLess else Less, Type.bool,
+                      MFR.Any, first, second)
     in
       if negate then Op1 (Not, Type.bool, MFR.Any, less) else less
     end
@@ -561,9 +632,10 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
         length expected = length actual andalso
         List.all (fn row => Lib.mem row actual) expected
     in
+      (* the registry's rows are built in too *)
       if same_rows MFH.word_built_in_consts
            (rows 0 word_csts @ rows 0 word_subtract_bases @
-            rows 2 word_orders) andalso
+            rows 0 word_row_csts @ rows 2 word_orders) andalso
          same_rows MFH.char_built_in_consts
            (rows 0 char_csts @ rows 2 char_orders)
       then ()
@@ -686,14 +758,23 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
               SOME integer =>
                 Cst (Num integer, Term.type_of candidate, MFR.Any)
             | NONE =>
+              (* A numeral beyond ML's [int] has no
+                 carrier atom. *)
+              if is_oversized_numeral candidate then
+                Cst (Oversized, Term.type_of candidate, MFR.Any)
+              else
               (case MFH.numeral_value candidate of
                    SOME integer =>
-                     Cst (Num (MFH.int_of_numeral integer),
-                       Term.type_of candidate, MFR.Any)
+                     (case MFH.int_of_numeral integer of
+                          SOME small =>
+                            Cst (Num small, Term.type_of candidate, MFR.Any)
+                        | NONE =>
+                            Cst (Oversized, Term.type_of candidate,
+                              MFR.Any))
                  | NONE =>
-              case word_literal_value candidate of
-                  SOME value =>
-                    Cst (Num value, Term.type_of candidate, MFR.Any)
+              case word_literal_cst candidate of
+                  SOME constant =>
+                    Cst (constant, Term.type_of candidate, MFR.Any)
                 | NONE =>
               case char_literal_value candidate of
                   SOME value =>
@@ -875,13 +956,16 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                 end
               else if null arguments andalso
                       Option.isSome (word_subtract_base_of head) then
-                let
-                  val word_ty = domain_type (Term.type_of head)
-                in
-                  word_subtract_from word_ty
-                    (valOf (word_subtract_base_of head)
-                       (MFH.word_width word_ty))
-                end
+                (* The base is applied where the
+                   carrier is known: [word_subtract_from] at an exact
+                   carrier, a table at a fragment one. *)
+                Cst (if is_named {Thy = "words", Name = "word_2comp"} head
+                     then WordNeg else WordNot,
+                     Term.type_of head, MFR.Any)
+              else if null arguments andalso Option.isSome (word_row_of head)
+              then
+                (* a registry row's operation *)
+                cst (WordRow (valOf (word_row_of head))) head
               else if null arguments andalso Option.isSome (cst_of head) then
                 cst (valOf (cst_of head)) head
               else if Term.is_const head andalso
@@ -1017,21 +1101,32 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       choose_rep_for_const scope total_consts constant result)
       ([], table) constants
 
-  fun generated_names_for_constructor scope constructor =
-    let
-      val raw_arguments = MFH.constructor_arg_types constructor
-      val flattened = List.concat (map MFH.factor_types raw_arguments)
-      val selectors =
-        if length raw_arguments = length flattened then
-          MFH.binarized_and_boxed_nth_sel_for_constr
-            (#hol_ctxt scope) (#binarize scope) constructor ~1 ::
-          List.tabulate (length raw_arguments, fn index =>
+  (* The names of a constructor's selectors do not
+     depend on the scope: they are made once per context. *)
+  val generated_names_of_constructor = Util.by_context
+    (fn ((left_binarize, left), (right_binarize, right)) =>
+      if left_binarize = right_binarize then Term.compare (left, right)
+      else if left_binarize then GREATER else LESS)
+    (fn context => fn (binarize, constructor) =>
+      let
+        val _ = Util.count_stage "selector names"
+        val raw_arguments = MFH.constructor_arg_types constructor
+        val flattened = List.concat (map MFH.factor_types raw_arguments)
+        val selectors =
+          if length raw_arguments = length flattened then
             MFH.binarized_and_boxed_nth_sel_for_constr
-              (#hol_ctxt scope) (#binarize scope) constructor index)
-        else selector_names_for constructor
-    in
-      map const_name_for selectors
-    end
+              context binarize constructor ~1 ::
+            List.tabulate (length raw_arguments, fn index =>
+              MFH.binarized_and_boxed_nth_sel_for_constr
+                context binarize constructor index)
+          else selector_names_for constructor
+      in
+        map const_name_for selectors
+      end)
+
+  fun generated_names_for_constructor (scope : scope) constructor =
+    generated_names_of_constructor (#hol_ctxt scope)
+      (#binarize scope, constructor)
 
   fun choose_rep_for_selector scope index selector (selectors, table) =
     let
@@ -1080,7 +1175,17 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       if arity > Refute_Forl.max_arity min_univ_card then
         raise Util.TOO_LARGE
           ("Refute_ModelFinder_Nut.choose_rep_for_bound_var",
-           "arity " ^ Int.toString arity ^ " of bound variable too large")
+           (* The reason names the bound variable, whether it comes from the
+              goal or a definition or was made by preprocessing, and the
+              limit that was exceeded. *)
+           "arity " ^ Int.toString arity ^ " of " ^
+           (if MFN.is_generated_binder_name
+                 (nickname_of variable handle NUT _ => "")
+            then "generated" else "source") ^
+           " bound variable \"" ^
+           (MFN.original_name (nickname_of variable) handle NUT _ => "?") ^
+           "\" too large (limit: arity " ^
+           Int.toString (Refute_Forl.max_arity min_univ_card) ^ ")")
       else
         NameTable.update (variable, representation) table
     end
@@ -1236,25 +1341,449 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
   fun untuple f (Tuple (_, _, nuts)) = List.concat (map (untuple f) nuts)
     | untuple f nut = [f nut]
 
+  (* The constructor is looked up in the scope's
+     map of constructors, not by a search through every data type. *)
   fun constructor_for_construct data_types selectors ty =
     let
       val original = MFN.original_name (nickname_of (hd selectors))
-      fun matches (spec : MFS.constr_spec) =
-        MFH.constructor_name (#const spec) = original andalso
-        MFH.constructor_result_type (#const spec) = ty
-      fun search [] = NONE
-        | search ((data_type : MFS.data_type_spec) :: rest) =
-            (case List.find matches (#constrs data_type) of
-                 SOME spec => SOME (#const spec)
-               | NONE => search rest)
     in
-      case search data_types of
-          SOME constructor => constructor
+      case MFS.find_constr_spec data_types original ty of
+          SOME spec => #const spec
         | NONE => raise NUT
             ("Refute_ModelFinder_Nut.constructor_for_construct", selectors)
     end
 
-  fun choose_reps_in_nut
+  (* Where a word type is below its exact card
+     its atoms stand for a list of values, and an operation is read from
+     its registry row's table over that list.  A row's operation arrives as
+     a [WordTable] constant; the word operations the registry has no row for
+     are unknown values, remembered by name for the reasons when they are
+     met (in [Refute_ModelFinder_HOL]). *)
+  val table_rows =
+    [(Add, "word_add"), (Subtract, "word_sub"), (Multiply, "word_mul"),
+     (WordAnd, "word_and"), (WordOr, "word_or"), (WordXor, "word_xor"),
+     (WordNeg, "word_2comp"), (WordNot, "word_1comp"),
+     (WordShl, "word_lsl"), (WordShr, "word_lsr"), (WordAsr, "word_asr"),
+     (NatToWord, "n2w"), (WordToNat, "w2n"),
+     (NatToChar, "CHR"), (CharToNat, "ORD")]
+
+  fun fragment_word_type card_assigns ty =
+    let val (domains, range) = boolSyntax.strip_fun ty
+    in List.find (MFH.is_word_fragment card_assigns) (domains @ [range]) end
+
+  (* The table of a row at [ty], the operation's type: for each position the
+     values its atoms stand for.  A word position holds its carrier's values
+     (every word of its width where the carrier is exact), a natural number
+     its atoms' indices, a Boolean false and true. *)
+  fun table_constant (scope : scope) name ty =
+    let
+      val who = "Refute_ModelFinder_Nut.table_constant"
+      val row = case Refute_ModelFinder_Words.find_named name of
+                    SOME row => row
+                  | NONE => raise NUT (who, [])
+      val (domains, range) = boolSyntax.strip_fun ty
+      fun column (Refute_ModelFinder_Words.Word, position_ty) =
+            (case MFH.word_dimension position_ty of
+                 SOME width =>
+                   {width = width,
+                    values =
+                      case MFS.word_values scope position_ty of
+                          SOME values => values
+                        | NONE => List.tabulate
+                            (#1 (MFS.spec_of_type scope position_ty),
+                             IntInf.fromInt)}
+               | NONE => raise NUT (who, []))
+        | column (Refute_ModelFinder_Words.Char, position_ty) =
+            {width = 8,
+             values =
+               case MFS.word_values scope position_ty of
+                   SOME values => values
+                 | NONE => List.tabulate
+                     (#1 (MFS.spec_of_type scope position_ty),
+                      IntInf.fromInt)}
+        | column (Refute_ModelFinder_Words.Num, position_ty) =
+            if #binarize scope then
+              raise Util.NOT_SUPPORTED
+                "word operations are not encoded with binary integers"
+            else
+              {width = 0,
+               values = List.tabulate
+                 (#1 (MFS.spec_of_type scope position_ty), IntInf.fromInt)}
+        | column (Refute_ModelFinder_Words.Bool, _) =
+            {width = 0, values = [0, 1]}
+      val columns = map column
+        (ListPair.zipEq (#args row @ [#res row], domains @ [range]))
+        handle ListPair.UnequalLengths => raise NUT (who, [])
+    in
+      Cst (WordTable (name, columns), ty, MFR.Any)
+    end
+
+  fun table_apply scope name first second =
+    let
+      val word_ty = type_of first
+      val fun_ty = Type.-->(word_ty, Type.-->(word_ty, Type.bool))
+    in
+      Op2 (Apply, Type.bool, MFR.Any,
+        Op2 (Apply, Type.-->(word_ty, Type.bool), MFR.Any,
+          table_constant scope name fun_ty, first),
+        second)
+    end
+
+  (* The constant that stands for [constant] at
+     [ty] when a word type in [ty] is a fragment; NONE when no word type of
+     [ty] is. *)
+  fun fragment_replacement (scope as {card_assigns, ...} : scope)
+        constant ty =
+    case fragment_word_type card_assigns ty of
+        NONE => NONE
+      | SOME _ =>
+          (case AList.lookup (op =) table_rows constant of
+               SOME name => SOME (table_constant scope name ty)
+             | NONE => NONE)
+
+  (* The quantifier guard of [choose_reps_in_nut]
+     works on its body twice (once with the bound variable, once with an
+     unrepresentable value for it), and [triad_fn] runs a node at both
+     polarities, so the work and the output double with each nesting level
+     and most of both is repeated.  A cache keeps one canonical node for
+     each distinct nut (an interning table ordered by [nut_compare]) and
+     remembers, per node, the result of [choose_reps_in_nut] under each
+     choice of the representations of the node's free bound variables, of
+     the definition flag and of the polarity.  Equal results are one node:
+     the output is a DAG that [share_nut] turns into a tree with let
+     bindings, which Kodkodi's registers carry to the emitted problem.  A
+     cache serves one scope, one variant and one table of free names. *)
+  local
+    fun polarity_rank Util.Pos = 0
+      | polarity_rank Util.Neg = 1
+      | polarity_rank Util.Neut = 2
+
+    fun then_order EQUAL next = next ()
+      | then_order order _ = order
+
+    fun lex_order compare (xs, ys) =
+      case (xs, ys) of
+          ([], []) => EQUAL
+        | ([], _) => LESS
+        | (_, []) => GREATER
+        | (x :: xs', y :: ys') =>
+            then_order (compare (x, y)) (fn () => lex_order compare (xs', ys'))
+
+    fun rep_rank rep =
+      case rep of
+          MFR.Any => 0 | MFR.Formula _ => 1 | MFR.Atom _ => 2
+        | MFR.Struct _ => 3 | MFR.Vect _ => 4 | MFR.Func _ => 5
+        | MFR.Opt _ => 6
+
+    fun rep_compare (left, right) =
+      if Portable.pointer_eq (left, right) then EQUAL
+      else
+        case (left, right) of
+            (MFR.Formula p, MFR.Formula q) =>
+              Int.compare (polarity_rank p, polarity_rank q)
+          | (MFR.Atom (card, offset), MFR.Atom (card', offset')) =>
+              then_order (Int.compare (card, card'))
+                (fn () => Int.compare (offset, offset'))
+          | (MFR.Struct xs, MFR.Struct ys) => lex_order rep_compare (xs, ys)
+          | (MFR.Vect (n, r), MFR.Vect (m, s)) =>
+              then_order (Int.compare (n, m)) (fn () => rep_compare (r, s))
+          | (MFR.Func (d, r), MFR.Func (e, s)) =>
+              then_order (rep_compare (d, e)) (fn () => rep_compare (r, s))
+          | (MFR.Opt r, MFR.Opt s) => rep_compare (r, s)
+          | _ => Int.compare (rep_rank left, rep_rank right)
+
+    fun cst_rank constant =
+      case constant of
+          False => 0 | True => 1 | Iden => 2 | Num _ => 3 | Unknown => 4
+        | Unrep => 5 | Suc => 6 | Add => 7 | Oversized => 8 | Subtract => 9
+        | WordValue _ => 32
+        | Multiply => 10 | Divide => 11 | Gcd => 12 | Lcm => 13
+        | Fracs => 14 | NormFrac => 15 | NatToInt => 16 | IntToNat => 17
+        | NatToWord => 18 | WordToNat => 19 | WordAnd => 20 | WordOr => 21
+        | WordXor => 22 | WordShl => 23 | WordShr => 24 | WordAsr => 25
+        | WordNeg => 26 | WordNot => 27 | WordRow _ => 28
+        | WordTable _ => 29 | NatToChar => 30 | CharToNat => 31
+
+    fun column_compare
+          ({width, values} : Refute_ModelFinder_Words.column,
+           {width = width', values = values'}) =
+      then_order (Int.compare (width, width'))
+        (fn () => lex_order IntInf.compare (values, values'))
+
+    fun cst_compare (left, right) =
+      case (left, right) of
+          (Num m, Num n) => Int.compare (m, n)
+        | (WordValue m, WordValue n) => IntInf.compare (m, n)
+        | (WordRow m, WordRow n) => String.compare (m, n)
+        | (WordTable (m, xs), WordTable (n, ys)) =>
+            then_order (String.compare (m, n))
+              (fn () => lex_order column_compare (xs, ys))
+        | _ => Int.compare (cst_rank left, cst_rank right)
+
+    fun op1_rank operator =
+      case operator of
+          Not => 0 | Finite => 1 | Converse => 2 | Closure => 3
+        | SingletonSet => 4 | IsUnknown => 5 | SafeThe => 6 | First => 7
+        | Second => 8 | Cast => 9
+
+    fun op2_rank operator =
+      case operator of
+          All => 0 | Exist => 1 | Or => 2 | And => 3 | Less => 4
+        | SignedLess => 5 | DefEq => 6 | Eq => 7 | Triad => 8
+        | Composition => 9 | Apply => 10 | Lambda => 11
+
+    fun op3_rank Let = 0
+      | op3_rank If = 1
+
+    fun nut_rank nut =
+      case nut of
+          Cst _ => 0 | Op1 _ => 1 | Op2 _ => 2 | Op3 _ => 3 | Tuple _ => 4
+        | Construct _ => 5 | BoundName _ => 6 | FreeName _ => 7
+        | ConstName _ => 8 | BoundRel _ => 9 | FreeRel _ => 10
+        | RelReg _ => 11 | FormulaReg _ => 12
+
+    fun type_rep_order (ty, representation) (ty', representation') () =
+      then_order (Type.compare (ty, ty'))
+        (fn () => rep_compare (representation, representation'))
+
+    fun index_compare ((a, b), (c, d)) =
+      then_order (Int.compare (a, c)) (fn () => Int.compare (b, d))
+  in
+    (* Pointer-equal nuts are equal at once, so on canonical nuts (whose
+       children are canonical) a comparison follows one differing path. *)
+    fun nut_compare (left, right) =
+      if Portable.pointer_eq (left, right) then EQUAL
+      else
+        case (left, right) of
+            (Cst (c, ty, r), Cst (c', ty', r')) =>
+              then_order (cst_compare (c, c'))
+                (type_rep_order (ty, r) (ty', r'))
+          | (Op1 (operator, ty, r, x), Op1 (operator', ty', r', x')) =>
+              then_order (Int.compare (op1_rank operator, op1_rank operator'))
+                (fn () => then_order (type_rep_order (ty, r) (ty', r') ())
+                   (fn () => nut_compare (x, x')))
+          | (Op2 (operator, ty, r, x, y), Op2 (operator', ty', r', x', y')) =>
+              then_order (Int.compare (op2_rank operator, op2_rank operator'))
+                (fn () => then_order (type_rep_order (ty, r) (ty', r') ())
+                   (fn () => then_order (nut_compare (x, x'))
+                      (fn () => nut_compare (y, y'))))
+          | (Op3 (operator, ty, r, x, y, z), Op3 (operator', ty', r', x', y',
+            z')) =>
+              then_order (Int.compare (op3_rank operator, op3_rank operator'))
+                (fn () => then_order (type_rep_order (ty, r) (ty', r') ())
+                   (fn () => then_order (nut_compare (x, x'))
+                      (fn () => then_order (nut_compare (y, y'))
+                         (fn () => nut_compare (z, z')))))
+          | (Tuple (ty, r, xs), Tuple (ty', r', xs')) =>
+              then_order (type_rep_order (ty, r) (ty', r') ())
+                (fn () => lex_order nut_compare (xs, xs'))
+          | (Construct (ss, ty, r, xs), Construct (ss', ty', r', xs')) =>
+              then_order (type_rep_order (ty, r) (ty', r') ())
+                (fn () => then_order (lex_order nut_compare (ss, ss'))
+                   (fn () => lex_order nut_compare (xs, xs')))
+          | (BoundName (i, ty, r, s), BoundName (i', ty', r', s')) =>
+              then_order (Int.compare (i, i'))
+                (fn () => then_order (type_rep_order (ty, r) (ty', r') ())
+                   (fn () => String.compare (s, s')))
+          | (FreeName (s, ty, r), FreeName (s', ty', r')) =>
+              then_order (String.compare (s, s'))
+                (type_rep_order (ty, r) (ty', r'))
+          | (ConstName (s, ty, r), ConstName (s', ty', r')) =>
+              then_order (String.compare (s, s'))
+                (type_rep_order (ty, r) (ty', r'))
+          | (BoundRel (i, ty, r, s), BoundRel (i', ty', r', s')) =>
+              then_order (index_compare (i, i'))
+                (fn () => then_order (type_rep_order (ty, r) (ty', r') ())
+                   (fn () => String.compare (s, s')))
+          | (FreeRel (i, ty, r, s), FreeRel (i', ty', r', s')) =>
+              then_order (index_compare (i, i'))
+                (fn () => then_order (type_rep_order (ty, r) (ty', r') ())
+                   (fn () => String.compare (s, s')))
+          | (RelReg (i, ty, r), RelReg (i', ty', r')) =>
+              then_order (Int.compare (i, i'))
+                (type_rep_order (ty, r) (ty', r'))
+          | (FormulaReg (i, ty, r), FormulaReg (i', ty', r')) =>
+              then_order (Int.compare (i, i'))
+                (type_rep_order (ty, r) (ty', r'))
+          | _ => Int.compare (nut_rank left, nut_rank right)
+
+    fun rep_option_compare (NONE, NONE) = EQUAL
+      | rep_option_compare (NONE, SOME _) = LESS
+      | rep_option_compare (SOME _, NONE) = GREATER
+      | rep_option_compare (SOME left, SOME right) = rep_compare (left, right)
+
+    (* What a node's result depends on besides the node: the representation
+       of each of its free bound variables, the definition flag and the
+       polarity. *)
+    fun key_compare ((reps, definition, polarity),
+                     (reps', definition', polarity')) =
+      then_order (lex_order rep_option_compare (reps, reps'))
+        (fn () => then_order
+           (Int.compare (if definition then 1 else 0,
+                         if definition' then 1 else 0))
+           (fn () => Int.compare (polarity_rank polarity,
+                                  polarity_rank polarity')))
+  end
+
+  type memo_key = rep option list * bool * Util.polarity
+
+  (* [fv] is the free bound variables of [node] by level, as the variable
+     nuts.  A bound variable's index is its level, and nested binders have
+     distinct levels, so the level identifies the variable. *)
+  type entry =
+    {id : int, node : nut, fv : nut list,
+     memo : (memo_key, nut) Redblackmap.dict ref}
+
+  datatype cache = Cache of
+    {nodes : (nut, entry) Redblackmap.dict ref, next : int ref,
+     calls : int ref, hits : int ref}
+
+  fun new_cache () =
+    Cache {nodes = ref (Redblackmap.mkDict nut_compare), next = ref 0,
+           calls = ref 0, hits = ref 0}
+
+  fun cache_stats (Cache {nodes, calls, hits, ...}) =
+    {nodes = Redblackmap.numItems (!nodes), calls = !calls, hits = !hits}
+
+  fun level_of (BoundName (level, _, _, _)) = level
+    | level_of nut = raise NUT ("Refute_ModelFinder_Nut.level_of", [nut])
+
+  fun binder_variables (Tuple (_, _, nuts)) =
+        List.concat (map binder_variables nuts)
+    | binder_variables nut = [nut]
+
+  fun kids nut =
+    case nut of
+        Op1 (_, _, _, first) => [first]
+      | Op2 (_, _, _, first, second) => [first, second]
+      | Op3 (_, _, _, first, second, third) => [first, second, third]
+      | Tuple (_, _, nuts) => nuts
+      | Construct (selectors, _, _, arguments) => selectors @ arguments
+      | _ => []
+
+  fun with_kids nut new =
+    case (nut, new) of
+        (Op1 (operator, ty, representation, _), [first]) =>
+          Op1 (operator, ty, representation, first)
+      | (Op2 (operator, ty, representation, _, _), [first, second]) =>
+          Op2 (operator, ty, representation, first, second)
+      | (Op3 (operator, ty, representation, _, _, _),
+         [first, second, third]) =>
+          Op3 (operator, ty, representation, first, second, third)
+      | (Tuple (ty, representation, _), _) => Tuple (ty, representation, new)
+      | (Construct (selectors, ty, representation, _), _) =>
+          let val (selectors', arguments') =
+            (List.take (new, length selectors),
+             List.drop (new, length selectors))
+          in Construct (selectors', ty, representation, arguments') end
+      | _ => nut
+
+  fun fv_union ([], ys) = ys
+    | fv_union (xs, []) = xs
+    | fv_union (xs as x :: xs', ys as y :: ys') =
+        (case Int.compare (level_of x, level_of y) of
+             EQUAL => x :: fv_union (xs', ys')
+           | LESS => x :: fv_union (xs', ys)
+           | GREATER => y :: fv_union (xs, ys'))
+
+  fun fv_remove variables free =
+    let val levels = map level_of variables
+    in
+      List.filter (fn variable => not (Lib.mem (level_of variable) levels))
+        free
+    end
+
+  (* The free bound variables of a node from those of its children. *)
+  fun fv_of nut kid_fvs =
+    case (nut, kid_fvs) of
+        (BoundName _, _) => [nut]
+      | (Op2 (operator, _, _, binder, _), [_, body_fv]) =>
+          if operator = All orelse operator = Exist orelse
+             operator = Lambda
+          then fv_remove (binder_variables binder) body_fv
+          else List.foldl fv_union [] kid_fvs
+      | (Op3 (Let, _, _, binder, _, _), [_, value_fv, body_fv]) =>
+          fv_union (value_fv, fv_remove (binder_variables binder) body_fv)
+      | _ => List.foldl fv_union [] kid_fvs
+
+  (* The canonical entry of a nut: the nut itself when it is already in the
+     table, otherwise made from the canonical entries of its children. *)
+  fun canon_entry (cache as Cache {nodes, next, ...}) nut : entry =
+    case Redblackmap.peek (!nodes, nut) of
+        SOME entry => entry
+      | NONE =>
+          let
+            val children = kids nut
+            val entries = map (canon_entry cache) children
+            val nut' =
+              if null children orelse
+                 ListPair.all Portable.pointer_eq
+                   (children, map #node entries)
+              then nut
+              else with_kids nut (map #node entries)
+          in
+            case Redblackmap.peek (!nodes, nut') of
+                SOME entry => entry
+              | NONE =>
+                  let
+                    val entry =
+                      {id = !next, node = nut',
+                       fv = fv_of nut' (map #fv entries),
+                       memo = ref (Redblackmap.mkDict key_compare)}
+                  in
+                    next := !next + 1;
+                    nodes := Redblackmap.insert (!nodes, nut', entry);
+                    entry
+                  end
+          end
+
+  fun canon cache nut = #node (canon_entry cache nut)
+
+  (* [substitute_in_nut needle replacement body] over canonical nuts: the
+     same replacement at the same leaves, each distinct node visited once,
+     and nodes with no free occurrence of a bound-variable needle left
+     alone. *)
+  fun substitute_in_dag cache needle replacement body =
+    let
+      val needle_level = case needle of
+          BoundName (level, _, _, _) => SOME level
+        | _ => NONE
+      val done = ref (Redblackmap.mkDict Int.compare)
+      fun visit (entry : entry) =
+        case Redblackmap.peek (!done, #id entry) of
+            SOME result => result
+          | NONE =>
+              let
+                val nut = #node entry
+                val untouched = case needle_level of
+                    SOME level =>
+                      not (List.exists (fn variable =>
+                             level_of variable = level) (#fv entry))
+                  | NONE => false
+                val result =
+                  if untouched then nut
+                  else
+                    case kids nut of
+                        [] => if nut = needle then replacement else nut
+                      | children =>
+                          canon cache
+                            (with_kids nut
+                               (map (visit o canon_entry cache) children))
+              in
+                done := Redblackmap.insert (!done, #id entry, result);
+                result
+              end
+    in
+      visit (canon_entry cache body)
+    end
+
+  (* With a cache the work is the cache's: every
+     call of [aux] is looked up by its node, the representations of the
+     node's free bound variables, the definition flag and the polarity, and
+     the guard's body is substituted over the DAG.  Without one the pass is
+     upstream's tree recursion, which [check_sharing] in the assembly and the
+     selftests compare the DAG's expansion against. *)
+  fun choose_reps_with cache
         (scope as {card_assigns, data_types, ofs, ...} : scope)
         unsound table definition nut =
     let
@@ -1276,13 +1805,38 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       fun triad_fn f = triad (f Util.Pos) (f Util.Neg)
       fun unrepify table definition polarity needle body =
         let val ty = type_of needle
+          val replacement = Cst (if MFH.is_fun_type ty then Unknown else Unrep,
+                                 ty, MFR.Any)
         in
           aux table definition polarity
-            (substitute_in_nut needle
-              (Cst (if MFH.is_fun_type ty then Unknown else Unrep,
-                    ty, MFR.Any)) body)
+            (case cache of
+                 NONE => substitute_in_nut needle replacement body
+               | SOME c => substitute_in_dag c needle replacement body)
         end
       and aux table definition polarity candidate =
+        case cache of
+            NONE => compute table definition polarity candidate
+          | SOME (c as Cache {calls, hits, ...}) =>
+              let
+                val entry = canon_entry c candidate
+                val key =
+                  (map (NameTable.lookup table) (#fv entry),
+                   definition, polarity)
+                val _ = calls := !calls + 1
+              in
+                case Redblackmap.peek (!(#memo entry), key) of
+                    SOME result => (hits := !hits + 1; result)
+                  | NONE =>
+                      let
+                        val result = canon c
+                          (compute table definition polarity (#node entry))
+                      in
+                        #memo entry :=
+                          Redblackmap.insert (!(#memo entry), key, result);
+                        result
+                      end
+              end
+      and compute table definition polarity candidate =
         let
           fun gsub definition polarity item =
             aux table definition polarity item
@@ -1304,6 +1858,18 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                          then Num value else Unrep,
                       ty, representation)
                   end
+                else if MFH.is_word_fragment card_assigns ty then
+                  (* A literal is a lookup in the
+                     carrier's list of values, and unrepresentable when
+                     absent. *)
+                  let
+                    val (cardinality, offset) = MFS.spec_of_type scope ty
+                    val atom = MFR.Atom (cardinality, offset)
+                  in
+                    case MFS.word_value_index scope ty (Int.toLarge value) of
+                        SOME index => Cst (Num index, ty, atom)
+                      | NONE => Cst (Unrep, ty, MFR.Opt atom)
+                  end
                 else
                   let
                     val (cardinality, offset) = MFS.spec_of_type scope ty
@@ -1316,6 +1882,24 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                     if representable then Cst (Num value, ty, atom)
                     else Cst (Unrep, ty, MFR.Opt atom)
                   end
+            | Cst (WordValue value, ty, _) =>
+                (* as a [Num] on a word carrier *)
+                let
+                  val (cardinality, offset) = MFS.spec_of_type scope ty
+                  val atom = MFR.Atom (cardinality, offset)
+                in
+                  case (if MFH.is_word_fragment card_assigns ty
+                        then MFS.word_value_index scope ty value else NONE) of
+                      SOME index => Cst (Num index, ty, atom)
+                    | NONE => Cst (Unrep, ty, MFR.Opt atom)
+                end
+            | Cst (Oversized, ty, _) =>
+                (* No carrier holds a literal
+                   beyond ML's [int]. *)
+                Cst (Unrep, ty,
+                  if MFH.is_bitword_type ty then
+                    MFR.best_opt_set_rep_for_type scope ty
+                  else MFR.Opt (MFR.Atom (MFS.spec_of_type scope ty)))
             | Cst (Suc, ty, _) =>
                 let val atom = MFR.Atom
                   (MFS.spec_of_type scope (domain_type ty))
@@ -1330,13 +1914,51 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                     MFR.Func (atom,
                       MFR.Func (atom, MFR.Opt (MFR.Struct [atom, atom]))))
                 end
+            | Cst (WordRow name, ty, _) =>
+                (* a registry row's operation,
+                   read from its table *)
+                aux table definition polarity (table_constant scope name ty)
+            | Cst (WordTable (name, columns), ty, _) =>
+                (* The table of a registry row:
+                   argument atoms of the positions' carriers, and the result
+                   an optional atom of the result's. *)
+                let
+                  val row = Option.valOf
+                    (Refute_ModelFinder_Words.find_named name)
+                  val (domains, range) = boolSyntax.strip_fun ty
+                  fun atom_of (shape, position_ty) =
+                    case shape of
+                        Refute_ModelFinder_Words.Bool => bool_atom
+                      | _ => MFR.Atom (MFS.spec_of_type scope position_ty)
+                  val result = MFR.Opt (atom_of (#res row, range))
+                in
+                  Cst (WordTable (name, columns), ty,
+                    List.foldr MFR.Func result
+                      (map atom_of (ListPair.zipEq (#args row, domains))))
+                end
             | Cst (constant, ty, _) =>
+                (case fragment_replacement scope constant ty of
+                     SOME replacement => aux table definition polarity
+                       replacement
+                   | NONE =>
                 if constant = Unknown orelse constant = Unrep then
                   if MFH.is_boolean_type ty then
                     unknown_boolean constant ty polarity
                   else
                     Cst (constant, ty,
                       MFR.best_opt_set_rep_for_type scope ty)
+                else if constant = WordNeg orelse constant = WordNot then
+                  (* An exact carrier reads negation and complement as a
+                     subtraction from a base. *)
+                  let
+                    val word_ty = domain_type ty
+                    val width = MFH.word_width word_ty
+                    val base = if constant = WordNeg then 0
+                      else Util.reasonable_power 2 width - 1
+                  in
+                    aux table definition polarity
+                      (word_subtract_from word_ty base)
+                  end
                 else if Lib.mem constant
                     [Add, Subtract, Multiply, Divide, Gcd, Lcm] then
                   let
@@ -1417,7 +2039,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                         if total then range else MFR.Opt range))
                   end
                 else
-                  Cst (constant, ty, MFR.best_set_rep_for_type scope ty)
+                  (* closes the case over [fragment_replacement] *)
+                  Cst (constant, ty, MFR.best_set_rep_for_type scope ty))
             | Op1 (Not, ty, _, first) =>
                 (case gsub definition (Util.flip_polarity polarity) first of
                      Op2 (Triad, _, _, positive, negative) =>
@@ -1453,15 +2076,56 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                   else s_op1 operator ty representation first'
                 end
             | Op2 (Less, ty, _, first, second) =>
+                (* at a value-list carrier the order is a table *)
+                if MFH.is_word_fragment card_assigns (type_of first) then
+                  aux table definition polarity
+                    (table_apply scope
+                       (if MFH.is_char_type (type_of first) then "char_lt"
+                        else "word_lo") first second)
+                else
                 let
                   val _ = check_carrier_budget scope false (type_of first)
                   val first' = sub first
                   val second' = sub second
                   val optional = List.exists
                     (MFR.is_opt_rep o rep_of) [first', second']
+                  (* A [num] literal above the
+                     fragment is above every value the carrier holds, so
+                     the order against a represented value is decided. *)
+                  fun above_fragment nut =
+                    (type_of nut = MFH.num_type orelse
+                     type_of nut = MFH.unsigned_bitword_type) andalso
+                    (case nut of
+                         Cst (Oversized, _, _) => true
+                       | Cst (Num value, ty, _) =>
+                           not (if MFH.is_bitword_type ty then
+                                  MFP.is_twos_complement_representable
+                                    (#bits scope) value
+                                else value < #1 (MFS.spec_of_type scope ty))
+                       | _ => false)
                 in
+                  if above_fragment second andalso
+                     not (above_fragment first) andalso
+                     not (MFR.is_opt_rep (rep_of first')) then
+                    Cst (True, ty, MFR.Formula Util.Neut)
+                  else if above_fragment first andalso
+                          not (above_fragment second) andalso
+                          not (MFR.is_opt_rep (rep_of second')) then
+                    Cst (False, ty, MFR.Formula Util.Neut)
+                  else
                   s_op2 Less ty (bool_rep polarity optional) first' second'
                 end
+            | Op2 (SignedLess, ty, _, first, second) =>
+                (* A signed order is read from its
+                   table at a fragment carrier, and as the unsigned order of
+                   operands shifted by the sign bit at an exact one. *)
+                if MFH.is_word_fragment card_assigns (type_of first) then
+                  aux table definition polarity
+                    (table_apply scope "word_lt" first second)
+                else
+                  aux table definition polarity
+                    (Op2 (Less, ty, MFR.Any, word_add_sign_bit first,
+                          word_add_sign_bit second))
             | Op2 (DefEq, ty, _, first, second) =>
                 s_op2 DefEq ty (MFR.Formula Util.Neut)
                   (sub first) (sub second)
@@ -1481,8 +2145,9 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                       s_op2 Eq ty (MFR.Formula Util.Neut) first' second'
                     else opt_opt_case ()
                 in
+                  (* concreteness is of the scope *)
                   if unsound orelse polarity = Util.Neg orelse
-                     MFS.is_concrete_type data_types true (type_of first) then
+                     MFS.is_concrete_type scope true (type_of first) then
                     case (MFR.is_opt_rep (rep_of first'),
                           MFR.is_opt_rep (rep_of second')) of
                         (true, true) => opt_opt_case ()
@@ -1561,10 +2226,11 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                       let
                         val quantified = s_op2 operator ty
                           (MFR.Formula polarity) binder' body'
+                        (* completeness is of the scope *)
                         val omit_guard = definition orelse
                           (unsound andalso
                            ((polarity = Util.Pos) = (operator = All))) orelse
-                          MFS.is_complete_type data_types true
+                          MFS.is_complete_type scope true
                             (type_of binder)
                       in
                         if omit_guard then quantified
@@ -1675,6 +2341,227 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
         end
     in
       aux table definition Util.Pos nut
+    end
+
+  val choose_reps_in_nut = choose_reps_with NONE
+  fun choose_reps_in_nut_shared cache = choose_reps_with (SOME cache)
+
+  (* The distinct nodes below a canonical nut and
+     the size of the tree they stand for. *)
+  fun dag_size cache nut =
+    let
+      val sizes = ref (Redblackmap.mkDict Int.compare)
+      fun size (entry : entry) =
+        case Redblackmap.peek (!sizes, #id entry) of
+            SOME total => total
+          | NONE =>
+              let
+                val total = List.foldl (fn (kid, sum) =>
+                  sum + size (canon_entry cache kid))
+                  (1 : IntInf.int) (kids (#node entry))
+              in
+                sizes := Redblackmap.insert (!sizes, #id entry, total);
+                total
+              end
+      val tree = size (canon_entry cache nut)
+    in
+      (Redblackmap.numItems (!sizes), tree)
+    end
+
+  (* The levels of the let-bound names that stand
+     for shared nodes lie above those of any bound variable. *)
+  val register_level = 1000000
+
+  (* The positions of a node whose child may be a shared register: the
+     operands of the connectives and the body of a quantifier, which read
+     their formula operands without looking at the operand's polarity or
+     structure.  A node that reads its parts as relations is left out. *)
+  fun register_positions nut =
+    case nut of
+        Op1 (Not, _, MFR.Formula _, _) => [0]
+      | Op2 (operator, _, representation, _, _) =>
+          if operator = And orelse operator = Or orelse operator = Triad then
+            [0, 1]
+          else if (operator = All orelse operator = Exist) andalso
+                  (case representation of MFR.Formula _ => true
+                                        | _ => false) then
+            [1]
+          else []
+      | Op3 (If, _, MFR.Formula _, _, _, _) => [1, 2]
+      | _ => []
+
+  fun can_register nut =
+    (case nut of Op1 _ => true | Op2 _ => true | Op3 _ => true | _ => false)
+    andalso (case rep_of nut of MFR.Formula _ => true | _ => false)
+
+  fun indexed items = ListPair.zip (List.tabulate (length items, fn i => i),
+    items)
+
+  (* [share_nut cache nut] is [nut], a canonical DAG, as a tree: a Formula
+     node that two or more registered positions of the DAG hold becomes a
+     let-bound name, bound as deep as its free bound variables allow (just
+     inside the binder of the innermost one), the bindings of one place in
+     the order their uses need.  [expand_shared] undoes it. *)
+  fun share_nut cache root =
+    let
+      val counts = ref (Redblackmap.mkDict Int.compare)
+      val seen = ref (Redblackmap.mkDict Int.compare)
+      fun count_visit (entry : entry) =
+        if Option.isSome (Redblackmap.peek (!seen, #id entry)) then ()
+        else
+          let val nut = #node entry
+              val positions = register_positions nut
+          in
+            seen := Redblackmap.insert (!seen, #id entry, ());
+            List.app (fn (index, kid) =>
+              let val kid_entry = canon_entry cache kid
+              in
+                (if Lib.mem index positions andalso can_register kid then
+                   counts := Redblackmap.insert (!counts, #id kid_entry,
+                     1 + Option.getOpt
+                       (Redblackmap.peek (!counts, #id kid_entry), 0))
+                 else ());
+                count_visit kid_entry
+              end) (indexed (kids nut))
+          end
+      val _ = count_visit (canon_entry cache root)
+      fun shared (entry : entry) =
+        case Redblackmap.peek (!counts, #id entry) of
+            SOME count => count >= 2
+          | NONE => false
+      fun home (entry : entry) =
+        case List.rev (#fv entry) of
+            [] => NONE
+          | variable :: _ => SOME (level_of variable)
+      fun leaf (entry : entry) =
+        BoundName (register_level + #id entry, type_of (#node entry),
+                   MFR.Formula Util.Neut, "share" ^ Int.toString (#id entry))
+      (* shared id -> (entry, value, ids it uses, order of completion) *)
+      val defined = ref (Redblackmap.mkDict Int.compare)
+      val bodies = ref (Redblackmap.mkDict Int.compare)
+      val completed = ref 0
+      fun merge_ids ([], ys) = ys
+        | merge_ids (xs, []) = xs
+        | merge_ids (xs as x :: xs', ys as y :: ys') =
+            (case Int.compare (x, y) of
+                 EQUAL => x :: merge_ids (xs', ys')
+               | LESS => x :: merge_ids (xs', ys)
+               | GREATER => y :: merge_ids (xs, ys'))
+      fun definition_of (entry : entry) =
+        case Redblackmap.peek (!defined, #id entry) of
+            SOME definition => definition
+          | NONE =>
+              let
+                val (value, uses) = expand_body entry
+                val definition = (entry, value, uses, !completed)
+              in
+                completed := !completed + 1;
+                defined := Redblackmap.insert (!defined, #id entry, definition);
+                definition
+              end
+      and expand_kid nut index (entry : entry) =
+        if shared entry andalso Lib.mem index (register_positions nut) then
+          (ignore (definition_of entry); (leaf entry, [#id entry]))
+        else expand_body entry
+      and expand_body (entry : entry) =
+        case Redblackmap.peek (!bodies, #id entry) of
+            SOME result => result
+          | NONE =>
+              let
+                val nut = #node entry
+                val results = map (fn (index, kid) =>
+                  expand_kid nut index (canon_entry cache kid))
+                  (indexed (kids nut))
+                val uses = List.foldl merge_ids [] (map #2 results)
+                val trees = map #1 results
+                val result =
+                  case nut of
+                      Op2 (operator, _, _, binder, _) =>
+                        if operator = All orelse operator = Exist orelse
+                           operator = Lambda
+                        then bind_in nut (binder_variables binder) 1 trees uses
+                        else (with_kids nut trees, uses)
+                    | Op3 (Let, _, _, binder, _, _) =>
+                        bind_in nut (binder_variables binder) 2 trees uses
+                    | _ => (with_kids nut trees, uses)
+              in
+                bodies := Redblackmap.insert (!bodies, #id entry, result);
+                result
+              end
+      (* Wrap the body of a binder in the bindings whose names depend on the
+         binder's variables. *)
+      and bind_in nut variables body_index trees uses =
+        let
+          val levels = map level_of variables
+          val (here, outside) =
+            place (fn SOME level => Lib.mem level levels | NONE => false) uses
+          val body = wrap here (List.nth (trees, body_index))
+        in
+          (with_kids nut
+             (List.take (trees, body_index) @ body ::
+              List.drop (trees, body_index + 1)),
+           outside)
+        end
+      (* Split [uses] and what they use into those bound at a place, in
+         the order of their completion, and the rest. *)
+      and place is_here uses =
+        let
+          val placed = ref (Redblackmap.mkDict Int.compare)
+          val visited = ref (Redblackmap.mkDict Int.compare)
+          fun loop [] outside = outside
+            | loop (id :: work) outside =
+                if Option.isSome (Redblackmap.peek (!visited, id)) then
+                  loop work outside
+                else
+                  let
+                    val (entry, _, deeper, order) =
+                      Redblackmap.find (!defined, id)
+                  in
+                    visited := Redblackmap.insert (!visited, id, ());
+                    if is_here (home entry) then
+                      (placed := Redblackmap.insert (!placed, order, id);
+                       loop (deeper @ work) outside)
+                    else loop work (id :: outside)
+                  end
+          val outside = loop uses []
+        in
+          (map #2 (Redblackmap.listItems (!placed)),
+           List.foldl (fn (id, result) => merge_ids ([id], result))
+             [] outside)
+        end
+      and wrap here body =
+        List.foldl (fn (id, inner) =>
+          let val (entry, value, _, _) = Redblackmap.find (!defined, id)
+          in
+            Op3 (Let, type_of inner, rep_of inner, leaf entry, value, inner)
+          end) body (List.rev here)
+      val (tree, uses) = expand_body (canon_entry cache root)
+      val (here, outside) = place (fn NONE => true | SOME _ => false) uses
+    in
+      if null outside then wrap here tree
+      else raise NUT ("Refute_ModelFinder_Nut.share_nut", [root])
+    end
+
+  fun expand_shared nut =
+    let
+      val values = ref (Redblackmap.mkDict Int.compare)
+      fun go nut =
+        case nut of
+            Op3 (Let, _, _, BoundName (level, _, _, _), value, body) =>
+              if level >= register_level then
+                (values := Redblackmap.insert (!values, level, go value);
+                 go body)
+              else with_kids nut (map go (kids nut))
+          | BoundName (level, _, _, _) =>
+              if level >= register_level then
+                (case Redblackmap.peek (!values, level) of
+                     SOME value => value
+                   | NONE => raise NUT
+                       ("Refute_ModelFinder_Nut.expand_shared", [nut]))
+              else nut
+          | _ => (case kids nut of [] => nut | ks => with_kids nut (map go ks))
+    in
+      go nut
     end
 
   fun fresh_n_ary_index arity [] previous =

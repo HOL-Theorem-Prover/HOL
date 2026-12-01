@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Eight deliberate reaches outside the [Refute] signature.  One is a
+(* Thirteen deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -34,7 +34,27 @@ local open byteTheory in end
    tests: the budget is CPU time, which only a loaded machine would show
    through [Refute].  The eighth is [Refute_Core.search_context_for],
    called by the per-backend limit tests: through [Refute] a backend's
-   limit shows only as a timer winning a race with the backend. *)
+   limit shows only as a timer winning a race with the backend.  The ninth is
+   [Refute_ModelFinder_Words], the word operation registry, whose rows
+   and table builder no public route reaches one at a time.  The tenth is
+   the boxing pass's hook [Refute_ModelFinder_Preproc.box_check], called by
+   "every boxing call of the selftest agrees with the unshared pass": that
+   the pass on shared terms computes what the unshared one did cannot be
+   observed through a verdict.  The eleventh is the lookups
+   the unfolding and the preprocessing consult ([Refute_ModelFinder_HOL]'s
+   context counters and swappable [lookups], [preprocess_check], and the
+   scanning reference in [refuteLookupReference.sml]): "how often a
+   registry is enumerated" is invisible in a verdict, and the old scanning
+   code is kept as the reference the indexed tables must agree with.
+   The twelfth is assembly's stages ([Refute_ModelFinder_Util]'s stage
+   counters, [Refute_ModelFinder_Kodkod.assembly_calls] and
+   [Refute_ModelFinder_Nut.exists_leaf]): that a stage ran once per
+   instance, scope or variant, and where the unknown-value scan stopped,
+   cannot be seen in a verdict.  The thirteenth is the
+   representation pass's DAG ([Refute_ModelFinder_Nut]'s cache, [share_nut]
+   and [expand_shared], and [Refute_ModelFinder_Kodkod.check_sharing] and
+   its counters): that equal results are one node and that the shared form
+   expands to the tree pass's output cannot be seen in a verdict. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -343,6 +363,75 @@ val kodkodi_configured =
 fun mf_test name pred =
   if kodkodi_configured then test name pred
   else skip name "kodkodi not configured"
+
+(* From here on every call of the boxing pass is compared with the unshared
+   implementation's (the reference module), after the pass that follows
+   boxing, so that every model-finder goal below checks the shared pass. *)
+(* Likewise every nut the representation pass chooses for a definition or
+   nondefinition is expanded from its shared form and compared with the tree
+   pass's. *)
+val _ = Refute_ModelFinder_Kodkod.check_sharing := true
+
+(* Every problem preprocessed from here on is
+   checked for the box invariant, and a violation raises. *)
+val _ = Refute_ModelFinder_HOL.strict_binder_check := true
+
+val box_compared = ref 0
+val box_disagreed = ref ([] : string list)
+val _ = Refute_ModelFinder_Preproc.box_check :=
+  (fn context => fn def => fn shared => fn input => fn output =>
+    let
+      val expected =
+        SOME (refuteBoxReference.reference_box context def shared input)
+                     handle Interrupt => raise Interrupt | _ => NONE
+      (* Both sides are simplified to a fixed point: the reference leaves the
+         beta redex of a coerced lambda binder (a function-typed [LET]
+         variable, say) that the shared pass reduces, and one simplification
+         pass does not reach a projection of the reduced term. *)
+      val simplified = Refute_ModelFinder_Preproc.after_boxing context o
+                       Refute_ModelFinder_Preproc.after_boxing context
+    in
+      box_compared := !box_compared + 1;
+      if (case expected of
+              SOME e => Term.aconv (simplified e) (simplified output)
+            | NONE => false)
+      then ()
+      else box_disagreed := Parse.term_to_string input :: !box_disagreed
+    end)
+
+(* Every preprocessed problem from here on is
+   compared with the one the same problem gets when the unfolding asks its
+   questions about a constant the way it did before they were answered from
+   tables built once (the lookup reference module). *)
+val preprocess_compared = ref 0
+val preprocess_disagreed = ref ([] : string list)
+val _ = Refute_ModelFinder_Preproc.preprocess_check :=
+  (fn fresh => fn _ => fn negated => fn result =>
+    let
+      val reference = fresh ()
+      val _ = #lookups reference := refuteLookupReference.scanning reference
+      val expected =
+        SOME (Refute_ModelFinder_Preproc.preprocess_formulas
+                reference [] negated)
+        handle Interrupt => raise Interrupt | _ => NONE
+      fun same_terms (left, right) =
+        ListPair.allEq (fn (l, r) => Term.aconv l r) (left, right)
+    in
+      preprocess_compared := !preprocess_compared + 1;
+      if (case expected of
+              SOME (nondefs, defs, needs, mono, poly, binarize) =>
+                (case result of
+                     (nondefs', defs', needs', mono', poly', binarize') =>
+                       same_terms (nondefs, nondefs') andalso
+                       same_terms (defs, defs') andalso
+                       same_terms (needs, needs') andalso
+                       mono = mono' andalso poly = poly' andalso
+                       binarize = binarize')
+            | NONE => false)
+      then ()
+      else preprocess_disagreed :=
+             Parse.term_to_string negated :: !preprocess_disagreed
+    end)
 
 (* Registered stub backends: their [configured] flag is cleared after the
    test that uses them so they never join a later search. *)
@@ -949,7 +1038,8 @@ val _ = test "show_config prints every field" (fn () =>
       "mf.atoms = [NONE => []]", "mf.format = [NONE => [1]]",
       "mf.show_types = false", "mf.show_skolems = true",
       "mf.show_consts = false", "mf.debug = false", "mf.overlord = false",
-      "mf.max_threads = 0", "mf.tac_timeout = 0.5", "mf.specialize = true",
+      "mf.max_threads = 0", "mf.max_file_size = 1024",
+      "mf.tac_timeout = 0.5", "mf.specialize = true",
       "mf.box = [NONE => NONE]", "mf.binary_ints = NONE",
       "mf.bits = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]",
       "mf.star_linear_preds = true",
@@ -991,6 +1081,10 @@ val _ = test "malformed updates are rejected with a message" (fn () =>
        "wf: row key must be a constant or variable; got: ZooLeaf 0"),
       (fn () => upd_iter [(leaf, [1])] default_config,
        "iter: row key must be a constant or variable; got: ZooLeaf 0"),
+      (fn () => upd_max_file_size 0 default_config,
+       "max_file_size: must be at least 1 MiB; got 0"),
+      (fn () => upd_max_file_size ~1 default_config,
+       "max_file_size: must be at least 1 MiB; got ~1"),
       (fn () => upd_max_genuine 0 default_config,
        "max_genuine: must be at least 1"),
       (fn () => upd_max_potential ~1 default_config,
@@ -1429,6 +1523,46 @@ val _ = test "interrupting the caller unwinds the backends" (fn () =>
         val _ = Standard_Thread.join caller
       in
         !caller_result andalso !unwound = 2
+      end)
+  end)
+
+(* A call that its caller's timeout ends with
+   [Thread.kill] leaves the output scope it held; the next call takes it
+   over instead of waiting on it for good. *)
+val _ = test "a call ended by Thread.kill does not block the next call" (fn ()
+  =>
+  let
+    val enabled = ref false
+    val started = ref false
+    val release = ref false
+    fun spin () =
+      if !release then ()
+      else (OS.Process.sleep (Time.fromMilliseconds 10); spin ())
+    fun run _ _ = (started := true; spin (); Unknown [])
+    val _ = register_backend (stub "selftest-killed-owner" ~76 enabled run)
+    val cfg = default_config |> quiet |> upd_sequential false
+      |> upd_timeout 60.0 |> only [RegisteredBackend "selftest-killed-owner"]
+    fun wait_started 0 = ()
+      | wait_started n =
+          if !started then ()
+          else (OS.Process.sleep (Time.fromMilliseconds 50);
+                wait_started (n - 1))
+  in
+    with_enabled [enabled] (fn () =>
+      let
+        val caller = Standard_Thread.fork
+          {name = "selftest killed caller", stack_limit = NONE,
+           interrupts = false}
+          (fn () => (ignore (refute cfg ``T``); ()) handle _ => ())
+        val _ = wait_started 200
+        val _ = Thread.kill caller
+        val second =
+          Timeout.apply (Time.fromSeconds 30)
+            (fn () => is_cex (refute (exhaustive |> upd_timeout 20.0) ``F``)) ()
+          handle Timeout.TIMEOUT _ => false
+        val _ = release := true
+      in
+        !started andalso second
       end)
   end)
 
@@ -4501,10 +4635,10 @@ val _ = mf_test "pair patterns in definitions cover unboxed tuples" (fn () =>
 val _ = mf_test "unregistered typedefs are reported before solving" (fn () =>
   List.all (fn goal =>
     case refute (mf |> upd_timeout 2.0) goal of
-        Unknown [reason] =>
-          String.isSuffix
+        Unknown reasons =>
+          List.exists (String.isSuffix
             "unregistered typedef zoo_unharvested: register with \
-            \Refute.register_typedef" reason
+            \Refute.register_typedef") reasons
       | _ => false)
     [``zoo_unharvested_abs 0 = (x : zoo_unharvested)``,
      ``zoo_unharvested_wrapper T 0 = (x : zoo_unharvested)``])
@@ -4514,8 +4648,9 @@ val _ = mf_test "kodkod refutes and certifies a numeric goal" (fn () =>
     kodkod_genuine c andalso #substrate c = "kodkod" andalso
     Option.isSome (#cert c)))
 
-(* A four-column relation cannot fit a 256-atom universe. Both sound
-   and liberal assembly reject it. *)
+(* A four-column relation cannot fit a 256-atom universe. The scope is
+   rejected once, before either its sound or its liberal problem is
+   assembled. *)
 val arity_goal = ``(r : 'a -> 'a -> 'a -> 'a -> bool) a b c d``
 val arity_config = mf |> upd_mono [(NONE, SOME false)]
 
@@ -4523,8 +4658,8 @@ val _ = mf_test "exhausted arity rejections retain one counted reason"
   (fn () =>
     case refute (arity_config |> upd_card [(NONE, [256])]) arity_goal of
         Unknown reasons =>
-          (case List.filter (String.isSubstring "problems rejected:") reasons of
-               [reason] => String.isSubstring "2 problems rejected:" reason
+          (case List.filter (String.isSubstring "problem rejected:") reasons of
+               [reason] => String.isSubstring "1 problem rejected:" reason
                  andalso String.isSubstring "arity 4" reason
                  andalso String.isSubstring "universe of size 256" reason
              | _ => false)
@@ -4548,7 +4683,7 @@ val _ = mf_test "assembly rejections survive solver setup exceptions"
           val result = refute cfg arity_goal
         in
           unknown_with "SysErr" result andalso
-          unknown_with "2 problems rejected:" result andalso
+          unknown_with "1 problem rejected:" result andalso
           unknown_with "arity 4" result
         end
     in
@@ -4573,9 +4708,392 @@ val _ = mf_test "adaptive arity rejections survive interrupted display"
         arity_goal
     in
       !entered andalso unknown_with "timed out" result andalso
-      unknown_with "2 problems rejected:" result andalso
-      unknown_with "arity 4" result andalso
-      unknown_with "universe of size 256" result
+      unknown_with "1 problem rejected: arity 4" result andalso
+      unknown_with "problems rejected: cardinalities no smaller than \
+        \those of a scope that was rejected: arity 4" result andalso
+      unknown_with "too large for a universe of size" result
+    end))
+
+(* Every [Unknown] of the model finder names the phase it reached and its
+   counts, first among its reasons. *)
+fun progress_reason_of outcome =
+  List.find (String.isSubstring "phase reached: ") (reasons_of outcome)
+
+fun progress_has needles outcome =
+  case progress_reason_of outcome of
+      SOME reason => List.all (fn needle =>
+        String.isSubstring needle reason) needles
+    | NONE => false
+
+(* A scope that cannot fit is rejected, once,
+   before either of its problems is assembled. *)
+local
+  structure MFK = Refute_ModelFinder_Kodkod
+  fun assembled cfg =
+    let
+      val previous = !MFK.assembly_calls
+      val result = refute cfg arity_goal
+    in
+      (result, !MFK.assembly_calls - previous)
+    end
+  fun rejected_count n outcome =
+    outcome |> cex_where (fn c =>
+      List.exists (fn (key, value) =>
+        key = "problems_rejected" andalso value = n) (#stats c))
+in
+  val _ = mf_test "a scope that cannot fit is rejected before it is assembled"
+    (fn () =>
+      let
+        val (_, fitting) = assembled (arity_config |> upd_card [(NONE, [2])])
+        val (both, calls) =
+          assembled (arity_config |> upd_card [(NONE, [2, 256])])
+      in
+        fitting > 0 andalso calls = fitting andalso rejected_count 1 both
+      end)
+
+  val bound_goal =
+    ``(!(g : 'a -> 'a -> 'a -> bool). g x y z) ==>
+      (h : 'a -> 'a -> 'a -> bool) x y z``
+
+  (* A bound variable of function type that comes
+     from the goal is a box atom, whatever its quantifier or polarity: the
+     goal's three-argument binders, 64 columns at card 4, reach the solver
+     instead of being rejected. *)
+  fun level2_test name pred =
+    if selftest_level >= 2 then mf_test name pred else ()
+  fun reaches_solver outcome =
+    cex_where (fn c =>
+      List.exists (fn (key, value) =>
+        key = "kodkod_calls" andalso value > 0) (#stats c) andalso
+      List.exists (fn (key, value) =>
+        key = "problems_rejected" andalso value = 0) (#stats c)) outcome
+  val _ = level2_test
+    "a universal over a function-typed binder reaches the solver"
+    (fn () =>
+      reaches_solver
+        (refute (arity_config |> upd_card [(NONE, [4])]) bound_goal))
+
+  (* A bound variable of a tuple type with more
+     leaves than a relation has columns (31 booleans: arity 31, past the 30
+     of a universe of 2) is boxed, whatever its quantifier or polarity, and
+     the goals reach the solver instead of being rejected as "arity 31 of
+     source bound variable". *)
+  local
+    val wide_ty = pairSyntax.list_mk_prod
+      (List.tabulate (31, fn _ => Type.bool))
+    val wide_p = Term.mk_var ("p", wide_ty)
+    val wide_q = Term.mk_var ("q", wide_ty)
+    val wide_f = Term.mk_var ("f", Type.-->(wide_ty, Type.bool))
+    val wide_fp = Term.mk_comb (wide_f, wide_p)
+    val wide_fq = Term.mk_comb (wide_f, wide_q)
+  in
+    val u_wide_goal =
+      boolSyntax.mk_imp (boolSyntax.mk_forall (wide_p, wide_fp), wide_fq)
+  end
+  fun wide_binder_test name goal =
+    level2_test name (fn () =>
+      let val outcome = refute (arity_config |> upd_card [(NONE, [2])]) goal
+      in
+        reaches_solver outcome andalso
+        not (unknown_with "source bound variable" outcome)
+      end)
+  val _ = wide_binder_test
+    "a universal over a wide tuple-typed binder reaches the solver"
+    u_wide_goal
+
+  (* A successor relation is keyed by its atom
+     sequence, whatever its offset: [suc_tree] sits after the 50 atoms of
+     [suc_chain], at offset 50, where the arithmetic key of upstream refused
+     the problem ("too large cardinality (50)").  The scope is assembled and
+     solved. *)
+  val _ = Datatype.Datatype `suc_chain = SucEnd | SucLink suc_chain`
+  val _ = Datatype.Datatype `suc_tree = SucLeaf | SucNode suc_tree suc_tree`
+  val high_offset_goal =
+    ``(!t : suc_chain. t = SucEnd) /\ (!t : suc_tree. t = SucLeaf)``
+  val _ = mf_test
+    "a successor relation at an atom offset above 49 is assembled and solved"
+    (fn () =>
+      let
+        val result = refute (arity_config
+          |> upd_card [(SOME ``:suc_chain``, [50]), (SOME ``:suc_tree``, [8])])
+          high_offset_goal
+      in
+        reaches_solver result andalso
+        not (unknown_with "squeeze" result)
+      end)
+
+  (* A universal over a box below its exact card (the four functions of
+     bool, so card 4) keeps the incomplete-type guard: the one function
+     of a box of card 1 may equal the identity, but that is no genuine
+     counterexample to the goal, which holds; only the exact card concludes
+     that there is none. *)
+  val box_guard_goal = ``(!(g : bool -> bool). g = I) ==> F``
+  val _ = level2_test
+    "a universal over a box below its exact card\
+    \ keeps the incomplete-type guard"
+    (fn () =>
+      let
+        val box_ty = ``:(bool, bool) refute$funbox``
+        fun run n = refute (arity_config
+          |> upd_card [(SOME box_ty, [n]), (NONE, [2])]) box_guard_goal
+      in
+        potential (run 1) andalso
+        List.all (fn n => not (genuine (run n)) andalso
+                          not (run n == NoCounterexample)) [1, 2, 3] andalso
+        run 4 == NoCounterexample
+      end)
+
+  (* The binders that preprocessing makes get the
+     rule the goal's binders get: after preprocessing no bound variable has
+     an unboxed function type.  [preprocessed] is what a goal's terms are
+     after it, the invariant being asserted off so that a violation can be
+     read instead of ending the call. *)
+  val _ = Datatype.Datatype `bx_fun = BxFun (num -> num) | BxOther`
+  structure MFHb = Refute_ModelFinder_HOL
+  fun preprocessed goal =
+    let
+      val captured = ref ([] : term list)
+      val saved = !Refute_ModelFinder_Preproc.preprocess_check
+      val strict = !MFHb.strict_binder_check
+      val _ = Refute_ModelFinder_Preproc.preprocess_check :=
+        (fn fresh => fn context => fn negated => fn result =>
+          ((case result of
+                (nondefs, defs, needs, _, _, _) =>
+                  captured := nondefs @ defs @ needs);
+           saved fresh context negated result))
+      val _ = MFHb.strict_binder_check := false
+    in
+      Portable.finally
+        (fn () => (Refute_ModelFinder_Preproc.preprocess_check := saved;
+                   MFHb.strict_binder_check := strict))
+        (fn () => (refute (arity_config |> upd_card [(NONE, [2])]) goal;
+                   !captured)) ()
+    end
+  fun unboxed_in terms = List.concat (map MFHb.unboxed_binders terms)
+
+  val _ = level2_test
+    "the box invariant check fires on a hand-built term with an unboxed binder"
+    (fn () =>
+      let
+        val unboxed = ``\(f : num -> num). f 0 = 0``
+        val boxed = Term.mk_abs
+          (Term.mk_var ("f", ``:(num, num) refute$funbox``),
+           boolSyntax.T)
+        val strict = !MFHb.strict_binder_check
+        val raises = (MFHb.strict_binder_check := true;
+                      (MFHb.check_boxed_binders [unboxed]; false)
+                      handle HOL_ERR _ => true)
+        val _ = MFHb.strict_binder_check := strict
+      in
+        raises andalso length (MFHb.unboxed_binders unboxed) = 1 andalso
+        null (MFHb.unboxed_binders boxed) andalso
+        (MFHb.check_boxed_binders [boxed]; true)
+      end)
+
+  (* A constructor or built-in taking a function, with no argument: the
+     encoder would expand it over a binder of the signature's own, unboxed
+     type.  Preprocessing expands it first, so that its binder is boxed. *)
+  fun bare_in name terms =
+    let
+      fun walk candidate =
+        if Term.is_comb candidate then
+          let val (head, arguments) = HolKernel.strip_comb candidate
+          in (if Term.is_const head then false else walk head) orelse
+             List.exists walk arguments
+          end
+        else if Term.is_abs candidate then
+          walk (#2 (Term.dest_abs candidate))
+        else Term.is_const candidate andalso
+             #Name (Term.dest_thy_const candidate) = name
+    in List.exists walk terms end
+  val _ = level2_test
+    "a built-in taking a relation, with no argument, is eta-expanded\
+    \ over a boxed binder"
+    (fn () =>
+      let
+        val terms = preprocessed
+          ``(COND b (TC : (num -> num -> bool) -> num -> num -> bool) (K R))
+              P s t = R s t``
+      in
+        not (null terms) andalso null (unboxed_in terms) andalso
+        not (bare_in "TC" terms)
+      end)
+
+end
+
+(* Kodkod refuses a matrix past the tuple limit,
+   whatever the relations of the problem; the expressions of the formula
+   are held to the limit too.  72 atoms and 6 columns is the capacity
+   139314069504 Kodkodi reported. *)
+local
+  structure MFK = Refute_ModelFinder_Kodkod
+  structure F = Refute_Forl
+  val names = [((3, 0), "a"), ((3, 1), "b")]
+  val a = F.Rel (3, 0)
+  val b = F.Rel (3, 1)
+  fun message_for universe formula =
+    (MFK.check_expression_arities names universe formula; NONE)
+    handle Refute_ModelFinder_Util.TOO_LARGE (_, message) => SOME message
+in
+  val _ = test
+    "an expression past the tuple limit is rejected naming its relations"
+    (fn () =>
+      case message_for 72 (F.No (F.Product (a, b))) of
+          SOME message =>
+            List.all (fn needle => String.isSubstring needle message)
+              ["arity 6 of a Kodkod expression over \"a\", \"b\"",
+               "universe of size 72", "(limit: arity 5)"]
+        | NONE => false)
+
+end
+
+(* The work of assembly that does not depend on the
+   scope is done once per instance, what the sound and the liberal problem of
+   a scope share once per scope, and only the choice of representations and
+   the formula once per variant. *)
+local
+  structure MFK = Refute_ModelFinder_Kodkod
+  structure Util = Refute_ModelFinder_Util
+  fun counts names = map (fn name => !(Util.stage_count name)) names
+  val instance_stages = ["expected constructors", "selector names"]
+  val scope_stages = ["representations", "renaming", "plain relations",
+                      "datatype axioms"]
+  val variant_stages = ["variant representations", "variant formula"]
+  val goal = ``!(xs : bool list) (n : num).
+                 LENGTH (APPEND xs [T]) = SUC (LENGTH xs) /\ ~(SUC n = 0)``
+  fun staged binary cards =
+    let
+      val before = counts (instance_stages @ scope_stages @ variant_stages)
+      val calls = !MFK.assembly_calls
+      val result = refute (mf |> upd_card [(NONE, cards)]
+                              |> upd_binary_ints (if binary then SOME true
+                                                  else NONE)
+                              |> upd_timeout 120.0) goal
+      val after = counts (instance_stages @ scope_stages @ variant_stages)
+      val delta = ListPair.map op- (after, before)
+      val n = length instance_stages
+      val m = length scope_stages
+    in
+      (result, !MFK.assembly_calls - calls, List.take (delta, n),
+       List.take (List.drop (delta, n), m), List.drop (delta, n + m))
+    end
+in
+  (* Two scopes with a sound and a liberal problem each: four problems, two
+     scope stages, and the scope-independent stages as for one scope. *)
+  val _ = mf_test "assembly does each stage once per instance, scope or variant"
+    (fn () =>
+      let
+        val (_, one_calls, one_instance, _, _) = staged false [2]
+        val (_, calls, instance, scope, variant) = staged false [2, 3]
+      in
+        one_calls = 2 andalso calls = 4 andalso instance = one_instance andalso
+        List.exists (fn n => n > 0) instance andalso
+        List.all (fn n => n = 2) scope andalso
+        List.all (fn n => n = calls) variant
+      end)
+
+end
+
+(* The representation pass works on a DAG of
+   canonical nuts, so that the guard of a quantifier and the triad of an
+   optional formula, which each use their operand twice, cost what the
+   distinct work costs; [share_nut] puts the DAG into a tree with let
+   bindings, which Kodkodi's registers carry to the problem. *)
+local
+  structure MFNT = Refute_ModelFinder_Nut
+  structure MFR = Refute_ModelFinder_Rep
+  structure Util = Refute_ModelFinder_Util
+  val bool_ty = ``:bool``
+  val neut = MFR.Formula Util.Neut
+  val truth = MFNT.Cst (MFNT.True, bool_ty, neut)
+  fun not_ nut = MFNT.Op1 (MFNT.Not, bool_ty, neut, nut)
+  fun and_ left right = MFNT.Op2 (MFNT.And, bool_ty, neut, left, right)
+  (* A chain whose every level holds the level below twice: a tree of
+     3 * 2^n - 2 nodes over 2n + 1 distinct ones. *)
+  fun chain 0 = truth
+    | chain n = let val below = chain (n - 1) in and_ below (not_ below) end
+  val big = chain 60
+  val small_chain = chain 8
+  fun lets nut =
+    case nut of
+        MFNT.Op3 (MFNT.Let, _, _, _, value, body) => 1 + lets value + lets body
+      | MFNT.Op1 (_, _, _, first) => lets first
+      | MFNT.Op2 (_, _, _, first, second) => lets first + lets second
+      | MFNT.Op3 (_, _, _, first, second, third) =>
+          lets first + lets second + lets third
+      | _ => 0
+  fun size nut =
+    case nut of
+        MFNT.Op1 (_, _, _, first) => 1 + size first
+      | MFNT.Op2 (_, _, _, first, second) => 1 + size first + size second
+      | MFNT.Op3 (_, _, _, first, second, third) =>
+          1 + size first + size second + size third
+      | _ => 1
+in
+  val _ = test "a DAG of repeated operands is shared as let bindings"
+    (fn () =>
+      let
+        val cache = MFNT.new_cache ()
+        val (distinct, tree) = MFNT.dag_size cache big
+        val shared = MFNT.share_nut cache big
+        val small = MFNT.share_nut (MFNT.new_cache ()) small_chain
+      in
+        distinct = 121 andalso tree = 3 * IntInf.pow (2, 60) - 2 andalso
+        lets shared = 59 andalso size shared < 1000 andalso
+        lets small = 7 andalso MFNT.expand_shared small = small_chain
+      end)
+
+end
+
+local
+  structure MFNT = Refute_ModelFinder_Nut
+  structure MFR = Refute_ModelFinder_Rep
+  val bool_ty = ``:bool``
+  fun leaf constant = MFNT.Cst (constant, bool_ty, MFR.Any)
+  fun unknown_value nut =
+    case nut of
+        MFNT.Cst (MFNT.Unknown, _, MFR.Formula _) => false
+      | MFNT.Cst (MFNT.Unknown, _, _) => true
+      | _ => false
+  (* The leaves the scan looked at, with the answer. *)
+  fun scan nut =
+    let
+      val visited = ref 0
+      val found = MFNT.exists_leaf
+        (fn item => (visited := !visited + 1; unknown_value item)) nut
+    in (found, !visited) end
+  fun conjunction [] = leaf MFNT.True
+    | conjunction (first :: rest) =
+        MFNT.Op2 (MFNT.And, bool_ty, MFR.Formula Refute_ModelFinder_Util.Neut,
+                  first, conjunction rest)
+  val unknown = leaf MFNT.Unknown
+  val others = List.tabulate (50, fn _ => leaf MFNT.False)
+in
+  val _ = test "the unknown-value scan stops at the first unknown"
+    (fn () =>
+      scan (conjunction (unknown :: others)) = (true, 1) andalso
+      scan (conjunction (others @ [unknown])) = (true, 51) andalso
+      scan (conjunction others) = (false, 51))
+
+end
+
+(* The postprocessor blocks while the first model is displayed, so the
+   deadline always arrives in the certification phase, with the one sound
+   problem offered and finished. *)
+val _ = mf_test "a goal stopped by its deadline names the phase and counts"
+  (fn () => registration_context (fn () =>
+    let
+      val never = Synchronized.var "progress deadline test" ()
+      fun display tm =
+        (Synchronized.guarded_access never (fn _ => NONE); tm)
+      val _ = register_term_postprocessor ``:'a`` display
+      val result = refute
+        (arity_config |> upd_card [(NONE, [2])] |> upd_timeout 10.0)
+        arity_goal
+    in
+      unknown_with "timed out" result andalso
+      progress_has ["phase reached: certification",
+                    "problems offered 1, finished 1"] result
     end))
 
 val _ = mf_test "rejected scopes do not hide a genuine counterexample"
@@ -4587,8 +5105,8 @@ val _ = mf_test "rejected scopes do not hide a genuine counterexample"
     in
       result |> cex_where (fn c => kodkod_genuine c andalso
         List.exists (fn (key, value) =>
-          key = "problems_rejected" andalso value = 2) (#stats c))
-      andalso String.isSubstring "2 problems rejected:" text
+          key = "problems_rejected" andalso value = 1) (#stats c))
+      andalso String.isSubstring "1 problem rejected:" text
       andalso String.isSubstring "arity 4" text
     end)
 
@@ -4615,7 +5133,7 @@ val _ = mf_test "published counterexamples retain rejection stats on timeout"
       fun witnesses (Counterexample cs) = cs | witnesses _ = []
       fun counted (c : counterexample) =
         List.exists (fn (key, value) =>
-          key = "problems_rejected" andalso value = 2) (#stats c)
+          key = "problems_rejected" andalso value = 1) (#stats c)
       val normal = witnesses (refute cfg goal)
       (* Block the final display callback of the second model, after the
          first witness is published. Only the outer timer can end this run. *)
@@ -4790,6 +5308,17 @@ val _ = mf_test "hand-rolled fixed points are recognised" (fn () =>
     val cfg = mf |> upd_timeout 60.0
     fun refuted goal = genuine (refute cfg goal)
     fun holds goal = refute cfg goal == NoCounterexample
+    (* A fixed point's predicate argument is a box
+       whose card is searched: it is exact, so that "no counterexample" can
+       be concluded, only where it is given as the 2^2 functions of bool. *)
+    val noise_cfg = cfg |> upd_card
+      [(SOME ``:(bool, bool) refute$funbox``, [4]),
+       (NONE, List.tabulate (10, fn i => i + 1))]
+    fun noise_holds goal = refute noise_cfg goal == NoCounterexample
+    (* A box below its exact card first gives an unconfirmed candidate; the
+       genuine model follows it. *)
+    fun some_genuine (Counterexample cs) = List.exists is_genuine cs
+      | some_genuine _ = false
     val (_, text) = capture 2 (fn () => refute (cfg |> upd_quiet false)
                                                ``~ hand_lfp_noise F``)
   in
@@ -4800,8 +5329,9 @@ val _ = mf_test "hand-rolled fixed points are recognised" (fn () =>
     holds ``poly_lfp_top ((T, F) : bool # bool)`` andalso
     refuted ``poly_lfp_top T ==> ~ poly_lfp_top ((T, F) : bool # bool)``
     andalso
-    holds ``hand_lfp_noise F`` andalso holds ``!x. hand_lfp_noise x`` andalso
-    refuted ``~ hand_lfp_noise F`` andalso
+    noise_holds ``hand_lfp_noise F`` andalso
+    noise_holds ``!x. hand_lfp_noise x`` andalso
+    some_genuine (refute cfg ``~ hand_lfp_noise F``) andalso
     String.isSubstring "monoton" text andalso
     String.isSubstring "hand_lfp_noise" text
   end)
@@ -4828,21 +5358,12 @@ val _ = mf_test "word operations are encoded" (fn () =>
      ``(4w : 3 word) < 0w ==> F``, ``(w : 3 word) && 0w <> 0w``,
      ``(w : 3 word) << 5 <> 0w``, ``w2n (7w : 3 word) <> 7``])
 
-val _ = mf_test "unencoded word operations are refused by name" (fn () =>
-  unknown_with "word operation words$w2w is not encoded"
-    (refute word_cfg ``w2w (w : 3 word) = (0w : 4 word)``) andalso
-  unknown_with "word operation words$word_rol is not encoded"
-    (refute word_cfg ``(w : 3 word) #<< 1 = w``) andalso
-  unknown_with "word operations are not encoded with binary integers"
-    (refute (word_cfg |> upd_binary_ints (SOME true) |> upd_bits [4])
-            ``(w : 3 word) * 2w <> w + w``))
-
 val carrier = default_config |> quiet |> only [ModelFinder]
   |> upd_timeout 60.0 |> upd_max_threads 1
 
-val _ = mf_test "chars are an exact carrier of 256 literals" (fn () =>
+val _ = mf_test "chars are refuted, and proved on the exact carrier" (fn () =>
   refute carrier ``(c : char) = c'`` |> cex_where (fn c =>
-    scope_of c ``:char`` = SOME 256 andalso scope_of c ``:num`` = NONE andalso
+    (case scope_of c ``:char`` of SOME k => k < 256 | NONE => false) andalso
     not (null (#bindings c)) andalso
     List.all (fn (_, v) => String.isPrefix "#\"" (Parse.term_to_string v))
       (#bindings c)) andalso
@@ -4865,9 +5386,17 @@ val _ = mf_test "typedefs over num are refuted" (fn () =>
            String.isSubstring "zoo_three_abs" text andalso
            not (String.isSubstring "refute$" text)
          end) (#bindings c)) andalso
-  bounds_clean (refute (carrier |> upd_binary_ints (SOME true)
-                          |> upd_card [(SOME ``:num``, [3]), (NONE, [3])])
-                       ``(a : zoo_three) = b``))
+  (* The bound 3 is above the three-valued
+     carrier, so it compares above every value there and the typedef's
+     membership holds of them: a model, not an unknown. *)
+  refute (carrier |> upd_binary_ints (SOME true)
+            |> upd_card [(SOME ``:num``, [3]), (NONE, [3])])
+         ``(a : zoo_three) = b``
+  |> cex_where (fn c =>
+       kodkod_genuine c andalso not (null (#bindings c)) andalso
+       List.all (fn (_, v) =>
+         String.isSubstring "zoo_three_abs" (Parse.term_to_string v))
+         (#bindings c)))
 
 val _ = mf_test "a typedef stated as two halves is harvested" (fn () =>
   refute carrier ``(a : refute_harvest_split) = b`` |> cex_where kodkod_genuine
@@ -5679,6 +6208,12 @@ fun mf_group group configure rows = List.app (mf_row group configure) rows
 fun cards cs = upd_card [(NONE, cs)]
 fun num_card n cs = upd_card [(SOME ``:num``, [n]), (NONE, cs)]
 val no_box = upd_box [(NONE, SOME false)]
+(* Sets are boxes, whose card is searched: a box
+   over [n] atoms is exact at 2^n, which a row asking for exactness names. *)
+fun set_box_exact n =
+  upd_card [(SOME ``:('a, bool) refute$funbox``, [List.foldl (fn (_, p) => 2 *
+    p) 1 (List.tabulate (n, fn i => i))]),
+            (NONE, [n])]
 val no_specialize = upd_specialize false
 val no_star = upd_star_linear_preds false
 fun wf b = upd_wf [(NONE, SOME b)]
@@ -6092,7 +6627,7 @@ val _ = mf_group "Typedef_Nits" (cards [1, 2, 3, 4]) [
   ("one_or_two distinct card 1", ``?x y : bool zoo_one_or_two. x <> y``,
    cards [1], GenuineOrPotential, CAny),
   ("one_or_two distinct card 2", ``?x y : bool zoo_one_or_two. x <> y``,
-   cards [2], V ExpectNone, CAny),
+   no_box o cards [2], V ExpectNone, CAny),
   ("unit bounded", ``(x : unit zoo_bounded) = y``, I, V ExpectNone, CAny),
   ("bool bounded", ``(x : bool zoo_bounded) = y``, I, V ExpectGenuine, CNone),
   ("bool bounded two values",
@@ -6244,7 +6779,9 @@ val _ = mf_group "Refute_Nits" (cards [1, 2, 3, 4, 5, 6] o upd_max_potential 0)
     V ExpectGenuine, CNone),
    ("T3 recursor equation", ``zoo_ref_t3_CASE (ZooRefE x) e = e x``,
     cards [1, 2, 3, 4], V ExpectUnknown, CAny),
-   ("T3 recursor", ``zoo_ref_t3_CASE x e = z``, I, V ExpectGenuine, CNone),
+   (* CSome: the model's FunBox atoms read back
+      as plain functions, so the kernel replays it. *)
+   ("T3 recursor", ``zoo_ref_t3_CASE x e = z``, I, V ExpectGenuine, CSome),
    ("BinTree leaf equation", ``zoo_ref_rec_bintree l n (ZooRefLeaf x) = l x``,
     I, V ExpectUnknown, CAny),
    ("BinTree node equation",
@@ -6279,9 +6816,11 @@ val _ = mf_group "Refute_Nits" (cards [1, 2, 3, 4, 5, 6] o upd_max_potential 0)
    ("mutual even odd", ``zoo_ref_odd n``, I, V ExpectGenuine, CNone),
    ("abstract even odd", ``zoo_ref_a_odd f (x : 'a)``, I, V ExpectGenuine,
     CNone),
-   ("lfp equation", ``f (fixedPoint$lfp f) = fixedPoint$lfp f``, cards [2],
+   ("lfp equation", ``f (fixedPoint$lfp f) = fixedPoint$lfp f``,
+    set_box_exact 2,
     V ExpectGenuine, CNone),
-   ("gfp equation", ``f (fixedPoint$gfp f) = fixedPoint$gfp f``, cards [2],
+   ("gfp equation", ``f (fixedPoint$gfp f) = fixedPoint$gfp f``,
+    set_box_exact 2,
     V ExpectGenuine, CNone),
    ("lfp gfp equality", ``fixedPoint$lfp f = fixedPoint$gfp f``, cards [2],
     V ExpectGenuine, CNone),
@@ -6618,10 +7157,39 @@ val _ = mf_test "polymorphic box patterns box concrete function arguments"
           Option.isSome (scope_of c ``:(num, bool) refute$funbox``)
           = expected)
     in
-      check I false andalso
+      check no_box false andalso
       check (upd_box [(SOME ``:num -> bool``, SOME true)]) true andalso
       check (upd_box [(SOME ``:'a -> bool``, SOME true)]) true
     end)
+
+(* A function-typed argument is boxed whatever its
+   result: a set or relation argument is an atom of a box type, whose card is
+   searched like any other type's and honoured when [upd_card] names it. *)
+local
+  val set_box_ty = ``:(num, bool) refute$funbox``
+  val set_goal = ``(f : num set -> bool) s``
+  fun box_card c =
+    case #model c of
+        SOME {types, ...} =>
+          Option.map (fn (_, values, _) => length values)
+            (List.find (fn (ty, _, _) =>
+              Type.compare (ty, set_box_ty) = EQUAL) types)
+      | NONE => NONE
+in
+  val _ = mf_level2 "a set-typed argument is a box type of the model"
+    (fn () =>
+      refute (mf |> cards [1, 2]) set_goal
+        |> cex_where (fn c => Option.isSome (box_card c)) andalso
+      refute (mf |> cards [1, 2] |> no_box) set_goal
+        |> cex_where (fn c => not (Option.isSome (box_card c))))
+
+  val _ = mf_level2 "an explicit card of a set-typed argument's box is honoured"
+    (fn () =>
+      refute (mf |> upd_card [(SOME set_box_ty, [3]), (NONE, [2])])
+        set_goal
+        |> cex_where (fn c => scope_of c set_box_ty = SOME 3 andalso
+                              box_card c = SOME 3))
+end
 
 val clean_certificate = certifies
 
@@ -6774,7 +7342,12 @@ val _ = mf_level2 "a registered codatatype gets cyclic countermodels"
     in
       genuine (refute (base |> upd_expect ExpectGenuine)
                       ``(s : num zoo_stream) <> zoo_scons a s``) andalso
-      let val outcome = refute (base |> upd_expect ExpectUnknown) eta in
+      (* The stream's representation is a function
+         type, a box whose card is below its exact one at these scopes: the
+         guarded universal gives an unconfirmed candidate, which the law's
+         refutation is not asked to report. *)
+      let val outcome = refute (base |> upd_max_potential 0
+                                     |> upd_expect ExpectUnknown) eta in
         bounds_clean outcome andalso
         unknown_with "card num zoo_stream" outcome
       end
@@ -6980,6 +7553,627 @@ val _ = test "a candidate's evaluation stops at its step budget" (fn () =>
   end)
 
 (* ------------------------------------------------------------------- *)
+(* Word operation registry.                                            *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "word operation registry"
+
+(* holdep does not follow the alias below, so the empty open names the
+   dependency. *)
+local open Refute_ModelFinder_Words in end
+
+local
+  structure W = Refute_ModelFinder_Words
+  structure H = Refute_ModelFinder_HOL
+
+  fun pow2 w = IntInf.pow (2, w)
+
+  (* The boundary values of a width, with one value from the middle. *)
+  fun boundary w =
+    let
+      val m = pow2 w
+      fun add (v, acc) =
+        if 0 <= v andalso v < m andalso not (List.exists (fn x => x = v) acc)
+        then acc @ [v] else acc
+    in
+      foldl add []
+        [0, 1, 2, m div 2 - 1, m div 2, m div 2 + 1, m - 2, m - 1, m div 3]
+    end
+
+  (* Rows of three or more arguments get fewer samples per position. *)
+  fun word_samples arity w =
+    if arity <= 2 then boundary w
+    else List.filter (fn v => List.exists (fn x => x = v) (boundary w))
+           [0, 1, pow2 w div 2, pow2 w - 1]
+  fun num_samples arity =
+    if arity <= 1 then [0, 1, 2, 7, 8, 9, 31, 32, 33, 255, 256, 257]
+    else if arity = 2 then [0, 1, 7, 8, 9]
+    else [0, 1, 7, 9]
+
+  (* The widths the row's type variables are instantiated with, in the order
+     the variables occur in the constant's type. *)
+  fun instances k =
+    case k of
+        0 => [[]]
+      | 1 => [[1], [8], [32], [256]]
+      | 2 => [[1, 8], [8, 1], [8, 8], [32, 8], [8, 32], [256, 8], [8, 256]]
+      | _ => [[8, 8, 8], [1, 8, 32], [32, 1, 8], [8, 32, 256], [256, 8, 1]]
+
+  fun generic_constant ({Thy, Name, ...} : W.row) =
+    Term.prim_mk_const {Thy = Thy, Name = Name}
+
+  fun instantiate (row : W.row) widths =
+    let
+      val generic = generic_constant row
+      val vars = Type.type_vars (Term.type_of generic)
+    in
+      Term.inst (ListPair.map (fn (v, w) =>
+                   {redex = v, residue = fcpSyntax.mk_int_numeric_type w})
+                 (vars, widths)) generic
+    end
+
+  fun positions c =
+    let val (domains, range) = boolSyntax.strip_fun (Term.type_of c)
+    in domains @ [range] end
+
+  fun arbnum v = Arbnum.fromString (IntInf.toString v)
+
+  fun literal ty W.Word v =
+        wordsSyntax.mk_n2w (numSyntax.mk_numeral (arbnum v),
+                            wordsSyntax.dest_word_type ty)
+    | literal _ W.Num v = numSyntax.mk_numeral (arbnum v)
+    | literal _ W.Char v = stringSyntax.mk_chr (numSyntax.mk_numeral (arbnum v))
+    | literal _ W.Bool v = if v = 0 then boolSyntax.F else boolSyntax.T
+
+  (* NONE where the term is not a value of the shape: a result HOL leaves
+     unspecified stays an unevaluated term *)
+  fun value_of W.Word t =
+        (case Lib.total wordsSyntax.dest_n2w t of
+             SOME (n, _) =>
+               Option.mapPartial (fn n => IntInf.fromString (Arbnum.toString n))
+                 (Lib.total numSyntax.dest_numeral n)
+           | NONE => NONE)
+    | value_of W.Char t = Option.map IntInf.fromInt (H.char_literal_code t)
+    | value_of W.Num t =
+        Option.mapPartial (fn n => IntInf.fromString (Arbnum.toString n))
+          (Lib.total numSyntax.dest_numeral t)
+    | value_of W.Bool t =
+        if Term.aconv t boolSyntax.T then SOME 1
+        else if Term.aconv t boolSyntax.F then SOME 0 else NONE
+
+  fun tuples [] = [[]]
+    | tuples (vs :: rest) =
+        List.concat (map (fn v => map (fn t => v :: t) (tuples rest)) vs)
+
+  fun ints xs = String.concatWith " " (map IntInf.toString xs)
+
+  fun shape_name W.Word = "word" | shape_name W.Num = "num"
+    | shape_name W.Char = "char" | shape_name W.Bool = "bool"
+
+  (* an exponent HOL would compute in full, which the row leaves unknown *)
+  fun over_bound ({Name, ...} : W.row) args =
+    (Name = "word_exp" orelse Name = "word_exp_tailrec") andalso
+    List.nth (args, 1) > W.exp_bound
+
+  (* EVAL leaves [word_replicate 0 w] as it is (its compute rule starts at
+     one copy), though the definition gives the zero word: the row follows
+     the definition, so that tuple has no EVAL value to compare with *)
+  fun eval_stuck ({Name, ...} : W.row) args =
+    Name = "word_replicate" andalso List.hd args = 0
+
+  (* A quotient by the zero word is an unknown value in the row.  EVAL
+     leaves [x // 0w] as [n2w (x DIV 0)] but gives [0w] for [0w // 0w] in
+     this session, so no EVAL value is compared there. *)
+  fun by_zero ({Name, ...} : W.row) args =
+    (Name = "word_div" orelse Name = "word_quot") andalso List.nth (args, 1) = 0
+
+  (* [row] agrees with EVAL on every tuple of samples at one instance *)
+  fun conforms (row : W.row) widths =
+    let
+      val c = instantiate row widths
+      val types = positions c
+      val arity = length (#args row)
+      val word_widths = List.mapPartial (fn (W.Word, ty) => H.word_dimension ty
+                                          | (W.Char, _) => SOME 8
+                                          | _ => NONE)
+                          (ListPair.zip (#args row @ [#res row], types))
+      val argument_samples = ListPair.map (fn (shape, ty) =>
+        case shape of
+            W.Word => word_samples arity (valOf (H.word_dimension ty))
+          | W.Char => word_samples arity 8
+          | W.Num => num_samples arity
+          | W.Bool => [0, 1]) (#args row, List.take (types, arity))
+      fun ok args =
+        let
+          val expected = #sem row word_widths args
+          val applied = Term.list_mk_comb (c,
+            ListPair.map (fn ((s, ty), v) => literal ty s v)
+              (ListPair.zip (#args row, List.take (types, arity)), args))
+          val agrees =
+            if over_bound row args then expected = NONE
+            else if eval_stuck row args then expected = SOME 0
+            else if by_zero row args then expected = NONE
+            else
+              (* EVAL leaves a numeral above the width as it is ([2w] at
+                 one bit), so a word result is compared modulo 2^width *)
+              Option.map (fn v => if #res row = W.Word
+                                  then IntInf.mod (v, pow2 (List.last
+                                    word_widths))
+                                  else v)
+                (value_of (#res row)
+                   (boolSyntax.rhs (Thm.concl (bossLib.EVAL applied)))) =
+                     expected
+        in
+          agrees orelse
+          (print ("\n  " ^ #Name row ^ " at widths " ^ ints (map IntInf.fromInt
+            widths) ^
+                  " on " ^ ints args ^ " disagrees with EVAL: the row gives " ^
+                  (case expected of SOME v => IntInf.toString v | NONE =>
+                    "unknown") ^
+                  ", EVAL gives " ^
+                  Parse.term_to_string
+                    (boolSyntax.rhs (Thm.concl (bossLib.EVAL applied))) ^ "\n");
+           false)
+        end
+    in
+      List.all ok (tuples argument_samples)
+    end
+
+  (* EVAL does not terminate on [word_exp] at width 1: it cannot decide
+     [word_mod e 2w] there ([2w] is [0w] in one bit) and unrolls the
+     recursion for ever.  The row is compared with the definition's
+     arithmetic at the other widths. *)
+  fun row_instances (row : W.row) =
+    let
+      val all = instances
+        (length (Type.type_vars (Term.type_of (generic_constant row))))
+    in
+      if #Name row = "word_exp" orelse #Name row = "word_exp_tailrec" then
+        List.filter (fn widths => not (List.exists (fn w => w = 1) widths)) all
+      else all
+    end
+
+  (* The value-level constants of wordsTheory: argument and result types
+     all among words, num and bool. *)
+  fun component_shape ty =
+    if wordsSyntax.is_word_type ty then SOME W.Word
+    else if H.is_char_type ty then SOME W.Char
+    else if ty = numSyntax.num then SOME W.Num
+    else if ty = Type.bool then SOME W.Bool
+    else NONE
+  fun value_level c =
+    List.all (Option.isSome o component_shape) (positions c)
+  val words_constants = Theory.constants "words"
+  val value_constants = List.filter value_level words_constants
+  fun name_of c = #Name (Term.dest_thy_const c)
+
+  (* A value-level constant without a row, and why. *)
+  val exclusions =
+    [("BIT_SET",
+      "no word in its type: a recursive definition over num that the \
+      \definitional closure unfolds like any other, so there is no word \
+      \operation to tabulate")]
+in
+  val _ = test "every row agrees with EVAL"
+    (fn () =>
+      List.all (fn (row : W.row) =>
+        List.all (conforms row) (row_instances row) orelse
+        (print ("\n  row " ^ #Name row ^ " disagrees with EVAL\n"); false))
+        W.rows)
+
+  val _ = test "every row names a constant of wordsTheory with its shapes"
+    (fn () =>
+      List.all (fn (row : W.row) =>
+        #Thy row <> "words" orelse
+        case List.find (fn c => name_of c = #Name row) words_constants of
+            NONE => (print ("\n  " ^ #Name row ^ " is not in wordsTheory\n");
+                     false)
+          | SOME c =>
+              map component_shape (positions c) =
+              map SOME (#args row @ [#res row])
+              orelse (print ("\n  " ^ #Name row ^ " has other shapes than " ^
+                             String.concatWith " -> "
+                               (map shape_name (#args row @ [#res row])) ^
+                             "\n"); false)) W.rows)
+
+  val _ = test "every value-level constant of wordsTheory has a row or a reason"
+    (fn () =>
+      let
+        fun covered c =
+          Option.isSome (W.find_row {Thy = "words", Name = name_of c}) orelse
+          List.exists (fn (n, _) => n = name_of c) exclusions
+        val missing = List.filter (not o covered) value_constants
+        val stale = List.filter (fn (n, _) =>
+          Option.isSome (W.find_row {Thy = "words", Name = n}) orelse
+          not (List.exists (fn c => name_of c = n) value_constants)) exclusions
+      in
+        print ("\n  " ^ Int.toString (length value_constants) ^
+               " value-level constants, " ^
+               Int.toString (length (List.filter (fn (row : W.row) =>
+                 #Thy row = "words") W.rows)) ^ " rows, " ^ Int.toString (length
+                   exclusions) ^ " excluded\n");
+        app (fn c => print ("  no row and no reason: " ^ name_of c ^ "\n"))
+          missing;
+        app (fn (n, _) => print ("  stale exclusion: " ^ n ^ "\n")) stale;
+        null missing andalso null stale
+      end)
+
+  val _ = test "a table gives a result outside the carrier as unknown" (fn () =>
+    let val carrier = {width = 2, values = [0, 1, 3]}
+    in
+      W.build_table (valOf (W.find_row {Thy = "words", Name = "word_add"}))
+        [carrier, carrier, carrier] =
+      [([0, 0], SOME 0), ([0, 1], SOME 1), ([0, 2], SOME 2),
+       ([1, 0], SOME 1), ([1, 1], NONE), ([1, 2], SOME 0),
+       ([2, 0], SOME 2), ([2, 1], SOME 0), ([2, 2], NONE)]
+    end)
+
+end
+
+(* ------------------------------------------------------------------- *)
+(* The value-list carrier: a type whose k atoms stand for a list of k   *)
+(* values, every word width on it.                                      *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "value-list carrier"
+
+local open Refute_ModelFinder_Words in end
+
+local
+  structure W = Refute_ModelFinder_Words
+  val w8 = ``:word8``
+  fun cards n = mf |> upd_card [(SOME w8, [n]), (NONE, [1])]
+  fun word_card ty (c : counterexample) =
+    case #scope c of
+        SOME rows => Option.map #2 (List.find (fn (t, _) => t = ty) rows)
+      | NONE => NONE
+  fun found c = kodkod_genuine c
+  fun mentions needle outcome =
+    List.exists (String.isSubstring needle) (reasons_of outcome)
+in
+
+  val _ = mf_test "a 256-bit goal is searched with no 2^256 refusal" (fn () =>
+    refute mf ``(w : 256 word) <> 5w``
+    |> cex_where (fn c => found c andalso
+                          binding_is c ``w : 256 word`` ``5w : 256 word``)
+                            andalso
+    not (mentions "atoms" (refute mf ``!a b : 256 word. a + b = b + a``)))
+
+  val _ = mf_test "cards come from the window, the exact carrier last"
+    (fn () =>
+      refute (mf_wide |> upd_max_threads 1) ``(w : word8) <> 200w``
+      |> cex_where (fn c => word_card w8 c = SOME 2) andalso
+      (* 77 is no neighbour of 0 within ten values, so only the exact
+         carrier, last in the window, finds it *)
+      refute mf_wide ``w2n (a : word8) <> 77``
+      |> cex_where (fn c => found c andalso word_card w8 c = SOME 256))
+
+  val _ = mf_test "a fragment-typed goal never returns no counterexample"
+    (fn () =>
+      bounds_clean (refute (cards 3) ``(w : word8) + 0w = w``) andalso
+      bounds_clean (refute (cards 2) ``!a b : word8. a + b = b + a``) andalso
+      (* the control: a word type whose carrier is its exact size does
+         support it *)
+      refute word_cfg ``(w : 2 word) + 0w = w`` == NoCounterexample)
+
+  val _ = mf_test "an atom prints as its value, not as a name"
+    (fn () =>
+      (* 1w and 255w are neighbours of 0, in neither literal of the goal *)
+      refute (cards 4) ``(a : word8) = 0w \/ a = 200w``
+      |> cex_where (fn c =>
+           found c andalso
+           (case binding c ``a : word8`` of
+                SOME v => List.exists (fn w => Term.aconv v w)
+                                      [``1w : word8``, ``255w : word8``]
+              | NONE => false)))
+
+  val _ = mf_test "an operation with a row is computed from its table"
+    (fn () =>
+      refute (cards 3) ``(a : word8) + 100w <> 100w``
+      |> cex_where (fn c => found c andalso word_card w8 c = SOME 3 andalso
+                            binding_is c ``a : word8`` ``0w : word8``))
+
+  val _ = mf_test "an operation with no row is an unknown naming its constant"
+    (fn () =>
+      unknown_with "word operation words$word_modify is not encoded"
+        (refute (cards 3) ``word_modify (\i b. ~b) (a : word8) <> a``))
+
+
+end
+
+(* The size of a numeral type is a numeral, and a
+   literal beyond ML's int is unrepresentable rather than a declined goal. *)
+local
+  val big = "1606938044258990275541962092341162602522202993782792835301376"
+  fun term_of s = Parse.Term [QUOTE s]
+  fun found c = kodkod_genuine c
+  fun declined outcome =
+    List.exists (String.isSubstring "does not fit") (reasons_of outcome)
+in
+
+  val _ = mf_test "dimword of a numeral type is its exact power of two"
+    (fn () =>
+      refute mf ``(n : num) < dimword (:8) ==> n <> 255``
+      |> cex_where (fn c => found c andalso
+                            binding_is c ``n : num`` ``255n`` andalso
+                            scope_of c ``:8`` = NONE) andalso
+      bounds_clean (refute mf ``(n : num) < dimword (:8) ==> n <> 256``))
+
+  val _ = mf_test
+    "a num literal beyond ML's int is unrepresentable, not a declined goal"
+    (fn () =>
+      let val outcome = refute mf (term_of ("(n : num) <> " ^ big))
+      in not (declined outcome) andalso bounds_clean outcome end)
+
+end
+
+(* ------------------------------------------------------------------- *)
+(* Solver sessions: the search loop sees the   *)
+(* solver only through submit / events / cancel / close.                 *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "solver sessions"
+
+structure KK = Refute_Forl
+
+(* A scripted solver: it hands out [events] one per [next], then calls
+   [after] for every further [next] (which may block until the request's
+   deadline, as a solver stuck on a hard problem does).  [calls] records
+   what the search did to the session, in order. *)
+fun scripted calls events after (req : KK.request) : KK.session =
+  let
+    val pending = ref (events req)
+    val _ = calls := !calls @ ["submit " ^ Int.toString (length (#problems
+      req))]
+    fun note text = calls := !calls @ [text]
+  in
+    {next = fn () =>
+       case !pending of
+           event :: rest => (pending := rest; note "next"; event)
+         | [] => (note "next"; after req),
+     cancel = fn () => note "cancel",
+     close = fn () => (note "close"; 0)}
+  end
+
+val true_goal = ``(n : num) < 3 ==> n <> 5``
+val model_goal = ``(n : num) <> 2``
+
+(* The session of a real solver, with its events and the search's calls
+   to it logged. *)
+fun spied log (req : KK.request) : KK.session =
+  let
+    val {next, cancel, close} = KK.kodkodi_session req
+    fun note text = log := !log @ [text]
+    val _ = note ("submit " ^ Int.toString (length (#problems req)))
+  in
+    {next = fn () =>
+       let val event = next ()
+       in
+         note (case event of
+                   KK.Sat (i, _) => "sat " ^ Int.toString i
+                 | KK.Unsat i => "unsat " ^ Int.toString i
+                 | KK.Ended _ => "ended");
+         event
+       end,
+     cancel = fn () => (note "cancel"; cancel ()),
+     close = fn () => (note "close"; close ())}
+  end
+
+val _ = mf_test "a model event stops the search and cancels the session"
+  (fn () =>
+    let
+      val log = ref []
+      val result = KK.with_backend (spied log) (fn () =>
+        refute mf model_goal)
+      val tail = List.rev (List.take (List.rev (!log), 3))
+    in
+      result |> cex_where (fn c => kodkod_genuine c andalso
+        binding_is c ``n : num`` ``2n``) andalso
+      (case tail of
+           [sat, "cancel", "close"] => String.isPrefix "sat " sat
+         | _ => false) andalso
+      length (List.filter (fn call => call = "close") (!log)) = 1
+    end)
+
+val _ = mf_test "an unnumbered solver error is counted and tied to the problems"
+  (fn () =>
+    let
+      val calls = ref []
+      val ended = KK.Ended {ending = KK.Finished, message = "",
+                            errors = [("boom", 2)]}
+      val submits = ref 0
+      (* the first batch ends with the error, later ones finish cleanly *)
+      fun events (req : KK.request) =
+        (submits := !submits + 1;
+         if !submits = 1 then [KK.Unsat 0, ended]
+         else List.tabulate (length (#problems req), KK.Unsat) @
+              [KK.Ended {ending = KK.Finished, message = "", errors = []}])
+      val result = KK.with_backend (scripted calls events (fn _ => ended))
+        (fn () => refute mf true_goal)
+    in
+      is_unknown result andalso
+      unknown_with "solver error (2 times): boom" result andalso
+      unknown_with "7 problems ended with no result" result andalso
+      progress_has ["solver errors 2"] result andalso
+      not (bounds_clean result)
+    end)
+
+(* ------------------------------------------------------------------- *)
+(* The boxing pass on shared terms.           *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "boxing on shared terms"
+
+local
+  structure MFH = Refute_ModelFinder_HOL
+  structure MFP = Refute_ModelFinder_Preproc
+  val plain_context = MFH.make_context (#mf mf) []
+
+in
+
+(* Coercing a value to a pair of its selectors copies it into each of them,
+   so each coercion doubles a value that nests another coercion's result.  A
+   large value is bound once instead, so the coercion adds a constant to its
+   size, and coercing the binding back gives the value itself. *)
+val _ = test "coercing a large pair-boxed value binds it once" (fn () =>
+  let
+    val pair_ty = ``:num # num``
+    val boxed_ty = MFH.box_type plain_context MFH.InPair pair_ty
+    val f = Term.mk_var ("f", Type.-->(boxed_ty, Type.-->(boxed_ty, boxed_ty)))
+    fun build 0 = Term.mk_var ("p", boxed_ty)
+      | build k = let val below = build (k - 1)
+                  in Term.list_mk_comb (f, [below, below]) end
+    fun tree_size term =
+      if Term.is_comb term then
+        1 + tree_size (Term.rator term) + tree_size (Term.rand term)
+      else if Term.is_abs term then 1 + tree_size (#2 (Term.dest_abs term))
+      else 1
+    val value = build 9
+    val coerced = MFH.coerce_term plain_context pair_ty boxed_ty value
+    val small = build 2
+    val back = MFH.coerce_term plain_context boxed_ty pair_ty
+      (MFH.coerce_term plain_context pair_ty boxed_ty small)
+  in
+    MFH.is_pairbox_type boxed_ty andalso
+    tree_size coerced <= tree_size value + 30 andalso
+    Term.aconv back small
+  end)
+end
+
+(* Every boxing call the selftest's model-finder goals make was compared
+   with the unshared pass's by the hook installed after [mf_test]. *)
+val _ = mf_test
+  "every boxing call of the selftest agrees with the unshared pass"
+  (fn () => !box_compared > 0 andalso null (!box_disagreed))
+
+(* ------------------------------------------------------------------- *)
+(* Definition lookup and registries, once per *)
+(* context.                                                             *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "preprocessing lookups"
+
+local
+  structure MFH = Refute_ModelFinder_HOL
+  structure MFP = Refute_ModelFinder_Preproc
+
+  val zz_twice_def = Define `zz_twice (x : num) = x + x`
+
+  fun definitions context = !(#definitions (#counts context))
+  fun scans context = !(#registry_scans (#counts context))
+  fun equational_checks context = !(#equational_checks (#counts context))
+
+  (* [template] with each of [count] numerals in place of [i], as one
+     conjunction. *)
+  fun occurrences count template =
+    boolSyntax.list_mk_conj (List.tabulate (count, fn index =>
+      Term.subst [{redex = ``i : num``,
+                   residue = numSyntax.term_of_int index}] template))
+
+  (* A constant from each registry the unfolding consults per occurrence:
+     a case constant, a record field read and its update, a whacked
+     constant, a constant with an ersatz replacement, constants that are
+     defined by an equation and by simplification rules. *)
+  val template =
+    ``((case (opt : num option) of NONE => 0 | SOME k => k + i) = i) /\
+      (rg_field (r : rg_record) = i) /\
+      (rg_field (r with rg_field := i) = i) /\
+      (I (n : num) = i) /\
+      (CARD (s : num set) = i) /\
+      (DISJOINT s (t : num set)) /\
+      (MAX n i = i) /\
+      (zz_twice (n : num) = i)``
+
+  fun fresh_context () =
+    MFH.make_context (#mf (mf |> upd_whack [``I : 'a -> 'a``])) []
+in
+
+val _ = test "preprocessing enumerates no registry per occurrence" (fn () =>
+  let
+    val context = fresh_context ()
+    val start = scans context
+    val _ = MFP.preprocess_formulas context []
+      (boolSyntax.mk_neg (occurrences 20 template))
+  in
+    scans context = start
+  end)
+end
+
+(* ------------------------------------------------------------------- *)
+(* The theory-wide tables, kept across calls, and *)
+(* the passes of preprocessing.                                             *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "theory tables across calls"
+
+local
+  structure MFH = Refute_ModelFinder_HOL
+  structure MFP = Refute_ModelFinder_Preproc
+
+  val zz_cached_def = Define `zz_cached (x : num) = x + x`
+  val zz_rec_def = Define `(zz_rec 0 = 1) /\ (zz_rec (SUC n) = 2 * zz_rec n)`
+
+  fun call goal = refute (mf |> upd_timeout 30.0) goal
+
+  fun scans_during action =
+    let
+      val before = !MFH.ancestry_scans
+      val result = action ()
+    in (!MFH.ancestry_scans - before, result) end
+
+  (* A call builds the axiom list and the tables once each, whatever the
+     theory state. *)
+  val per_call = 2
+in
+val _ = mf_test "a constant defined after a call is seen by the next call"
+  (fn () =>
+    let
+      val _ = call ``zz_cached (x : num) = x + x``
+      val _ = Define `zz_defined_late (x : num) = x + 1`
+      val seen = MFH.def_of_const (MFH.make_context (#mf mf) [])
+                   ``zz_defined_late``
+    in
+      Option.isSome seen andalso
+      not (Option.isSome (first_cex
+        (call ``zz_defined_late (x : num) = x + 1``)))
+    end)
+
+val _ = mf_test "a second call on an unchanged theory scans no ancestor"
+  (fn () =>
+    let
+      val goal = ``zz_cached (x : num) = x + x``
+      val (first, _) = scans_during (fn () => call goal)
+      val (second, _) = scans_during (fn () => call goal)
+      val (outside, _) = scans_during (fn () =>
+        (MFH.make_context (#mf mf) []; MFH.all_nondefs_of ()))
+    in
+      first <= per_call andalso second = 0 andalso outside = 0
+    end)
+
+(* A preprocessing pass that outruns the deadline ends the call with its
+   name and the count it had reached. *)
+val _ = mf_test "a goal ended in a preprocessing pass names the pass and counts"
+  (fn () =>
+    let
+      fun observe text =
+        if String.isPrefix "choosing binary integers over " text then
+          OS.Process.sleep (Time.fromReal 3.0)
+        else ()
+      val _ = MFP.pass_observer := observe
+      val result = Portable.finally
+        (fn () => MFP.pass_observer := (fn _ => ()))
+        (fn () => refute (mf |> upd_timeout 1.0)
+           ``zz_cached (x : num) = x + x``) ()
+    in
+      unknown_with "timed out" result andalso
+      progress_has
+        ["phase reached: preprocessing (choosing binary integers over ",
+                    " axioms and ", " definitions)"] result
+    end)
+
+end
+
+(* ------------------------------------------------------------------- *)
 (* Potential counterexamples and retries.  Registers a restricted       *)
 (* ``:num list`` generator, so this stays last.                         *)
 (* ------------------------------------------------------------------- *)
@@ -7002,6 +8196,12 @@ val _ = test "a certifiable hit is upgraded to Genuine" (fn () =>
   refute (corpus_config |> upd_expect ExpectGenuine)
          ``~(HD (MAP (f : num -> num) xs) = f (HD xs))``
   |> cex_where (fn c => is_genuine c andalso Option.isSome (#cert c)))
+
+val _ = test "preprocessing from tables built once agrees with the scanning one"
+  (fn () => !preprocess_compared > 0 andalso null (!preprocess_disagreed))
+
+val _ = mf_test "every shared nut expanded to the tree pass's"
+  (fn () => !Refute_ModelFinder_Kodkod.sharing_checks > 0)
 
 val _ =
   if null (!failed_tests) then ()

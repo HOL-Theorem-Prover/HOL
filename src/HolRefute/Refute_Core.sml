@@ -145,6 +145,8 @@ structure Refute_Core :> Refute_Core = struct
       debug : bool,
       overlord : bool,
       max_threads : int,
+      (* Maximum size of each file written by Kodkodi, in MiB. *)
+      max_file_size : int,
       tac_timeout : real,
       specialize : bool,
       box : (hol_type option * bool option) list,
@@ -271,6 +273,7 @@ structure Refute_Core :> Refute_Core = struct
       debug = false,
       overlord = false,
       max_threads = 0,
+      max_file_size = 1024,
       tac_timeout = 0.5,
       specialize = true,
       box = [(NONE, NONE)],
@@ -670,6 +673,11 @@ structure Refute_Core :> Refute_Core = struct
       val _ = if #kodkod_sym_break mf < 0 then
                 range_error "kodkod_sym_break" "must not be negative"
               else ()
+      val _ = if #max_file_size mf < 1 then
+                range_error "max_file_size"
+                  ("must be at least 1 MiB; got " ^
+                   Int.toString (#max_file_size mf))
+              else ()
       val _ = if #max_threads mf < 0 then
                 range_error "max_threads" "must not be negative"
               else ()
@@ -701,6 +709,7 @@ structure Refute_Core :> Refute_Core = struct
     | MfDebug of bool
     | MfOverlord of bool
     | MfMaxThreads of int
+    | MfMaxFileSize of int
     | MfTacTimeout of real
     | MfSpecialize of bool
     | MfBox of (hol_type option * bool option) list
@@ -768,6 +777,8 @@ structure Refute_Core :> Refute_Core = struct
                   | _ => #overlord mf),
       max_threads = (case update of MfMaxThreads value => value
                      | _ => #max_threads mf),
+      max_file_size = (case update of MfMaxFileSize value => value
+                       | _ => #max_file_size mf),
       tac_timeout = (case update of MfTacTimeout value => value
                      | _ => #tac_timeout mf),
       specialize = (case update of MfSpecialize value => value
@@ -819,6 +830,7 @@ structure Refute_Core :> Refute_Core = struct
   fun upd_debug value = update_mf (MfDebug value)
   fun upd_overlord value = update_mf (MfOverlord value)
   fun upd_max_threads value = update_mf (MfMaxThreads value)
+  fun upd_max_file_size value = update_mf (MfMaxFileSize value)
   fun upd_tac_timeout value = update_mf (MfTacTimeout value)
   fun upd_specialize value = update_mf (MfSpecialize value)
   fun upd_box value = update_mf (MfBox value)
@@ -1542,51 +1554,70 @@ structure Refute_Core :> Refute_Core = struct
     else
       false
 
+  (* Expanding a quantifier copies its body once
+     per value, so quantifiers in a chain multiply the copies: the 31
+     boolean variables that [pairTheory.EXISTS_PROD] makes of one
+     existential over a 31-tuple would be 2^31 copies.  A quantifier is
+     expanded only while the copies it makes, times those of the quantifiers
+     around it, stay within [expansion_cap]; one past the cap is left for the
+     model finder, which does not enumerate. *)
+  val expansion_cap = 4096
+
   fun expand_quantifiers tm =
     let
-      fun expand tm =
+      fun expand budget tm =
         if boolSyntax.is_forall tm then
           let
             val (variable, body) = boolSyntax.dest_forall tm
-            val body = expand body
           in
             case Refute_Gen.enumerate (Term.type_of variable) of
-                NONE => boolSyntax.mk_forall (variable, body)
-              | SOME values =>
-                  boolSyntax.list_mk_conj
-                    (map (fn value => Term.subst
-                      [{redex = variable, residue = value}] body)
-                      values)
+                SOME values =>
+                  if length values <= budget then
+                    let val body = expand (budget div Int.max (1, length
+                      values)) body
+                    in
+                      boolSyntax.list_mk_conj
+                        (map (fn value => Term.subst
+                          [{redex = variable, residue = value}] body)
+                          values)
+                    end
+                  else boolSyntax.mk_forall (variable, expand budget body)
+              | NONE => boolSyntax.mk_forall (variable, expand budget body)
           end
         else if boolSyntax.is_exists tm then
           let
             val (variable, body) = boolSyntax.dest_exists tm
-            val body = expand body
           in
             case Refute_Gen.enumerate (Term.type_of variable) of
-                NONE => boolSyntax.mk_exists (variable, body)
-              | SOME values =>
-                  boolSyntax.list_mk_disj
-                    (map (fn value => Term.subst
-                      [{redex = variable, residue = value}] body)
-                      values)
+                SOME values =>
+                  if length values <= budget then
+                    let val body = expand (budget div Int.max (1, length
+                      values)) body
+                    in
+                      boolSyntax.list_mk_disj
+                        (map (fn value => Term.subst
+                          [{redex = variable, residue = value}] body)
+                          values)
+                    end
+                  else boolSyntax.mk_exists (variable, expand budget body)
+              | NONE => boolSyntax.mk_exists (variable, expand budget body)
           end
         else if Term.is_comb tm then
           let
             val (left, right) = Term.dest_comb tm
           in
-            Term.mk_comb (expand left, expand right)
+            Term.mk_comb (expand budget left, expand budget right)
           end
         else if Term.is_abs tm then
           let
             val (variable, body) = Term.dest_abs tm
           in
-            Term.mk_abs (variable, expand body)
+            Term.mk_abs (variable, expand budget body)
           end
         else
           tm
     in
-      expand tm
+      expand expansion_cap tm
     end
 
   (* The definition [finite_set_conv] unfolds a constant by, if no other
@@ -2664,6 +2695,7 @@ structure Refute_Core :> Refute_Core = struct
           "mf.debug = " ^ Bool.toString (#debug m) ^ "\n",
           "mf.overlord = " ^ Bool.toString (#overlord m) ^ "\n",
           "mf.max_threads = " ^ Int.toString (#max_threads m) ^ "\n",
+          "mf.max_file_size = " ^ Int.toString (#max_file_size m) ^ "\n",
           "mf.tac_timeout = " ^ Real.toString (#tac_timeout m) ^ "\n",
           "mf.specialize = " ^ Bool.toString (#specialize m) ^ "\n",
           "mf.box = " ^ type_bools (#box m) ^ "\n",
@@ -3503,7 +3535,57 @@ structure Refute_Core :> Refute_Core = struct
       finish result
     end
 
-  val quiet_mutex = Mutex.mutex ()
+  (* The output scope is owned by one thread for a
+     whole call, but a call the caller's timeout cannot stop is ended with
+     [Thread.kill], which neither unwinds a mutex held across the call nor
+     restores [Feedback]'s output flags.  A mutex held that way stayed
+     locked for good, and every later call in the process waited on it until
+     its own timeout.  The owner is recorded under a mutex held only for the
+     check, and a call that finds its owner dead takes the scope over and
+     puts the flags back as the owner found them. *)
+  val quiet_guard = Mutex.mutex ()
+  val quiet_owner =
+    ref (NONE : {thread : Thread.thread, messages : bool, warnings : bool}
+                option)
+
+  fun claim_quiet_scope () =
+    Multithreading.synchronized "Refute quiet output" quiet_guard (fn () =>
+      let
+        fun take () =
+          (quiet_owner :=
+             SOME {thread = Thread.self (), messages = !Feedback.emit_MESG,
+                   warnings = !Feedback.emit_WARNING};
+           true)
+      in
+        case !quiet_owner of
+            NONE => take ()
+          | SOME {thread, messages, warnings} =>
+              if Thread.isActive thread then false
+              else (Feedback.emit_MESG := messages;
+                    Feedback.emit_WARNING := warnings;
+                    take ())
+      end)
+
+  (* The scope is claimed and its release installed with interrupts
+     masked, so an interrupt can't leave a claim nobody releases; the wait
+     for the scope and [f] itself stay interruptible. *)
+  fun with_quiet_scope f =
+    let
+      fun release () =
+        Multithreading.synchronized "Refute quiet output" quiet_guard
+          (fn () => quiet_owner := NONE)
+      fun attempt () =
+        Thread_Attributes.uninterruptible (fn restore => fn () =>
+          if claim_quiet_scope () then
+            SOME (Portable.finally release (restore f) ())
+          else NONE) ()
+      fun wait () =
+        case attempt () of
+            SOME result => result
+          | NONE => (OS.Process.sleep (Time.fromMilliseconds 10); wait ())
+    in
+      wait ()
+    end
 
   fun refute_problem ctxt (cfg : config) problem =
     let
@@ -3529,8 +3611,7 @@ structure Refute_Core :> Refute_Core = struct
             raise Feedback.mk_HOL_ERR "Refute" "refute"
               "Refute was called from a backend of a running Refute call"
         | NONE =>
-            Multithreading.synchronized "Refute quiet output" quiet_mutex
-              in_context
+            with_quiet_scope in_context
     end
 
   fun refute ctxt cfg tm =
