@@ -141,7 +141,8 @@ A quantifier over the members of a set the goal spells out,
 `!x. x IN S ==> P x` or `?x. x IN S /\ P x`, is expanded before the
 executability gate into a conjunction or a disjunction: `S` is followed
 through `{}`, `INSERT` and `set l`, `if`, datatype cases (pair patterns
-included) and constants with a non-recursive definition
+included), cases over literals and constants with a non-recursive
+definition
 (`Refute_Core.finite_set_conv`, by kernel rewrites); a quantifier the
 expansion leaves over a set it substituted is expanded in turn.  The
 expansion runs before the goal is put in prenex form, so that nested
