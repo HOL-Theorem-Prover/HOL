@@ -30,10 +30,9 @@ clock that starts when they do.  Preprocessing runs on the longest limit
 of the selected backends.  Cleanup may finish after a limit.  Backends
 run concurrently in a pool local to the call unless `upd_sequential
 true`, which runs them in turn, by weight or in the order an `Only` list
-gives.  So a parallel call lasts at most about three times the longest
-limit, and a sequential one the longest plus twice the sum.  Either
-way the search stops at `NoCounterexample` or at a counterexample reaching
-the highest certainty any selected backend declares reachable.
+gives.  Either way the search stops at `NoCounterexample` or at a
+counterexample reaching the highest certainty any selected backend
+declares reachable.
 
 QC `size` and model-finder `card` deepen iteratively from an initial window
 of 10.  `upd_size` / `upd_card` pin fixed bounds; `upd_iterative_size` /

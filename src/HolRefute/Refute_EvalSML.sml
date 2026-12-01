@@ -413,10 +413,7 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
                 let
                   val limit = #deadline
                     (Refute_Core.search_context_for config
-                      (case strategy of
-                           Refute_Eval.Exhaustive => "exhaustive"
-                         | Refute_Eval.Random _ => "random"
-                         | Refute_Eval.Narrowing => "narrowing"))
+                      (Refute_Eval.strategy_name strategy))
                   fun invoke () = with_term_tables table (fn () =>
                     dispatch (#card input) (#genuine_only input)
                       (#size input) (#draws input) (!state))

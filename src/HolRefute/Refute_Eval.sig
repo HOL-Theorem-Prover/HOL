@@ -75,6 +75,10 @@ signature Refute_Eval = sig
     | Random of {seed : IntInf.int}
     | Narrowing
 
+  (* The name of the backend that runs [strategy]; it also selects the
+     backend's time limit. *)
+  val strategy_name : strategy -> string
+
   val ground_strategy :
     strategy ->
     {exhaustive : unit -> 'a, random : IntInf.int -> 'a} -> 'a

@@ -61,7 +61,9 @@ repository.
   `Refute_QC.strategy_run`, because an expired deadline's verdict has no
   public route that is not decided by the same budget it tests;
   `Refute_Core.normal_conv`, because the shape a goal is normalised to
-  is not visible through `Refute`; and
+  is not visible through `Refute`; `Refute_Core.search_context_for`,
+  because a backend's time limit shows through `Refute` only as a timer
+  winning a race; and
   `Refute_ModelFinder_Util.apply_within_budget` with its clock
   `Refute_ThreadClock`, for the inner-proof budget tests, because the
   budget is CPU time, which only a loaded machine would show through

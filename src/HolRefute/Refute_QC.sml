@@ -1077,9 +1077,7 @@ structure Refute_QC :> Refute_QC = struct
   fun pnf_case_bindings prefix tree =
     Refute_Narrow.case_bindings prefix tree
 
-  fun strategy_name Exhaustive = "exhaustive"
-    | strategy_name (Random _) = "random"
-    | strategy_name Narrowing = "narrowing"
+  val strategy_name = Refute_Eval.strategy_name
 
   fun record_candidate_with display_name
         {config : Refute_Core.config,
