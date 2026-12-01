@@ -2,7 +2,7 @@ signature TraceMode = sig
 
   (* Runtime switch for proof-trace machinery. Live reference; writers are
      responsible for not switching mid-theory (intermediate thms built under
-     NoTrace have their proof refs stored as deleted_prf, which would leave
+     NoTrace have deleted_prf as their proof, which would leave
      holes if referenced by later thms built under TraceOnly/TraceAndExport). *)
   datatype trace_mode = NoTrace | TraceOnly | TraceAndExport
 
