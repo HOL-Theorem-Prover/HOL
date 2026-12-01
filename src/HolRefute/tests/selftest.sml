@@ -2318,6 +2318,7 @@ in
         List.all (fn tm =>
           genuine_certified (refute (cfg Exhaustive) tm) andalso
           genuine_certified (refute (cfg Random) tm)) nested_goals)
+end
 
 (* A binder the unwinding leaves at the head of a case branch is lifted
    out of the case, so the prefix stays prenex for narrowing, which
@@ -8059,9 +8060,7 @@ local
 
   val zz_twice_def = Define `zz_twice (x : num) = x + x`
 
-  fun definitions context = !(#definitions (#counts context))
-  fun scans context = !(#registry_scans (#counts context))
-  fun equational_checks context = !(#equational_checks (#counts context))
+  fun scans (context : MFH.mf_context) = !(#registry_scans (#counts context))
 
   (* [template] with each of [count] numerals in place of [i], as one
      conjunction. *)
