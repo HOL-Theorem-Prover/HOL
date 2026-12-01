@@ -170,7 +170,9 @@ structure Refute_QC_Narrow :> Refute_QC_Narrow = struct
           instances
 
       fun run_window window entries terminal =
-        if Refute_Core.search_expired config orelse target_reached () then ()
+        if Refute_Core.search_expired config "narrowing" orelse
+           target_reached ()
+        then ()
         else
           let
             val (selection, prefixes) =
@@ -262,7 +264,8 @@ structure Refute_QC_Narrow :> Refute_QC_Narrow = struct
                       | search (entry :: rest) =
                           if target_reached () orelse
                              Option.isSome (!totally_exhausted_depth) orelse
-                             Refute_Core.search_expired config then ()
+                             Refute_Core.search_expired config "narrowing"
+                          then ()
                           else (run_entry entry; search rest)
                     val body_result = Exn.capture search entries
                     val close_result = Exn.capture (#close compiled) ()
@@ -286,7 +289,7 @@ structure Refute_QC_Narrow :> Refute_QC_Narrow = struct
                 fun deepen depth =
                   if !failed orelse target_reached () orelse
                      Option.isSome (!totally_exhausted_depth) orelse
-                     Refute_Core.search_expired config then ()
+                     Refute_Core.search_expired config "narrowing" then ()
                   else
                     (run_window {first = depth, last = depth}
                        (entries_at depth) false;
@@ -322,7 +325,8 @@ structure Refute_QC_Narrow :> Refute_QC_Narrow = struct
     end
 
   fun run config instances =
-    Refute_Core.with_search_context config (run_body config) instances
+    Refute_Core.with_search_context config "narrowing" (run_body config)
+      instances
 
   fun certainty_ceiling
         (_ : Refute_Core.config) (_ : Refute_Core.instance list) =

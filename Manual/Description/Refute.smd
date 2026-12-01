@@ -141,7 +141,9 @@ three) or `Only choices`, a nonempty list of `Exhaustive`, `Random`,
 `Narrowing`, `ModelFinder` and `RegisteredBackend name`.  By default
 backends race; `upd_sequential true` runs them in weight order.  A
 search stops at the first result as certain as the best any selected
-backend could give, and one `timeout` covers the whole call.
+backend could give.  Each backend has its own time limit, `timeout`
+unless `upd_backend_timeout` sets another, and there is none over the
+whole call.
 
 `exhaustive` and `random` run a compiled test plan on a substrate:
 `NativeSML` compiles the goal's executable fragment to SML, and
@@ -149,7 +151,7 @@ backend could give, and one `timeout` covers the whole call.
 `NativeSML`, then `Compute`.  Both draw from the same random stream,
 so a seed reproduces the same candidates on either.
 
-`narrowing` deepens from 0 up to `size`, or until the deadline in the
+`narrowing` deepens from 0 up to `size`, or until its limit in the
 default iterative mode.  With `allow_existentials` it also handles
 prenex existentials; with `finite_functions` it represents function
 inputs as finite update chains.  Unrefined parts of a value print as
@@ -272,7 +274,8 @@ The reference entry `Refute.config` gives the validation rules.
 
 | Updater | Default | Meaning |
 |---|---:|---|
-| `upd_timeout` | `10.0` | Seconds for the whole call. |
+| `upd_timeout` | `10.0` | Seconds for each backend's admission and for its run; clears the `upd_backend_timeout` limits. |
+| `upd_backend_timeout name` | none | Seconds for the backend `name`, in place of `timeout`. |
 | `upd_search` | `AllBackends` | Backend selection. |
 | `upd_sequential` | `false` | Run backends in weight order instead of racing. |
 | `upd_genuine_only` | `false` | Skip potential results and keep searching for genuine ones. |
@@ -289,7 +292,7 @@ The reference entry `Refute.config` gives the validation rules.
 
 | Updater | Default | Meaning |
 |---|---:|---|
-| `upd_iterative_size` | `10` | Start at this size and deepen until the deadline. |
+| `upd_iterative_size` | `10` | Start at this size and deepen until the backend's limit. |
 | `upd_size` | | Fix the maximum size and narrowing depth instead. |
 | `upd_iterations` | `100` | Random draws per size. |
 | `upd_depth` | `10` | Bound for each smart generator. |
@@ -324,7 +327,7 @@ for key `k`; a Boolean value of `NONE` lets Refute choose.
 
 | Updater | Default | Meaning |
 |---|---:|---|
-| `upd_iterative_card` | `[1,...,10]` | Start with these cardinalities, by type, and grow them until the deadline. |
+| `upd_iterative_card` | `[1,...,10]` | Start with these cardinalities, by type, and grow them until the backend's limit. |
 | `upd_card` | | Fix the cardinalities instead. |
 | `upd_max` | `[~1]` | Constructor multiplicities; `~1` is automatic. |
 | `upd_mono` | `NONE` | Monotonicity, by type. |

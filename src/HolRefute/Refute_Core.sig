@@ -203,9 +203,13 @@ signature Refute_Core = sig
   (* Retain current backend diagnostics across an outer deadline. *)
   val set_backend_diagnostics :
     (unit -> string list) -> (outcome -> outcome) -> unit
-  val search_context_for : config -> search_context
-  val with_search_context : config -> ('a -> 'b) -> 'a -> 'b
-  val search_expired : config -> bool
+  (* The backend's name gives the limit of the context made when no
+     call is running. *)
+  val search_context_for : config -> string -> search_context
+  val with_search_context : config -> string -> ('a -> 'b) -> 'a -> 'b
+  val search_expired : config -> string -> bool
+  (* The limit of the backend [name] in [config]. *)
+  val backend_timeout : config -> string -> real
   val add_reason : ''a * ''a list -> ''a list
   val instance_is_executable : instance -> bool
   val refute_problem : Context.t -> config -> problem -> outcome

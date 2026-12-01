@@ -122,10 +122,12 @@ repository.
   process-global value.  `upd_sequential true` is the complete serial opt-out;
   backend-internal parallelism remains enabled, so oversubscription is an
   intentional possibility.
-- One Refute call owns one absolute search deadline.  The default is 10
-  seconds, and preprocessing, admission, every backend, native compilation,
-  and Kodkodi all consume the same remainder.  Cleanup is mandatory and may
-  finish after that deadline; timing itself is never a test verdict.
+- A Refute call has no deadline of its own.  Each backend has a limit
+  (default 10 seconds, `upd_backend_timeout` per backend); its admission
+  and its run, native compilation and Kodkodi included, each get the whole
+  limit on a clock of their own.  Preprocessing runs on the longest limit
+  of the selected backends.  Cleanup is mandatory and may finish after a
+  limit; timing itself is never a test verdict.
 - Default QC size and MF card bounds are iterative with initial window 10.
   `upd_size` and `upd_card` always select `FixedBound`; only
   `upd_iterative_size` and `upd_iterative_card` restore adaptive mode.  Do not

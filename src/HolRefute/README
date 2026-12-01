@@ -23,12 +23,15 @@ and `current_config` build configurations from update lists.
 Backend selection is `upd_search`: `AllBackends`, `QuickcheckBackends`, or
 `Only [Exhaustive | Random | Narrowing | ModelFinder | RegisteredBackend s]`.
 
-One call owns one absolute deadline (default 10 s) consumed by
-preprocessing, admission, every backend and Kodkodi; cleanup may finish
-after it.  Backends run concurrently in a pool local to the call, each
-seeing the whole remainder, unless `upd_sequential true`, which runs them
-in turn, by weight or in the order an `Only` list gives, each with half of
-the remainder while others wait and the last with the rest.  Either
+A call has no deadline of its own: each backend has a limit (default
+10 s; `upd_timeout` sets every backend's, `upd_backend_timeout` one
+backend's), and its admission and its run each get the whole limit on a
+clock that starts when they do.  Preprocessing runs on the longest limit
+of the selected backends.  Cleanup may finish after a limit.  Backends
+run concurrently in a pool local to the call unless `upd_sequential
+true`, which runs them in turn, by weight or in the order an `Only` list
+gives.  So a parallel call lasts at most about three times the longest
+limit, and a sequential one the longest plus twice the sum.  Either
 way the search stops at `NoCounterexample` or at a counterexample reaching
 the highest certainty any selected backend declares reachable.
 
