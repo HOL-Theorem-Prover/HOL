@@ -1002,38 +1002,81 @@ structure Refute_Core :> Refute_Core = struct
        !xs. ~(e = C xs /\ P)        becomes  case e of C xs => ~P | _ => T
 
      where [xs] are distinct binders of the prefix and [e] mentions none
-     of them; binders outside [xs] are quantified outside the case, so
-     the prefix stays prenex.  A binder that another conjunct fixes by a
-     plain equation is not split on: [UNWIND_ss] substitutes it, in all
-     three shapes; one that a second constructor equation fixes stays
-     quantified.  A pair
+     of them; binders outside [xs] are quantified in the branch, where a
+     later step (a plain equation, a second constructor equation, a pair,
+     a nested pattern's test) may unwind them, and [unwind_conv]'s last
+     pass lifts any left at the head of the branch out of the case, so
+     the prefix stays prenex.  A pair
      equation whose binder sits inside a component, [?a. p = (a, f b)],
      has no constructor match; it is split into [FST p = a /\ SND p = f b]
      for [UNWIND_ss] to substitute.  Each rewrite is proved by a case
      split on [e]. *)
   local
     fun is_binder binders tm = List.exists (Term.aconv tm) binders
-    fun constructor_match binders (e, pattern) =
+    fun mentions binders tm = List.exists (fn b => Term.free_in b tm) binders
+    (* [C a1 .. an], [C] a TypeBase constructor applied fully, at a
+       datatype that is neither a type variable nor a function. *)
+    fun constructor_application pattern =
       let
         val (constructor, arguments) = boolSyntax.strip_comb pattern
       in
         if Term.is_const constructor andalso not (null arguments) andalso
            not (Type.is_vartype (Term.type_of pattern)) andalso
            not (Lib.can Type.dom_rng (Term.type_of pattern)) andalso
-           Refute_TypeBase.is_constructor constructor andalso
-           List.all (is_binder binders) arguments andalso
-           length (Refute_Util.distinct_terms arguments) =
-             length arguments andalso
-           not (List.exists (fn b => Term.free_in b e) binders)
-        then SOME (e, constructor, arguments)
+           Refute_TypeBase.is_constructor constructor
+        then SOME (constructor, arguments)
         else NONE
       end
-    fun constructor_equation binders conj =
+    (* A binder, a term that mentions no binder, or a constructor
+       applied to such patterns. *)
+    fun is_pattern binders tm =
+      is_binder binders tm orelse not (mentions binders tm) orelse
+      (case constructor_application tm of
+           SOME (_, arguments) => List.all (is_pattern binders) arguments
+         | NONE => false)
+    (* [e = C p1 .. pn] matches with case variables [vs] and tests: a
+       binder's first occurrence among the [pi] is its own case variable;
+       any other [pi] (a nested pattern, a binder-free term, a repeated
+       binder) gets a fresh case variable [v] and the test [v = pi], or
+       [pi = v] when [flipped] (the pattern on the equation's left), so
+       that the case split leaves it as the test reads.  An outer pair
+       with such an argument is left to [pair_split_equation]. *)
+    fun constructor_match avoid binders flipped (e, pattern) =
+      case constructor_application pattern of
+          NONE => NONE
+        | SOME (constructor, arguments) =>
+            if mentions binders e orelse not (mentions binders pattern) orelse
+               not (List.all (is_pattern binders) arguments)
+            then NONE
+            else
+              let
+                val avoid = ref (avoid @ binders)
+                fun variable (argument, (vs, tests)) =
+                  if is_binder binders argument andalso
+                     not (is_binder vs argument)
+                  then (vs @ [argument], tests)
+                  else
+                    let
+                      val v = Term.variant (!avoid)
+                                (Term.mk_var ("v", Term.type_of argument))
+                    in
+                      avoid := v :: !avoid;
+                      (vs @ [v],
+                       tests @ [if flipped then boolSyntax.mk_eq (argument, v)
+                                else boolSyntax.mk_eq (v, argument)])
+                    end
+                val (vs, tests) = List.foldl variable ([], []) arguments
+              in
+                if not (null tests) andalso pairSyntax.is_pair pattern
+                then NONE
+                else SOME (e, constructor, vs, tests)
+              end
+    fun constructor_equation avoid binders conj =
       case Lib.total boolSyntax.dest_eq conj of
           NONE => NONE
         | SOME (left, right) =>
-            (case constructor_match binders (left, right) of
-                 NONE => constructor_match binders (right, left)
+            (case constructor_match avoid binders false (left, right) of
+                 NONE => constructor_match avoid binders true (right, left)
                | found => found)
     fun pair_split_equation binders conj =
       case Lib.total boolSyntax.dest_eq conj of
@@ -1047,13 +1090,6 @@ structure Refute_Core :> Refute_Core = struct
             in
               splits (left, right) orelse splits (right, left)
             end
-    fun fixes binders conj =
-      case Lib.total boolSyntax.dest_eq conj of
-          NONE => false
-        | SOME (left, right) =>
-            (is_binder binders left andalso not (Term.free_in left right))
-            orelse
-            (is_binder binders right andalso not (Term.free_in right left))
     fun split_at index others =
       (List.nth (others, index),
        List.take (others, index) @ List.drop (others, index + 1))
@@ -1108,7 +1144,9 @@ structure Refute_Core :> Refute_Core = struct
           Tactical.THEN
             (Tactic.STRUCT_CASES_TAC
                (Drule.ISPEC v (Refute_TypeBase.nchotomy_of ty)),
-             simpLib.SIMP_TAC ss []))
+             (* conjunctions nested one way: unwinding a repeated binder
+                flattens the tests it leaves *)
+             simpLib.SIMP_TAC ss [Conv.GSYM boolTheory.CONJ_ASSOC]))
       in
         Thm.INST [{redex = v, residue = e}] th
       end
@@ -1172,16 +1210,19 @@ structure Refute_Core :> Refute_Core = struct
             end
         end
     (* [tm = target], where [tm] quantifies [binders] over a matrix
-       holding [equation], [e = C xs], [branch] is the matrix without it
-       and [make branch] is [target].  Proving [tm = target] by cases
+       holding [equation], [e = C ps], [branch] is the matrix without it
+       and [make tested] is [target].  Proving [tm = target] by cases
        itself could unwind an argument of [C] by another equation of the
        matrix ([n = f y] beside [e = C n]) on the left side only, and
        leave the sides different.  So the split is proved with the branch
        a variable [P], where [equation] is the only equation to unwind
        by, and [P] is then instantiated to the branch; [tm] is the
-       instance's left side up to rearranging its matrix ([rearrange]). *)
-    fun prove_case existential binders equation rest branch make e tm
-                   target =
+       instance's left side up to rearranging its matrix ([rearrange]).
+       With [tests] (a nested pattern's), the split's branch is [tests]
+       connected to [P], under the binders [inner] left in the branch,
+       and is rearranged to [tested] once [P] is instantiated. *)
+    fun prove_case existential binders equation rest branch tests inner
+                   tested make e tm target =
       let
         val (connect, quantify, strip) =
           if existential then
@@ -1194,9 +1235,13 @@ structure Refute_Core :> Refute_Core = struct
           (Term.mk_var ("P", boolSyntax.list_mk_fun
                                (map Term.type_of binders, Type.bool)))
         val applied = Term.list_mk_comb (P, binders)
+        fun connect_tests body =
+          if null tests then body
+          else connect (boolSyntax.list_mk_conj tests, body)
         val schema =
           prove_by_cases e (boolSyntax.mk_eq
-            (quantify (binders, connect (equation, applied)), make applied))
+            (quantify (binders, connect (equation, applied)),
+             make (connect_tests applied)))
         val instance =
           Thm.INST [{redex = P, residue = Term.list_mk_abs (binders, branch)}]
             schema
@@ -1205,12 +1250,35 @@ structure Refute_Core :> Refute_Core = struct
         val normalise = Conv.QCONV (Conv.REDEPTH_CONV Thm.BETA_CONV)
         val middle = connect (equation, branch)
         val expected =
-          boolSyntax.mk_eq (quantify (binders, middle), target)
+          boolSyntax.mk_eq (quantify (binders, middle),
+                            make (connect_tests branch))
         val instance =
           Thm.EQ_MP
             (Thm.TRANS (normalise (Thm.concl instance))
                (Thm.SYM (normalise expected)))
             instance
+        val instance =
+          if null tests then instance
+          else
+            let
+              fun quantify_inner t =
+                if null inner then t else quantify (inner, t)
+              val quantify_eq =
+                if existential then Drule.EXISTS_EQ else Drule.FORALL_EQ
+              val bridge =
+                List.foldr (fn (v, th) => quantify_eq v th)
+                  (Thm.SYM (rearrange existential tested
+                              (boolSyntax.list_mk_conj tests) rest
+                              (connect_tests branch)))
+                  inner
+              val from = quantify_inner (connect_tests branch)
+              fun replace t =
+                if Term.aconv t from then Thm.TRANS (Thm.ALPHA t from) bridge
+                else Conv.NO_CONV t
+            in
+              Conv.CONV_RULE (Conv.RAND_CONV (Conv.ONCE_DEPTH_CONV replace))
+                instance
+            end
         val body = #2 (strip tm)
         val rearranged =
           List.foldr (fn (v, th) =>
@@ -1268,39 +1336,43 @@ structure Refute_Core :> Refute_Core = struct
       case shape tm of
           NONE => raise Conv.UNCHANGED
         | SOME (binders, conjuncts, assemble, default, requantify) =>
-            (case Lib.get_first (fn (index, conj) =>
-                     Option.map (fn found => (index, found))
-                       (constructor_equation binders conj))
-                   (Lib.enumerate 0 conjuncts) of
-                 SOME (index, (e, constructor, arguments)) =>
+            let
+              val avoid = Term.free_vars tm
+              val found =
+                List.mapPartial (fn (index, conj) =>
+                    Option.map (fn found => (index, found))
+                      (constructor_equation avoid binders conj))
+                  (Lib.enumerate 0 conjuncts)
+              (* a flat match first: it unwinds without tests *)
+              val (flat, nested) =
+                List.partition (fn (_, (_, _, _, tests)) => null tests) found
+            in
+              case flat @ nested of
+                 (index, (e, constructor, variables, tests)) :: _ =>
                    let
                      val (equation, rest) = split_at index conjuncts
                      val others =
-                       List.filter (not o is_binder arguments) binders
-                     val _ = if List.exists (fixes others) rest
-                             then raise Conv.UNCHANGED else ()
-                     fun make branch =
-                       let
-                         val target =
-                           case_term e (constructor, arguments) branch
-                             default
-                       in
-                         (* outside the case, so the prefix stays prenex *)
-                         if null others then target
-                         else requantify (others, target)
-                       end
+                       List.filter (not o is_binder variables) binders
+                     fun make body =
+                       case_term e (constructor, variables)
+                         (if null others then body
+                          else requantify (others, body))
+                         default
                      val branch = assemble rest
+                     val tested = assemble (tests @ rest)
                    in
                      prove_case (boolSyntax.is_exists tm) binders equation
-                       rest branch make e tm (make branch)
+                       rest branch tests others tested make e tm
+                       (make tested)
                    end
-               | NONE =>
+               | [] =>
                    if List.exists (pair_split_equation binders) conjuncts
                    then
                      matrix_conv tm
                        (first_conj_conv (pair_split_equation binders)
                           pair_split_conv) tm
-                   else raise Conv.UNCHANGED)
+                   else raise Conv.UNCHANGED
+            end
   end
 
   local
@@ -1320,11 +1392,140 @@ structure Refute_Core :> Refute_Core = struct
          rewrs = [], filter = NONE, ac = [], dprocs = [], congs = []}
   end
 
+  (* A binder the unwinding leaves quantified at the head of a case
+     branch is lifted out of the case, so the prefix stays prenex for
+     narrowing, which turns a quantifier under a case into a choice:
+
+       case e of C xs => ?y. P xs y | D => Q
+         becomes  ?y. case e of C xs => P xs y | D => Q
+
+     since the other branches don't mention [y] and HOL types are
+     nonempty; [!] alike.  Bottom-up, so the lifted quantifier reaches an
+     enclosing case's branch head and is lifted from there too.  Each
+     lift is proved by a case split on [e] of a schema with the branches
+     as variables; a lift that fails leaves the case as it is.
+
+     A case over literals, [literal_case (\v. ?y. P v y) e], has one
+     branch: it becomes [?y. literal_case (\v. P v y) e], proved from
+     [literal_case]'s definition. *)
+  local
+    (* a case constant applied to its scrutinee and one branch per
+       constructor, no more *)
+    fun case_parts tm =
+      let
+        val (constant, arguments) = boolSyntax.strip_comb tm
+      in
+        if Term.type_of tm = Type.bool andalso Term.is_const constant andalso
+           not (null arguments) andalso
+           (case Option.mapPartial (Lib.total TypeBasePure.case_const_of)
+                   (Refute_TypeBase.fetch (Term.type_of (hd arguments))) of
+              SOME case_const =>
+                Term.same_const constant case_const andalso
+                length arguments =
+                  length (#1 (boolSyntax.strip_fun
+                                (Term.type_of case_const)))
+            | NONE => false)
+        then SOME (constant, hd arguments, tl arguments)
+        else NONE
+      end
+    fun leading_quantifier branch =
+      let val body = #2 (boolSyntax.strip_abs branch)
+      in boolSyntax.is_exists body orelse boolSyntax.is_forall body end
+    (* lift the quantifier heading branch [index] *)
+    fun lift_at (constant, e, branches) tm index =
+      let
+        val (xs, body) = boolSyntax.strip_abs (List.nth (branches, index))
+        val (quantify, (y, _)) =
+          if boolSyntax.is_exists body
+          then (boolSyntax.mk_exists, boolSyntax.dest_exists body)
+          else (boolSyntax.mk_forall, boolSyntax.dest_forall body)
+        (* apart from the branch's own variables, which [y] may shadow *)
+        val y = Term.variant xs y
+        val ty = Term.type_of e
+        val e' = Term.genvar ty
+        val branches' = map (Term.genvar o Term.type_of) branches
+        val P = Term.genvar
+          (boolSyntax.list_mk_fun
+             (map Term.type_of xs @ [Term.type_of y], Type.bool))
+        val applied = Term.list_mk_comb (P, xs @ [y])
+        fun case_with branch =
+          Term.list_mk_comb (constant, e' ::
+            Lib.mapi (fn i => fn b => if i = index then branch else b)
+              branches')
+        val schema =
+          Tactical.prove
+            (boolSyntax.mk_eq
+               (case_with (Term.list_mk_abs (xs, quantify (y, applied))),
+                quantify (y, case_with (Term.list_mk_abs (xs, applied)))),
+             Tactical.THEN
+               (Tactic.STRUCT_CASES_TAC
+                  (Drule.ISPEC e' (Refute_TypeBase.nchotomy_of ty)),
+                simpLib.SIMP_TAC
+                  (simpLib.++ (boolSimps.bool_ss, simpLib.type_ssfrag ty))
+                  []))
+      in
+        Conv.HO_REWR_CONV schema tm
+      end
+    (* lift [Q y] out of [literal_case (\v. Q y. P v y) e] *)
+    fun lift_literal tm =
+      let
+        val (f, e) = boolSyntax.dest_literal_case tm
+        val (v, body) = Term.dest_abs f
+        val (quantify, (y, _)) =
+          if boolSyntax.is_exists body
+          then (boolSyntax.mk_exists, boolSyntax.dest_exists body)
+          else (boolSyntax.mk_forall, boolSyntax.dest_forall body)
+        val y = Term.variant [v] y
+        val e' = Term.genvar (Term.type_of e)
+        val P = Term.genvar
+          (boolSyntax.list_mk_fun ([Term.type_of v, Term.type_of y],
+                                  Type.bool))
+        val applied = Term.list_mk_comb (P, [v, y])
+        fun case_with body =
+          boolSyntax.mk_literal_case (Term.mk_abs (v, body), e')
+        (* both sides unfold [literal_case] to [Q y. P e y] *)
+        val unfold =
+          Conv.THENC (Conv.REWR_CONV boolTheory.literal_case_THM,
+                      Thm.BETA_CONV)
+        val schema =
+          Thm.TRANS (unfold (case_with (quantify (y, applied))))
+            (Thm.SYM (Conv.QUANT_CONV unfold
+                        (quantify (y, case_with applied))))
+      in
+        Conv.HO_REWR_CONV schema tm
+      end
+    (* the first quantified branch whose lift succeeds *)
+    fun lift tm =
+      case case_parts tm of
+          NONE =>
+            if boolSyntax.is_literal_case tm andalso
+               Term.type_of tm = Type.bool andalso
+               leading_quantifier (#1 (boolSyntax.dest_literal_case tm))
+            then lift_literal tm
+                 handle Feedback.HOL_ERR _ => raise Conv.UNCHANGED
+            else raise Conv.UNCHANGED
+        | SOME (parts as (_, _, branches)) =>
+            Lib.tryfind (lift_at parts tm)
+              (List.filter
+                 (fn i => leading_quantifier (List.nth (branches, i)))
+                 (List.tabulate (length branches, Lib.I)))
+            handle Feedback.HOL_ERR _ => raise Conv.UNCHANGED
+    (* after a lift the case sits under the new binder, where the next
+       branch's quantifier (or the next binder of [?y z. P]) is lifted *)
+    fun lift_top tm =
+      Conv.TRY_CONV (Conv.THENC (lift, Conv.BINDER_CONV lift_top)) tm
+    fun lift_conv tm = Conv.THENC (Conv.SUB_CONV lift_conv, lift_top) tm
+  in
+    val lift_case_quantifiers_conv = lift_conv
+  end
+
   val unwind_conv =
-    simpLib.SIMP_CONV
-      (simpLib.++ (simpLib.++ (pureSimps.pure_ss, boolSimps.UNWIND_ss),
-                   constructor_unwind_ss))
-      [pairTheory.PAIR_EQ, optionTheory.SOME_11]
+    Conv.THENC
+      (simpLib.SIMP_CONV
+         (simpLib.++ (simpLib.++ (pureSimps.pure_ss, boolSimps.UNWIND_ss),
+                      constructor_unwind_ss))
+         [pairTheory.PAIR_EQ, optionTheory.SOME_11],
+       lift_case_quantifiers_conv)
 
   fun has_unexpanded_binder tm =
     if boolSyntax.is_forall tm orelse boolSyntax.is_exists tm orelse
@@ -2888,6 +3089,17 @@ structure Refute_Core :> Refute_Core = struct
        ", got " ^ actual_name result ^ "\n" ^
        format_outcome cfg result)
 
+  (* TAC_PROOF refuses every proof while no theory is current (a bare
+     [hol run] script sets none), unless the trace
+     [Tactics.TAC_PROOF-requires-CT] is off.  The case lifts, the
+     unwinding and the certificates are tactic proofs whose failure is
+     caught, so in that case those steps are silently left undone.  A
+     call says so instead: in its output, and among an Unknown result's
+     reasons.  Nothing is refused. *)
+  val no_current_theory_reason =
+    "no current theory, so HOL refuses Refute's proofs (case lifts, \
+    \unwinding, certificates); set one first (new_theory)"
+
   fun refute_problem_unquiet (cfg : config) (problem : problem) =
     let
       val memo = Synchronized.var "call_memo" []
@@ -2900,8 +3112,29 @@ structure Refute_Core :> Refute_Core = struct
         (case map (backend_timeout cfg o #name) candidates of
              [] => #timeout cfg
            | limits => List.foldl Real.max 0.0 limits)
+      val theory_missing =
+        let val context = Refute_Session.context ()
+        in
+          not (Option.isSome (Context.current_thy context)) andalso
+          HOLFlags.gen_get_trace_C context
+            {group = "Tactics", name = "TAC_PROOF-requires-CT"} <> 0
+        end
+      val _ =
+        if theory_missing then
+          Private.say 1 ("Refute: " ^ no_current_theory_reason ^ "\n")
+        else ()
       fun finish result =
-        (report_outcome cfg result; check_expect cfg result; result)
+        let
+          val result =
+            case result of
+                Unknown reasons =>
+                  if theory_missing then
+                    Unknown (add_reason (no_current_theory_reason, reasons))
+                  else result
+              | _ => result
+        in
+          report_outcome cfg result; check_expect cfg result; result
+        end
       fun execute () =
           if not (null unknown) then
             Unknown (map (fn name => "unknown requested backend: " ^ name)
