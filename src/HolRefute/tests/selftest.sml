@@ -3618,7 +3618,7 @@ local
   val _ = TotalDefn.Define
     `rf_stub_wrap (G : 'a -> bool) f s = OWHILE G f s`
   val _ = TotalDefn.Define
-    `rf_stub_unreached b (s : num option set) = if b then NONE else CHOICE s`
+    `rf_stub_unreached b (s : bool set) = if b then F else CHOICE s`
   val _ = TotalDefn.Define `rf_stub_pick (s : bool set) = CHOICE s`
   val _ = TotalDefn.Define `rf_stub_second (x : bool) (y : bool) = y`
   fun on substrate =
@@ -3648,7 +3648,7 @@ local
 in
   val _ = test "a stub no sample reaches leaves native as compute" (fn () =>
     let
-      val goal = ``rf_stub_unreached T s = SOME t ==> F``
+      val goal = ``rf_stub_unreached T s ==> F``
       val (native, native_counts, _) = run_counted NativeSML goal
       val (compute, compute_counts, _) = run_counted Compute goal
       val (auto, auto_counts, auto_text) = run_counted Auto goal
