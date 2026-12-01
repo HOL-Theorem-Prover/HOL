@@ -315,8 +315,12 @@ structure Refute_Extract :> Refute_Extract = struct
     let
       val (head, _) = Term.dest_comb term
       val {Thy, Name, Ty} = Term.dest_thy_const head
-      fun width () = fcpLib.index_to_num
-        (hd (#2 (Type.dest_type (#1 (Type.dom_rng Ty)))))
+      (* proved, so an index type that only shares a name with [one],
+         [bit0] or [bit1] has no width *)
+      fun width () =
+        numSyntax.dest_numeral (boolSyntax.rhs (Thm.concl
+          (fcpLib.INDEX_CONV (fcpSyntax.mk_dimindex
+             (hd (#2 (Type.dest_type (#1 (Type.dom_rng Ty)))))))))
       fun power k = Arbnum.pow (Arbnum.two, k)
     in
       case (Thy, Name) of

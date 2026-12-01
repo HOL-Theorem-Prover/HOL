@@ -1716,6 +1716,10 @@ structure Refute_Core :> Refute_Core = struct
           again (Conv.THENC
                    (Conv.REWR_CONV pairTheory.UNCURRY,
                     Conv.TRY_CONV (Conv.RATOR_CONV Thm.BETA_CONV))) tm
+        else if boolSyntax.is_literal_case set then
+          (* a case over literals: [literal_case f x] is [f x], a tree of
+             [if]s once beta-reduced *)
+          again (Conv.REWR_CONV boolTheory.literal_case_THM) tm
         else
           case distribution set of
             SOME theorem =>

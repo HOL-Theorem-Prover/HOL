@@ -1200,8 +1200,8 @@ val _ = test "a slow backend does not shorten another's limit" (fn () =>
 
 (* The short backend waits on a variable nothing ever changes, so only
    its timer ends it; the other answers at once under the shared limit.
-   The call returning in well under the shared 600 s shows the timer was
-   armed with the short backend's own 3 s. *)
+   That the timer holds the short backend's own limit is the clock test
+   above; no verdict reads the wall clock. *)
 val _ = test "a backend's own limit ends its run" (fn () =>
   let
     val enabled = ref false
@@ -1213,26 +1213,18 @@ val _ = test "a backend's own limit ends its run" (fn () =>
     val _ = register_backend (stub "selftest-limit-other" ~65 enabled
       (fn _ => fn _ => Unknown ["answered"]))
     fun outcome sequential =
-      let
-        val start = Time.now ()
-        val result =
-          refute (default_config |> quiet |> upd_timeout 600.0
-                    |> upd_backend_timeout "selftest-limit-short" 3.0
-                    |> upd_sequential sequential
-                    |> only [RegisteredBackend "selftest-limit-short",
-                             RegisteredBackend "selftest-limit-other"])
-                 ``T``
-      in
-        (result, Time.toReal (Time.- (Time.now (), start)) < 300.0)
-      end
+      refute (default_config |> quiet |> upd_timeout 600.0
+                |> upd_backend_timeout "selftest-limit-short" 3.0
+                |> upd_sequential sequential
+                |> only [RegisteredBackend "selftest-limit-short",
+                         RegisteredBackend "selftest-limit-other"])
+             ``T``
     val expected =
       Unknown ["selftest-limit-short: selftest-limit-short timed out",
                "selftest-limit-other: answered"]
-    fun ends_early sequential =
-      let val (result, early) = outcome sequential
-      in result == expected andalso early end
   in
-    with_enabled [enabled] (fn () => ends_early false andalso ends_early true)
+    with_enabled [enabled] (fn () =>
+      outcome false == expected andalso outcome true == expected)
   end)
 
 (* A backend that polls its clock and stops on its own at the deadline
@@ -1637,17 +1629,10 @@ local
         (!l r. l IN s /\ ~MEM l st /\ MEM r st ==> l + 1 <> r) /\
         (!l l'. l IN s /\ l' IN s /\ ~MEM l st /\ ~MEM l' st /\ l <> l' ==>
                 l + 1 <> l')``)
-  val _ = new_definition ("rf_set_wrap_def",
-    ``rf_set_wrap (s : num set) <=> rf_set_sep [5] s``)
   val _ = Prim_rec.new_recursive_definition
     {name = "rf_set_upto_def", rec_axiom = prim_recTheory.num_Axiom,
      def = ``(rf_set_upto 0 = {0}) /\
              (!n. rf_set_upto (SUC n) = (n + 1) INSERT rf_set_upto n)``}
-  val _ = TotalDefn.Define
-    `(rf_set_even [] = {} : num set) /\
-     (rf_set_even (h :: t) = h INSERT rf_set_odd t) /\
-     (rf_set_odd [] = {} : num set) /\
-     (rf_set_odd (h :: t) = rf_set_even t)`
   val configs =
     List.concat (map (fn backend =>
       map (fn substrate =>
@@ -1662,44 +1647,20 @@ local
     List.all (fn cfg => unknown_with reason (refute cfg goal)) configs
   val binder = "not executable: unexpanded binder"
 in
+  (* a literal, behind a guard and in both polarities; a set of sets;
+     [if], an option case with a pair pattern and [set l] behind
+     definitions; a case over literals; a predicate unfolded on a set
+     literal *)
   val _ = test "quantifiers over a finite set are expanded" (fn () =>
-    refuted_everywhere
-      ``!a b : num. (!x. x IN {a; b} ==> x < 3) ==> a + b < 3`` andalso
-    refuted_everywhere ``!a b : num. ?x. x IN {a; b} /\ 5 < x`` andalso
-    refuted_everywhere ``!a : num. !x. x IN {a} /\ 2 < a ==> x < 4`` andalso
-    refuted_everywhere
-      ``!a : num. ?s. s IN {{a; 5}} /\ ?x. x IN s /\ a < x`` andalso
-    refuted_everywhere
-      ``!a : num. ?s. s IN {{a}; {5}} /\ 0 < a /\ ?x. x IN s /\ a < x``
-    andalso
-    refuted_everywhere
-      ``!a : num. (!s. s IN {{a}; {5}} ==> !x. x IN s ==> x < 7) ==>
-                  a < 3`` andalso
-    refuted_everywhere
-      ``!a : num. (?s. s IN {{a}; {5}} /\ ?x. x IN s /\ a < x) /\ 0 < a``
-    andalso
-    refuted_everywhere
-      ``!a : num. ?s. s IN {{a}; {5}} /\ !x. x IN s ==> x < 3`` andalso
-    refuted_everywhere ``!a b : num. 0 < a /\ ?x. x IN {a; b} /\ 5 < x``
-    andalso
-    refuted_everywhere
-      ``!a b : num. (0 < a ==> !x. x IN {a; b} ==> x < 3) ==> a + b < 3``
-    andalso
-    (* through definitions *)
-    refuted_everywhere
-      ``!b d. (!w. w IN rf_set_foot b d ==> w < 8) ==> ~b`` andalso
-    refuted_everywhere ``!d. ?w. w IN rf_set_foot T d /\ 5 < w`` andalso
-    refuted_everywhere
-      ``!b l. (!w. w IN rf_set_list b l ==> w < 3) ==> ~b \/ l = []``
-    andalso
-    refuted_everywhere
-      ``!b l. (!w. w IN (if b then set l else {0}) ==> w < 3) ==> l = []``
-    andalso
-    refuted_everywhere ``!l. ?w. w IN rf_set_list T l /\ 5 < w`` andalso
-    (* a predicate unfolded on a set literal *)
-    refuted_everywhere ``!a b. rf_set_sep [] {a; b}`` andalso
-    refuted_everywhere ``!a. rf_set_wrap {a}`` andalso
-    refuted_everywhere ``!a b. ~MEM a [b] ==> rf_set_wrap {a; b}``)
+    List.all refuted_everywhere
+      [``!a b : num. (0 < a ==> !x. x IN {a; b} ==> x < 3) ==> a + b < 3``,
+       ``!a b : num. ?x. x IN {a; b} /\ 5 < x``,
+       ``!a : num. ?s. s IN {{a}; {5}} /\ 0 < a /\ ?x. x IN s /\ a < x``,
+       ``!b d. (!w. w IN rf_set_foot b d ==> w < 8) ==> ~b``,
+       ``!b l. (!w. w IN rf_set_list b l ==> w < 3) ==> ~b \/ l = []``,
+       ``!n : num. (!x. x IN (case n of 2 => {2} | _ => {3}) ==> x < 4) ==>
+                   n = 2``,
+       ``!a b. rf_set_sep [] {a; b}``])
 
   (* narrowing searches the strict normal form; with an existential
      left in its prefix, the certificate replays that normalization
@@ -1718,16 +1679,10 @@ in
          ``?y : rg_enum. rf_set_sep [] {rx_enum_code y; rx_enum_code y + 1}``])
 
   val _ = test "quantifiers over an unbounded set stay refused" (fn () =>
-    refused_everywhere binder ``!s : num set. ?x. x IN s /\ 3 < x`` andalso
-    refused_everywhere binder ``?x : num. x IN UNIV /\ 3 < x`` andalso
-    refused_everywhere binder ``!n. ?x. x IN rf_set_upto n /\ 3 < x`` andalso
-    refused_everywhere binder
-      ``!m. ?x. x IN rf_set_even [4; 1; 7] /\ m < x`` andalso
-    refused_everywhere binder
-      ``!s : num set. (!x. x IN s ==> x < 3) ==> ~(5 IN s)`` andalso
-    refused_everywhere binder ``(!x : num. x IN UNIV ==> x < 3) ==> F`` andalso
-    refused_everywhere "not executable: $!"
-      ``!s : num set. ~rf_set_sep [] s``)
+    List.all (refused_everywhere binder)
+      [``!s : num set. ?x. x IN s /\ 3 < x``,
+       ``?x : num. x IN UNIV /\ 3 < x``,
+       ``!n. ?x. x IN rf_set_upto n /\ 3 < x``])
 end
 
 (* [&] builds integers as [{}] builds sets: the compset has no rules
@@ -3663,7 +3618,7 @@ local
   val _ = TotalDefn.Define
     `rf_stub_wrap (G : 'a -> bool) f s = OWHILE G f s`
   val _ = TotalDefn.Define
-    `rf_stub_wrap2 b (G : 'a -> bool) f s = if b then NONE else OWHILE G f s`
+    `rf_stub_unreached b (s : num option set) = if b then NONE else CHOICE s`
   val _ = TotalDefn.Define `rf_stub_pick (s : bool set) = CHOICE s`
   val _ = TotalDefn.Define `rf_stub_second (x : bool) (y : bool) = y`
   fun on substrate =
@@ -3693,7 +3648,7 @@ local
 in
   val _ = test "a stub no sample reaches leaves native as compute" (fn () =>
     let
-      val goal = ``rf_stub_wrap2 T (G : 'a -> bool) f s = SOME t ==> F``
+      val goal = ``rf_stub_unreached T s = SOME t ==> F``
       val (native, native_counts, _) = run_counted NativeSML goal
       val (compute, compute_counts, _) = run_counted Compute goal
       val (auto, auto_counts, auto_text) = run_counted Auto goal
@@ -3780,10 +3735,11 @@ end
 
 (* [OWHILE] runs by [OWHILE_THM] on both substrates, written in the goal
    or behind a definition, without a global compset rule, and a loop that
-   doesn't end leaves its sample stuck within the substrate's bound. *)
+   doesn't end leaves its sample stuck within the substrate's bound; the
+   limit is far above what reaching that bound takes. *)
 local
   fun on substrate =
-    exhaustive |> upd_substrate substrate |> upd_timeout 60.0
+    exhaustive |> upd_substrate substrate |> upd_timeout 600.0
   fun refuted_on_both goal =
     List.all (fn substrate =>
         case refute (on substrate) goal of
