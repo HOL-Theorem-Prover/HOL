@@ -1517,6 +1517,19 @@ in
   if ok then OK() else die "side condition leaked a captured bound variable"
 end
 
+val _ = tprint "dep_rewrite lets an Interrupt from its tactic through"
+val _ = let
+  open dep_rewrite
+  val rule = ASSUME “p ==> ((q:bool) = r)”
+  fun raise_interrupt _ _ _ = raise Interrupt
+  val interrupted =
+      (ignore (runtac (DEP_FIND_THEN raise_interrupt [rule]) ([], “s:bool”));
+       false)
+      handle Interrupt => true | _ => false
+in
+  if interrupted then OK() else die "Interrupt lost"
+end
+
 (* Regression test for #1870 and analogous cross-theory redefinition
    attacks (see also the paste attached to #2027).  The old exploits
    passed a target thyname directly to prim_specification /
