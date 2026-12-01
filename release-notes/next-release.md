@@ -284,7 +284,8 @@ Bugs fixed
 
 -   `SELECT_LT_THEN` (and so `>>~-`), `Q_TAC`, `TAC_PROOF` and `resolve_then` with a `Pos` argument caught `Interrupt` while running the tactic, validation or position function they were given.
     Under `Timeout.apply` the interrupt became an ordinary failure, and `Q_TAC` went on to try the quotation's next parse.
-    They now raise `Interrupt` again; every other exception is handled as before.
+    The first three now catch only `HOL_ERR`.
+    `resolve_then` raises `Interrupt` again and still takes any other exception from the position function (*e.g.*, `hd` of an empty list) as a failure to resolve.
 
 New theories
 ------------
