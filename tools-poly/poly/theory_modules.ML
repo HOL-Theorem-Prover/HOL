@@ -104,12 +104,62 @@ fun digest_reader text (offset, count) =
   in (Byte.stringToBytes (String.substring (text, offset, n)), offset + n)
   end
 
+(* SHA-1 through libcrypto when the process can load it: the ML
+   implementation costs ~15 ms per MB, about half a second for a large
+   ancestry's .dat files.  Both give the same digest, so module names
+   don't depend on which one ran. *)
+local
+  open Foreign
+  (* Foreign loads a library lazily; symbolAsAddress makes it load here,
+     so a missing library raises now and the next name is tried *)
+  fun build name =
+    let val sym = getSymbol (loadLibrary name) "SHA1"
+    in ignore (symbolAsAddress sym);
+       buildCall3 (sym, (cByteArray, cSize, cPointer), cPointer)
+    end
+  val native =
+    Susp.delay (fn () =>
+      SOME (build "libcrypto.so.3") handle _ =>
+      SOME (build "libcrypto.so") handle _ => NONE)
+  fun hex_lower bytes =
+    String.concat
+      (Word8Vector.foldr
+         (fn (b, l) => StringCvt.padLeft #"0" 2
+                         (String.map Char.toLower (Word8.toString b)) :: l)
+         [] bytes)
+  (* NONE when SHA1 returns NULL, which OpenSSL 3 does without writing
+     the digest when its configuration rules SHA-1 out *)
+  fun native_sha1 sha1 text =
+    let
+      val out = Memory.malloc 0w20
+      fun get () = Word8Vector.tabulate
+                     (20, fn i => Memory.get8 (out, Word.fromInt i))
+      fun digest () =
+        if Memory.voidStar2Sysword
+             (sha1 (Byte.stringToBytes text, String.size text, out)) = 0w0
+        then NONE
+        else SOME (hex_lower (get ()))
+    in
+      digest () before Memory.free out
+      handle e => (Memory.free out; raise e)
+    end
+  fun ml_sha1 text = SHA1.sha1String (digest_reader text) 0
+in
+fun string_digest text =
+  case Susp.force native of
+      SOME sha1 => ((case native_sha1 sha1 text of
+                         SOME d => d
+                       | NONE => ml_sha1 text)
+                    handle Foreign.Foreign _ => ml_sha1 text)
+    | NONE => ml_sha1 text
+end
+
 fun file_digest path =
   let
     val input = HOLFileSys.openIn path
     val text = HOLFileSys.inputAll input before HOLFileSys.closeIn input
   in
-    SHA1.sha1String (digest_reader text) 0
+    string_digest text
   end
 
 fun hex bytes =
@@ -192,11 +242,22 @@ fun unchanged_bindings () = same_bindings compiled_bindings
 
 (* The theory name and hash a generated FooTheory.sml loads; the source
    loader identifies the theory by the same literals.  The file is read
-   as text, never compiled. *)
+   as text, never compiled, up to the line naming the .dat's path, the
+   header's last field: the opens before it can take any number of
+   lines. *)
 fun sml_header file =
   let
     val input = HOLFileSys.openIn file
-    val text = TextIO.inputN (input, 4096) before HOLFileSys.closeIn input
+    fun read lines =
+      case TextIO.inputLine input of
+          NONE => lines
+        | SOME line =>
+          if String.isSubstring "path = path" line then line :: lines
+          else read (line :: lines)
+    val text =
+        (String.concat (rev (read []))
+         handle e => (HOLFileSys.closeIn input; raise e))
+        before HOLFileSys.closeIn input
     fun literal key =
       let
         val (_, rest) = Substring.position key (Substring.full text)
@@ -358,7 +419,8 @@ fun eligible () = kernel_uses_modules andalso TheoryReader.default_loader ()
 
 (* What load_signature found for a theory, for its structure's load:
    the module whose signature it installed, if any; whether a module
-   was there but refused; and the .sml header and .dat digest. *)
+   was there but couldn't be read, so that a write replaces it; and the
+   .sml header and .dat digest. *)
 type found = {module : module option, refused : bool,
               header : string * string, dat_digest : string}
 val found : (string * found) list ref = ref []
@@ -462,16 +524,25 @@ fun cold_load directory base_id use file (f : found option) =
       | _ => ()
   end
 
+(* Drops a refused module from the loaded modules, so that a saved state
+   doesn't record it; its installed signature stays valid.  A module
+   Poly/ML won't release (one a loaded saved state uses) stays loaded. *)
+fun release (m : module) =
+  Save.releaseModule (#id m)
+  handle e as Interrupt => PolyML.Exception.reraise e
+       | _ => ()
+
 fun load_structure directory base_id use file =
   case take_found (OS.Path.base file) of
       SOME (f as {module = SOME m, header = (_, hash), ...}) =>
       (* Checks before any registration; past them nothing is retried
-         from source, since load hooks may already have run.  A module
-         whose signature is installed stays loaded either way. *)
+         from source, since load hooks may already have run. *)
       if usable m then warm_load file hash m
       else (report_refused (#1 (#header f));
+            release m;
+            (* the module stays for processes it fits *)
             cold_load directory base_id use file
-                     (SOME {module = NONE, refused = true,
+                     (SOME {module = NONE, refused = false,
                             header = #header f, dat_digest = #dat_digest f}))
     | f => cold_load directory base_id use file f
 
@@ -534,7 +605,9 @@ type entry = {base : string, thy : string, hash : string,
    module in [directory] is registered in the kernel from its module or
    decoded from its .dat file, with no theorem bindings, theory data,
    hooks or project code; up to [limit] modules of decoded theories are
-   saved to [output].  When every theory has a module, nothing is loaded. *)
+   saved to [output].  A module this process can't use is left as it is,
+   since processes sharing [directory] may load other ancestors.  When
+   every theory has a module, nothing is loaded. *)
 fun write_modules {theories, directory, base_state, output, limit} =
   case (eligible () andalso unchanged_bindings (),
         base_id_of base_state handle OS.SysErr _ => NONE) of
@@ -543,22 +616,29 @@ fun write_modules {theories, directory, base_state, output, limit} =
         val directory = absolute directory
         val output = absolute output
         val bindings = core_bindings ()
+        (* A theory whose header or .dat can't be read is skipped, not
+           the whole list: its descendants then have no canonical data,
+           so no module of theirs is saved either. *)
+        fun skip what sml =
+          (TextIO.output (TextIO.stdErr,
+                          "theory modules: " ^ what ^ " " ^ sml ^ "\n");
+           NONE)
         fun entry sml =
           let
             val base = OS.Path.base sml
-            val (thy, hash) =
-                case sml_header (base ^ ".sml") of
-                    SOME h => h
-                  | NONE => raise Fail ("no theory header in " ^ sml)
           in
-            if TheoryReader.is_canonical thy then NONE
-            else
-              let val dat_digest = file_digest (base ^ ".dat")
-              in
-                SOME {base = base, thy = thy, hash = hash,
-                      dat_digest = dat_digest,
-                      file = module_file base_id (thy, dat_digest)}
-              end
+            case sml_header (base ^ ".sml") of
+                NONE => skip "no theory header in" sml
+              | SOME (thy, hash) =>
+                if TheoryReader.is_canonical thy then NONE
+                else
+                  case SOME (file_digest (base ^ ".dat"))
+                         handle IO.Io _ => NONE | OS.SysErr _ => NONE of
+                      NONE => skip "no readable .dat for" sml
+                    | SOME dat_digest =>
+                      SOME {base = base, thy = thy, hash = hash,
+                            dat_digest = dat_digest,
+                            file = module_file base_id (thy, dat_digest)}
           end
         fun missing (e : entry) =
           not (exists (OS.Path.concat (directory, #file e)))
@@ -589,7 +669,12 @@ fun write_modules {theories, directory, base_state, output, limit} =
                 if usable m then
                   (TheoryReader.register_kernel (#hash e) (#data m);
                    written)
-                else (Save.releaseModule (#id m); decode (e, name, written))
+                else
+                  (release m;
+                   ignore (TheoryReader.decode_thydata
+                             {thyname = #thy e, path = #base e ^ ".dat",
+                              hash = #hash e});
+                   written)
               | NONE => decode (e, name, written)
           end
           handle e as Interrupt => PolyML.Exception.reraise e

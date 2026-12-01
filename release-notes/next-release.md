@@ -21,6 +21,10 @@ Contents
 New features
 ------------
 
+-   Proof traces can be converted to version 0.1.0 binary PFT files and replayed in HOL4 or Candle.
+    `src/postkernel/prooftrace/pft.sh` converts a theory's proof dump, and `pft.sh merge` combines selected exports and their dependencies into one file; see `src/postkernel/prooftrace/README.md`.
+    Raw traces from earlier versions must be regenerated.
+
 -   Types and constants of theories loaded from disk now get canonical kernel ids, the same in every process whatever was loaded before.
     On Poly/ML runtimes with dependent modules, `Meta.configureTheoryModuleCache` saves a loaded theory's signature, theorems and decoded data in a module (up to `Meta.theoryModuleWriteLimit` per process), so later loads skip compiling the generated code and reading the `.dat`, and repeat only the theory's registration and load hooks.  `Meta.writeTheoryModules` writes modules from `.dat` files alone, for stores the loading processes must not write.
     Missing or unusable modules fall back to source loading.
@@ -165,6 +169,9 @@ New features
 Bugs fixed
 ----------
 
+-   `hol buildheap --exe` exited with status 0 when linking the executable failed, so callers took a missing or broken executable for a built one.
+    It now exits with a failure status.
+
 - HolRefute's model finder now builds adaptive scopes one solver batch at
   a time, avoids repeated cardinality-repair and monotonicity work, and
   reports counted reasons when Kodkod problems cannot be assembled.
@@ -181,6 +188,10 @@ Bugs fixed
     Loading a theory with more than one parent could re-run the ancestor's deletion against the global compset.
     Persistent compset deletions and `set_EVAL_skip` calls are now applied once, when the theory recording them is loaded.
 
+-   Rules added to a compset could be used by the compset it was built from.
+    After `computeLib.new_compset`, or `computeLib.add_thms` on a sealed compset such as `bool_compset` or `reduceLib.num_compset`, evaluating with the original could use the added rules; it no longer does.
+    Rules added to a `computeLib.copy` of a compset are now also used when evaluating inside the rules the copy started with.
+
 -   A definition that recursed through a higher-order function was saved with the recursive call eta-expanded.
     Writing `g n (Nd ts) = Nd (MAP (g n) ts)` stored `MAP (\a. g n a) ts`, which matches neither a goal nor a lemma stated the way it was written, so proofs unfolding such a definition carried an `SF ETA_ss` step to compensate.
     Recursions through `MAP` and `EVERY` with a substitution-like extra parameter have exactly this shape.
@@ -194,7 +205,12 @@ Bugs fixed
 
     An uncaught exception is deliberately not treated the same way: the declarations after it still run and the run still succeeds, because the script did reach its end.
 
+-   `COOPER_TAC` failed on some true goals whose normalised form has two existentials with the same bound variable name, *e.g.*, `n MOD 3 + 1 - 1 + k = n ==> n DIV 3 <= n`.
+    It now proves them.
+
 -   `Holmake -r` now overrides `--no_prereqs`, as the documentation has always said it does.
+
+-   `BBLAST_TAC` and `BBLAST_PROVE` called from several threads at once could leave a provable goal unsolved when the threads first met the same word size.
 
 -   `Holmake`'s progress display no longer assumes that anything it can call a terminal will act on the carriage returns the display is made of.
     Emacs runs an `M-x compile` subprocess on a pty, so `Holmake` took its output for a terminal's and animated the running jobs in place; because a compilation buffer never moves back over a line it has printed, a whole build's worth of status updates piled up into one enormous line, which Emacs then hid behind a clickable `[...]` button -- taking every per-target completion line with it.
@@ -239,6 +255,10 @@ Bugs fixed
 -   The language server's 30-second backstop on a goal-state or try-tactic answer could fail to fire, leaving the server unresponsive to every later request.
     Its single interrupt was caught by the pretty-printing of the answer, which renders as empty on any error, so a rendering that looped ran on unbounded.
     The pretty-printer now lets the interrupt through, and the request answers with a timeout instead.
+
+-   The language server's goal state treated `FIRST_PROVE` like `FIRST`, keeping the first alternative that did not fail even when it left goals.
+    `FIRST_PROVE` runs each alternative as `t THEN NO_TAC`, so on `T /\ T` the goal state after `FIRST_PROVE [conj_tac, simp[]]` showed `conj_tac`'s two goals where HOL proves the theorem, and `FIRST_PROVE [conj_tac]` was not reported as failing.
+    An alternative now counts only if it proves its goal.
     
 -   Loading a theory merged its parents' simpsets, grammars and other ancestry-based data by walking each parent's whole ancestry again and decoding every parent list on the way, once per kind of data.
     Each theory's ancestry is now computed once, from its parents', and kept; loading a theory with 945 ancestors now takes about half the CPU time it did.
@@ -262,6 +282,14 @@ Bugs fixed
     Unless `HOL4_SCRATCH` names a directory, each process now uses a subdirectory of its own there, which is removed when the process exits.
     When `HOL4_TACTICTOE_CACHE` is set, those subdirectories go under its `tmp/scratch` directory, as was intended; before, that setting was ignored whenever `XDG_CACHE_HOME` or `HOME` was set.
 
+-   An interrupt arriving while `with_flag`, `genwith_flag`, `finally` or `HOLFlags.with_traces` was putting things back could cut the restore short and leave the flag or trace changed.
+    With `Timeout.apply`, a tactic that returned just before its deadline could leave a slow restore half done.
+    The restores (and the matching ones in `Context.with_context`, `Context.in_proof` and `Context.Data.with_slot_value`) now run with interrupts deferred, on the new `Portable.bracket`; an interrupt that arrives meanwhile is delivered once the restore is done.
+
+-   The arithmetic decision procedure (`ARITH_CONV`, `ARITH_ss`) and `congLib` caught `Interrupt` in their catch-all failure handlers.
+    Under `Timeout.apply`, whose timer interrupts once, the interrupt became an ordinary `HOL_ERR`, or the search carried on past the deadline.
+    The handlers now catch only the exceptions they expect (mostly `HOL_ERR`), so `Interrupt` passes through.
+
 New theories
 ------------
 
@@ -282,11 +310,25 @@ New tools
     printer annotations for highlighting, types and links. Optional prose
     sections are checked against the theorem's hypotheses and database.
     The Poly/ML `statement-dossier` command reads a TOML configuration
-    and loads the selected theories. See `src/statementdossier/README.md`
-    for examples.
+    and loads the selected theories. A `case` whose arms pattern completion
+    made of a wildcard prints with the wildcard arm where that reads back
+    as the stored term; the flag `statementdossier.case_wildcards` turns
+    this off. See `src/statementdossier/README.md` for examples.
+
+-   A Neovim plugin for HOL's language server (`hol lsp`), in
+    `tools/editor-modes/vim/neovim`. Besides the server's diagnostics,
+    hover, definitions and completion, it has a goals pane that follows
+    the cursor through a proof (with each step's time), SML evaluated in
+    the server's session, theorem search, and background proof checking
+    with marks on each theorem and a statusline tally. It needs Neovim 0.12 or later; see
+    its `README.md`, or `:help hol4` once it is installed.
 
 New examples
 ------------
+
+-   Added short-Weierstrass elliptic-curve groups, torsion, morphisms and
+    cardinality results, with certified finite-field arithmetic and concrete
+    secp256k1, P-256, BN254 and BLS12-381 instances.
 
 -   The algebra examples now connect fields to the HOL Light-compatible
     ring interface, with inverse laws and a homogeneous-coordinate
@@ -308,6 +350,11 @@ Incompatibilities
     Adding a translation for a pattern that already has a different one (via `cv_trans` or the `[cv_rep]` attribute) is now an error; remove the old one first with the new `cv_transLib.cv_rep_delete "thy.name"`.
     When two independently loaded ancestors translate the same pattern differently, loading still works, but using that pattern fails with an "ambiguous translation" error naming both theorems until one is removed with `cv_rep_delete`.
     The same theorem reached through several ancestors is not a conflict.
+
+-   The `cv_compute` translator no longer picks by load order between two from/to translations of a type (the `cv_from_to` theorems that `define_from_to` saves) that come from theories neither of which is an ancestor of the other.
+    When both match a type and give different translations (whether or not their premises could be proved for it), using the type is now an error naming both theorems; keep one by removing the other with the new `cv_transLib.cv_from_to_delete "thy.name"`, which holds in descendant theories too.
+    For a datatype, `define_from_to` also saves a `cv_rep` theorem for its constructors and case constant, so remove the other theory's with `cv_rep_delete` as well.
+    As with `cv_rep`, a translation added in a descendant of both, or in the current theory or session (`cv_memLib.cv_from_to_add`), does not settle such a clash; it still takes precedence over the translations of the theories it descends from.
 
 -   AKS's `computeBasic` no longer defines numeric modular exponentiation;
     use `expModTheory` for `exp_mod_binary`, `exp_mod_step`, their definitions,

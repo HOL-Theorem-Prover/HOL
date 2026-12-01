@@ -1051,6 +1051,218 @@ def test_thm_hover_shows_statement():
         c.close()
 
 
+def test_simple_thm_rhs_hovers():
+    """`Theorem foo = <exp>` hovers the identifiers on its right.
+
+    The form expands to `val foo = save_thm_at <loc> (\"foo\", <exp>)`,
+    whose synthetic tuple used to stop at the `Theorem` keyword.  The
+    declaration the IDE derived from it was therefore zero-width, and
+    `builtNavigateTo`'s `findChild` could not descend into it: every
+    identifier on the line, the theorem's own name included, answered
+    null.  `Overload`/`Type` expanded the same way and were just as
+    dead.
+
+    The controls are the keywords, which belong to the wrapper and
+    must stay silent.  The wrapper's own identifier -- `save_thm_at`,
+    `Parse.type_abbrev` -- is anchored at the keyword and spanned by
+    the width of its *name*, so it claims bytes the user wrote.
+    Widening the tuple is what makes those claims reachable: before
+    holide collapsed them, hovering anywhere in the first 17 bytes of
+    a `Type` line answered with `Parse.type_abbrev`'s type over
+    whatever source text sat under it."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/simple_thm_rhs.sml"
+        src = ("Theory simple_thm_rhs\n"
+               "Ancestors arithmetic\n"
+               "\n"
+               "Theorem both = CONJ CONJ_ASSOC CONJ_COMM\n"
+               "\n"
+               "Overload incr = \u201c\\x. x + 1\u201d\n"
+               "\n"
+               "Type pairfn = \u201c:num -> num\u201d\n")
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        lines = src.split("\n")
+
+        def hover(line, needle, offset=0):
+            """Hover inside NEEDLE on LINE, counting bytes (the
+            negotiated position encoding) rather than characters."""
+            idx = lines[line].index(needle) + offset
+            col = len(lines[line][:idx].encode("utf8"))
+            res = _hover_at(c, 7000 + line * 100 + col, uri, line, col)
+            return None if res is None else res["contents"]["value"]
+
+        md = hover(3, "CONJ_ASSOC", 1)
+        assert_true(md is not None, "hover on a `Theorem id =` argument")
+        assert_contains(md, "t1 ∧ t2 ∧ t3", "the argument's statement")
+
+        md = hover(3, "CONJ ", 1)
+        assert_true(md is not None, "hover on the applied function")
+        assert_contains(md, "Thm.thm -> Thm.thm", "`CONJ`'s SML type")
+
+        md = hover(3, "both", 1)
+        assert_true(md is not None, "hover on the theorem's own name")
+        assert_contains(md, "⊢", "the theorem it was saved as")
+
+        # Inside the `Overload` quotation, which expands through the
+        # same synthetic tuple.
+        md = hover(5, "x + 1", 0)
+        assert_true(md is not None, "hover inside an `Overload` body")
+        assert_contains(md, "bound variable x",
+                        "the variable under the cursor")
+
+        # Controls: the keyword and the `=` are the wrapper's own
+        # territory and must stay silent.  `Type` is the sharp one --
+        # `Parse.type_abbrev` is applied directly, with nothing
+        # zero-width above it to stop the descent, so its 17 bytes of
+        # claimed source reach from the keyword into the quotation.
+        for (line, needle, offset, label) in [
+                (3, "Theorem", 1, "the `Theorem` keyword"),
+                (3, "= CONJ", 0, "the `=`"),
+                (5, "Overload", 1, "the `Overload` keyword"),
+                (7, "Type", 1, "the `Type` keyword"),
+                (7, "pairfn", 1, "a type abbreviation's name")]:
+            assert_eq(hover(line, needle, offset), None,
+                      "no hover on " + label)
+    finally:
+        c.close()
+
+
+def test_hover_on_a_shadowed_top_level_name():
+    """A name the file binds twice hovers as the binding under the
+    cursor, not as the last one.
+
+    `LSPNameSpace`'s file layer is keyed on the bare name, so a file
+    holding both `val foo = \u2026` and a later `Theorem foo` left
+    `lookupVal "foo"` answering the theorem for every occurrence.
+    The hover's type comes from the built tree and is per-occurrence,
+    so the earlier `foo` rendered its own type beside the other one's
+    value.  On the file this was reported from, that read `val foo:
+    DefnBase.defn_presentation option = \u22a2 (\u2200x. x + y \u2265 x) \u2227 \u2026`
+    -- two different bindings in one rendering.
+
+    The layer now keeps a per-name history and the hover picks by
+    `CPBindingSeq` id, which Poly/ML puts on the declaring node, on
+    every reference, and on the entered value alike.
+
+    Three things are pinned here.  The `Theorem` form, because its
+    value reaches the layer through a synthetic expansion and so is
+    the one whose id could fail to line up.  And the two local forms,
+    because matching on the id is also what now tells a top-level
+    binding from a `let`-bound name or a function parameter -- the
+    job an outline `selSpan` scan used to do.  Locals are never
+    entered into the layer, so their ids are not there to find and
+    the hover falls back to the type alone; get that wrong and
+    `grab`'s parameter prints the theorem."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/shadowed_name.sml"
+        src = ("Theory shadowed_name\n"
+               "Ancestors arithmetic\n"
+               "\n"
+               "val foo = CONJ_COMM\n"
+               "val once = CONJ_ASSOC\n"
+               "fun grab foo = foo\n"
+               "val held = let val once = 3 in once + 1 end\n"
+               "\n"
+               "Theorem foo:\n"
+               "  1 + 1 = 2\n"
+               "Proof\n"
+               "  simp[]\n"
+               "QED\n")
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        lines = src.split("\n")
+
+        def hover(line, needle, offset=0):
+            idx = lines[line].index(needle) + offset
+            col = len(lines[line][:idx].encode("utf8"))
+            res = _hover_at(c, 7700 + line * 100 + col, uri, line, col)
+            return None if res is None else res["contents"]["value"]
+
+        md = hover(3, "foo", 1)
+        assert_true(md is not None, "hover on the shadowed `val foo`")
+        assert_contains(md, "t1 \u2227 t2 \u21d4 t2 \u2227 t1",
+                        "the value `val foo` was bound to")
+        assert_true("1 + 1 = 2" not in md,
+                    "the later theorem's value is not what `val foo` "
+                    "shows (%r)" % (md,))
+
+        md = hover(8, "foo", 1)
+        assert_true(md is not None, "hover on the `Theorem foo` name")
+        assert_contains(md, "1 + 1 = 2", "the theorem's own statement")
+
+        # An unshadowed name still carries its value, so the history
+        # has not broken the common case.
+        md = hover(4, "once", 1)
+        assert_true(md is not None, "hover on an unshadowed `val`")
+        assert_contains(md, "t1 \u2227 t2 \u2227 t3",
+                        "the unshadowed binding's value")
+
+        # A parameter and a `let`-bound name, each shadowing a
+        # top-level binding of the same name.  Both are typed, and
+        # neither has a value to show: the type is the whole answer.
+        for (line, needle, label, wrong) in [
+                (5, "foo", "`grab`'s parameter", "t1 \u2227 t2 \u21d4"),
+                (6, "once", "a `let`-bound name", "t1 \u2227 t2 \u2227 t3")]:
+            md = hover(line, needle, 1)
+            assert_true(md is not None, "hover on " + label)
+            assert_true(wrong not in md,
+                        "%s shows no top-level value (%r)" % (label, md))
+    finally:
+        c.close()
+
+
+def test_hover_renders_a_hol_message():
+    """A `HOLmessage.message` prints as its text, not as `?`.
+
+    Poly/ML renders a value of an opaque type as `?` unless a pretty
+    printer is registered for it, and `exnMessage` answers from that
+    same generic printer -- so with none registered a `HOL_ERR` reads
+    back as `HOL_ERROR {message = ?, origins = ...}` and the text it
+    was raised with is gone.
+
+    The registration lived in `src/prekernel/HOLmessage.sml`, where it
+    was saved with the heap and so reached every session.  It had to
+    leave `src` because `PolyML.addPrettyPrinter` does not exist under
+    Moscow ML, and the two preludes it moved to -- `tools-poly/
+    prelude.ML` and `tools/std.prelude` -- are the two an LSP session
+    does not load.  `pretty_printers_init.ML` is the LSP's own copy of
+    that installation and now carries this one too.
+
+    The failure is silent in the way that matters: nothing errors,
+    nothing is logged, and the hover still answers -- with `?` where
+    the message should be."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/hol_message_pp.sml"
+        src = ("Theory hol_message_pp\n"
+               "Ancestors arithmetic\n"
+               "\n"
+               "val msg = HOLmessage.txt \"a plain message\"\n")
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        lines = src.split("\n")
+        idx = lines[3].index("msg") + 1
+        col = len(lines[3][:idx].encode("utf8"))
+        res = _hover_at(c, 7750, uri, 3, col)
+        md = None if res is None else res["contents"]["value"]
+        assert_true(md is not None, "hover on a `message`-valued binding")
+        assert_contains(md, "HOLmessage.message", "the value's type")
+        assert_contains(md, "a plain message", "the message's own text")
+        assert_true("= ?" not in md,
+                    "the message is not the opaque placeholder (%r)" % (md,))
+    finally:
+        c.close()
+
+
 def test_hover_shows_entry_documentation():
     """Hover on a documented entry point carries its Reference entry
     and a link to the file the entry was read from.
@@ -3568,23 +3780,64 @@ def test_tryTactic_budget_bounds_both_of_its_walks():
     until someone killed the server: the probe never answered, and
     nor did anything else.
 
-    So the assertions are the two halves of that.  Every probe has to
-    come back, and the server has to still be there afterwards.
+    One probe per walk, each stopped by its own budget and each
+    having to blame its own text:
 
-    Deliberately all on ONE client.  The neighbouring budget test
-    retries with a fresh `Client' per attempt, which is why it could
-    never have caught this: a wedged server is abandoned rather than
-    noticed."""
+      - `slow_body' puts the cost in the body, so the walk to the
+        anchor is the one that runs out.  Under a single canary that
+        walk swallowed the interrupt, carried on into the candidate,
+        and the report then sliced the body's span out of the
+        candidate's string -- so this probe is the one that fails on
+        the old code.
+      - `slow_candidate' puts a cheap body in front of a costly
+        candidate, so the second walk is the one that runs out, which
+        it can only do if it was given a budget at all.
+
+    The cost has to be real.  `EVAL' on `2 ** 200000' takes a second
+    or two -- three orders of magnitude past the 1ms budget -- so the
+    canary is not racing the walk and a timeout here is not luck.
+    The fixture this replaced proved `a + (b + (c + d)) =
+    d + (c + (b + a))' by `rw[] >> metis_tac[...]': `rw[]' closes
+    that goal in 1ms and `metis_tac' then runs over no goals at all,
+    so both walks held about a millisecond of work against a 1ms
+    budget.  Measured 2026-11-25, the canary won 52% of tries idle
+    and 20% under load, and the test asked only for one win in ten --
+    a ~10% failure rate on a contended build, which is when the suite
+    runs.  The fixture below is 80/80 at load average 12.
+
+    Deliberately all on ONE client, with a goal state asked for
+    afterwards: a client that gives up and closes abandons a wedged
+    server rather than noticing it."""
     src = ("Theory gs_twobudget\n"
            "Ancestors arithmetic\n\n"
-           "Theorem slow_anchor:\n"
-           "  !a b c d:num. a + (b + (c + d)) = d + (c + (b + a))\n"
+           "Theorem slow_body:\n"
+           "  2 ** 200000 = 2 ** 200000\n"
            "Proof\n"
-           "  rw[] >> metis_tac[ADD_COMM, ADD_ASSOC, ADD_SYM]\n"
+           "  CONV_TAC EVAL\n"
+           "QED\n\n"
+           "Theorem slow_candidate:\n"
+           "  2 ** 200000 = 2 ** 200000\n"
+           "Proof\n"
+           "  ALL_TAC >> EVAL_TAC\n"
            "QED\n")
     uri = "file:///tmp/gs_twobudget.sml"
-    END = 46     # past the metis call, so the anchor walk runs it
-    CAND = "simp[ADD_COMM, ADD_ASSOC, ADD_SYM, ADD_0, ADD_SUC]"
+    # Line 6 is `  CONV_TAC EVAL' and column 15 is its end, so the walk
+    # to the anchor has to run it.  Line 12 is `  ALL_TAC >> EVAL_TAC'
+    # and column 9 is just past `ALL_TAC', so that walk costs nothing
+    # and the candidate is the only thing left to be slow.
+    SLOW_BODY = (6, 15)
+    FAST_BODY = (12, 9)
+
+    def probe(c, req_id, pos, cand):
+        r = _send_trytactic(c, req_id, uri, pos[0], pos[1], cand,
+                            budget_ms=1)
+        assert_true(r is not None,
+                    f"probe {req_id} answered at all; no reply is the "
+                    f"wedge this test exists for")
+        err = ((r.get("result") or {}).get("error")) or ""
+        assert_contains(err, "budget",
+                        f"a 1ms budget stopped the walk ({r!r})")
+        return err
 
     c = Client("/tmp")
     try:
@@ -3593,63 +3846,31 @@ def test_tryTactic_budget_bounds_both_of_its_walks():
         assert_true(c.wait_for_method("$/compileCompleted", 30),
                     "compileCompleted")
 
-        # Whether the canary wins is a race -- it sleeps the budget and
-        # then has to be scheduled, while the walk runs -- so try until
-        # it does; but every single try must answer, because a miss
-        # here is the wedge.  Each try extends the candidate, so the
-        # candidate walk is fresh text rather than a cached resume: a
-        # repeat at the same anchor costs nothing to walk and so would
-        # never run out of budget.
-        fired = None
-        last = None
-        for attempt in range(10):
-            cand = CAND[:-1] + (", ADD_0" * attempt) + "]"
-            r = _send_trytactic(c, 7360 + attempt, uri, 6, END, cand,
-                                budget_ms=1)
-            assert_true(r is not None,
-                        f"probe {attempt} answered at all; no reply is the "
-                        f"wedge this test exists for")
-            res = r.get("result") or {}
-            last = res
-            if "budget" in (res.get("error") or ""):
-                fired = res["error"]
-                break
-        assert_true(fired is not None,
-                    f"a 1ms budget stopped a walk in ten tries "
-                    f"(last reply {last!r})")
+        # The anchor walk ran out, so the report names the body's step.
+        # `budgetReport' slices the span the walker left behind out of
+        # whichever text it was told to blame, so blaming the wrong one
+        # does not merely mislabel the step: it indexes one string with
+        # the other's offsets.
+        err = probe(c, 7360, SLOW_BODY, "simp[]")
+        assert_contains(err, "`CONV_TAC EVAL`",
+                        "the anchor's timeout names the body's step")
 
-        # Whichever walk it stopped, it must blame that walk's own
-        # text -- the two index different strings, and either can be
-        # the one that ran out.  The sharp assertions here are the
-        # reply and the survival either side of this; this one only
-        # holds the report to naming something that exists.
-        if "`" in fired:
-            step = fired.split("`")[1]
-            # As the server renders it: every whitespace character
-            # becomes a space (runs are *not* collapsed, so offsets
-            # still line up), and anything past 60 characters is cut
-            # to 57 plus an ellipsis -- `goal_state_init.ML:160-168'.
-            # Compare on the same terms.  Without this the assertion
-            # could only hold while the candidate stayed under the
-            # cut: `CAND' is 51 characters and each attempt adds 7, so
-            # from the third attempt on a fired canary always named a
-            # step that matched neither text, and whether this test
-            # passed came down to which attempt the 1ms canary won.
-            flat = lambda t: "".join(" " if ch.isspace() else ch
-                                     for ch in t)
-            needle = step[:-3] if step.endswith("...") else step
-            assert_true(any(needle in flat(h) for h in (src, cand)),
-                        f"the named step comes from one of the two texts "
-                        f"the walks index ({step!r} in {fired!r})")
+        # And the candidate walk has a budget of its own, or this probe
+        # is the one that never comes back.
+        err = probe(c, 7361, FAST_BODY, "EVAL_TAC")
+        assert_contains(err, "`EVAL_TAC`",
+                        "the candidate's timeout names the candidate")
+        assert_true("CONV_TAC" not in err,
+                    f"the candidate's timeout blames the candidate and "
+                    f"not the body ({err!r})")
 
         # And the server is still usable -- the half of this the
         # single-canary version failed.
-        after = _send_goalstate(c, 7369, uri, 6, END)
+        after = _send_goalstate(c, 7369, uri, FAST_BODY[0], FAST_BODY[1])
         assert_true(after is not None,
                     "the server still answers after a probe timed out")
     finally:
         c.close()
-
 
 def test_tryTactic_says_when_a_candidate_will_not_compile():
     """A candidate whose SML does not compile is told so.
@@ -4021,55 +4242,48 @@ def test_goalState_budget_timeout_names_the_step():
     race; the report must then name the step in flight, give its range,
     and count what finished before it.
 
+    Deterministic needs a step that is actually slow.  `EVAL' on
+    `2 ** 200000' takes a second or two against the 1ms budget, so
+    the canary has a thousandfold margin rather than a race to win.
+    This used to prove `a + (b + c) = c + (b + a)' by
+    `rw[] >> metis_tac[...]', where `rw[]' closes the goal in a
+    millisecond and `metis_tac' never runs at all; the walk was over
+    before the canary could be scheduled about half the time, and the
+    test covered for that by retrying ten times with a fresh server
+    each.  See `tryTactic_budget_bounds_both_of_its_walks', which had
+    the same fixture and the same lottery.
+
     The second half is the control: the same walk under the shipped
     budget says nothing at all, so the attribution cannot become noise
     on a healthy proof."""
     src = ("Theory gs_budget\n"
            "Ancestors arithmetic\n\n"
            "Theorem slow_one:\n"
-           "  !a b c:num. a + (b + c) = c + (b + a)\n"
+           "  2 ** 200000 = 2 ** 200000\n"
            "Proof\n"
-           "  rw[] >> metis_tac[ADD_COMM, ADD_ASSOC]\n"
+           "  ALL_TAC >> CONV_TAC EVAL\n"
            "QED\n")
     uri = "file:///tmp/gs_budget.sml"
-    END = 40   # past `metis_tac[...]', so the walk runs it
+    END = 26   # the end of `CONV_TAC EVAL', so the walk runs it
 
-    # Whether the canary wins is a race: it sleeps the budget and then
-    # has to be scheduled, while the walk runs.  Measured under eight
-    # busy cores it wins about half the tries -- `rw[]' discharges this
-    # goal, so the walk is over in a millisecond or two however hard
-    # the goal is made, and the race is decided inside the first step.
-    # Hence ten tries rather than a slower proof: the walk cannot be
-    # stretched, so the provocation is repeated instead.  A server that
-    # stopped attributing would fail all ten.
-    timed_out = None
-    last = None
-    for attempt in range(10):
-        c = Client("/tmp", env={"HOL_LSP_WALK_BUDGET_MS": "1"})
-        try:
-            _init(c, "/tmp")
-            _did_open(c, uri, src, 1)
-            assert_true(c.wait_for_method("$/compileCompleted", 30),
-                        "compileCompleted")
-            r = _send_goalstate(c, 7101 + attempt, uri, 6, END)
-            res = (r or {}).get("result")
-            assert_true(res is not None, f"a result came back ({r!r})")
-            last = res
-            if res.get("error"):
-                timed_out = res
-                break
-        finally:
-            c.close()
+    c = Client("/tmp", env={"HOL_LSP_WALK_BUDGET_MS": "1"})
+    try:
+        _init(c, "/tmp")
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        r = _send_goalstate(c, 7101, uri, 6, END)
+        timed_out = (r or {}).get("result")
+        assert_true(timed_out is not None, f"a result came back ({r!r})")
+    finally:
+        c.close()
 
-    assert_true(timed_out is not None,
-                f"a 1ms budget stopped the walk in ten tries "
-                f"(last reply {last!r})")
     err = timed_out.get("error") or ""
     assert_contains(err, "budget", "the report names the budget")
     assert_contains(err, "step(s) completed",
                     "the report counts what finished")
-    assert_true("`" in err,
-                f"the report names a step in backticks ({err!r})")
+    assert_contains(err, "`CONV_TAC EVAL`",
+                    "the report names the step that was in flight")
     rng = timed_out.get("failedRange")
     assert_true(rng is not None,
                 f"the in-flight step is ranged ({timed_out!r})")
@@ -4083,17 +4297,16 @@ def test_goalState_budget_timeout_names_the_step():
         _did_open(c, uri, src, 1)
         assert_true(c.wait_for_method("$/compileCompleted", 30),
                     "compileCompleted (default budget)")
-        # Stopping before `metis_tac' keeps this half cheap by
+        # Stopping before `CONV_TAC EVAL' keeps this half cheap by
         # construction rather than by luck, so it tests what it says:
         # a walk inside its budget says nothing about cost.
-        r = _send_goalstate(c, 7110, uri, 6, 6)
+        r = _send_goalstate(c, 7110, uri, 6, 9)
         res = (r or {}).get("result")
         assert_true(res is not None, f"a result came back ({r!r})")
         assert_eq(res.get("error"), None,
                   "a walk that fits its budget reports no cost")
     finally:
         c.close()
-
 
 def test_goalState_steps_inside_by_and_resolves_wildcard_equality():
     """A `by' block is structurally step-able without desugaring it to
@@ -4138,6 +4351,363 @@ def test_goalState_steps_inside_by_and_resolves_wildcard_equality():
         t2 = g2["goals"][0].get("goal", "")
         assert_true("y * 2" in t2 and "y + x + y" in t2 and "_" not in t2,
                     f"wildcard quotation was resolved ({t2!r})")
+    finally:
+        c.close()
+
+
+def _send_declresults(c, req_id, uri, start, end, timeout=20):
+    """Ask `$/hol/declResults' over the range START..END, each a
+    (line, character) pair, and return the reply or None.  A cursor is
+    an empty range, so pass the same pair twice.  Budget as
+    `_send_goalstate': a server that is going to answer does so in
+    milliseconds."""
+    c.send({"jsonrpc":"2.0","id":req_id,
+            "method":"$/hol/declResults",
+            "params":{"textDocument":{"uri":uri},
+                      "range":{"start":{"line":start[0],
+                                        "character":start[1]},
+                               "end":{"line":end[0], "character":end[1]}}}})
+    def got(cl):
+        with cl.msgs_lock:
+            for m in cl.msgs:
+                if m.get("id") == req_id: return m
+        return None
+    return c.wait_until(got, timeout)
+
+
+def _declresults_texts(reply):
+    """The `text' of each result in REPLY, or None if there is no
+    result object at all."""
+    r = reply.get("result")
+    if r is None: return None
+    return [x.get("text", "") for x in r.get("results", [])]
+
+
+# The file every `declResults' test but the cap one opens.  Lines are
+# numbered in the comments because every assertion below is a position
+# in it, and a position argued from a line count nobody can see is the
+# kind of test that passes for the wrong reason.
+_DECLRESULTS_SRC = (
+    "Theory declresults\n"          # 0
+    "Ancestors arithmetic\n"        # 1
+    "\n"                            # 2
+    "val x = 3;\n"                  # 3
+    "val y = 5;\n"                  # 4
+    "\n"                            # 5
+    "val z = 10;\n"                 # 6
+    "\n"                            # 7
+    "Theorem truth:\n"              # 8
+    "  T\n"                         # 9
+    "Proof\n"                       # 10
+    "  rw[]\n"                      # 11
+    "QED\n"                         # 12
+    "\n")                           # 13
+
+
+def test_declResults_cursor_sees_the_last_declaration():
+    """A cursor between declarations answers with what the REPL would
+    have printed for the one above it -- walking past the `;' that
+    immediately precedes it, which binds nothing."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/declresults_cursor.sml"
+        _did_open(c, uri, _DECLRESULTS_SRC, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        # Blank line 5, between `val y = 5;' and `val z = 10;'.
+        r = _send_declresults(c, 301, uri, (5, 0), (5, 0))
+        texts = _declresults_texts(r)
+        assert_true(texts is not None and len(texts) == 1,
+                    f"one declaration answered ({r!r})")
+        assert_true("y" in texts[0] and "5" in texts[0]
+                    and "int" in texts[0],
+                    f"the REPL line for `val y = 5' ({texts[0]!r})")
+        # And not the one below it, which has not run at this point.
+        assert_true("10" not in texts[0],
+                    f"not the declaration below ({texts[0]!r})")
+    finally:
+        c.close()
+
+
+def test_declResults_after_QED_shows_the_theorem():
+    """A theorem is a top-level declaration like any other: just after
+    its `QED' the answer is `val name = |- ... : thm'."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/declresults_qed.sml"
+        _did_open(c, uri, _DECLRESULTS_SRC, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        # Line 13, the blank line after `QED'.
+        r = _send_declresults(c, 311, uri, (13, 0), (13, 0))
+        texts = _declresults_texts(r)
+        assert_true(texts is not None and len(texts) == 1,
+                    f"one declaration answered ({r!r})")
+        assert_true("truth" in texts[0] and "thm" in texts[0],
+                    f"the theorem's own REPL line ({texts[0]!r})")
+        assert_true("T" in texts[0], f"and its statement ({texts[0]!r})")
+    finally:
+        c.close()
+
+
+def test_declResults_inside_a_declaration_is_null():
+    """A cursor in a declaration's interior is editing it, not asking
+    about it.  Same rule as a selection within one declaration."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/declresults_inside.sml"
+        _did_open(c, uri, _DECLRESULTS_SRC, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        # Line 3 is `val x = 3;'; character 5 is inside the binding.
+        r = _send_declresults(c, 321, uri, (3, 5), (3, 5))
+        assert_eq(r.get("result"), None, "cursor inside a declaration")
+        # And a selection of a subexpression -- the `3' -- says nothing
+        # either, rather than reporting itself torn at both ends.
+        r2 = _send_declresults(c, 322, uri, (3, 8), (3, 9))
+        assert_eq(r2.get("result"), None, "selection inside one declaration")
+        # The positive half, in the same file and the same server: a
+        # test that only ever asserts `null' passes just as well with
+        # the whole feature taken out.  Line 5 is the blank between
+        # `val y' and `val z', one byte past the interior above.
+        r3 = _send_declresults(c, 323, uri, (5, 0), (5, 0))
+        assert_true(_declresults_texts(r3),
+                    f"and the cursor between declarations does answer ({r3!r})")
+    finally:
+        c.close()
+
+
+def test_declResults_selection_covers_each_declaration():
+    """A selection spanning whole declarations answers for all of them,
+    in source order."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/declresults_sel.sml"
+        _did_open(c, uri, _DECLRESULTS_SRC, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        # Start of line 3 (`val x') to start of line 7, which takes in
+        # `val x', `val y' and `val z' whole and tears neither end.
+        r = _send_declresults(c, 331, uri, (3, 0), (7, 0))
+        texts = _declresults_texts(r)
+        assert_true(texts is not None and len(texts) == 3,
+                    f"three declarations answered ({r!r})")
+        assert_true("x" in texts[0] and "y" in texts[1]
+                    and "z" in texts[2],
+                    f"in source order ({texts!r})")
+        assert_eq(r["result"].get("tornStart"), False, "start not torn")
+        assert_eq(r["result"].get("tornEnd"), False, "end not torn")
+        assert_eq(r["result"].get("omitted"), 0, "nothing omitted")
+    finally:
+        c.close()
+
+
+def test_declResults_reports_a_torn_selection():
+    """A selection that starts part-way through a declaration says so,
+    and answers for the whole ones it does contain."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/declresults_torn.sml"
+        _did_open(c, uri, _DECLRESULTS_SRC, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        # From inside `val x = 3' (line 3, character 4) to the start of
+        # line 6, so `val y' is whole and `val x' is cut into.
+        r = _send_declresults(c, 341, uri, (3, 4), (6, 0))
+        texts = _declresults_texts(r)
+        assert_true(texts is not None, f"an answer came ({r!r})")
+        assert_eq(r["result"].get("tornStart"), True, "torn at the start")
+        assert_eq(r["result"].get("tornEnd"), False, "not torn at the end")
+        assert_true(len(texts) == 1 and "y" in texts[0],
+                    f"only the whole declaration ({texts!r})")
+    finally:
+        c.close()
+
+
+def test_declResults_caps_at_ten_keeping_the_later_ones():
+    """Twelve declarations selected answer with the last ten, and the
+    reply says two were dropped."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/declresults_cap.sml"
+        src = ("Theory declresults_cap\n"
+               "Ancestors arithmetic\n"
+               "\n")
+        for i in range(1, 13):
+            src += "val v%d = %d\n" % (i, i)
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        # Line 3 is `val v1'; line 15 is just past `val v12'.
+        r = _send_declresults(c, 351, uri, (3, 0), (15, 0))
+        texts = _declresults_texts(r)
+        assert_true(texts is not None and len(texts) == 10,
+                    f"ten declarations answered ({r!r})")
+        assert_eq(r["result"].get("omitted"), 2, "two dropped")
+        assert_true("v3" in texts[0], f"starting at the third ({texts[0]!r})")
+        assert_true("v12" in texts[-1], f"ending at the last ({texts[-1]!r})")
+    finally:
+        c.close()
+
+
+# A file whose last declaration is not followed by a newline, which is
+# every file while its last declaration is being typed.  The parser
+# puts a zero-width end-of-theory declaration at `(size, size)`, so
+# there it lands on the last real declaration's `decSpan` stop -- the
+# one `declBindings` is keyed by.
+_DECLRESULTS_EOF_HEAD = (
+    "Theory declresults_eof\n"       # 0
+    "Ancestors arithmetic\n"         # 1
+    "\n"                             # 2
+    "Theorem thatthm:\n"             # 3
+    "  T\n"                          # 4
+    "Proof\n"                        # 5
+    "  rw[]\n"                       # 6
+    "QED\n"                          # 7
+    "\n")                            # 8
+
+
+def test_declResults_answers_for_an_unterminated_last_declaration():
+    """A cursor at the end of the file's last declaration answers about
+    *it*, not about the one above it, when there is no final newline.
+
+    The end-of-theory declaration the parser synthesises at EOF is
+    zero-width, so without a newline it shares the declaration's stop;
+    it binds nothing, and as the newer entry at that byte it used to
+    hide the answer and send the walk one declaration further up."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/declresults_eof.sml"
+        # Line 9 is `val x = 10' and the file stops at its last byte.
+        src = _DECLRESULTS_EOF_HEAD + "val x = 10"
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        r = _send_declresults(c, 361, uri, (9, 10), (9, 10))
+        texts = _declresults_texts(r)
+        assert_true(texts is not None and len(texts) == 1,
+                    f"one declaration answered ({r!r})")
+        assert_true("x" in texts[0] and "10" in texts[0]
+                    and "int" in texts[0],
+                    f"the REPL line for `val x = 10' ({texts[0]!r})")
+        # The positive control for the failure this guards: the
+        # theorem above it is what the walk used to land on.
+        assert_true("thatthm" not in texts[0],
+                    f"not the declaration above it ({texts[0]!r})")
+    finally:
+        c.close()
+
+
+def test_declResults_survives_the_final_newline_arriving():
+    """And it stays answered once the user ends the line.
+
+    Typing the newline puts the edit exactly at that declaration's
+    stop, so the resumed compile skips the declaration and nothing
+    re-records what it bound.  A wrong entry made while the file had no
+    final newline therefore stood for the rest of the session -- this
+    is the half of the bug that did not heal on its own."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/declresults_eof_nl.sml"
+        src = _DECLRESULTS_EOF_HEAD + "val x = 10"
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "first compileCompleted")
+        idx_before = c.total_msgs()
+        _did_change_full(c, uri, src + "\n", 2)
+        assert_true(c.wait_for_method("$/compileCompleted", 30, idx_before),
+                    "second compileCompleted")
+        r = _send_declresults(c, 371, uri, (9, 10), (9, 10))
+        texts = _declresults_texts(r)
+        assert_true(texts is not None and len(texts) == 1,
+                    f"one declaration answered ({r!r})")
+        assert_true("x" in texts[0] and "10" in texts[0],
+                    f"still the REPL line for `val x = 10' ({texts[0]!r})")
+        # And the declaration typed after it answers for itself.
+        idx_before2 = c.total_msgs()
+        src2 = _DECLRESULTS_EOF_HEAD + "val x = 10\nval y = 11"
+        _did_change_full(c, uri, src2, 3)
+        assert_true(c.wait_for_method("$/compileCompleted", 30, idx_before2),
+                    "third compileCompleted")
+        r2 = _send_declresults(c, 372, uri, (10, 10), (10, 10))
+        t2 = _declresults_texts(r2)
+        assert_true(t2 is not None and len(t2) == 1,
+                    f"one declaration answered ({r2!r})")
+        assert_true("y" in t2[0] and "11" in t2[0],
+                    f"the REPL line for `val y = 11' ({t2[0]!r})")
+        # The one above it is still its own answer, not `y''s and not
+        # the theorem's.
+        r3 = _send_declresults(c, 373, uri, (9, 10), (9, 10))
+        t3 = _declresults_texts(r3)
+        assert_true(t3 is not None and len(t3) == 1
+                    and "x" in t3[0] and "10" in t3[0],
+                    f"and `val x = 10' above it ({r3!r})")
+    finally:
+        c.close()
+
+
+def test_declResults_selection_to_EOF_answers_once_per_declaration():
+    """A selection reaching the end of a file with no final newline
+    answers once for each declaration, not twice for the last.
+
+    The synthetic end-of-theory declaration is zero-width at `(size,
+    size)`, so without a newline it sits inside any selection that
+    reaches EOF *and* shares the last real declaration's stop -- which
+    is the whole of the binding match.  Both spans therefore found the
+    same values and the last declaration was rendered twice.  The
+    second phase is the control: with the newline the synthetic
+    declaration moves off that stop and the answer was always right,
+    so a count that is wrong only in the first phase is the bug and
+    not the selection arithmetic."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/declresults_eof_sel.sml"
+        # Line 9 is `val x = 10', line 10 is `val y = 11', and the file
+        # stops at that line's last byte.
+        src = _DECLRESULTS_EOF_HEAD + "val x = 10\nval y = 11"
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        r = _send_declresults(c, 381, uri, (9, 0), (10, 10))
+        texts = _declresults_texts(r)
+        assert_true(texts is not None and len(texts) == 2,
+                    f"two declarations answered, not three ({r!r})")
+        assert_true("x" in texts[0] and "10" in texts[0],
+                    f"`val x = 10' first ({texts[0]!r})")
+        assert_true("y" in texts[1] and "11" in texts[1],
+                    f"`val y = 11' second ({texts[1]!r})")
+        assert_eq(r["result"].get("tornEnd"), False, "end not torn")
+        # The other face of the same collision: a cursor at EOF used to
+        # answer under the synthetic declaration's zero-width range
+        # rather than the range of the declaration it was describing.
+        rc = _send_declresults(c, 382, uri, (10, 10), (10, 10))
+        tc = _declresults_texts(rc)
+        assert_true(tc is not None and len(tc) == 1 and "y" in tc[0],
+                    f"the cursor answers for `val y = 11' ({rc!r})")
+        rng = rc["result"]["results"][0]["range"]
+        assert_true(rng["start"] != rng["end"],
+                    f"under the declaration's own range ({rng!r})")
+        # Control: with the final newline typed, the same selection
+        # gives the same two answers.
+        idx_before = c.total_msgs()
+        _did_change_full(c, uri, src + "\n", 2)
+        assert_true(c.wait_for_method("$/compileCompleted", 30, idx_before),
+                    "second compileCompleted")
+        r2 = _send_declresults(c, 383, uri, (9, 0), (10, 10))
+        t2 = _declresults_texts(r2)
+        assert_true(t2 is not None and len(t2) == 2,
+                    f"still two declarations answered ({r2!r})")
+        assert_true("x" in t2[0] and "y" in t2[1],
+                    f"in source order ({t2!r})")
     finally:
         c.close()
 
@@ -6208,6 +6778,66 @@ def test_goalState_walks_map_first():
         c.close()
 
 
+def test_goalState_first_prove_skips_partial_alternative():
+    """`FIRST_PROVE` runs each alternative as `t THEN NO_TAC`, so one
+    that leaves goals fails and the next one runs.  The walk used to
+    give it `FIRST`'s fragments and keep `conj_tac`'s two goals, where
+    HOL goes on to `simp[]` and proves the theorem."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/goalstate_first_prove.sml"
+        #  6   FIRST_PROVE [conj_tac, simp[]] >>
+        #  7   all_tac
+        src = ("Theory goalstate_first_prove\n"
+               "Ancestors arithmetic\n\n"
+               "Theorem t:\n"
+               "  T /\\ T\n"
+               "Proof\n"
+               "  FIRST_PROVE [conj_tac, simp[]] >>\n"
+               "  all_tac\n"
+               "QED\n")
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        r = _send_goalstate(c, 720, uri, 7, 2).get("result")
+        assert_true(r is not None, "goal state after the FIRST_PROVE")
+        assert_eq(r.get("error"), None,
+                  f"FIRST_PROVE applied cleanly ({r!r})")
+        assert_eq(r.get("goals"), [],
+                  f"simp[] proved the goal, not conj_tac's split ({r!r})")
+    finally:
+        c.close()
+
+
+def test_goalState_first_prove_fails_if_no_alternative_proves():
+    """A `FIRST_PROVE` whose alternatives all leave goals fails, as it
+    does in HOL, rather than handing those goals on."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/goalstate_first_prove_fails.sml"
+        #  6   FIRST_PROVE [conj_tac] >>
+        #  7   simp[]
+        src = ("Theory goalstate_first_prove_fails\n"
+               "Ancestors arithmetic\n\n"
+               "Theorem t:\n"
+               "  T /\\ T\n"
+               "Proof\n"
+               "  FIRST_PROVE [conj_tac] >>\n"
+               "  simp[]\n"
+               "QED\n")
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        r = _send_goalstate(c, 721, uri, 7, 2).get("result")
+        assert_true(r is not None, "goal state after the FIRST_PROVE")
+        assert_true("FIRST_PROVE" in (r.get("error") or ""),
+                    f"the FIRST_PROVE is reported as failing ({r!r})")
+    finally:
+        c.close()
+
+
 def test_goalState_walks_squiggle_minus_rename():
     """`>>~- ([pat], tac)` elaborates to `LSelectThen (Rename …, …)`.
     The `Rename` atom carries only the pattern's span; the walker
@@ -7486,6 +8116,96 @@ def test_term_error_points_inside_a_definition():
     diags = _diags_for(src, "deferr")
     _assert_covers(src, diags, (src.index("n + T") + 4, 1),
                    "the squiggle covers the `T' inside the definition")
+
+
+def _rich_message_src(name):
+    """A definition whose body is a type error naming two constants --
+    `SUC' from `num' and `T' from `bool' -- so the message HOL writes
+    mentions terms whose types a reader might want."""
+    return (f"Theory {name}\n"
+            "Ancestors arithmetic\n"
+            "\n"
+            "Definition bad_def:\n"
+            "  bad_def n = SUC T\n"
+            "End\n")
+
+
+def _at_first_diag(src, name, method, timeout=60):
+    """Open SRC as /tmp/<name>.sml, let it compile, then send METHOD at
+    the start of the first diagnostic.  Returns (diagnostics, result)."""
+    uri = f"file:///tmp/{name}.sml"
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", timeout),
+                    f"{name}: compileCompleted")
+        diags = _diag_count(c, uri)
+        assert_true(diags, f"{name}: something was squiggled")
+        c.send({"jsonrpc": "2.0", "id": 9001, "method": method,
+                "params": {"textDocument": {"uri": uri},
+                           "position": diags[0]["range"]["start"]}})
+
+        def got(cl):
+            with cl.msgs_lock:
+                for m in cl.msgs:
+                    if m.get("id") == 9001:
+                        return m
+            return None
+        reply = c.wait_until(got, 15)
+        assert_true(reply is not None, f"{name}: {method} replied")
+        return diags, reply.get("result")
+
+
+    finally:
+        c.close()
+
+
+def test_hover_at_a_type_error_names_the_terms_it_mentions():
+    """A `Diagnostic.message' is a plain string in every version of the
+    protocol, and nothing in it lets a tooltip carry tooltips -- so the
+    types of the terms an error talks about cannot ride along with the
+    squiggle.  They arrive instead through the hover at the same
+    position, which both VS Code and eglot consult and show beside the
+    diagnostic.
+
+    This is the end of the chain that starts at `Msg.tm' in
+    `Preterm's message: suspended there, carried through `HOL_ERR'
+    unrendered, and turned into annotated spans by `error_locn_init'."""
+    diags, result = _at_first_diag(_rich_message_src("richmsgh"),
+                                   "richmsgh", "textDocument/hover")
+    assert_true(any("Type error" in d.get("message", "") for d in diags),
+                f"the squiggle is the type error ({diags!r})")
+    assert_true(result is not None, "hover answered at the squiggle")
+    md = result["contents"]["value"]
+    assert_contains(md, "num$SUC", "hover names SUC by theory")
+    assert_contains(md, "num -> num", "hover gives SUC's type")
+    assert_contains(md, "bool$T", "hover names T by theory")
+
+
+def test_hol_message_returns_the_message_as_annotated_segments():
+    """`$/hol/message' hands a client the message *and* the spans of it
+    that are constants, free variables and type operators, so it can
+    render one its reader can point into.
+
+    The contract that makes that cheap: concatenating the segments'
+    `text' reproduces `message' exactly, so a client lays the text
+    down once and decorates by arithmetic rather than by searching
+    it.  `PPBackEnd.lsp_terminal' emits its markers at zero width to
+    make that true, and this holds it to it."""
+    diags, result = _at_first_diag(_rich_message_src("richmsgm"),
+                                   "richmsgm", "$/hol/message")
+    assert_true(result is not None, "$/hol/message answered")
+    segs = result["segments"]
+    assert_eq("".join(s["text"] for s in segs), result["message"],
+              "the segments rejoin to the message")
+    consts = {s.get("name"): s.get("ty") for s in segs
+              if s.get("kind") == "const"}
+    assert_true("num$SUC" in consts,
+                f"SUC is marked as a constant ({segs!r})")
+    assert_eq(consts["num$SUC"], "num -> num", "SUC carries its type")
+    assert_true("bool$T" in consts,
+                f"T is marked as a constant ({segs!r})")
 
 
 def test_cross_clause_type_error_points_at_the_operator():
@@ -13233,6 +13953,10 @@ TESTS = [
                              test_term_error_points_inside_a_theorem_goal),
     ("term_error_points_inside_a_definition",
                                test_term_error_points_inside_a_definition),
+    ("hover_at_a_type_error_names_the_terms_it_mentions",
+     test_hover_at_a_type_error_names_the_terms_it_mentions),
+    ("hol_message_returns_the_message_as_annotated_segments",
+     test_hol_message_returns_the_message_as_annotated_segments),
     ("cross_clause_type_error_points_at_the_operator",
                      test_cross_clause_type_error_points_at_the_operator),
     ("term_error_points_at_the_inductive_rule_that_is_wrong",
@@ -13284,6 +14008,10 @@ TESTS = [
     ("workdone_progress",            test_workdone_progress),
     ("cheat_proofs_installed",       test_cheat_proofs_installed),
     ("thm_hover_shows_statement",    test_thm_hover_shows_statement),
+    ("simple_thm_rhs_hovers",        test_simple_thm_rhs_hovers),
+    ("hover_on_a_shadowed_top_level_name",
+                             test_hover_on_a_shadowed_top_level_name),
+    ("hover_renders_a_hol_message", test_hover_renders_a_hol_message),
     ("hover_shows_entry_documentation",
                                      test_hover_shows_entry_documentation),
     ("hover_inside_proof_qed",       test_hover_inside_proof_qed),
@@ -13384,6 +14112,24 @@ TESTS = [
     ("eval_is_logged", test_eval_is_logged),
     ("goalState_steps_inside_by_and_resolves_wildcard_equality",
                     test_goalState_steps_inside_by_and_resolves_wildcard_equality),
+    ("declResults_cursor_sees_the_last_declaration",
+                                     test_declResults_cursor_sees_the_last_declaration),
+    ("declResults_after_QED_shows_the_theorem",
+                                     test_declResults_after_QED_shows_the_theorem),
+    ("declResults_inside_a_declaration_is_null",
+                                     test_declResults_inside_a_declaration_is_null),
+    ("declResults_selection_covers_each_declaration",
+                                     test_declResults_selection_covers_each_declaration),
+    ("declResults_reports_a_torn_selection",
+                                     test_declResults_reports_a_torn_selection),
+    ("declResults_caps_at_ten_keeping_the_later_ones",
+                                     test_declResults_caps_at_ten_keeping_the_later_ones),
+    ("declResults_answers_for_an_unterminated_last_declaration",
+                                     test_declResults_answers_for_an_unterminated_last_declaration),
+    ("declResults_survives_the_final_newline_arriving",
+                                     test_declResults_survives_the_final_newline_arriving),
+    ("declResults_selection_to_EOF_answers_once_per_declaration",
+                                     test_declResults_selection_to_EOF_answers_once_per_declaration),
     ("goalState_outside_proof",      test_goalState_outside_proof),
     ("goalState_between_two_theorems",
                                      test_goalState_between_two_theorems),
@@ -13455,6 +14201,10 @@ TESTS = [
                                      test_goalState_selector_that_matches_nothing_is_flagged),
     ("goalState_walks_map_every",    test_goalState_walks_map_every),
     ("goalState_walks_map_first",    test_goalState_walks_map_first),
+    ("goalState_first_prove_skips_partial_alternative",
+                     test_goalState_first_prove_skips_partial_alternative),
+    ("goalState_first_prove_fails_if_no_alternative_proves",
+                     test_goalState_first_prove_fails_if_no_alternative_proves),
     ("goalState_walks_squiggle_minus_rename",
                                      test_goalState_walks_squiggle_minus_rename),
     ("goalState_try_absorbs_failure",

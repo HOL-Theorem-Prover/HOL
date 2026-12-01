@@ -21,6 +21,26 @@ both formats. About accepts Markdown, including fenced command blocks.
 Outside the reader view, supporting theorems whose statements print
 longer than 40 lines are folded. Markdown output ends with a single newline.
 
+Pattern completion stores a `case` with a wildcard arm as one arm per
+constructor. By default, a `case` expression prints with the arms
+`patternMatchesLib.case2pmatch true` gives it, which fold such arms back
+into one catch-all and nest a `case` on a pattern variable into its
+patterns. Arms left that share a right-hand side mentioning none of
+their pattern variables print as one final catch-all, and a pattern
+variable that an arm does not use prints as `_`. This holds so long as
+the printed arms compile, as the parser compiles a `case`, back to the
+stored term up to bound variable names, no right-hand side has a free
+variable the parser would take a `_` to bind (`_0`, `_1`, ...), no
+pattern variable has the name of a constant, and `_` is not overloaded;
+otherwise the expression prints in full. When a term left in the
+patterns prints through an overloaded name with several meanings, which
+the dropped arms may have been all that resolved, the case gives the
+type of what it splits on, as in `case (v :value) of`. About says how
+many distinct case expressions of the statements and definitions print
+with fewer arms, and the run prints how many did and how many failed
+that check. Set the flag `statementdossier.case_wildcards` to false to
+print every arm.
+
 ## Example
 
 In a configured, built Poly/ML HOL tree, from its root:
@@ -131,9 +151,13 @@ definition or an equation lemma leads back to a visited constant.
 
 The tool prefers `<constant>_def` when its clauses define that constant,
 then other definitions with the same head and inductive `_rules` facts.
-When none is available, it shows definitions mentioning the constant and
-explicitly says they do not define it. Recursive equations take priority
-over `_def_primitive` encodings. Missing definitions are reported.
+A mutual recursion stores its equations once, under a single `_def` name,
+so the tool next takes any stored `_def` theorem with a clause for the
+constant. When none is available, it shows definitions mentioning the
+constant and explicitly says they do not define it. As on export,
+theorems that mention a deleted constant are ignored. Recursive equations
+take priority over `_def_primitive` encodings. Missing definitions are
+reported.
 
 Automatic equation lemmas have names `<constant>_...`, no kernel
 assumptions, and equations with distinct variable arguments and no
@@ -245,8 +269,9 @@ report and configuration tests run under both compilers; command tests
 run under Poly/ML.
 They exercise stored statement fidelity, kernel assumptions, recursive and
 cyclic expansion, boundaries, records, HTML escaping and fragment links,
-trust tags, repeated database snapshots, snippets, positive and negative
-assumption prose validation, TOML configuration errors and paths relative
-to the configuration file. Command tests exercise automatic theory
-loading and failure exits. Oracle and axiom fixtures exist only in the
-test process; no theory or axiom is exported by this library.
+trust tags, repeated database snapshots, snippets, wildcard case arms,
+positive and negative assumption prose validation, TOML configuration
+errors and paths relative to the configuration file. Command tests
+exercise automatic theory loading and failure exits. Oracle and axiom
+fixtures exist only in the test process; no theory or axiom is exported
+by this library.
