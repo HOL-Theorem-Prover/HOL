@@ -282,6 +282,10 @@ Bugs fixed
     Under `Timeout.apply`, whose timer interrupts once, the interrupt became an ordinary `HOL_ERR`, or the search carried on past the deadline.
     The handlers now catch only the exceptions they expect (mostly `HOL_ERR`), so `Interrupt` passes through.
 
+-   An interrupt could leave the reader-writer lock that guards the shared logical context (`RWLock`) blocked for good, so that every later read or update of the context waited forever.
+    This happened when the interrupt reached a thread waiting to write (for example in `Context.restore`) while another thread was reading, or when it arrived just as a thread took or released the lock.
+    Taking and releasing the lock now run with interrupts deferred, on `Portable.bracket`; waiting for it can still be interrupted, and a writer interrupted while it waits no longer holds back the readers behind it.
+
 New theories
 ------------
 
