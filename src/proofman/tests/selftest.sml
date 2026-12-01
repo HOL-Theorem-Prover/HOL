@@ -705,3 +705,40 @@ val _ = check "expandf runs the tactic in the live context"
 val _ = check "expand_listf runs the tactic in the live context"
               "live" (expand_listf record_ltac)
 end
+
+(* Tactics that run other tactics let an Interrupt through rather than
+   turning it into a failure: a timer that interrupts the work once
+   must stop it. *)
+local
+  open boolLib
+  fun interrupted f x =
+      (ignore (f x); false) handle Interrupt => true | _ => false
+  fun check nm f =
+      (tprint nm;
+       if interrupted f () then OK() else die "Interrupt lost")
+  fun raise_interrupt _ _ = raise Interrupt
+  val calls = ref 0
+  fun first_call_interrupted _ g ctxt =
+      (calls := !calls + 1;
+       if !calls = 1 then raise Interrupt else ALL_TAC g ctxt)
+  val _ = temp_overload_on ("qamb", boolSyntax.T)
+  val _ = temp_overload_on ("qamb", boolSyntax.negation)
+in
+val _ = check "SELECT_LT_THEN lets an Interrupt through"
+              (fn () => SELECT_LT_THEN ALL_TAC raise_interrupt
+                                       [([], “p:bool”)] (Context.snapshot()))
+val _ = check "Q_TAC lets an Interrupt through"
+              (fn () => runtac (Q_TAC first_call_interrupted ‘qamb’)
+                               ([], “p:bool”))
+val _ = tprint "Q_TAC tries no other parse after an Interrupt"
+val _ = if !calls = 1 then OK()
+        else die ("tactic called " ^ Int.toString (!calls) ^ " times")
+val _ = check "TAC_PROOF lets an interrupted validation through"
+              (fn () => TAC_PROOF (([], T), fn _ => fn _ =>
+                                     ([], fn _ => raise Interrupt)))
+val _ = check "resolve_then lets an Interrupt from its position through"
+              (fn () => runtac (resolve_then (Pos (fn _ => raise Interrupt))
+                                             mp_tac boolTheory.EQ_REFL
+                                             (ASSUME “P (c:'a) : bool”))
+                               ([], “p:bool”))
+end
