@@ -7,6 +7,7 @@ signature Refute_TypeBase = sig
   val constructors_of : Type.hol_type -> Term.term list
   val induction_of : Type.hol_type -> Thm.thm
   val nchotomy_of : Type.hol_type -> Thm.thm
+  val case_def_of : Type.hol_type -> Thm.thm
   val is_constructor : Term.term -> bool
   val mk_case : Term.term * (Term.term * Term.term) list -> Term.term
   val is_case : Term.term -> bool

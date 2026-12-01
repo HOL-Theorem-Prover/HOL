@@ -1589,20 +1589,229 @@ structure Refute_Core :> Refute_Core = struct
       expand tm
     end
 
+  (* The definition [finite_set_conv] unfolds a constant by, if no other
+     constant is defined with it (mutually recursively): set further down,
+     from [normalized_definition] and [theory_definition_group]. *)
+  val set_definition : (term -> thm option) ref = ref (fn _ => NONE)
+
+  (* [tm] rewritten by the equation of its head's [set_definition] that
+     matches it, when no equation calls the head again: the one unfolding
+     [finite_set_conv] and [finite_argument_conv] make. *)
+  fun unfold_nonrecursive_conv tm =
+    let
+      fun ERR message =
+        Feedback.mk_HOL_ERR "Refute_Core" "unfold_nonrecursive_conv" message
+      val (head, _) = boolSyntax.strip_comb tm
+      val _ = Term.is_const head orelse raise ERR "no constant to unfold"
+      val definition =
+        case Lib.total (!set_definition) head of
+          SOME (SOME definition) => definition
+        | _ => raise ERR "no definition to unfold"
+      val equations =
+        map Drule.SPEC_ALL (Drule.CONJUNCTS (Drule.SPEC_ALL definition))
+      val _ =
+        List.exists (fn equation =>
+          Lib.can (HolKernel.find_term (Term.same_const head))
+            (boolSyntax.rhs (Thm.concl equation))) equations andalso
+        raise ERR "a recursive definition"
+    in
+      Conv.FIRST_CONV (map Conv.REWR_CONV equations) tm
+    end
+
+  (* A quantifier over the members of a set the goal or a non-recursive
+     definition spells out, [!x. x IN S ==> P x] or [?x. x IN S /\ P x],
+     is a finite conjunction or disjunction.  The native substrate
+     represents a set by its characteristic function, so no run-time
+     search can enumerate [S]: the expansion is syntactic.  [S] is followed
+     through [{}], [INSERT], [set l], beta-redexes, [UNCURRY],
+     [if]-[then]-[else] and datatype cases (the quantifier is distributed
+     into each branch), and constants a non-recursive definition gives;
+     anything else (a set variable, [UNIV], a set comprehension) fails, so
+     a quantifier over it stays unexpanded and the gate still refuses it.
+     A membership that is the first of a conjunction of guards, as a
+     normalized definition folds them, is separated from the rest first. *)
+  local
+    fun ERR message = Feedback.mk_HOL_ERR "Refute_Core" "finite_set_conv"
+      message
+    (* how many definitions one expansion may unfold *)
+    val unfold_limit = 32
+    val curry_conv =
+      Conv.REPEATC (Conv.REWR_CONV (Conv.GSYM boolTheory.AND_IMP_INTRO))
+    val associate_conv =
+      Conv.REPEATC (Conv.REWR_CONV (Conv.GSYM boolTheory.CONJ_ASSOC))
+    (* [(x, S, B)] of [!x. x IN S ==> B] or [?x. x IN S /\ B] *)
+    fun parts tm =
+      let
+        val (variable, body) =
+          if boolSyntax.is_forall tm then boolSyntax.dest_forall tm
+          else boolSyntax.dest_exists tm
+        val (guard, rest) =
+          if boolSyntax.is_forall tm then boolSyntax.dest_imp_only body
+          else boolSyntax.dest_conj body
+        val (element, set) = pred_setSyntax.dest_in guard
+      in
+        if Term.aconv element variable andalso
+           not (Term.free_in variable set)
+        then (variable, set, rest)
+        else raise ERR "not a membership in a set without the bound variable"
+      end
+    fun set_conv conv =
+      Conv.BINDER_CONV (Conv.LAND_CONV (Conv.RAND_CONV conv))
+    fun under_abs conv tm =
+      if Term.is_abs tm then Conv.ABS_CONV (under_abs conv) tm else conv tm
+    (* [conv] on every argument of [tm]'s head but the first *)
+    fun branches_conv conv tm =
+      let
+        fun last 0 = Conv.ALL_CONV
+          | last k = Conv.THENC (Conv.RATOR_CONV (last (k - 1)),
+                                 Conv.RAND_CONV conv)
+      in
+        last (length (#2 (boolSyntax.strip_comb tm)) - 1) tm
+      end
+    fun is_uncurry set =
+      case boolSyntax.strip_comb set of
+        (head, [_, _]) => Term.same_const head pairSyntax.uncurry_tm
+      | _ => false
+    (* [distribution] is [f (K ..) = K' .. (f ..) ..] for the [K] heading
+       [set]: [COND_RAND], or a datatype's case distribution *)
+    fun distribution set =
+      if boolSyntax.is_cond set then SOME boolTheory.COND_RAND
+      else if Refute_TypeBase.is_case set then
+        let
+          (* the scrutinee is the first argument; [dest_case] would also
+             read the rows, and refuses one that is not an abstraction,
+             such as a pair pattern's [UNCURRY] *)
+          val ty = Term.type_of (hd (#2 (boolSyntax.strip_comb set)))
+        in
+          SOME (Prim_rec.prove_case_rand_thm
+                  {case_def = Refute_TypeBase.case_def_of ty,
+                   nchotomy = Refute_TypeBase.nchotomy_of ty})
+        end
+      else NONE
+    fun expand budget tm =
+      let
+        val (variable, set, rest) = parts tm
+        val forall = boolSyntax.is_forall tm
+        fun again conv = Conv.THENC (set_conv conv, expand budget)
+      in
+        if pred_setSyntax.is_empty set then
+          Conv.HO_REWR_CONV
+            (if forall then refuteTheory.bounded_forall_in_empty
+             else refuteTheory.bounded_exists_in_empty) tm
+        else if pred_setSyntax.is_insert set then
+          Conv.THENC
+            (Conv.HO_REWR_CONV
+               (if forall then pred_setTheory.FORALL_IN_INSERT
+                else pred_setTheory.EXISTS_IN_INSERT),
+             Conv.RAND_CONV (expand budget)) tm
+        else if listSyntax.is_list_to_set set then
+          (* [x IN set l] is [MEM x l] *)
+          Conv.HO_REWR_CONV
+            (if forall then refuteTheory.bounded_forall_mem
+             else refuteTheory.bounded_exists_mem) tm
+        else if Term.is_comb set andalso
+                Term.is_abs (#1 (boolSyntax.strip_comb set)) then
+          again Drule.LIST_BETA_CONV tm
+        else if is_uncurry set then
+          again (Conv.THENC
+                   (Conv.REWR_CONV pairTheory.UNCURRY,
+                    Conv.TRY_CONV (Conv.RATOR_CONV Thm.BETA_CONV))) tm
+        else
+          case distribution set of
+            SOME theorem =>
+              let
+                val hole = Term.genvar (Term.type_of set)
+                val guard = pred_setSyntax.mk_in (variable, hole)
+                val predicate = Term.mk_abs (hole,
+                  if forall then
+                    boolSyntax.mk_forall (variable,
+                      boolSyntax.mk_imp (guard, rest))
+                  else
+                    boolSyntax.mk_exists (variable,
+                      boolSyntax.mk_conj (guard, rest)))
+                val applied = Term.mk_comb (predicate, set)
+                val generic = Drule.SPEC_ALL theorem
+                val distributed = Drule.INST_TY_TERM
+                  (Term.match_term (boolSyntax.lhs (Thm.concl generic))
+                     applied) generic
+                fun reduce t =
+                  if Term.is_comb t andalso
+                     Term.aconv (Term.rator t) predicate
+                  then Thm.BETA_CONV t
+                  else raise Conv.UNCHANGED
+              in
+                Conv.THENC
+                  (Lib.K (Thm.TRANS (Thm.SYM (Thm.BETA_CONV applied))
+                                    distributed),
+                   Conv.THENC
+                     (Conv.QCONV (Conv.DEPTH_CONV reduce),
+                      branches_conv (under_abs (expand budget)))) tm
+              end
+          | NONE =>
+              if budget > 0 then
+                Conv.THENC (set_conv unfold_nonrecursive_conv,
+                            expand (budget - 1)) tm
+              else raise ERR "the unfolding limit is reached"
+      end
+  in
+    fun finite_set_conv tm =
+      let
+        val shape =
+          if boolSyntax.is_forall tm then curry_conv
+          else if boolSyntax.is_exists tm then associate_conv
+          else raise ERR "not a quantifier"
+      in
+        Conv.THENC (Conv.BINDER_CONV shape, expand unfold_limit) tm
+      end
+  end
+
+  (* A predicate applied to a set the goal spells out, [separated {a; b}],
+     whose definition quantifies over that argument: unfolded when that
+     makes the quantifier finite, so that [finite_set_conv] can expand it.
+     [normalize] is the bounded pass applied to the unfolded body; the
+     unfolding is kept only if it changed that body, and [bounded_conv]'s
+     guard keeps it only if no binder is left. *)
+  fun finite_argument_conv normalize tm =
+    let
+      fun ERR message =
+        Feedback.mk_HOL_ERR "Refute_Core" "finite_argument_conv" message
+      fun is_literal set =
+        pred_setSyntax.is_empty set orelse
+        (pred_setSyntax.is_insert set andalso
+         is_literal (#2 (pred_setSyntax.dest_insert set)))
+      val (head, arguments) = boolSyntax.strip_comb tm
+      (* a membership is no predicate to unfold, and looking its
+         definition up would read all of bool's at every [x IN {..}] *)
+      val _ =
+        Term.type_of tm = Type.bool andalso Term.is_const head andalso
+        not (Term.same_const head pred_setSyntax.in_tm) andalso
+        List.exists is_literal arguments orelse
+        raise ERR "no set literal argument"
+      val unfolded = unfold_nonrecursive_conv tm
+      val normalized = Conv.RIGHT_CONV_RULE normalize unfolded
+    in
+      if Term.aconv (boolSyntax.rhs (Thm.concl unfolded))
+                    (boolSyntax.rhs (Thm.concl normalized))
+      then raise ERR "the unfolded body is unchanged"
+      else normalized
+    end
+
   (* A bounded quantifier becomes a list search only when its body is
      left with no binder that [visible] still shows:
      [EVERY (\x. ?y:num. P x y) l] traps [?y] where no prenexing reaches
-     it, and its extraction meets [@].  Bottom-up, so that an inner bound
-     is expanded before the guard looks at the outer one.
+     it, and its extraction meets [@].  Bottom-up, so an inner bound is
+     expanded before the guard looks at the outer one.
      [has_unexpanded_binder] looks through [?!]'s abstraction, so [?!] is
-     refused on its own. *)
-  fun bounded_conv visible =
+     refused on its own.  The same guard keeps a finite-set expansion
+     ([finite_set_conv], [finite_argument_conv]), after the bounded pass
+     has run on its result; these nest at most [depth] deep.  Without
+     [numeric], only a set is expanded. *)
+  fun bounded_conv_within numeric depth visible =
     let
       val rewrite = Ho_Rewrite.GEN_REWRITE_CONV Lib.I bounded_rewrites
-    in
-      fn tm =>
+      fun guarded conv tm =
         let
-          val th = rewrite tm
+          val th = conv tm
           val body = boolSyntax.rhs (Thm.concl th)
         in
           if has_unexpanded_binder (visible body) orelse
@@ -1612,7 +1821,27 @@ structure Refute_Core :> Refute_Core = struct
               "the body keeps a binder"
           else th
         end
+      val inner =
+        if depth <= 0 then Conv.ALL_CONV
+        else
+          Conv.QCONV
+            (Conv.DEPTH_CONV
+               (bounded_conv_within true (depth - 1) visible))
+      val unfold =
+        if depth <= 0 then
+          fn _ => raise Feedback.mk_HOL_ERR "Refute_Core" "bounded_conv"
+            "the unfolding depth is reached"
+        else finite_argument_conv inner
+      (* an inner quantifier whose set the expansion substituted, as in
+         [?s. s IN {{0}} /\ ?x. x IN s /\ P x], is bounded only now *)
+      val expand = Conv.THENC (finite_set_conv, inner)
+    in
+      Conv.FIRST_CONV
+        ((if numeric then [guarded rewrite] else []) @
+         [guarded expand, guarded unfold])
     end
+
+  fun bounded_conv visible = bounded_conv_within true 8 visible
 
   (* The quantifiers are pulled into the prefix first, so that none is
      left inside a case split the unwinding makes; one under a
@@ -1621,13 +1850,19 @@ structure Refute_Core :> Refute_Core = struct
      whose bound is not its first conjunct is unwound rather than turned
      into a list search over its bound.  The bounded rewrites run once
      the antecedents are folded, and again after the prenexing the
-     unwinding may have enabled. *)
+     unwinding may have enabled.  A quantifier over a finite set is
+     expanded before any of this, while it still sits where the goal
+     puts it: the prenexing would pull an inner binder out past it, or
+     a conjunct in front of its membership guard. *)
   fun normal_pass visible tm =
     let
       val bounded = Conv.QCONV (Conv.DEPTH_CONV (bounded_conv visible))
+      val sets =
+        Conv.QCONV (Conv.DEPTH_CONV (bounded_conv_within false 8 visible))
     in
       Conv.EVERY_CONV
-        [Ho_Rewrite.REWRITE_CONV prenex_rewrites,
+        [sets,
+         Ho_Rewrite.REWRITE_CONV prenex_rewrites,
          Conv.STRIP_BINDER_CONV (SOME boolSyntax.universal) unwind_conv,
          bounded,
          (* built per call, so that implicit rewrites registered
@@ -1932,6 +2167,14 @@ structure Refute_Core :> Refute_Core = struct
         | NONE => keep (theory_definition constant)
       end
   end
+
+  val _ = set_definition := (fn constant =>
+    case normalized_definition constant of
+      NONE => NONE
+    | SOME definition =>
+        (case theory_definition_group constant of
+           [_] => SOME definition
+         | _ => NONE))
 
   (* The constants [terms] reach that [known]
      doesn't hold: those with a theory definition ([defined], with
