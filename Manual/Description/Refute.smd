@@ -350,7 +350,7 @@ for key `k`; a Boolean value of `NONE` lets Refute choose.
 | `upd_show_consts` | `false` | Show constant tables. |
 | `upd_debug` | `false` | Debug output, one problem per batch. |
 | `upd_overlord` | `false` | Keep the solver's files. |
-| `upd_max_threads` | `0` | Kodkodi threads; `0` leaves it to Kodkodi. |
+| `upd_max_threads` | `0` | Kodkodi threads; `0` starts one per problem of the batch, so that no scope waits behind others until the deadline. |
 | `upd_max_file_size` | `1024` | Per-file Kodkodi disk limit in MiB (at least 1), including temporary CNFs. Stdout/stderr reads stop at 16 MiB each. |
 | `upd_tac_timeout` | `0.5` | Seconds for internal proofs. |
 | `upd_specialize` | `true` | Specialize constants at fixed arguments. |

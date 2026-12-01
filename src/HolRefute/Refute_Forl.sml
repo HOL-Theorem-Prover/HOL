@@ -1823,7 +1823,8 @@ structure Refute_Forl :> Refute_Forl = struct
               val leftover = length (List.filter
                 (fn Ended _ => false | _ => true) (!queue))
               val _ = case !descriptor of
-                  SOME fd => (Posix.IO.close fd handle _ => ())
+                  SOME fd =>
+                    ((Posix.IO.close fd handle _ => ()); descriptor := NONE)
                 | NONE => ()
             in
               remove_files (); leftover

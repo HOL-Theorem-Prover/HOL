@@ -1374,6 +1374,9 @@ fun run_instance deadline started (config : Refute_Core.config)
                         else
                           let val remaining = remaining_problems state
                               val _ = resubmitted := true
+                              (* The finished session holds its transcript
+                                 and files; free them before the next. *)
+                              val _ = #close session ()
                           in
                             solve_batch state false remaining
                           end

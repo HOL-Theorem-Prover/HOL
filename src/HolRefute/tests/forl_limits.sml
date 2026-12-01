@@ -2,8 +2,12 @@
 val _ = Thm.setCT "scratch"
 open Refute_Forl
 val mode = Option.getOpt (OS.Process.getEnv "FORL_LIMIT_CASE", "cnf")
-val (_, solver) =
-  Refute_ForlSat.sat_solver_spec (Time.fromSeconds 60) "MiniSat"
+(* Only the real solver's run reads the solver setting; a test launcher
+   ignores the problem it is given. *)
+val solver =
+  if mode = "cnf" then
+    #2 (Refute_ForlSat.sat_solver_spec (Time.fromSeconds 60) "MiniSat")
+  else ["MiniSat"]
 val problem : problem =
   {comment = "file limit regression",
    settings = [("solver", String.concatWith ", " (map Lib.quote solver)),

@@ -286,7 +286,10 @@ its files.  The search uses each result as it arrives, stops and cancels on a
 model, and reports in `Unknown` the batches where problems that never
 finished starved the ones behind them.  A model that has arrived when the
 deadline fires is not reconstructed, since that would run past the deadline:
-`Unknown` counts it as "finished but unused".
+`Unknown` counts it as "finished but unused".  With `upd_max_threads 0`
+(the default) the session starts one solver thread per problem of the
+batch, at most two per scope of `batch_size`, so that no scope waits
+behind others until the deadline; a positive value caps it.
 
 Module layout
 -------------

@@ -3,9 +3,9 @@ set -eu
 if [ -z "${HOL4_KODKODI:-}${HOL4_KODKODI_EXEC:-}" ] ||
    [ ! -x "${MINISAT_HOME:-}/minisat" ]; then
   echo "skipped: Kodkodi file-limit regression needs Kodkodi and external MiniSat"
-  exit 0
+else
+  "$HOLDIR/bin/hol" --gcthreads=1 run forl_limits
 fi
-"$HOLDIR/bin/hol" --gcthreads=1 run forl_limits
 scratch=$(mktemp -d)
 trap 'rm -f "$scratch/launcher" "$scratch/pid" "$scratch/limit"; rmdir "$scratch"' EXIT HUP INT TERM
 cat > "$scratch/launcher" <<'LAUNCHER'

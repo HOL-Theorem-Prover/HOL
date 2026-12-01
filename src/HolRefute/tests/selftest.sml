@@ -8196,7 +8196,8 @@ val _ = test "a certifiable hit is upgraded to Genuine" (fn () =>
          ``~(HD (MAP (f : num -> num) xs) = f (HD xs))``
   |> cex_where (fn c => is_genuine c andalso Option.isSome (#cert c)))
 
-val _ = test "preprocessing from tables built once agrees with the scanning one"
+val _ = mf_test
+  "preprocessing from tables built once agrees with the scanning one"
   (fn () => !preprocess_compared > 0 andalso null (!preprocess_disagreed))
 
 val _ = mf_test "every shared nut expanded to the tree pass's"

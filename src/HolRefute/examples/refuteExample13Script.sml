@@ -7,8 +7,10 @@ Libs
   Refute wordsLib
 
 (* A word of concrete width is a native carrier for the model finder:
-   width w means exactly 2^w values, and every operation wraps into
-   them.  Counterexamples are reported in the surface literal form. *)
+   k atoms stand for the k values nearest 0 and the goal's literals, k
+   growing up to the exact 2^w where that fits.  Every operation wraps
+   as on the full width.  Counterexamples are reported in the surface
+   literal form. *)
 
 Theorem incrementing_a_word_never_reaches_zero:
   (w : word3) + 1w <> 0w
@@ -50,9 +52,9 @@ Proof
   REFUTE_TAC >> cheat
 QED
 
-(* Not every conjecture is false.  The carrier is exact, so a search
-   that finds no model over it has covered every word of that width and
-   leaves the goal for an actual proof. *)
+(* Not every conjecture is false.  Only the exact carrier of 8 values
+   covers every word of this width, so only a search over it can say
+   that no counterexample exists, leaving the goal for an actual proof. *)
 
 Theorem addition_commutes:
   !w v : word3. w + v = v + w
