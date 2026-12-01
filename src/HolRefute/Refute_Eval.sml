@@ -60,6 +60,10 @@ structure Refute_Eval :> Refute_Eval = struct
     | Random of {seed : IntInf.int}
     | Narrowing
 
+  fun strategy_name Exhaustive = "exhaustive"
+    | strategy_name (Random _) = "random"
+    | strategy_name Narrowing = "narrowing"
+
   (* Substrate selection checks [accepts] before calling [compile].
      These helpers make that invariant explicit inside ground-only
      compilers, without duplicating applicability guards in each one. *)

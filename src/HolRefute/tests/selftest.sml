@@ -8,7 +8,7 @@ open Refute
 open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 
-(* Seven deliberate reaches outside the [Refute] signature.  One is a
+(* Eight deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -20,8 +20,8 @@ local open Refute_Rat Refute_Real in end
    observer would be a second backend racing the first.  The fourth is
    [Refute_Cert.equality_portfolio], called by "a looping srw_ss
    conversion stops at the step limit": the bound is on one replay step, and
-   the only public observer of a looping step is the whole call's
-   deadline.  The fifth is [Refute_Cert_Model.certify_portfolio_detailed_rich],
+   the only public observer of a looping step is the backend's time
+   limit.  The fifth is [Refute_Cert_Model.certify_portfolio_detailed_rich],
    called by "a failed case split goes on to the next candidate": the
    order in which the model replay tries its candidates is not visible
    through [Refute].  The sixth is [Refute_Core.normal_conv], called by
@@ -31,7 +31,9 @@ local open Refute_Rat Refute_Real in end
    [Refute_ModelFinder_Util.apply_within_budget] with its clock
    [Refute_ThreadClock], called by the model finder's inner-proof budget
    tests: the budget is CPU time, which only a loaded machine would show
-   through [Refute]. *)
+   through [Refute].  The eighth is [Refute_Core.search_context_for],
+   called by the per-backend limit tests: through [Refute] a backend's
+   limit shows only as a timer winning a race with the backend. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -1145,75 +1147,90 @@ val _ = test "admission is bounded by the timeout" (fn () =>
   end)
 
 (* No call-wide deadline: each backend's admission and its run have
-   clocks of their own.  The slow backend's admission, and in sequential
-   mode its run, take 2 s before the other backend's run starts; under
-   one deadline for the call the other then had 1 s or less of its 3 s
-   left, too little for its 1.5 s run. *)
+   clocks of their own.  The stubs read the clock their run was given,
+   so no verdict waits on a timer: a clock's start and its budget (from
+   its start to its deadline) are exact. *)
+fun run_clock cfg name =
+  let val context = Refute_Core.search_context_for cfg name
+  in (#started context, Time.- (#deadline context, #started context)) end
+
+(* The slow backend's admission, and in sequential mode its run, end
+   before the other backend's run starts.  Under one deadline for the
+   call, the other's clock had started with the call (parallel) or held
+   half of what was left (sequential). *)
 val _ = test "a slow backend does not shorten another's limit" (fn () =>
   let
     val enabled = ref false
-    fun nap seconds = OS.Process.sleep (Time.fromReal seconds)
+    val admitted = ref Time.zeroTime
+    val ran = ref Time.zeroTime
+    val clock = ref (Time.zeroTime, Time.zeroTime)
+    fun nap_until stamp =
+      (OS.Process.sleep (Time.fromReal 0.2); stamp := Time.now ())
     val _ = register_backend
       {name = "selftest-clock-slow", family = OtherFamily, weight = ~70,
        configured = fn () => !enabled,
-       requires = ExecutableGoalUnless (fn _ => fn _ => (nap 2.0; true)),
+       requires = ExecutableGoalUnless (fn _ => fn _ =>
+         (nap_until admitted; true)),
        input = MonoInstances, certainty_ceiling = fn _ => fn _ => Genuine,
-       run = fn _ => fn _ => (nap 2.0; Unknown ["slept"]), render = NONE}
+       run = fn _ => fn _ => (nap_until ran; Unknown ["slept"]),
+       render = NONE}
     val _ = register_backend (stub "selftest-clock-fresh" ~71 enabled
-      (fn _ => fn _ => (nap 1.5; Unknown ["ran its course"])))
-    fun outcome sequential =
-      refute (default_config |> quiet |> upd_timeout 3.0
-                |> upd_sequential sequential
-                |> only [RegisteredBackend "selftest-clock-slow",
-                         RegisteredBackend "selftest-clock-fresh"])
-             ``q (!n : num. n = 0)``
-    val expected =
-      Unknown ["selftest-clock-slow: slept",
-               "selftest-clock-fresh: ran its course"]
+      (fn cfg => fn _ =>
+        (clock := run_clock cfg "selftest-clock-fresh"; Unknown [])))
+    fun fresh_clock sequential =
+      (ignore (refute (default_config |> quiet |> upd_timeout 60.0
+                         |> upd_backend_timeout "selftest-clock-fresh" 45.0
+                         |> upd_sequential sequential
+                         |> only [RegisteredBackend "selftest-clock-slow",
+                                  RegisteredBackend "selftest-clock-fresh"])
+                      ``q (!n : num. n = 0)``);
+       !clock)
+    val whole = Time.fromReal 45.0
+    fun check () =
+      let
+        val (parallel_start, parallel_budget) = fresh_clock false
+        val after_admission = Time.>= (parallel_start, !admitted)
+        val (sequential_start, sequential_budget) = fresh_clock true
+      in
+        after_admission andalso parallel_budget = whole andalso
+        Time.>= (sequential_start, !ran) andalso sequential_budget = whole
+      end
   in
-    with_enabled [enabled] (fn () =>
-      outcome false == expected andalso outcome true == expected)
+    with_enabled [enabled] check
   end)
 
-val _ = test "a backend's own limit ends it, not the others" (fn () =>
+val _ = test "each backend runs on its own limit" (fn () =>
   let
     val enabled = ref false
-    fun nap seconds = OS.Process.sleep (Time.fromReal seconds)
-    val _ = register_backend (stub "selftest-limit-short" ~68 enabled
-      (fn _ => fn _ => (nap 30.0; Unknown ["slept"])))
-    val _ = register_backend (stub "selftest-limit-long" ~69 enabled
-      (fn _ => fn _ => (nap 1.0; Unknown ["ran its course"])))
-    val short = default_config |> quiet |> upd_timeout 20.0
-      |> upd_backend_timeout "selftest-limit-short" 0.3
-    fun outcome sequential =
-      refute (short |> upd_sequential sequential
-                |> only [RegisteredBackend "selftest-limit-short",
-                         RegisteredBackend "selftest-limit-long"])
-             ``T``
-    val expected =
-      Unknown ["selftest-limit-short: selftest-limit-short timed out",
-               "selftest-limit-long: ran its course"]
+    val clocks = ref []
+    fun clocked name = register_backend (stub name ~68 enabled
+      (fn cfg => fn _ =>
+        (clocks := (name, #2 (run_clock cfg name)) :: !clocks; Unknown [])))
+    val _ = clocked "selftest-limit-own"
+    val _ = clocked "selftest-limit-shared"
+    val cfg = default_config |> quiet |> upd_timeout 50.0
+      |> upd_backend_timeout "selftest-limit-own" 30.0
+      |> only [RegisteredBackend "selftest-limit-own",
+               RegisteredBackend "selftest-limit-shared"]
+    fun budgets sequential =
+      (clocks := [];
+       ignore (refute (cfg |> upd_sequential sequential) ``T``);
+       Listsort.sort (fn ((a, _), (b, _)) => String.compare (a, b))
+         (!clocks))
+    val expected = [("selftest-limit-own", Time.fromReal 30.0),
+                    ("selftest-limit-shared", Time.fromReal 50.0)]
   in
     with_enabled [enabled] (fn () =>
-      outcome false == expected andalso outcome true == expected) andalso
-    rejected (fn () => upd_backend_timeout "selftest-limit-short" ~1.0 short)
+      budgets false = expected andalso budgets true = expected) andalso
+    rejected (fn () => upd_backend_timeout "selftest-limit-own" ~1.0 cfg)
   end)
 
-(* [upd_timeout] clears the limits [upd_backend_timeout] set. *)
-val _ = test "upd_timeout resets every backend's limit" (fn () =>
+val _ = test "upd_timeout clears every backend's own limit" (fn () =>
   let
-    val enabled = ref false
-    val _ = register_backend (stub "selftest-limit-reset" ~67 enabled
-      (fn _ => fn _ =>
-        (OS.Process.sleep (Time.fromReal 1.0); Unknown ["ran its course"])))
+    val cfg = default_config |> upd_backend_timeout "selftest-limit-own" 0.5
+      |> upd_timeout 20.0
   in
-    with_enabled [enabled] (fn () =>
-      refute (default_config |> quiet
-                |> upd_backend_timeout "selftest-limit-reset" 0.1
-                |> upd_timeout 20.0
-                |> only [RegisteredBackend "selftest-limit-reset"])
-             ``T``)
-    == Unknown ["selftest-limit-reset: ran its course"]
+    null (#backend_timeouts cfg) andalso Real.== (#timeout cfg, 20.0)
   end)
 
 val _ = test "admission errors are reported in registry order" (fn () =>
