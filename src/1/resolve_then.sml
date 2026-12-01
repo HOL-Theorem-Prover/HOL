@@ -158,7 +158,8 @@ fun gen_resolve_then mpos th1 th2 kont =
           end
         | Pos f =>
           (case Exn.capture f cs2 of
-               Exn.Exn _ => raise fail
+               Exn.Exn Interrupt => raise Interrupt
+             | Exn.Exn _ => raise fail
              | Exn.Res t => try t (fn _ => raise fail))
         | Pat q =>
           let

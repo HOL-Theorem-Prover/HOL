@@ -1805,3 +1805,25 @@ in
   require (check_result (aconv (mk_eq(a, c)) o concl))
           (Drule.SUBST_CONV [x |-> th1, x |-> th2] x) a
 end
+
+(* A definition is in the kernel before its events are sent, so an
+   interrupt landing in one hook must not keep the others from hearing
+   of it: here the grammar would never learn the new constant. *)
+val _ = tprint "new_definition: an interrupted hook still lets the grammar see it"
+val _ = let
+  val hookname = "selftest_interrupt_binding"
+  fun hook (TheoryDelta.NewBinding _) = raise Portable.Interrupt
+    | hook _ = ()
+  val () = Theory.register_hook (hookname, hook)
+  val c = mk_var ("interrupted_c", bool)
+  val interrupted =
+      (ignore (new_definition ("interrupted_c_def",
+                               mk_eq (c, boolSyntax.T)));
+       false)
+      handle Portable.Interrupt => true
+  val _ = Listener.remove_listener Theory.delta_hook hookname
+in
+  if interrupted andalso is_const (Parse.Term ‘interrupted_c’) then OK()
+  else die ("FAILED: " ^ (if interrupted then "parses as a variable"
+                          else "the Interrupt was lost"))
+end
