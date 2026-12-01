@@ -7,6 +7,7 @@ signature Refute_QC = sig
      discarded : int ref,
      instance : Refute_Core.instance,
      pnf_prefix : (Refute_Eval.quant * term) list option,
+     report_potential : Refute_Core.counterexample -> unit,
      retain_replay_potential : Refute_Core.counterexample -> unit,
      retry : bool -> Refute_Eval.candidate list -> unit,
      retry_potential : bool -> Refute_Eval.candidate list -> unit,
@@ -30,6 +31,7 @@ signature Refute_QC = sig
     ((string * int) list -> (string * int) list) -> int ref ->
     (string * int) list ref -> int -> int -> int -> (string * int) list
   val add_reason : ''a -> ''a list ref -> unit
+  val report_stuck_at_deadline : string list ref -> unit
   val retain_potential :
     Refute_Core.counterexample option ref -> Refute_Core.counterexample ->
     unit

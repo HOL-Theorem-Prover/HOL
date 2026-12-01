@@ -152,6 +152,7 @@ signature Refute_Core = sig
   val constant_key : term -> constant_key
   val executable_keys : computeLib.compset -> constant_key Redblackset.set
   val theory_definitions : term -> thm list
+  val executable_equation_theorems : unit -> thm list
   val theory_definition_group : term -> term list
   val definition_closure : constant_key Redblackset.set -> term list ->
     {defined : term list, definitions : thm list, missing : term list}
@@ -200,6 +201,9 @@ signature Refute_Core = sig
 
   val publish_counterexamples : counterexample list -> unit
   val publish_models : counterexample list -> unit
+  (* A substrate that hands its problem on takes back what it
+     published. *)
+  val withdraw_published : unit -> unit
   (* Retain current backend diagnostics across an outer deadline. *)
   val set_backend_diagnostics :
     (unit -> string list) -> (outcome -> outcome) -> unit
