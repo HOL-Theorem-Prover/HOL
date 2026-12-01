@@ -1459,23 +1459,28 @@ fun kodkod_certainty_ceiling (config : Refute_Core.config) instances =
     val certification_reachable =
       #falsify mf andalso
       List.exists Refute_Core.instance_is_executable instances
+    val flags_allow_genuine =
+      none_true (#wf mf) andalso none_true (#finitize mf) andalso
+      #total_consts mf <> SOME true
     (* MFM.genuine_means_genuine also demands the two user-axiom conjuncts,
        and both are functions of the theory ancestry alone, so the ceiling
        can test them here rather than overestimating past them.  An
        overestimate only costs an early stop, but here it costs every one:
        a ceiling of Genuine that the fallback path can never reach leaves
-       Refute_Core.decisive permanently false. *)
-    val nondefs = MFH.all_nondefs_of ()
-    val (poly_nondefs, mono_nondefs) =
-      List.partition MFH.is_poly_term nondefs
-    val genuine_fallback_reachable =
-      none_true (#wf mf) andalso none_true (#finitize mf) andalso
-      #total_consts mf <> SOME true andalso
-      (#user_axioms mf = SOME true orelse null mono_nondefs) andalso
-      null poly_nondefs
+       Refute_Core.decisive permanently false.  The ancestry's axioms are
+       read only when the answer depends on them. *)
+    fun axioms_allow_genuine () =
+      let
+        val (poly_nondefs, mono_nondefs) =
+          List.partition MFH.is_poly_term (MFH.all_nondefs_of ())
+      in
+        (#user_axioms mf = SOME true orelse null mono_nondefs) andalso
+        null poly_nondefs
+      end
   in
-    if certification_reachable orelse genuine_fallback_reachable then
-      Refute_Core.Genuine
+    if certification_reachable orelse
+       (flags_allow_genuine andalso axioms_allow_genuine ())
+    then Refute_Core.Genuine
     else
       Refute_Core.QuasiGenuine
         ["model-finder configuration precludes Genuine results"]

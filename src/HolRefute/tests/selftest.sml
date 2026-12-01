@@ -1233,7 +1233,10 @@ val _ = test "a backend's own limit ends its run" (fn () =>
    test and its sleep), and returns once it has absorbed the timer's one
    interrupt and its clock says the deadline has passed, so the call
    always sees it return normally: "stopped" shows the reason is
-   run_backend's, not the timer handler's. *)
+   run_backend's, not the timer handler's.  Its 2 s limit leaves the stub
+   time to turn interrupts synchronous before the timer fires; it gives
+   up waiting after 30 s, so a timer that never fires fails the test
+   instead of hanging it. *)
 val _ = test "a backend stopping at its own deadline reports it timed out"
   (fn () =>
   let
@@ -1242,26 +1245,28 @@ val _ = test "a backend stopping at its own deadline reports it timed out"
       let
         val attributes = Thread.getAttributes ()
         val absorbed = ref false
+        val give_up = Time.+ (Time.now (), Time.fromReal 30.0)
         fun wait () =
           if !absorbed andalso
              Refute_Core.search_expired cfg "selftest-limit-poll"
-          then ()
+          then "stopped"
+          else if Time.> (Time.now (), give_up) then
+            "no interrupt within 30 s"
           else (((Thread.testInterrupt ();
                   OS.Process.sleep (Time.fromReal 0.05))
                  handle Interrupt => absorbed := true);
                 wait ())
       in
         Thread.setAttributes [Thread.InterruptState Thread.InterruptSynch];
-        wait ();
-        Thread.setAttributes attributes
+        Portable.finally (fn () => Thread.setAttributes attributes) wait ()
       end
     val _ = register_backend (stub "selftest-limit-poll" ~64 enabled
-      (fn cfg => fn _ => (wait_out cfg; Unknown ["stopped"])))
+      (fn cfg => fn _ => Unknown [wait_out cfg]))
   in
     with_enabled [enabled] (fn () =>
       let
         val outcome =
-          refute (default_config |> quiet |> upd_timeout 0.5
+          refute (default_config |> quiet |> upd_timeout 2.0
                     |> only [RegisteredBackend "selftest-limit-poll"])
                  ``T``
       in
@@ -1300,6 +1305,52 @@ val _ = test "admission errors are reported in registry order" (fn () =>
         Unknown [alpha, beta] =>
           String.isSubstring "selftest-admission-alpha boom" alpha andalso
           String.isSubstring "selftest-admission-beta boom" beta
+      | _ => false
+  end)
+
+(* A backend's certainty ceiling is computed in its admission, on its
+   clock: a slow one costs only its own backend. *)
+val _ = test "a slow certainty ceiling excludes only its backend" (fn () =>
+  let
+    val enabled = ref false
+    val _ = register_backend
+      (with_ceiling (fn _ => fn _ =>
+         (OS.Process.sleep (Time.fromReal 5.0); Genuine))
+       (stub "selftest-ceiling-slow" ~63 enabled
+          (fn _ => fn _ => Unknown ["ran"])))
+    val _ = register_backend (stub "selftest-ceiling-fast" ~62 enabled
+      (fn _ => fn _ => Unknown ["ran"]))
+    fun outcome sequential =
+      refute (default_config |> quiet |> upd_timeout 10.0
+                |> upd_backend_timeout "selftest-ceiling-slow" 0.2
+                |> upd_sequential sequential
+                |> only [RegisteredBackend "selftest-ceiling-slow",
+                         RegisteredBackend "selftest-ceiling-fast"])
+             ``T``
+    val expected =
+      Unknown ["selftest-ceiling-slow admission timed out",
+               "selftest-ceiling-fast: ran"]
+  in
+    with_enabled [enabled] (fn () =>
+      outcome false == expected andalso outcome true == expected)
+  end)
+
+val _ = test "a raising certainty ceiling is its backend's admission error"
+  (fn () =>
+  let
+    val enabled = ref false
+    val _ = register_backend
+      (with_ceiling (fn _ => fn _ => raise Fail "ceiling boom")
+       (stub "selftest-ceiling-raises" ~61 enabled
+          (fn _ => fn _ => Unknown ["ran"])))
+  in
+    case with_enabled [enabled] (fn () =>
+      refute (default_config |> quiet |> upd_timeout 10.0
+                |> only [RegisteredBackend "selftest-ceiling-raises"])
+             ``T``) of
+        Unknown [reason] =>
+          String.isPrefix "selftest-ceiling-raises: " reason andalso
+          String.isSubstring "ceiling boom" reason
       | _ => false
   end)
 
