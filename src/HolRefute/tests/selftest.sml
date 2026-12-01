@@ -1265,24 +1265,45 @@ val _ = test "a backend's own limit ends its run" (fn () =>
 
 (* A backend that polls its clock and stops on its own at the deadline
    ran out its limit as surely as one the timer interrupts.  This one
-   swallows the timer's interrupt and returns only once its clock says
-   the deadline has passed, so the call always sees it return. *)
+   takes interrupts only where it handles them (synchronously, at its
+   test and its sleep), and returns once it has absorbed the timer's one
+   interrupt and its clock says the deadline has passed, so the call
+   always sees it return normally: "stopped" shows the reason is
+   run_backend's, not the timer handler's. *)
 val _ = test "a backend stopping at its own deadline reports it timed out"
   (fn () =>
   let
     val enabled = ref false
     fun wait_out cfg =
-      if Refute_Core.search_expired cfg "selftest-limit-poll" then ()
-      else ((OS.Process.sleep (Time.fromReal 0.05) handle Interrupt => ());
-            wait_out cfg)
+      let
+        val attributes = Thread.getAttributes ()
+        val absorbed = ref false
+        fun wait () =
+          if !absorbed andalso
+             Refute_Core.search_expired cfg "selftest-limit-poll"
+          then ()
+          else (((Thread.testInterrupt ();
+                  OS.Process.sleep (Time.fromReal 0.05))
+                 handle Interrupt => absorbed := true);
+                wait ())
+      in
+        Thread.setAttributes [Thread.InterruptState Thread.InterruptSynch];
+        wait ();
+        Thread.setAttributes attributes
+      end
     val _ = register_backend (stub "selftest-limit-poll" ~64 enabled
       (fn cfg => fn _ => (wait_out cfg; Unknown ["stopped"])))
   in
     with_enabled [enabled] (fn () =>
-      unknown_with "selftest-limit-poll timed out"
-        (refute (default_config |> quiet |> upd_timeout 0.5
-                   |> only [RegisteredBackend "selftest-limit-poll"])
-                ``T``))
+      let
+        val outcome =
+          refute (default_config |> quiet |> upd_timeout 0.5
+                    |> only [RegisteredBackend "selftest-limit-poll"])
+                 ``T``
+      in
+        unknown_with "stopped" outcome andalso
+        unknown_with "selftest-limit-poll timed out" outcome
+      end)
   end)
 
 val _ = test "upd_timeout clears every backend's own limit" (fn () =>
