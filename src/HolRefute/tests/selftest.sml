@@ -1161,11 +1161,11 @@ fun run_clock cfg name =
 val _ = test "a slow backend does not shorten another's limit" (fn () =>
   let
     val enabled = ref false
-    val admitted = ref Time.zeroTime
-    val ran = ref Time.zeroTime
-    val clock = ref (Time.zeroTime, Time.zeroTime)
+    val admitted = ref (NONE : Time.time option)
+    val ran = ref (NONE : Time.time option)
+    val clock = ref (NONE : (Time.time * Time.time) option)
     fun nap_until stamp =
-      (OS.Process.sleep (Time.fromReal 0.2); stamp := Time.now ())
+      (OS.Process.sleep (Time.fromReal 0.2); stamp := SOME (Time.now ()))
     val _ = register_backend
       {name = "selftest-clock-slow", family = OtherFamily, weight = ~70,
        configured = fn () => !enabled,
@@ -1176,53 +1176,82 @@ val _ = test "a slow backend does not shorten another's limit" (fn () =>
        render = NONE}
     val _ = register_backend (stub "selftest-clock-fresh" ~71 enabled
       (fn cfg => fn _ =>
-        (clock := run_clock cfg "selftest-clock-fresh"; Unknown [])))
-    fun fresh_clock sequential =
-      (ignore (refute (default_config |> quiet |> upd_timeout 60.0
+        (clock := SOME (run_clock cfg "selftest-clock-fresh"); Unknown [])))
+    val whole = Time.fromReal 45.0
+    (* The fresh backend's clock started after [stamp] (the slow
+       backend's admission or its run) and holds its whole limit. *)
+    fun fresh_clock_after stamp sequential =
+      (admitted := NONE; ran := NONE; clock := NONE;
+       ignore (refute (default_config |> quiet |> upd_timeout 60.0
                          |> upd_backend_timeout "selftest-clock-fresh" 45.0
                          |> upd_sequential sequential
                          |> only [RegisteredBackend "selftest-clock-slow",
                                   RegisteredBackend "selftest-clock-fresh"])
                       ``q (!n : num. n = 0)``);
-       !clock)
-    val whole = Time.fromReal 45.0
-    fun check () =
-      let
-        val (parallel_start, parallel_budget) = fresh_clock false
-        val after_admission = Time.>= (parallel_start, !admitted)
-        val (sequential_start, sequential_budget) = fresh_clock true
-      in
-        after_admission andalso parallel_budget = whole andalso
-        Time.>= (sequential_start, !ran) andalso sequential_budget = whole
-      end
+       case (!stamp, !clock) of
+           (SOME stamped, SOME (started, budget)) =>
+             Time.>= (started, stamped) andalso budget = whole
+         | _ => false)
   in
-    with_enabled [enabled] check
+    with_enabled [enabled] (fn () =>
+      fresh_clock_after admitted false andalso fresh_clock_after ran true)
   end)
 
 val _ = test "each backend runs on its own limit" (fn () =>
   let
     val enabled = ref false
-    val clocks = ref []
-    fun clocked name = register_backend (stub name ~68 enabled
-      (fn cfg => fn _ =>
-        (clocks := (name, #2 (run_clock cfg name)) :: !clocks; Unknown [])))
-    val _ = clocked "selftest-limit-own"
-    val _ = clocked "selftest-limit-shared"
+    fun clocked name =
+      let
+        val budget = ref (NONE : Time.time option)
+        val _ = register_backend (stub name ~68 enabled
+          (fn cfg => fn _ =>
+            (budget := SOME (#2 (run_clock cfg name)); Unknown [])))
+      in
+        budget
+      end
+    val own = clocked "selftest-limit-own"
+    val shared = clocked "selftest-limit-shared"
     val cfg = default_config |> quiet |> upd_timeout 50.0
       |> upd_backend_timeout "selftest-limit-own" 30.0
       |> only [RegisteredBackend "selftest-limit-own",
                RegisteredBackend "selftest-limit-shared"]
     fun budgets sequential =
-      (clocks := [];
+      (own := NONE; shared := NONE;
        ignore (refute (cfg |> upd_sequential sequential) ``T``);
-       Listsort.sort (fn ((a, _), (b, _)) => String.compare (a, b))
-         (!clocks))
-    val expected = [("selftest-limit-own", Time.fromReal 30.0),
-                    ("selftest-limit-shared", Time.fromReal 50.0)]
+       (!own, !shared))
+    val expected = (SOME (Time.fromReal 30.0), SOME (Time.fromReal 50.0))
   in
     with_enabled [enabled] (fn () =>
       budgets false = expected andalso budgets true = expected) andalso
     rejected (fn () => upd_backend_timeout "selftest-limit-own" ~1.0 cfg)
+  end)
+
+(* The short backend waits on a variable nothing ever changes, so only
+   its timer, armed with its own limit, ends it; the other answers at
+   once under the shared limit. *)
+val _ = test "a backend's own limit ends its run" (fn () =>
+  let
+    val enabled = ref false
+    val never = Synchronized.var "backend limit test" ()
+    val _ = register_backend (stub "selftest-limit-short" ~66 enabled
+      (fn _ => fn _ =>
+        (Synchronized.guarded_access never (fn _ => NONE);
+         Unknown ["returned"])))
+    val _ = register_backend (stub "selftest-limit-other" ~65 enabled
+      (fn _ => fn _ => Unknown ["answered"]))
+    fun outcome sequential =
+      refute (default_config |> quiet |> upd_timeout 600.0
+                |> upd_backend_timeout "selftest-limit-short" 0.3
+                |> upd_sequential sequential
+                |> only [RegisteredBackend "selftest-limit-short",
+                         RegisteredBackend "selftest-limit-other"])
+             ``T``
+    val expected =
+      Unknown ["selftest-limit-short: selftest-limit-short timed out",
+               "selftest-limit-other: answered"]
+  in
+    with_enabled [enabled] (fn () =>
+      outcome false == expected andalso outcome true == expected)
   end)
 
 val _ = test "upd_timeout clears every backend's own limit" (fn () =>
