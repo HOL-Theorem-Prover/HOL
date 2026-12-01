@@ -286,13 +286,10 @@ Bugs fixed
     With `Timeout.apply`, a tactic that returned just before its deadline could leave a slow restore half done.
     The restores (and the matching ones in `Context.with_context`, `Context.in_proof` and `Context.Data.with_slot_value`) now run with interrupts deferred, on the new `Portable.bracket`; an interrupt that arrives meanwhile is delivered once the restore is done.
 
--   The arithmetic decision procedure (`ARITH_CONV`, `ARITH_ss`) and `congLib` caught `Interrupt` in their catch-all failure handlers.
-    Under `Timeout.apply`, whose timer interrupts once, the interrupt became an ordinary `HOL_ERR`, or the search carried on past the deadline.
-    The handlers now catch only the exceptions they expect (mostly `HOL_ERR`), so `Interrupt` passes through.
-
--   A looping `simp` under `Timeout.apply` could miss its deadline and run on.
-    The simplifier calls its trace listener at every rewrite, and when the timer's one-shot interrupt arrived during that call, `Listener.call_listener` collected it like a listener's failure and the simplifier dropped it.
-    `call_listener` now raises `Interrupt` again once every listener has run.
+-   The arithmetic decision procedure (`ARITH_CONV`, `ARITH_ss`), `congLib`, `SELECT_LT_THEN` (and so `>>~-`), `Q_TAC`, `TAC_PROOF`, `resolve_then` with a `Pos` argument, and `Listener.call_listener`, which the simplifier calls at every rewrite to run its trace listener, caught `Interrupt` in their failure handlers.
+    Under `Timeout.apply`, whose timer interrupts once, the interrupt became an ordinary failure: a search could carry on past the deadline, `Q_TAC` went on to try the quotation's next parse, and a looping `simp` could run on.
+    These handlers now catch only the exceptions they expect (mostly `HOL_ERR`), and `call_listener` raises `Interrupt` again once every listener has run.
+    `resolve_then` still takes any other exception from its position function (*e.g.*, `hd` of an empty list) as a failure to resolve.
 
 New theories
 ------------
