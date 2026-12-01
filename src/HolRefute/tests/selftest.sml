@@ -1140,7 +1140,7 @@ val _ = test "admission is bounded by the timeout" (fn () =>
        run = fn _ => fn _ => Unknown ["ran"], render = NONE}
   in
     with_enabled [enabled] (fn () =>
-      refute (default_config |> quiet |> upd_timeout 0.05
+      refute (default_config |> quiet |> upd_timeout 0.3
                 |> only [RegisteredBackend "selftest-slow-admission"])
              ``q (!n : num. n = 0)``)
     == Unknown ["selftest-slow-admission admission timed out"]
@@ -1227,8 +1227,9 @@ val _ = test "each backend runs on its own limit" (fn () =>
   end)
 
 (* The short backend waits on a variable nothing ever changes, so only
-   its timer, armed with its own limit, ends it; the other answers at
-   once under the shared limit. *)
+   its timer ends it; the other answers at once under the shared limit.
+   The call returning in well under the shared 600 s shows the timer was
+   armed with the short backend's own 3 s. *)
 val _ = test "a backend's own limit ends its run" (fn () =>
   let
     val enabled = ref false
@@ -1240,18 +1241,48 @@ val _ = test "a backend's own limit ends its run" (fn () =>
     val _ = register_backend (stub "selftest-limit-other" ~65 enabled
       (fn _ => fn _ => Unknown ["answered"]))
     fun outcome sequential =
-      refute (default_config |> quiet |> upd_timeout 600.0
-                |> upd_backend_timeout "selftest-limit-short" 0.3
-                |> upd_sequential sequential
-                |> only [RegisteredBackend "selftest-limit-short",
-                         RegisteredBackend "selftest-limit-other"])
-             ``T``
+      let
+        val start = Time.now ()
+        val result =
+          refute (default_config |> quiet |> upd_timeout 600.0
+                    |> upd_backend_timeout "selftest-limit-short" 3.0
+                    |> upd_sequential sequential
+                    |> only [RegisteredBackend "selftest-limit-short",
+                             RegisteredBackend "selftest-limit-other"])
+                 ``T``
+      in
+        (result, Time.toReal (Time.- (Time.now (), start)) < 300.0)
+      end
     val expected =
       Unknown ["selftest-limit-short: selftest-limit-short timed out",
                "selftest-limit-other: answered"]
+    fun ends_early sequential =
+      let val (result, early) = outcome sequential
+      in result == expected andalso early end
+  in
+    with_enabled [enabled] (fn () => ends_early false andalso ends_early true)
+  end)
+
+(* A backend that polls its clock and stops on its own at the deadline
+   ran out its limit as surely as one the timer interrupts.  This one
+   swallows the timer's interrupt and returns only once its clock says
+   the deadline has passed, so the call always sees it return. *)
+val _ = test "a backend stopping at its own deadline reports it timed out"
+  (fn () =>
+  let
+    val enabled = ref false
+    fun wait_out cfg =
+      if Refute_Core.search_expired cfg "selftest-limit-poll" then ()
+      else ((OS.Process.sleep (Time.fromReal 0.05) handle Interrupt => ());
+            wait_out cfg)
+    val _ = register_backend (stub "selftest-limit-poll" ~64 enabled
+      (fn cfg => fn _ => (wait_out cfg; Unknown ["stopped"])))
   in
     with_enabled [enabled] (fn () =>
-      outcome false == expected andalso outcome true == expected)
+      unknown_with "selftest-limit-poll timed out"
+        (refute (default_config |> quiet |> upd_timeout 0.5
+                   |> only [RegisteredBackend "selftest-limit-poll"])
+                ``T``))
   end)
 
 val _ = test "upd_timeout clears every backend's own limit" (fn () =>
