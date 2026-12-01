@@ -275,7 +275,7 @@ The reference entry `Refute.config` gives the validation rules.
 | Updater | Default | Meaning |
 |---|---:|---|
 | `upd_timeout` | `10.0` | Seconds for each backend's admission and for its run; clears the `upd_backend_timeout` limits. |
-| `upd_backend_timeout name` | none | Seconds for the backend `name`, in place of `timeout`. |
+| `upd_backend_timeout name` | none | Seconds for the backend `name` (`exhaustive`, `random`, `narrowing`, `kodkod`, or a registered backend's name), in place of `timeout`. |
 | `upd_search` | `AllBackends` | Backend selection. |
 | `upd_sequential` | `false` | Run backends in weight order instead of racing. |
 | `upd_genuine_only` | `false` | Skip potential results and keep searching for genuine ones. |
