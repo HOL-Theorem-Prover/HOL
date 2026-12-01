@@ -3161,8 +3161,10 @@ structure Refute_Core :> Refute_Core = struct
                   end
           end
 
+  (* An eligible backend carries its certainty ceiling, computed in its
+     admission. *)
   datatype admission =
-      Eligible of backend
+      Eligible of backend * certainty
     | Excluded of backend
     | Unconfigured of backend
     | AdmissionTimeout of string
@@ -3267,7 +3269,9 @@ structure Refute_Core :> Refute_Core = struct
           executable orelse predicate cfg instances
 
   (* Admission has a clock of its own, with the backend's limit: the
-     backends' runs start only once every admission has ended. *)
+     backends' runs start only once every admission has ended.  The
+     backend's certainty ceiling is computed on that clock too, so a slow
+     ceiling costs only its own backend. *)
   fun admit_backend context memo (cfg : config) forms (backend : backend) =
     let
       val search_context =
@@ -3285,7 +3289,9 @@ structure Refute_Core :> Refute_Core = struct
             in
               if meets_requirement cfg
                    (instances_are_executable instances) backend instances
-              then Eligible backend
+              then
+                Eligible
+                  (backend, #certainty_ceiling backend cfg instances)
               else Excluded backend
             end
       in
@@ -3406,9 +3412,10 @@ structure Refute_Core :> Refute_Core = struct
                   [] => []
                 | _ => ParList.map_with_workers (length candidates) admit
                     candidates
-          val selected = List.mapPartial (fn admission =>
-            case admission of Eligible registration => SOME registration
+          val eligible = List.mapPartial (fn admission =>
+            case admission of Eligible eligible => SOME eligible
                             | _ => NONE) admissions
+          val selected = map #1 eligible
           val configured = List.exists
             (fn Unconfigured _ => false | _ => true) admissions
           fun gate_reasons registration reasons =
@@ -3442,17 +3449,12 @@ structure Refute_Core :> Refute_Core = struct
           else if null selected then Unknown excluded_reasons
           else
             let
-              fun higher (registration : backend, best) =
-                let
-                  val candidate = #certainty_ceiling registration cfg
-                    (registration_instances registration)
-                in
-                  if certainty_rank candidate > certainty_rank best then
-                    candidate
-                  else best
-                end
+              fun higher ((_, candidate), best) =
+                if certainty_rank candidate > certainty_rank best then
+                  candidate
+                else best
               val ceiling = List.foldl higher
-                (Potential ["no selected backend"]) selected
+                (Potential ["no selected backend"]) eligible
               val jobs = map (fn registration =>
                 (registration, ref NONE : outcome option ref)) selected
               fun noncounterexample_result () =
