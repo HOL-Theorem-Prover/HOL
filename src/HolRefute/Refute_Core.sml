@@ -160,6 +160,7 @@ structure Refute_Core :> Refute_Core = struct
 
   type config =
     { timeout : real,
+      backend_timeouts : (string * real) list,
       backends : string list option,
       sequential : bool,
       genuine_only : bool,
@@ -285,6 +286,7 @@ structure Refute_Core :> Refute_Core = struct
 
   val default_config : config =
     { timeout = 10.0,
+      backend_timeouts = [],
       backends = NONE,
       sequential = false,
       genuine_only = false,
@@ -310,6 +312,7 @@ structure Refute_Core :> Refute_Core = struct
 
   datatype config_update =
       ConfigTimeout of real
+    | ConfigBackendTimeouts of (string * real) list
     | ConfigBackends of string list option
     | ConfigSequential of bool
     | ConfigGenuineOnly of bool
@@ -327,6 +330,8 @@ structure Refute_Core :> Refute_Core = struct
   fun change_config update (cfg : config) =
     { timeout = (case update of ConfigTimeout value => value
                  | _ => #timeout cfg),
+      backend_timeouts = (case update of ConfigBackendTimeouts value => value
+                          | _ => #backend_timeouts cfg),
       backends = (case update of ConfigBackends value => value
                   | _ => #backends cfg),
       sequential = (case update of ConfigSequential value => value
@@ -356,13 +361,34 @@ structure Refute_Core :> Refute_Core = struct
   fun time_is_representable value =
     (ignore (Time.fromReal value); true) handle Time.Time => false
 
-  fun upd_timeout value =
+  fun valid_timeout function value =
     if Real.isFinite value andalso value >= 0.0 andalso
-       time_is_representable value then
-      change_config (ConfigTimeout value)
+       time_is_representable value then value
     else
-      raise Feedback.mk_HOL_ERR "Refute_Core" "upd_timeout"
+      raise Feedback.mk_HOL_ERR "Refute_Core" function
         "timeout: must be a nonnegative representable real"
+
+  (* Every backend's limit: it also clears the limits
+     [upd_backend_timeout] set. *)
+  fun upd_timeout value =
+    let val value = valid_timeout "upd_timeout" value
+    in
+      change_config (ConfigBackendTimeouts []) o
+      change_config (ConfigTimeout value)
+    end
+
+  fun upd_backend_timeout name value (cfg : config) =
+    let val value = valid_timeout "upd_backend_timeout" value
+    in
+      change_config (ConfigBackendTimeouts ((name, value) ::
+        List.filter (fn (other, _) => other <> name)
+          (#backend_timeouts cfg))) cfg
+    end
+
+  fun backend_timeout (cfg : config) name =
+    case List.find (fn (other, _) => other = name) (#backend_timeouts cfg) of
+        SOME (_, value) => value
+      | NONE => #timeout cfg
   fun upd_backends value = change_config (ConfigBackends value)
   fun upd_sequential value = change_config (ConfigSequential value)
   fun upd_genuine_only value = change_config (ConfigGenuineOnly value)
@@ -2054,7 +2080,8 @@ structure Refute_Core :> Refute_Core = struct
 
   fun show_config () =
     let
-      val {timeout, backends, sequential, genuine_only, abort_potential,
+      val {timeout, backend_timeouts, backends, sequential, genuine_only,
+           abort_potential,
            quiet, no_assms, evals, expect, max_counterexamples, tag, widths,
            qc, mf} =
         config_of (Context.snapshot ())
@@ -2087,6 +2114,8 @@ structure Refute_Core :> Refute_Core = struct
     in
       List.app show
         [ "timeout = " ^ Real.toString timeout ^ "\n",
+          "backend_timeouts = " ^ list_to_string (fn (name, value) =>
+            name ^ " => " ^ Real.toString value) backend_timeouts ^ "\n",
           "backends = " ^ Private.option_to_string
             (String.concatWith ", ") backends ^ "\n",
           "sequential = " ^ Bool.toString sequential ^ "\n",
@@ -2598,18 +2627,20 @@ structure Refute_Core :> Refute_Core = struct
   fun publish_counterexamples cexs = publish_found Counterexample cexs
   fun publish_models models = publish_found Model models
 
-  fun search_context_for (cfg : config) =
+  (* Outside a call, the backend [name] runs on its own limit. *)
+  fun search_context_for (cfg : config) name =
     case Thread_Data.get active_search_context of
         SOME context => context
-      | NONE => make_search_context (#timeout cfg)
+      | NONE => make_search_context (backend_timeout cfg name)
 
-  fun with_search_context (cfg : config) action argument =
+  fun with_search_context (cfg : config) name action argument =
     case Thread_Data.get active_search_context of
         SOME _ => action argument
       | NONE => Thread_Data.setmp active_search_context
-          (SOME (make_search_context (#timeout cfg))) action argument
+          (SOME (make_search_context (backend_timeout cfg name)))
+          action argument
 
-  fun search_expired cfg = #expired (search_context_for cfg) ()
+  fun search_expired cfg name = #expired (search_context_for cfg name) ()
 
   datatype 'a memo_slot = Unclaimed | Building | Built of 'a
   type 'a call_key = 'a memo_slot Synchronized.var Universal.tag
@@ -2657,27 +2688,6 @@ structure Refute_Core :> Refute_Core = struct
     | AdmissionTimeout of string
     | AdmissionError of string * exn
 
-  (* Concurrent backends share the call's absolute deadline: because they
-     run at once, each can use all of the remaining time without extending
-     the call.  Sequential backends take half what remains while reserving
-     the rest for later backends; the last takes the remainder. *)
-  datatype backend_budget =
-      SharedBudget of search_context
-    | SplitBudget of {context : search_context, unstarted : int ref}
-
-  fun budget_context (SharedBudget context) = context
-    | budget_context (SplitBudget {context, unstarted}) =
-        let
-          (* A backend that exhausts or declines early leaves its unspent
-             time to the backends behind it. *)
-          val left = Int.max (1, !unstarted)
-          val share = Time.toReal (#remaining context ()) /
-            (if left > 1 then 2.0 else 1.0)
-          val _ = unstarted := left - 1
-        in
-          make_search_context_with (#memo context) share
-        end
-
   (* Append-if-absent, order preserved: the shared spelling for every
      Refute reason list, whether held plainly or behind a ref. *)
   fun add_reason (reason, reasons) =
@@ -2685,10 +2695,14 @@ structure Refute_Core :> Refute_Core = struct
 
   fun add_reasons (more, reasons) = List.foldl add_reason reasons more
 
-  fun run_backend context budget (cfg : config) ceiling forms
+  (* Each backend's run has its own clock, started when it starts,
+     whatever the others or the work before it took; it shares only the
+     call's memo. *)
+  fun run_backend context memo (cfg : config) ceiling forms
         (backend, result_ref) =
     let
-      val search_context = budget_context budget
+      val search_context =
+        make_search_context_with memo (backend_timeout cfg (#name backend))
     in
     Refute_Session.bind context (fn () =>
     Thread_Data.setmp active_search_context (SOME search_context) (fn () =>
@@ -2762,8 +2776,13 @@ structure Refute_Core :> Refute_Core = struct
       | ExecutableGoalUnless predicate =>
           executable orelse predicate cfg instances
 
-  fun admit_backend context search_context (cfg : config) forms
-        (backend : backend) =
+  (* Admission has a clock of its own, with the backend's limit: the
+     backends' runs start only once every admission has ended. *)
+  fun admit_backend context memo (cfg : config) forms (backend : backend) =
+    let
+      val search_context =
+        make_search_context_with memo (backend_timeout cfg (#name backend))
+    in
     Refute_Session.bind context (fn () =>
     Thread_Data.setmp active_search_context (SOME search_context) (fn () =>
       let
@@ -2786,6 +2805,7 @@ structure Refute_Core :> Refute_Core = struct
              | Interrupt => raise Interrupt
              | error => AdmissionError (name, error)
       end) ()) ()
+    end
 
   fun certainty_expectation Genuine = ExpectGenuine
     | certainty_expectation (QuasiGenuine _) = ExpectQuasiGenuine
@@ -2828,26 +2848,31 @@ structure Refute_Core :> Refute_Core = struct
 
   fun refute_problem_unquiet (cfg : config) (problem : problem) =
     let
-      val search_context = make_search_context (#timeout cfg)
+      val memo = Synchronized.var "call_memo" []
+      val (candidates, unknown) =
+        resolve_backend_registrations (#backends cfg)
+      (* A call has no deadline of its own.  Preprocessing, which every
+         backend waits for, runs on a clock with the longest of their
+         limits. *)
+      val preprocessing = make_search_context_with memo
+        (case map (backend_timeout cfg o #name) candidates of
+             [] => #timeout cfg
+           | limits => List.foldl Real.max 0.0 limits)
       fun finish result =
         (report_outcome cfg result; check_expect cfg result; result)
       fun execute () =
-        let
-          val (candidates, unknown) =
-            resolve_backend_registrations (#backends cfg)
-        in
           if not (null unknown) then
             Unknown (map (fn name => "unknown requested backend: " ^ name)
               unknown)
           else
             let
           val forms = Refute_ModelFinder_Util.apply_within_wall_time
-            (#remaining search_context ()) (preprocess_forms cfg) problem
+            (#remaining preprocessing ()) (preprocess_forms cfg) problem
           fun registration_instances registration =
             instances_for_form (#input registration) forms
           val context = Refute_Session.current ()
           fun admit registration =
-            admit_backend context search_context cfg forms registration
+            admit_backend context memo cfg forms registration
           (* Admission only checks eligibility; compilation happens in the
              backend's run.  In the default profile every registration gets
              its own local worker, independently of the process-global
@@ -2890,12 +2915,8 @@ structure Refute_Core :> Refute_Core = struct
             excluded_reasons
         in
           if not (null admission_errors) then
-            Unknown (admission_errors @ excluded_reasons @
-              (if #expired search_context () then ["search timed out"]
-               else []))
+            Unknown (admission_errors @ excluded_reasons)
           else if not configured then Unknown ["no configured backend"]
-          else if #expired search_context () then
-            Unknown (excluded_reasons @ ["search timed out"])
           else if null selected then Unknown excluded_reasons
           else
             let
@@ -2922,31 +2943,18 @@ structure Refute_Core :> Refute_Core = struct
                         else
                           let
                             val reasons = excluded_reasons @
-                              unknown_results jobs @
-                              (if #expired search_context () then
-                                 ["search timed out"]
-                               else [])
+                              unknown_results jobs
                           in
                             if null reasons then
                               Unknown
                                 ["all selected backends returned no result"]
                             else Unknown reasons
                           end
+              val run = run_backend (Refute_Session.current ()) memo cfg
+                ceiling forms
               val winner =
-                if #sequential cfg then
-                  let
-                    val budget = SplitBudget
-                      {context = search_context,
-                       unstarted = ref (length jobs)}
-                  in
-                    ParList.get_first
-                      (run_backend (Refute_Session.current ())
-                        budget cfg ceiling forms) jobs
-                  end
-                else
-                  ParList.get_some_with_workers (length jobs)
-                    (run_backend (Refute_Session.current ())
-                      (SharedBudget search_context) cfg ceiling forms) jobs
+                if #sequential cfg then ParList.get_first run jobs
+                else ParList.get_some_with_workers (length jobs) run jobs
             in
               case winner of
                   SOME result => result
@@ -2956,17 +2964,16 @@ structure Refute_Core :> Refute_Core = struct
                        | NONE => noncounterexample_result ())
             end
             end
-        end
       fun attempt () =
         execute ()
         handle Refute_Gen.NoGenerator pair =>
           Unknown [no_generator_reason pair]
              | InstantiateError message => Unknown [message]
-             | Timeout.TIMEOUT _ => Unknown ["search timed out"]
+             | Timeout.TIMEOUT _ => Unknown ["preprocessing timed out"]
              | Interrupt => raise Interrupt
              | e => Unknown [exception_reason e]
       val result = Thread_Data.setmp active_search_context
-        (SOME search_context)
+        (SOME preprocessing)
         (Portable.finally release_run_resources attempt) ()
     in
       finish result

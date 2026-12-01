@@ -778,7 +778,7 @@ fun run_instance deadline started (config : Refute_Core.config)
             let
               val {scopes, done, stopped, skipped = newly_skipped} =
                 MFS.scope_cursor_batch_with_stop cursor batch_size
-                  (fn () => Refute_Core.search_expired config)
+                  (fn () => Refute_Core.search_expired config "kodkod")
               val _ = skipped := !skipped + newly_skipped
               val _ = scopes_emitted := !scopes_emitted + length scopes
               val _ = pending_batches := Util.chunk_list batch_size scopes
@@ -1483,7 +1483,7 @@ fun kodkod_certainty_ceiling (config : Refute_Core.config) instances =
 
 fun run_body config instances =
   let
-    val search_context = Refute_Core.search_context_for config
+    val search_context = Refute_Core.search_context_for config "kodkod"
     val started = #started search_context
     val deadline = #deadline search_context
     val ordered = Listsort.sort (fn (left, right) =>
@@ -1587,7 +1587,8 @@ fun run_body config instances =
 fun run config instances =
   let
     val result =
-      Refute_Core.with_search_context config (run_body config) instances
+      Refute_Core.with_search_context config "kodkod" (run_body config)
+        instances
   in
     if #falsify (#mf config) then result
     else

@@ -1762,6 +1762,7 @@ structure Refute_QC :> Refute_QC = struct
                       if length (!counterexamples) >=
                            Int.max (1, #max_counterexamples config) orelse
                          Refute_Core.search_expired config
+                           (strategy_name strategy)
                       then complete := false
                       else (run_entry entry; search rest)
               val _ = search cursor
@@ -1826,7 +1827,7 @@ structure Refute_QC :> Refute_QC = struct
     end
 
   fun strategy_run strategy config instances =
-    Refute_Core.with_search_context config
+    Refute_Core.with_search_context config (strategy_name strategy)
       (strategy_run_body strategy config) instances
 
   val exhaustive_backend : Refute_Core.backend =
