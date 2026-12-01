@@ -386,7 +386,7 @@ structure Refute_Core :> Refute_Core = struct
     end
 
   fun backend_timeout (cfg : config) name =
-    case List.find (fn (other, _) => other = name) (#backend_timeouts cfg) of
+    case Lib.assoc1 name (#backend_timeouts cfg) of
         SOME (_, value) => value
       | NONE => #timeout cfg
   fun upd_backends value = change_config (ConfigBackends value)
@@ -2732,6 +2732,16 @@ structure Refute_Core :> Refute_Core = struct
                | Interrupt => raise Interrupt
                | e => (#2 (!backend_diagnostics))
                    (Unknown [name ^ ": " ^ exception_reason e]))) ()
+      (* A backend that polls its clock stops on its own at the deadline,
+         often before the timer interrupts it; it ran out its limit all
+         the same. *)
+      val raw_result =
+        case raw_result of
+            Unknown reasons =>
+              if #expired search_context () then
+                Unknown (add_reason (name ^ " timed out", reasons))
+              else raw_result
+          | _ => raw_result
       val _ = case raw_result of
           Unknown _ => ()
         | _ => List.app (fn reason => Private.say 2
