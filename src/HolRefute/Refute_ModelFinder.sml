@@ -1254,13 +1254,13 @@ fun run_instance deadline started (config : Refute_Core.config)
                        a [max_potential] slot, or is dropped when none is
                        left.  Only a genuine model spends a [max_genuine]
                        slot, so the search for one carries on past the
-                       weaker models it reported.  This diverges from upstream, whose sound
-                       branch charges a slot to every sound model it prints,
-                       quasi-genuine ones included; its [num_genuine]
-                       belongs to the unsound branch, where it is
-                       identically 0.  [reconstruct] already raises
-                       [discarded_sound_model] on each of its own rejection
-                       paths. *)
+                       weaker models it reported.  This diverges from
+                       upstream, whose sound branch charges a slot to every
+                       sound model it prints, quasi-genuine ones included;
+                       its [num_genuine] belongs to the unsound branch,
+                       where it is identically 0.  [reconstruct] already
+                       raises [discarded_sound_model] on each of its own
+                       rejection paths. *)
                     val _ = check_deadline deadline
                     val circular = not (null (!(#underdetermined context)))
                     val (results, spent_potential) =
