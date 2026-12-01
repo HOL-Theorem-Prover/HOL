@@ -107,6 +107,25 @@ fun call_hooks td =
       List.app error_report (Listener.call_listener delta_hook td)
     end
 
+(* For a definition the kernel has already made: store it and send its
+   events.  An Interrupt while doing so is raised again once every event
+   has been sent, so that every hook hears of the new constants and
+   types. *)
+fun store_and_announce store events =
+    let
+      fun interrupted f x = (f x; false) handle Portable.Interrupt => true
+      val stored = Exn.capture store ()
+      val lost = case stored of
+                     Exn.Exn Portable.Interrupt => true
+                   | Exn.Exn e => raise e
+                   | Exn.Res _ => false
+      val lost =
+          List.foldl (fn (ev, l) => interrupted call_hooks ev orelse l)
+                     lost events
+    in
+      if lost then raise Portable.Interrupt else Exn.release stored
+    end
+
 fun hooks_or_abort td =
     case Listener.call_listener delta_hook td of
         [] => ()
@@ -1441,8 +1460,9 @@ fun located_new_type_definition0 fnm (loc,name,thm) = let
   val _ = is_temp_binding name orelse check_name fnm name
   val tydef = Thm.prim_type_definition(name, thm)
  in
-   gen_store_definition (name^"_TY_DEF", tydef,loc) before
-   call_hooks (TheoryDelta.NewTypeOp{Name = name, Thy = Thy})
+   store_and_announce
+     (fn () => gen_store_definition (name^"_TY_DEF", tydef,loc))
+     [TheoryDelta.NewTypeOp{Name = name, Thy = Thy}]
  end
  handle e => raise (wrap_exn "Theory.Definition" fnm e);
 
@@ -1457,9 +1477,9 @@ fun located_gen_new_specification0 fnm (loc, name, th) = let
   val thy = current_theory()
   val (cnames,def) = Thm.gen_prim_specification th
  in
-  gen_store_definition (name, def,loc) before
-  List.app (fn s => call_hooks (TheoryDelta.NewConstant{Name=s, Thy=thy}))
-           cnames
+  store_and_announce
+    (fn () => gen_store_definition (name, def,loc))
+    (map (fn s => TheoryDelta.NewConstant{Name=s, Thy=thy}) cnames)
  end
  handle e => raise (wrap_exn "Definition" fnm e);
 
@@ -1478,11 +1498,10 @@ fun located_new_specification0 fnm {name, constnames=cnames, witness=th,loc} =
       val _     = is_temp_binding name orelse
                   List.all (check_name fnm) cnames
       val def   = Thm.prim_specification cnames th
-      val final = gen_store_definition (name, def,loc)
     in
-      List.app (fn s => call_hooks (TheoryDelta.NewConstant{Name=s, Thy = thy}))
-               cnames
-    ; final
+      store_and_announce
+        (fn () => gen_store_definition (name, def,loc))
+        (map (fn s => TheoryDelta.NewConstant{Name=s, Thy = thy}) cnames)
     end
     handle e => raise (wrap_exn "Definition" fnm e);
 val located_new_specification =
@@ -1505,8 +1524,9 @@ fun located_new_definition0 fnm {name,def=M,loc} =
      val (cn,def_th) = Thm.gen_prim_specification (Thm.ASSUME eq)
      val Name        = case cn of [Name] => Name | _ => raise Match
  in
-   gen_store_definition (name, post(V,def_th),loc) before
-   call_hooks (TheoryDelta.NewConstant{Name=Name, Thy=Thy})
+   store_and_announce
+     (fn () => gen_store_definition (name, post(V,def_th),loc))
+     [TheoryDelta.NewConstant{Name=Name, Thy=Thy}]
  end
  handle e => raise wrap_exn "Definition" fnm e
 ;

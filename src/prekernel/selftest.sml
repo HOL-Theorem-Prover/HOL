@@ -231,3 +231,28 @@ val _ =
       if String.isSubstring mesg shown then print "OK\n"
       else die ("FAILED: got " ^ String.toString shown)
     end
+
+val _ = tprint "call_listener lets an Interrupt through"
+
+(* A listener's other exceptions are collected for the caller, but an
+   Interrupt is not the listener's failure: it was meant for the thread
+   running it.  Timeout.apply interrupts only once, so a collected
+   Interrupt leaves the interrupted work running to the end.  The
+   listeners after the interrupted one still see the event: a theory's
+   delta hooks run after the change they report is made. *)
+val _ =
+    let
+      val hook : int Listener.t = Listener.new_listener ()
+      val later = ref 0
+      (* call_listener calls the earliest registered listener first *)
+      val () = Listener.add_listener hook
+                 ("selftest_interrupt", fn _ => raise Portable.Interrupt)
+      val () = Listener.add_listener hook
+                 ("selftest_later", fn n => later := !later + n)
+    in
+      (ignore (Listener.call_listener hook 1);
+       die "FAILED: the Interrupt was collected")
+      handle Portable.Interrupt =>
+             if !later = 1 then print "OK\n"
+             else die "FAILED: a later listener did not run"
+    end
