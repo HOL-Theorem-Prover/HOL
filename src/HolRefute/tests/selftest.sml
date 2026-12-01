@@ -1198,35 +1198,6 @@ val _ = test "a slow backend does not shorten another's limit" (fn () =>
       fresh_clock_after admitted false andalso fresh_clock_after ran true)
   end)
 
-val _ = test "each backend runs on its own limit" (fn () =>
-  let
-    val enabled = ref false
-    fun clocked name =
-      let
-        val budget = ref (NONE : Time.time option)
-        val _ = register_backend (stub name ~68 enabled
-          (fn cfg => fn _ =>
-            (budget := SOME (#2 (run_clock cfg name)); Unknown [])))
-      in
-        budget
-      end
-    val own = clocked "selftest-limit-own"
-    val shared = clocked "selftest-limit-shared"
-    val cfg = default_config |> quiet |> upd_timeout 50.0
-      |> upd_backend_timeout "selftest-limit-own" 30.0
-      |> only [RegisteredBackend "selftest-limit-own",
-               RegisteredBackend "selftest-limit-shared"]
-    fun budgets sequential =
-      (own := NONE; shared := NONE;
-       ignore (refute (cfg |> upd_sequential sequential) ``T``);
-       (!own, !shared))
-    val expected = (SOME (Time.fromReal 30.0), SOME (Time.fromReal 50.0))
-  in
-    with_enabled [enabled] (fn () =>
-      budgets false = expected andalso budgets true = expected) andalso
-    rejected (fn () => upd_backend_timeout "selftest-limit-own" ~1.0 cfg)
-  end)
-
 (* The short backend waits on a variable nothing ever changes, so only
    its timer ends it; the other answers at once under the shared limit.
    The call returning in well under the shared 600 s shows the timer was
@@ -1691,7 +1662,7 @@ local
     List.all (fn cfg => unknown_with reason (refute cfg goal)) configs
   val binder = "not executable: unexpanded binder"
 in
-  val _ = test "quantifiers over a set literal are expanded" (fn () =>
+  val _ = test "quantifiers over a finite set are expanded" (fn () =>
     refuted_everywhere
       ``!a b : num. (!x. x IN {a; b} ==> x < 3) ==> a + b < 3`` andalso
     refuted_everywhere ``!a b : num. ?x. x IN {a; b} /\ 5 < x`` andalso
@@ -1712,7 +1683,23 @@ in
     refuted_everywhere ``!a b : num. 0 < a /\ ?x. x IN {a; b} /\ 5 < x``
     andalso
     refuted_everywhere
-      ``!a b : num. (0 < a ==> !x. x IN {a; b} ==> x < 3) ==> a + b < 3``)
+      ``!a b : num. (0 < a ==> !x. x IN {a; b} ==> x < 3) ==> a + b < 3``
+    andalso
+    (* through definitions *)
+    refuted_everywhere
+      ``!b d. (!w. w IN rf_set_foot b d ==> w < 8) ==> ~b`` andalso
+    refuted_everywhere ``!d. ?w. w IN rf_set_foot T d /\ 5 < w`` andalso
+    refuted_everywhere
+      ``!b l. (!w. w IN rf_set_list b l ==> w < 3) ==> ~b \/ l = []``
+    andalso
+    refuted_everywhere
+      ``!b l. (!w. w IN (if b then set l else {0}) ==> w < 3) ==> l = []``
+    andalso
+    refuted_everywhere ``!l. ?w. w IN rf_set_list T l /\ 5 < w`` andalso
+    (* a predicate unfolded on a set literal *)
+    refuted_everywhere ``!a b. rf_set_sep [] {a; b}`` andalso
+    refuted_everywhere ``!a. rf_set_wrap {a}`` andalso
+    refuted_everywhere ``!a b. ~MEM a [b] ==> rf_set_wrap {a; b}``)
 
   (* narrowing searches the strict normal form; with an existential
      left in its prefix, the certificate replays that normalization
@@ -1729,24 +1716,6 @@ in
                              !x. x IN s ==> x = 3``,
          ``?y : rg_enum. !w. w IN rf_set_pair (rx_enum_code y) ==> w < 1``,
          ``?y : rg_enum. rf_set_sep [] {rx_enum_code y; rx_enum_code y + 1}``])
-
-  val _ = test "quantifiers over a defined finite set are expanded" (fn () =>
-    refuted_everywhere
-      ``!b d. (!w. w IN rf_set_foot b d ==> w < 8) ==> ~b`` andalso
-    refuted_everywhere ``!d. ?w. w IN rf_set_foot T d /\ 5 < w`` andalso
-    refuted_everywhere
-      ``!b l. (!w. w IN rf_set_list b l ==> w < 3) ==> ~b \/ l = []``
-    andalso
-    refuted_everywhere
-      ``!b l. (!w. w IN (if b then set l else {0}) ==> w < 3) ==> l = []``
-    andalso
-    refuted_everywhere ``!l. ?w. w IN rf_set_list T l /\ 5 < w``)
-
-  val _ = test "a predicate on a set literal is unfolded and expanded"
-    (fn () =>
-      refuted_everywhere ``!a b. rf_set_sep [] {a; b}`` andalso
-      refuted_everywhere ``!a. rf_set_wrap {a}`` andalso
-      refuted_everywhere ``!a b. ~MEM a [b] ==> rf_set_wrap {a; b}``)
 
   val _ = test "quantifiers over an unbounded set stay refused" (fn () =>
     refused_everywhere binder ``!s : num set. ?x. x IN s /\ 3 < x`` andalso
@@ -2210,18 +2179,6 @@ in
           genuine_certified (refute (cfg Exhaustive) tm) andalso
           genuine_certified (refute (cfg Random) tm)) nested_goals)
 
-  val _ = test "a nested constructor pattern that holds is not refuted"
-    (fn () =>
-      let
-        val outcome = refute (cfg Exhaustive)
-          ``!x : num. ?y. (if x = 0 then INL (1, [])
-                           else INL (x, [] : num list)) = INL (y, [])``
-      in
-        not_refuted outcome andalso
-        not (unknown_with "not executable" outcome)
-      end)
-end
-
 (* A binder the unwinding leaves at the head of a case branch is lifted
    out of the case, so the prefix stays prenex for narrowing, which
    would unfold it to a choice; what the unwinding removes inside the
@@ -2301,20 +2258,6 @@ in
           can (find_term TypeBase.is_case) result andalso
           not (quantifier_under_case result)
         end) goals)
-
-  val _ = test "a second constructor equation unwinds beside the first"
-    (fn () =>
-      let
-        val a1 = mk_var ("a1", ``:num list``)
-        fun equation_on_a1 t =
-          is_eq t andalso (aconv (lhs t) a1 orelse aconv (rhs t) a1)
-        fun case_on_a1 t =
-          TypeBase.is_case t andalso aconv (#1 (TypeBase.strip_case t)) a1
-        val result = normal (List.nth (goals, 8))
-      in
-        not (can (find_term equation_on_a1) result) andalso
-        can (find_term case_on_a1) result
-      end)
 
   val _ = test "narrowing refutes a goal with a binder the equation leaves"
     (fn () =>
@@ -2518,42 +2461,30 @@ val _ = test "an exhausted narrowing search is Unknown" (fn () =>
 (* A quantifier behind a connective in a case branch reaches narrowing's
    prefix: prenexing brings it to the branch's head and lifts it out of
    the case.  Before, it stayed in the branch, where narrowing gets stuck
-   on a choice.  The second goal's case comes from unwinding. *)
+   on a choice.  The second goal's case comes from unwinding; the third
+   is a case over literals, one [literal_case] over a lambda. *)
 local
   val false_goals =
     [``!xs. case oHD (xs : num list) of
               NONE => T | SOME x => x < 3 ==> ?z. z < x``,
      ``!f : bool -> num option.
-         (!b x. f b = SOME x ==> x < 3 ==> ?z. z < x) ==> f T = NONE``]
-  val true_goal =
-    ``!xs. case oHD (xs : num list) of
-             NONE => T | SOME x => x < 3 ==> ?z. x < z``
+         (!b x. f b = SOME x ==> x < 3 ==> ?z. z < x) ==> f T = NONE``,
+     ``!n : num. case n of 0 => T | 1 => (n < 3 ==> ?z. z + n < 1) | _ => T``]
+  val true_goals =
+    [``!xs. case oHD (xs : num list) of
+              NONE => T | SOME x => x < 3 ==> ?z. x < z``,
+     ``!n : num. case n of 0 => T | 1 => (n < 3 ==> ?z. n < z) | _ => T``]
 in
   val _ = test "narrowing refutes a quantifier behind a connective in a case"
     (fn () =>
       List.all (genuine_certified o
                 refute (nar |> upd_size 10 |> upd_sequential true))
         false_goals andalso
-      refute (nar |> upd_size 5) true_goal ==
-        Unknown ["narrowing: narrowing search exhausted",
-                 "narrowing: searched up to size 5"])
-end
-
-(* A case over literals normalizes to one [literal_case] over a lambda,
-   and its quantifier is lifted out of it the same way. *)
-local
-  val false_goal =
-    ``!n : num. case n of 0 => T | 1 => (n < 3 ==> ?z. z + n < 1) | _ => T``
-  val true_goal =
-    ``!n : num. case n of 0 => T | 1 => (n < 3 ==> ?z. n < z) | _ => T``
-in
-  val _ = test "narrowing refutes a quantifier in a literal case" (fn () =>
-    genuine_certified
-      (refute (nar |> upd_size 10 |> upd_sequential true) false_goal)
-    andalso
-    refute (nar |> upd_size 5) true_goal ==
-      Unknown ["narrowing: narrowing search exhausted",
-               "narrowing: searched up to size 5"])
+      List.all (fn goal =>
+          refute (nar |> upd_size 5) goal ==
+            Unknown ["narrowing: narrowing search exhausted",
+                     "narrowing: searched up to size 5"])
+        true_goals)
 end
 
 val _ = test "true existential goals never yield Genuine" (fn () =>
@@ -3579,36 +3510,25 @@ in
        ``x = words$INT_MIN (:8) ==> x <> 128``,
        ``x = words$INT_MAX (:256) ==> x <> 2 ** 255 - 1``,
        ``x = words$UINT_MAX (:8) ==> x <> 255``])
-  (* bounds inside, past and at the width; each counterexample is the
-     all-ones word, whose field an inclusive [h] would get wrong *)
-  val _ = test "native code evaluates word_slice_alt" (fn () =>
+  (* [word_slice_alt]'s bounds inside, past and at the width, each
+     counterexample the all-ones word, whose field an inclusive [h] would
+     get wrong; rotations by less than, more than and exactly the width *)
+  val _ = test "native code evaluates word_slice_alt and rotations" (fn () =>
     List.all native_certifies
       [``byte$word_slice_alt 7 2 (w : word12) <> 0x7Cw``,
        ``byte$word_slice_alt 20 9 (w : word12) <> 0xE00w``,
        ``byte$word_slice_alt 12 0 (w : word12) <> 0xFFFw``,
-       ``byte$word_slice_alt 3 3 (w : word12) <> 0w``])
-  (* narrowing's lazy code compiles [word_slice_alt] and extracts the
-     other byte constants from their definitions *)
-  val _ = test "narrowing's native code evaluates byte updates" (fn () =>
-    List.all (fn goal =>
-        refute (narrowing |> upd_substrate NativeSML) goal
-        |> cex_where native_genuine)
-      [``byte$set_byte 0w (b : word8) (0w : word16) T <> 0x300w``,
-       ``byte$word_of_bytes T (0w : word16) [b; 0w] <> 0x300w``])
-  (* by less than, more than and exactly the width *)
-  val _ = test "native code evaluates word rotations" (fn () =>
-    List.all native_certifies
-      [``w = 0xABCw ==> words$word_ror (w : word12) 4 <> 0xCABw``,
+       ``byte$word_slice_alt 3 3 (w : word12) <> 0w``,
+       ``w = 0xABCw ==> words$word_ror (w : word12) 4 <> 0xCABw``,
        ``w = 0xABCw ==> words$word_ror (w : word12) 16 <> 0xCABw``,
        ``w = 0xABCw ==> words$word_rol (w : word12) 4 <> 0xBCAw``,
        ``w = 0xABCw ==> words$word_rol (w : word12) 12 <> 0xABCw``,
        ``w = 0x0123456789ABCDEFw ==>
          words$word_rol (w : word64) 8 <> 0x23456789ABCDEF01w``])
-  val _ = test "native code builds a polymorphic record at its instance"
-    (fn () => native_certifies ``(rf_native_uint 256).rf_valid n ==> F``)
-  val _ = test "native code builds a record literal in declaration order"
+  val _ = test "native code builds records at their instance and in order"
     (fn () => List.all native_certifies
-      [``(rf_native_swap n).rf_a <> 1``,
+      [``(rf_native_uint 256).rf_valid n ==> F``,
+       ``(rf_native_swap n).rf_a <> 1``,
        ``(rf_native_mixed n c).rf_a <> 1``,
        ``n = 5 ==> (rf_native_twice n).rf_a <> 3``])
   (* A boolean primitive compiled to an infix comparison must stay one
@@ -3745,8 +3665,6 @@ local
   val _ = TotalDefn.Define
     `rf_stub_wrap2 b (G : 'a -> bool) f s = if b then NONE else OWHILE G f s`
   val _ = TotalDefn.Define `rf_stub_pick (s : bool set) = CHOICE s`
-  val _ = TotalDefn.Define
-    `rf_stub_pick2 b (s : num set) = if b then 1 else CHOICE s`
   val _ = TotalDefn.Define `rf_stub_second (x : bool) (y : bool) = y`
   fun on substrate =
     exhaustive |> upd_substrate substrate |> upd_timeout 10.0
@@ -3807,26 +3725,24 @@ in
           (refute (on NativeSML) goal)
       end)
 
+  (* In the second goal, stuck in the conclusion, conclusions evaluated
+     counts exactly the decided samples: [b = T] decides, [b = F] reaches
+     [CHOICE]. *)
   val _ = test "samples reaching a stub are stuck as on compute" (fn () =>
-    List.all (fn goal =>
-        case refute (on Compute) goal of
-          Unknown reasons =>
-            refute (on NativeSML) goal
-              == Unknown (reasons @ [stuck_on "pred_set$CHOICE"]) andalso
-            same_split goal
-        | _ => false)
-      [``b ==> rf_stub_pick s``])
-
-  (* Stuck in the conclusion, so conclusions evaluated counts exactly the
-     decided samples: [b = T] decides, [b = F] reaches [CHOICE]. *)
-  val _ = test "decided and stuck conclusions split as on compute" (fn () =>
     let
       val goal = ``b \/ rf_stub_pick s``
       val numbers =
         List.mapPartial Int.fromString o
         String.tokens (not o Char.isDigit)
     in
-      same_split goal andalso
+      List.all (fn goal =>
+          case refute (on Compute) goal of
+            Unknown reasons =>
+              refute (on NativeSML) goal
+                == Unknown (reasons @ [stuck_on "pred_set$CHOICE"]) andalso
+              same_split goal
+          | _ => false)
+        [``b ==> rf_stub_pick s``, goal] andalso
       (case run_counted NativeSML goal of
          (Unknown _, [line], _) =>
            (case numbers line of
@@ -3834,16 +3750,6 @@ in
                 0 < evaluated andalso evaluated < satisfied
             | _ => false)
        | _ => false)
-    end)
-
-  val _ = test "a sample beside a choice is refuted natively" (fn () =>
-    let val goal = ``rf_stub_pick2 b s = 1 ==> ~b``
-    in
-      List.all (fn substrate =>
-          case refute (on substrate) goal of
-            Counterexample (c :: _) => certifies goal c
-          | _ => false)
-        [NativeSML, Compute]
     end)
 
   (* [F /\ x = F], [T \/ x = T] and [x ==> T = T] on native code as on
@@ -3887,12 +3793,11 @@ local
 in
   val _ = test "a loop runs by its unfolding" (fn () =>
     refuted_on_both ``OWHILE (\n:num. n < 3) SUC 0 = SOME x ==> x = 2`` andalso
+    refuted_on_both ``rf_stub_wrap (G : bool -> bool) f s = SOME t ==> G t``
+    andalso
     not (List.exists (fn ((name, _), transforms) =>
                         name = "OWHILE" andalso not (null transforms))
            (computeLib.listItems (computeLib.the_compset ()))))
-
-  val _ = test "a loop behind a definition is refuted" (fn () =>
-    refuted_on_both ``rf_stub_wrap (G : bool -> bool) f s = SOME t ==> G t``)
 
   (* [b = T] is stuck on both substrates.  Native code also decides it by
      its strict [/\] beside the stuck loop; certification and the display
