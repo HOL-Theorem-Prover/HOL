@@ -38,6 +38,7 @@ fun call_listener (t:'a t) v =
       fun foldthis (kf as (k,f), A) =
           case Exn.capture f v of
               Exn.Res () => A
+            | Exn.Exn Portable.Interrupt => raise Portable.Interrupt
             | Exn.Exn e => (k,f,e) :: A
     in
       List.foldr foldthis [] (!t)

@@ -282,6 +282,10 @@ Bugs fixed
     Under `Timeout.apply`, whose timer interrupts once, the interrupt became an ordinary `HOL_ERR`, or the search carried on past the deadline.
     The handlers now catch only the exceptions they expect (mostly `HOL_ERR`), so `Interrupt` passes through.
 
+-   `Listener.call_listener` collected an `Interrupt` raised while a listener ran as though the listener had failed, so its callers dropped it or reported it as an ordinary failure.
+    The simplifier calls its trace listener at every rewrite, so under `Timeout.apply`, whose timer interrupts once, a looping `simp` could miss its deadline and run on.
+    `call_listener` now raises `Interrupt` again.
+
 New theories
 ------------
 

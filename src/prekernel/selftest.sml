@@ -231,3 +231,20 @@ val _ =
       if String.isSubstring mesg shown then print "OK\n"
       else die ("FAILED: got " ^ String.toString shown)
     end
+
+val _ = tprint "call_listener lets an Interrupt through"
+
+(* A listener's other exceptions are collected for the caller, but an
+   Interrupt is not the listener's failure: it was meant for the thread
+   running it.  Timeout.apply interrupts only once, so a collected
+   Interrupt leaves the interrupted work running to the end. *)
+val _ =
+    let
+      val hook : int Listener.t = Listener.new_listener ()
+      val () = Listener.add_listener hook
+                 ("selftest_interrupt", fn _ => raise Portable.Interrupt)
+    in
+      (ignore (Listener.call_listener hook 0);
+       die "FAILED: the Interrupt was collected")
+      handle Portable.Interrupt => print "OK\n"
+    end
