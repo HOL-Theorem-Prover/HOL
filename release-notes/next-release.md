@@ -282,6 +282,10 @@ Bugs fixed
     Under `Timeout.apply`, whose timer interrupts once, the interrupt became an ordinary `HOL_ERR`, or the search carried on past the deadline.
     The handlers now catch only the exceptions they expect (mostly `HOL_ERR`), so `Interrupt` passes through.
 
+-   `SELECT_LT_THEN` (and so `>>~-`), `Q_TAC`, `TAC_PROOF` and `resolve_then` with a `Pos` argument caught `Interrupt` while running the tactic, validation or position function they were given.
+    Under `Timeout.apply` the interrupt became an ordinary failure, and `Q_TAC` went on to try the quotation's next parse.
+    They now raise `Interrupt` again; every other exception is handled as before.
+
 New theories
 ------------
 

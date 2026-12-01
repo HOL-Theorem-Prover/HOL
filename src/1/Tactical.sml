@@ -83,7 +83,8 @@ in
                  if identical c (snd g) then thm
                  else EQ_MP (ALPHA c (snd g)) thm
               end
-              handle e => raise ERR "TAC_PROOF" "Can't alpha convert")
+              handle Interrupt => raise Interrupt
+                   | _ => raise ERR "TAC_PROOF" "Can't alpha convert")
        | (l, _) => (set_unsolved l;
                     raise ERR "TAC_PROOF" "unsolved goals"))
 end
@@ -829,8 +830,8 @@ fun SELECT_LT_THEN select_tac cont_tac goals ctxt =
           end)
       val (selected, failed, select_validation) = recurse [] goals
       val (successful, cont_validation) = ALLGOALS cont_tac selected ctxt
-        handle e => raise ERR "SELECT_LT_THEN"
-                              "Could not apply second tactic"
+        handle Interrupt => raise Interrupt
+             | _ => raise ERR "SELECT_LT_THEN" "Could not apply second tactic"
       fun validation thms =
         let val (succ,fail) = Lib.split_after (length successful) thms
         in select_validation (cont_validation succ @ fail) end
@@ -1148,9 +1149,10 @@ fun Q_TAC0 {traces} tyopt (tac : term -> tactic) q (g as (asl,w)) ctxt =
         case dest_seq seq
          of NONE => failure()
           | SOME(tm,seq') =>
-            ttac tm g ctxt handle e =>
-              (tactic_failures := e :: !tactic_failures;
-               search seq')
+            ttac tm g ctxt
+            handle Interrupt => raise Interrupt
+                 | e => (tactic_failures := e :: !tactic_failures;
+                         search seq')
   in
     search (terms_of q)
   end
