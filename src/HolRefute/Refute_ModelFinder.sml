@@ -1067,9 +1067,9 @@ fun run_instance deadline started (config : Refute_Core.config)
            land before the replay returns.  Past the replay's deadline the
            model is kept without replaying it again: that attempt stops at
            once and the model is delivered, where an escaping interrupt
-           would lose it.  An [Interrupt] is the call's own timer only once
-           the call's deadline has passed; before that it comes from
-           outside and is passed on. *)
+           would lose it.  An [Interrupt] counts as the call's own timer
+           once the call's deadline has passed, as that timer fires just
+           after it; before that it comes from outside and is passed on. *)
         fun past_replay_deadline () =
           Time.>= (Time.now (), cert_deadline)
         fun certify () =
@@ -1383,9 +1383,8 @@ fun run_instance deadline started (config : Refute_Core.config)
                           let val remaining = remaining_problems state
                               val _ = resubmitted := true
                               (* The finished session holds its transcript
-                                 and files; free them before the next.
-                                 Masked, as the other closes are, so an
-                                 interrupt during it is delivered after. *)
+                                 and files; free them before the next,
+                                 masked, as the other closes are. *)
                               val _ = Thread_Attributes.uninterruptible
                                 (fn _ => fn () => #close session ()) ()
                           in

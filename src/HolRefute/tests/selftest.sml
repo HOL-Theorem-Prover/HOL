@@ -1529,7 +1529,8 @@ val _ = test "interrupting the caller unwinds the backends" (fn () =>
 (* A call that its caller's timeout ends with
    [Thread.kill] leaves the output scope it held; the next call takes it
    over instead of waiting on it for good.  The test has no wall-clock
-   bound: a regression makes it hang, not fail on a loaded host. *)
+   bound: a regression in the second call makes it hang, not fail on a
+   loaded host. *)
 val _ = test "a call ended by Thread.kill does not block the next call" (fn ()
   =>
   let
@@ -1543,9 +1544,9 @@ val _ = test "a call ended by Thread.kill does not block the next call" (fn ()
     val _ = register_backend (stub "selftest-killed-owner" ~76 enabled run)
     val cfg = default_config |> quiet |> upd_sequential false
       |> upd_timeout 60.0 |> only [RegisteredBackend "selftest-killed-owner"]
-    fun wait_started () =
-      if !started then ()
-      else (OS.Process.sleep (Time.fromMilliseconds 50); wait_started ())
+    fun wait_started caller =
+      if !started orelse not (Thread.isActive caller) then ()
+      else (OS.Process.sleep (Time.fromMilliseconds 50); wait_started caller)
   in
     with_enabled [enabled] (fn () =>
       Portable.finally (fn () => release := true) (fn () =>
@@ -1554,9 +1555,10 @@ val _ = test "a call ended by Thread.kill does not block the next call" (fn ()
             {name = "selftest killed caller", stack_limit = NONE,
              interrupts = false}
             (fn () => (ignore (refute cfg ``T``); ()) handle _ => ())
-          val _ = wait_started ()
+          val _ = wait_started caller
           val _ = Thread.kill caller
         in
+          !started andalso
           is_cex (refute (exhaustive |> upd_timeout 20.0) ``F``)
         end) ())
   end)
@@ -8193,22 +8195,28 @@ val _ = mf_test "a goal ended in a preprocessing pass names the pass and counts"
    at a 10 s timeout): only the call's own timer, at the call's deadline,
    keeps the model there.  The new constant [zz_int_probe] is evaluated by
    a conversion alone, when the certified model's [evals] are; it waits
-   past the certification deadline, then raises the interrupt. *)
+   past the certification deadline, then raises the interrupt.  A probe
+   held up past the call's deadline is ended by the call's timer instead,
+   which keeps the model, so the verdict accepts a kept model only when the
+   call returns at or after its deadline; no clock decides a failure. *)
 val _ = mf_test "an outside interrupt in a late certification is passed on"
   (fn () =>
     let
       val _ = new_constant ("zz_int_probe", ``:num -> num``)
       val config = mf |> upd_timeout 10.0
                       |> upd_evals [``zz_int_probe (n : num)``]
+      val call_deadline = ref NONE
+      val raised = ref false
       fun conv _ =
         let
           val context = Refute_Core.search_context_for config "kodkod"
+          val _ = call_deadline := SOME (#deadline context)
           fun wait () =
             if Time.> (#remaining context (), Time.fromMilliseconds 800)
             then (OS.Process.sleep (Time.fromMilliseconds 10); wait ())
             else ()
         in
-          wait (); raise Interrupt
+          wait (); raised := true; raise Interrupt
         end
       val saved = computeLib.the_compset ()
       val _ = computeLib.put_compset
@@ -8216,8 +8224,11 @@ val _ = mf_test "an outside interrupt in a late certification is passed on"
            (computeLib.copy saved))
     in
       Portable.finally (fn () => computeLib.put_compset saved) (fn () =>
-        (ignore (refute config ``(n : num) <> 2``); false)
-        handle Interrupt => true) ()
+        (ignore (refute config ``(n : num) <> 2``);
+         case !call_deadline of
+             SOME deadline => Time.>= (Time.now (), deadline)
+           | NONE => false)
+        handle Interrupt => !raised) ()
     end)
 
 end
