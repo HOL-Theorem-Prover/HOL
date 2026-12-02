@@ -3068,28 +3068,83 @@ structure Refute_Core :> Refute_Core = struct
   fun no_generator_reason (ty, reason) =
     "no generator for " ^ Parse.type_to_string ty ^ ": " ^ reason
 
+  (* A context's clock stops while its backend waits for another's
+     compile ([off_the_clock]).  [deadline] is the deadline moved by the
+     waits that ended; [waits] counts those under way, the first started
+     at [since]; [timer] is the thread [within] runs and its pending
+     interrupt, cancelled while a wait lasts; [fired] says the interrupt
+     went off before a wait could cancel it. *)
+  type clock =
+    { deadline : Time.time, waits : int, since : Time.time,
+      timer : (Thread.thread * Event_Timer.request option) option,
+      fired : bool }
+
   type search_context =
     { started : Time.time,
-      deadline : Time.time,
+      deadline : unit -> Time.time,
       expired : unit -> bool,
       remaining : unit -> Time.time,
-      memo : Universal.universal list Synchronized.var }
+      memo : Universal.universal list Synchronized.var,
+      clock : clock Synchronized.var }
+
+  fun clock_deadline ({deadline, waits, since, ...} : clock) =
+    if waits > 0 then deadline + (Time.now () - since) else deadline
 
   fun make_search_context_with memo timeout : search_context =
     let
       val started = Time.now ()
       val budget =
         if timeout <= 0.0 then Time.zeroTime else Time.fromReal timeout
-      val deadline = started + budget
-      fun expired () = Time.now () >= deadline
-      fun remaining () = Refute_Util.remaining deadline
+      val clock = Synchronized.var "search_clock"
+        {deadline = started + budget, waits = 0, since = started,
+         timer = NONE, fired = false}
+      fun deadline () = clock_deadline (Synchronized.value clock)
+      fun expired () = Time.now () >= deadline ()
+      fun remaining () = Refute_Util.remaining (deadline ())
     in
-      {started = started, deadline = deadline,
-       expired = expired, remaining = remaining, memo = memo}
+      {started = started, deadline = deadline, expired = expired,
+       remaining = remaining, memo = memo, clock = clock}
     end
 
   fun make_search_context timeout =
     make_search_context_with (Synchronized.var "call_memo" []) timeout
+
+  fun interrupt_at deadline thread =
+    SOME (Event_Timer.request deadline
+      (fn () => Standard_Thread.interrupt_unsynchronized thread))
+
+  (* Timeout.apply, with the pending interrupt kept in the context's
+     clock, where [off_the_clock] cancels it and requests it again. *)
+  fun within (context : search_context) f x =
+    Thread_Attributes.with_attributes Thread_Attributes.no_interrupts
+      (fn orig_atts =>
+    let
+      val self = Thread.self ()
+      val start = Time.now ()
+      val _ = Synchronized.change (#clock context)
+        (fn {deadline, waits, since, ...} =>
+          {deadline = deadline, waits = waits, since = since,
+           timer = SOME (self, if waits > 0 then NONE
+                               else interrupt_at deadline self),
+           fired = false})
+      val result = Exn.capture (fn () =>
+        Thread_Attributes.with_attributes orig_atts (fn _ => f x)) ()
+      val stop = Time.now ()
+      val was_timeout = Synchronized.change_result (#clock context)
+        (fn {deadline, waits, since, timer, fired} =>
+          (fired orelse
+           (case timer of
+                SOME (_, SOME request) => not (Event_Timer.cancel request)
+              | _ => false),
+           {deadline = deadline, waits = waits, since = since,
+            timer = NONE, fired = false}))
+      val test = Exn.capture Thread_Attributes.expose_interrupt ()
+    in
+      if was_timeout andalso
+         (Exn.is_interrupt_exn result orelse Exn.is_interrupt_exn test)
+      then raise Timeout.TIMEOUT (stop - start)
+      else (Exn.release test; Exn.release result)
+    end)
 
   val active_search_context : search_context Thread_Data.var =
     Thread_Data.var ()
@@ -3098,6 +3153,56 @@ structure Refute_Core :> Refute_Core = struct
   val active_backend_diagnostics :
       ((unit -> string list) * (outcome -> outcome)) ref Thread_Data.var =
     Thread_Data.var ()
+
+  (* [off_the_clock wait] runs [wait], a wait for another backend's
+     work, with the running backend's clock stopped; outside a backend it
+     just runs it.  A clock whose deadline has passed is not stopped: its
+     interrupt ends the wait. *)
+  fun off_the_clock wait =
+    case Thread_Data.get active_search_context of
+        NONE => wait ()
+      | SOME (context : search_context) =>
+        let
+          fun pause (clock as {deadline, waits, since, timer, fired}) =
+            let
+              val now = Time.now ()
+              fun stop timer =
+                (true, {deadline = deadline, waits = waits + 1,
+                        since = if waits = 0 then now else since,
+                        timer = timer, fired = false})
+            in
+              if fired orelse (waits = 0 andalso now >= deadline)
+              then (false, clock)
+              else
+                case timer of
+                    SOME (thread, SOME request) =>
+                      if Event_Timer.cancel request
+                      then stop (SOME (thread, NONE))
+                      else (false, {deadline = deadline, waits = waits,
+                                    since = since,
+                                    timer = SOME (thread, NONE),
+                                    fired = true})
+                  | _ => stop timer
+            end
+          fun resume {deadline, waits, since, timer, fired} =
+            if waits > 1 then
+              {deadline = deadline, waits = waits - 1, since = since,
+               timer = timer, fired = fired}
+            else
+              let val moved = deadline + (Time.now () - since)
+              in
+                {deadline = moved, waits = 0, since = since,
+                 timer = Option.map (fn (thread, _) =>
+                   (thread, interrupt_at moved thread)) timer,
+                 fired = fired}
+              end
+        in
+          Thread_Attributes.uninterruptible (fn restore => fn () =>
+            if Synchronized.change_result (#clock context) pause then
+              Exn.release (Exn.capture (restore wait) ()
+                before Synchronized.change (#clock context) resume)
+            else restore wait ()) ()
+        end
 
   fun set_backend_diagnostics reasons report =
     case Thread_Data.get active_backend_diagnostics of
@@ -3226,9 +3331,7 @@ structure Refute_Core :> Refute_Core = struct
       val _ = Private.say 2
         ("Refute backend started (weight " ^ Int.toString (#weight backend) ^
          "): " ^ name ^ "\n")
-      fun timed_run () =
-        Refute_ModelFinder_Util.apply_within_wall_time
-          (#remaining search_context ()) (#run backend cfg) instances
+      fun timed_run () = within search_context (#run backend cfg) instances
       val backend_diagnostics = ref ((fn () => [] : string list), Lib.I)
       val raw_result = Thread_Data.setmp active_backend_diagnostics
         (SOME backend_diagnostics) (Thread_Data.setmp active_backend_result
@@ -3327,8 +3430,7 @@ structure Refute_Core :> Refute_Core = struct
               else Excluded backend
             end
       in
-        Refute_ModelFinder_Util.apply_within_wall_time
-          (#remaining search_context ()) attempt ()
+        within search_context attempt ()
         handle Timeout.TIMEOUT _ => AdmissionTimeout name
              | Interrupt => raise Interrupt
              | error => AdmissionError (name, error)
@@ -3426,8 +3528,7 @@ structure Refute_Core :> Refute_Core = struct
               unknown)
           else
             let
-          val forms = Refute_ModelFinder_Util.apply_within_wall_time
-            (#remaining preprocessing ()) (preprocess_forms cfg) problem
+          val forms = within preprocessing (preprocess_forms cfg) problem
           fun registration_instances registration =
             instances_for_form (#input registration) forms
           val context = Refute_Session.current ()

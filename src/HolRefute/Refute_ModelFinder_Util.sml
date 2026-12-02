@@ -347,8 +347,10 @@ structure Refute_ModelFinder_Util :> Refute_ModelFinder_Util = struct
 
   (* [apply_within_wall_time time work argument] is Timeout.apply: it runs
      [work argument] and stops it with TIMEOUT after [time] of wall time.
-     HolRefute's library code calls Timeout.apply only here.  Unlike
-     [apply_within_budget], a non-positive [time] raises nothing up front. *)
+     HolRefute's library code calls Timeout.apply only here; a backend's
+     own limit runs out on a clock in Refute_Core that a wait can stop.
+     Unlike [apply_within_budget], a non-positive [time] raises nothing up
+     front. *)
   fun apply_within_wall_time time work argument =
     Timeout.apply time work argument
 

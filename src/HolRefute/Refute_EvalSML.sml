@@ -313,7 +313,8 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
     Thread_Attributes.uninterruptible
       (fn restore => fn () =>
         let
-          val _ = lock_interruptibly restore compiler_mutex
+          val _ = Refute_Core.off_the_clock (fn () =>
+            lock_interruptibly restore compiler_mutex)
           val installed = #installed (native_state ())
           val old_dispatch = !installed
           val _ = installed := NONE
@@ -431,7 +432,7 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
                 let
                   val limit = #deadline
                     (Refute_Core.search_context_for config
-                      (Refute_Eval.strategy_name strategy))
+                      (Refute_Eval.strategy_name strategy)) ()
                   fun invoke () = with_term_tables table (fn () =>
                     dispatch (#card input) (#genuine_only input)
                       (#size input) (#draws input) (!state))
@@ -493,4 +494,10 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
 
   fun register_substrate dependencies =
     Refute_Eval.register_substrate (native_substrate dependencies)
+
+  structure Private = struct
+    fun with_compiler_lock action =
+      (Mutex.lock compiler_mutex;
+       Portable.finally (fn () => Mutex.unlock compiler_mutex) action ())
+  end
 end

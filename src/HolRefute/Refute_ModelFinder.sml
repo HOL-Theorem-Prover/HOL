@@ -1843,7 +1843,7 @@ fun run_body config instances =
   let
     val search_context = Refute_Core.search_context_for config "kodkod"
     val started = #started search_context
-    val deadline = #deadline search_context
+    val deadline = #deadline search_context ()
     val ordered = Listsort.sort (fn (left, right) =>
       Int.compare (#card left, #card right)) instances
     val mf = #mf config

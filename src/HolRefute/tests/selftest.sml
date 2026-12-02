@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Thirteen deliberate reaches outside the [Refute] signature.  One is a
+(* Fourteen deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -54,7 +54,14 @@ local open byteTheory in end
    representation pass's DAG ([Refute_ModelFinder_Nut]'s cache, [share_nut]
    and [expand_shared], and [Refute_ModelFinder_Kodkod.check_sharing] and
    its counters): that equal results are one node and that the shared form
-   expands to the tree pass's output cannot be seen in a verdict. *)
+   expands to the tree pass's output cannot be seen in a verdict.  The
+   fourteenth is a backend's clock: its wait off the clock
+   ([Refute_Core.off_the_clock]), called by the stub backends of "a
+   backend's clock stops while it waits, and runs out after" and the test
+   after it, and the compiler's lock
+   ([Refute_EvalSML.Private.with_compiler_lock]), held by "a backend's
+   wait for another's compile is off its clock": no selftest goal has a
+   compile slow enough to show a wait through [Refute]. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -1247,7 +1254,7 @@ val _ = test "admission is bounded by the timeout" (fn () =>
    its start to its deadline) are exact. *)
 fun run_clock cfg name =
   let val context = Refute_Core.search_context_for cfg name
-  in (#started context, Time.- (#deadline context, #started context)) end
+  in (#started context, Time.- (#deadline context (), #started context)) end
 
 (* The slow backend's admission, and in sequential mode its run, end
    before the other backend's run starts.  Under one deadline for the
@@ -1366,6 +1373,79 @@ val _ = test "a backend stopping at its own deadline reports it timed out"
       in
         unknown_with "stopped" outcome andalso
         unknown_with "selftest-limit-poll timed out" outcome
+      end)
+  end)
+
+(* A backend's clock stops while it waits for another's work and runs on
+   after it: this one waits 3 s off its 2 s clock, then runs until its
+   limit interrupts it, about 2 s later. *)
+val _ = test "a backend's clock stops while it waits, and runs out after"
+  (fn () =>
+  let
+    val enabled = ref false
+    val ran_after = ref NONE
+    fun run _ _ =
+      let
+        val _ = Refute_Core.off_the_clock (fn () =>
+          OS.Process.sleep (Time.fromReal 3.0))
+        val resumed = Time.now ()
+      in
+        Portable.finally
+          (fn () => ran_after := SOME (Time.- (Time.now (), resumed)))
+          OS.Process.sleep (Time.fromReal 30.0);
+        Unknown ["no interrupt within 30 s"]
+      end
+    val _ = register_backend (stub "selftest-off-clock" ~68 enabled run)
+  in
+    with_enabled [enabled] (fn () =>
+      unknown_with "selftest-off-clock timed out"
+        (refute (default_config |> quiet |> upd_timeout 2.0
+                   |> only [RegisteredBackend "selftest-off-clock"]) ``T``)
+      andalso
+      (case !ran_after of
+           SOME t => Time.>= (t, Time.fromReal 1.5) andalso
+                     Time.< (t, Time.fromReal 3.0)
+         | NONE => false))
+  end)
+
+(* Interrupting the caller ends at once the waits off their clocks of
+   backends running in the call's pool: each wait would last 60 s, and
+   their clocks never run out while they last. *)
+val _ = test "interrupting the caller reaches backends waiting off their clocks"
+  (fn () =>
+  let
+    val enabled = ref false
+    val waiting = Synchronized.var "selftest waiting" 0
+    fun run _ _ =
+      (Refute_Core.off_the_clock (fn () =>
+         (Synchronized.change waiting (fn n => n + 1);
+          OS.Process.sleep (Time.fromReal 60.0)));
+       Unknown ["the wait ended"])
+    val _ = register_backend (stub "selftest-off-clock-wait" ~69 enabled run)
+    val _ = register_backend (stub "selftest-off-clock-wait-2" ~72 enabled run)
+    val cfg = default_config |> quiet |> upd_timeout 2.0
+      |> upd_sequential false
+      |> only [RegisteredBackend "selftest-off-clock-wait",
+               RegisteredBackend "selftest-off-clock-wait-2"]
+    val caller_result = ref false
+    fun call () =
+      caller_result := ((ignore (refute cfg ``T``); false)
+                        handle Interrupt => true)
+  in
+    with_enabled [enabled] (fn () =>
+      let
+        val start = Time.now ()
+        val caller = Standard_Thread.fork
+          {name = "selftest caller", stack_limit = NONE, interrupts = false}
+          (fn () => Thread_Attributes.with_attributes
+            Thread_Attributes.private_interrupts (fn _ => call ()))
+        val _ = Synchronized.guarded_access waiting
+          (fn n => if n >= 2 then SOME ((), n) else NONE)
+        val _ = Standard_Thread.interrupt_unsynchronized caller
+        val _ = Standard_Thread.join caller
+      in
+        !caller_result andalso
+        Time.< (Time.- (Time.now (), start), Time.fromReal 10.0)
       end)
   end)
 
@@ -3190,6 +3270,24 @@ fun both_strategies cfg goal P =
 
 fun native_genuine (c : counterexample) =
   #substrate c = "native" andalso is_genuine c
+
+(* Another backend's compile is off a backend's clock: random waits here
+   5 s for the compiler, past its 3 s limit, and still finds the
+   counterexample. *)
+val _ = test "a backend's wait for another's compile is off its clock"
+  (fn () =>
+  let
+    val holding = Synchronized.var "selftest compiler held" false
+    val _ = Thread.fork (fn () =>
+      Refute_EvalSML.Private.with_compiler_lock (fn () =>
+        (Synchronized.change holding (K true);
+         OS.Process.sleep (Time.fromReal 5.0))), [])
+    val _ = Synchronized.guarded_access holding
+      (fn true => SOME ((), true) | false => NONE)
+  in
+    genuine_certified
+      (refute (random |> upd_substrate NativeSML |> upd_timeout 3.0) arith)
+  end)
 
 val _ = test "native handles MEM, option maps and compound updates" (fn () =>
   both_strategies (native |> upd_size 4)
@@ -8257,7 +8355,7 @@ val _ = mf_test "an outside interrupt in a late certification is passed on"
       fun conv _ =
         let
           val context = Refute_Core.search_context_for config "kodkod"
-          val _ = call_deadline := SOME (#deadline context)
+          val _ = call_deadline := SOME (#deadline context ())
           fun wait () =
             if Time.> (#remaining context (), Time.fromMilliseconds 800)
             then (OS.Process.sleep (Time.fromMilliseconds 10); wait ())

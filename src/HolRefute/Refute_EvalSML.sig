@@ -70,4 +70,9 @@ signature Refute_EvalSML = sig
        Refute_Core.config -> Refute_Eval.strategy -> Refute_Eval.plan list ->
        term list -> string list} ->
     unit
+  structure Private : sig
+    (* [with_compiler_lock action] runs [action] holding the lock the
+       native compiles take. *)
+    val with_compiler_lock : (unit -> 'a) -> 'a
+  end
 end

@@ -190,12 +190,15 @@ signature Refute_Core = sig
   val type_name : hol_type -> string
   val report_outcome : config -> outcome -> unit
 
+  (* A backend's clock, stopped while it waits for another's compile *)
+  type clock
   type search_context =
     { started : Time.time,
-      deadline : Time.time,
+      deadline : unit -> Time.time,
       expired : unit -> bool,
       remaining : unit -> Time.time,
-      memo : Universal.universal list Synchronized.var }
+      memo : Universal.universal list Synchronized.var,
+      clock : clock Synchronized.var }
 
   (* [call_memo key build] runs [build] once per key for the running
      Refute call, backends included; outside a call it just runs it. *)
@@ -216,6 +219,10 @@ signature Refute_Core = sig
   val search_context_for : config -> string -> search_context
   val with_search_context : config -> string -> ('a -> 'b) -> 'a -> 'b
   val search_expired : config -> string -> bool
+  (* [off_the_clock wait] runs [wait], a wait for another backend's work,
+     with the running backend's clock stopped; outside a backend it just
+     runs it. *)
+  val off_the_clock : (unit -> 'a) -> 'a
   (* The limit of the backend [name] in [config]. *)
   val backend_timeout : config -> string -> real
   val add_reason : ''a * ''a list -> ''a list
