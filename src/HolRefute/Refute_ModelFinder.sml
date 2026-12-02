@@ -1165,7 +1165,6 @@ fun run_instance deadline started (config : Refute_Core.config)
             val received = ref ([] : int list)
             val co_indices = ref ([] : int list)
             val model_handled = ref false
-            val resubmitted = ref false
             (* [finish] has counted the session's errors *)
             val errors_counted = ref false
             val current = ref (found_really_genuine, max_potential,
@@ -1330,9 +1329,6 @@ fun run_instance deadline started (config : Refute_Core.config)
                 else ()
               end
 
-            fun note_cut () =
-              if !resubmitted then () else note_starvation ()
-
             fun remaining_problems (_, max_potential, _, _) =
               Util.filter_out_indices
                 (distinct_ints (!received @ !co_indices)) problems
@@ -1349,9 +1345,13 @@ fun run_instance deadline started (config : Refute_Core.config)
                 val _ = case ending of
                     KK.Cut => raise Timeout.TIMEOUT Time.zeroTime
                   | _ => ()
-                val _ = List.app (fn (text, count) =>
-                  add_solver_error progress text count) errors
-                val _ = errors_counted := true
+                val _ = Thread_Attributes.with_attributes
+                  (Thread_Attributes.defer_interrupts
+                     (Thread_Attributes.get_attributes ()))
+                  (fn _ =>
+                    (List.app (fn (text, count) =>
+                       add_solver_error progress text count) errors;
+                     errors_counted := true))
                 val unfinished = length (List.filter
                   (fn index => not (Lib.mem index (!received))) indices)
                 val state as (found, max_potential, max_genuine, donno) =
@@ -1384,7 +1384,6 @@ fun run_instance deadline started (config : Refute_Core.config)
                                 max_potential <= 0 then state
                         else
                           let val remaining = remaining_problems state
-                              val _ = resubmitted := true
                               (* The finished session holds its transcript
                                  and files; free them before the next.  The
                                  search is interruptible here, so the close
@@ -1452,10 +1451,10 @@ fun run_instance deadline started (config : Refute_Core.config)
               ((case error of
                     Timeout.TIMEOUT _ =>
                       if !errors_counted then ()
-                      else (use_finished (); note_cut ())
+                      else (use_finished (); note_starvation ())
                   | Interrupt =>
                       if !errors_counted then ()
-                      else (use_finished (); note_cut ())
+                      else (use_finished (); note_starvation ())
                   | _ => ());
                bump (#unused progress)
                  (#close session () handle Interrupt => raise Interrupt
