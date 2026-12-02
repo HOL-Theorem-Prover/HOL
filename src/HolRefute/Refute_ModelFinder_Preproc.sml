@@ -2676,7 +2676,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       val box = List.exists (fn (_, value) => value <> SOME false) boxes
       val needed_terms =
         case needs of
-            SOME terms => map (MFH.unfold_defs_in_term context) terms
+            SOME terms => map_counted "unfolding the needed values"
+                            (MFH.unfold_defs_in_term context) terms
           | NONE => []
       (* The needed values pass through [uncurry_term] too, so the table
          is built from them as well: a constant they apply to fewer
