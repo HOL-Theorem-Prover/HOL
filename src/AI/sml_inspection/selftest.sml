@@ -27,14 +27,13 @@ local open aiLib smlTimeout in
           else raise Fail "timeout interrupted worker cleanup";
 end
 
-(* is_tactic checks a text's type without running it *)
+(* is_tactic checks a text's type without running it: a tactic text that
+   raises when run is still accepted *)
 local open smlExecute in
-  val _ = sml_bool_glob := false;
-  val ran = "smlExecute.sml_bool_glob := true; Tactical.ALL_TAC";
-  val _ = if is_tactic ("(" ^ ran ^ ")") then ()
+  val _ = if is_tactic "Tactical.ALL_TAC" then ()
           else raise Fail "is_tactic: tactic rejected";
-  val _ = if !sml_bool_glob then raise Fail "is_tactic: tactic text ran"
-          else ();
+  val _ = if is_tactic "(raise Fail \"ran\"; Tactical.ALL_TAC)" then ()
+          else raise Fail "is_tactic: tactic text ran";
   val _ = if is_tactic "boolTheory.TRUTH"
           then raise Fail "is_tactic: theorem accepted" else ();
 end
