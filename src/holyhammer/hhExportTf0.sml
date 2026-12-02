@@ -54,15 +54,6 @@ fun tf0_forall_tyvarl_tm oc tm =
   end
 
 (* mono *)
-fun tf0_quantv_mono oc v =
-  let val ty = type_of v in
-    os oc (namea_v (v,0) ^ ":"); os oc (name_tyu_mono ty)
-  end
-
-fun tf0_quant_vl_mono oc s vl =
-  if null vl then () else
-  (os oc s; os oc "["; oiter oc ", " tf0_quantv_mono vl; os oc "]: ")
-
 (* poly *)
 fun tf0_quantv_poly oc v =
   let val ty = type_of v in
@@ -488,8 +479,6 @@ fun prepare_cval_mono objal =
 
 (* types *)
 val tyopl_extra_poly = tyopset_of_tyl [``:bool -> bool``]
-
-val tya_compare = cpl_compare Type.compare Int.compare
 
 fun fo_subterms tm =
   let val (oper,argl) = strip_comb tm in

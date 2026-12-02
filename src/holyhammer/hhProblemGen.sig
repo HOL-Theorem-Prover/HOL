@@ -21,9 +21,6 @@ sig
     | HAtom of term
   type formula_ir = {conjecture : hol_formula,
                      facts : (string * hol_formula) list}
-  type proxy_ir = {conjecture : hol_formula,
-                   facts : (string * hol_formula) list,
-                   proxies : string list}
 
   (* Beta-eta contraction; with the flag set, it also unfolds each LET
      whose unfolding copies nothing: its argument is a variable or a
@@ -44,32 +41,21 @@ sig
   val pass_monomorph : hhTypeEnc.type_enc ->
     {max_iters : int, max_new_instances : int} -> named_terms -> named_terms
 
-  (* The same on premises alone, against a reusable ground pool; polymorphic
-     encodings leave the pool untouched. *)
-  val pass_monomorph_pool : hhTypeEnc.type_enc ->
-    {max_iters : int, max_new_instances : int} ->
-    hhMonomorph.pool -> (string * Term.term) list ->
-    (string * Term.term) list
-
   (* Pass 4 turns the outer HOL logical skeleton into formula constructors.
      Boolean equality is represented by Iff. *)
   val formula_skeleton : named_terms -> formula_ir
 
   (* Pass 5 changes logical constants in term position to proxies or native
      builtins, according to the target's HO/FOOL/syntax capabilities. *)
-  val introduce_proxies : hhTptpProblem.format -> formula_ir -> proxy_ir
+  val introduce_proxies : hhTptpProblem.format -> formula_ir -> formula_ir
 
   type problem_options =
     {format : hhTptpProblem.format, type_enc : hhTypeEnc.type_enc,
      lam_trans : hhLamTrans.mode, mono_iters : int, mono_instances : int}
 
-  (* Passes 1--5 composed, to inspect the IR.  generate_problem runs the
-     same passes, but monomorphizes before the lambda pass under combs
-     with a monomorphic encoding. *)
-  val translate_front : problem_options -> named_terms -> proxy_ir
-
-  (* The whole pipeline: passes 1--5, the helper facts, then passes 6--8
-     (first-orderize, run the ?? monotonicity oracle, apply the type
+  (* The whole pipeline: passes 1--5 (monomorphizing before the lambda pass
+     under combs with a monomorphic encoding), the helper facts, then passes
+     6--8 (first-orderize, run the ?? monotonicity oracle, apply the type
      encoding).  It returns the TPTP AST and writes no file. *)
   val generate_problem :
     problem_options -> named_terms -> hhTptpProblem.problem
@@ -81,24 +67,16 @@ sig
   val new_export_memo : unit -> export_memo
   val memo_lambda_runs : export_memo -> int
 
-  (* export_pb_in writes format_pb of the tail of prepare_pb.  prepare_pb
-     runs on the caller: it draws the fresh names and reads the memo and
-     theorem data.  It returns the tail: the final first-orderization and
-     the build of the AST, which draw no names and use no shared state but
-     read the live signature and type database.  A tail may run on another
-     thread, only where no context is pinned (see hhSchedule).  format_pb
-     touches no HOL state.  export_pb is export_pb_in with a fresh memo. *)
+  (* prepare_pb runs on the caller: it draws the fresh names and reads the
+     memo and theorem data.  It returns the tail: the final
+     first-orderization and the build of the AST, which draw no names and
+     use no shared state but read the live signature and type database.  A
+     tail may run on another thread, only where no context is pinned (see
+     hhSchedule).  format_pb prints the problem the tail returns and
+     touches no HOL state. *)
   type tail = unit -> hhTptpProblem.problem
   val prepare_pb : export_memo -> problem_options
     -> term * (string * thm) list -> tail
   val format_pb : problem_options -> hhTptpProblem.problem -> string
-
-  val export_pb_in : export_memo -> problem_options -> string
-    -> term * (string * thm) list
-    -> unit
-
-  val export_pb : problem_options -> string
-    -> term * (string * thm) list
-    -> unit
 
 end

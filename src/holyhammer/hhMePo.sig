@@ -44,12 +44,11 @@ sig
 
   val empty_pconst_table : unit -> pconst_table
   val add_pconst_to_table : pconst -> pconst_table -> pconst_table
-  (* The string argument of add_pconsts_in_term and pconsts_in_term is the
-     owning theory; each call also adds its pseudo_theory_name constant. *)
+  (* The string argument of add_pconsts_in_term is the owning theory; each
+     call also adds its pseudo_theory_name constant. *)
   val add_pconsts_in_term :
     string -> Term.term -> pconst_table -> pconst_table
   val pconsts_of_table : pconst_table -> pconst list
-  val pconsts_in_term : string -> Term.term -> pconst list
   val pconst_hyper_mem :
     (ptype * ptype -> bool) -> pconst_table -> pconst -> bool
 
@@ -86,16 +85,10 @@ sig
     {current_theory : string,
      facts : {thmid : string, theory : string, concl : Term.term,
               stature : hhStature.stature} list} -> context
-  val create_context_for :
-    string -> mlThmData.thmdata -> hhStature.statures -> context
-  val create_context_from_conclusions :
-    string -> (string * Term.term * hhStature.stature) list -> context
   (* Read the HOL terms now and defer combining the per-fact frequencies. *)
   val create_deferred_context_from_conclusions :
     string -> (string * Term.term * hhStature.stature) list -> context
   val prepare_frequencies : context -> unit
-  val create_context : mlThmData.thmdata -> hhStature.statures -> context
-  val restrict_context : context -> string list -> context
   (* Reuse a set of requested theorem names built with String.compare.
      The result retains the context's fact order. *)
   val restrict_context_to : context -> (string, unit) Redblackmap.dict ->

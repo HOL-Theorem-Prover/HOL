@@ -455,19 +455,9 @@ fun value_with_source key = value_with_source_in config_entries key
 fun read_config_once () =
   let val entries = config_entries () in fn () => entries end
 
-val queried = ref ([] : string list)
-
-fun remember key =
-  if List.exists (fn key' => key = key') (!queried) then ()
-  else queried := !queried @ [key]
-
-fun get key =
-  let val _ = remember key
-  in Option.map #1 (value_with_source key) end
+fun get key = Option.map #1 (value_with_source key)
 
 fun get_int key = Option.mapPartial int_value (get key)
-
-fun get_bool key = Option.mapPartial bool_value (get key)
 
 fun get_path key =
   case get key of
@@ -478,24 +468,6 @@ fun get_path key =
                     (String.extract (value, 2, NONE)))
       else SOME value
     | NONE => NONE
-
-fun unique [] = []
-  | unique (x :: xs) =
-      if List.exists (fn y => x = y) xs then unique xs else x :: unique xs
-
-fun dump () =
-  let
-    val entries = read_config_once ()
-    val config_keys = map #1 (entries ())
-    val default_keys = map #1 defaults
-    val keys = unique (config_keys @ default_keys @ !queried)
-    fun render key =
-      case value_with_source_in entries key of
-          NONE => NONE
-        | SOME (value, source) => SOME (key, source ^ ": " ^ value)
-  in
-    List.mapPartial render keys
-  end
 
 fun option_spec key =
   List.find (fn ({name, ...} : option_spec) => name = key) option_specs

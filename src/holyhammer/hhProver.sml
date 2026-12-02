@@ -55,8 +55,7 @@ type prover_config =
    mk_command : string -> run_request -> string * string list,
    parse_output : string list -> szs * string list option,
    mono_instances : int,
-   slices : slice list,
-   legacy : bool}
+   slices : slice list}
 
 val trim = hhConfig.trim
 fun first_word text =
@@ -436,7 +435,7 @@ val e_config : prover_config =
    supported_formats = ["fof", "tf0", "tx0-", "th0"],
    mk_command = e_command,
    parse_output = parse_tstp, mono_instances = 128,
-   slices = portfolio_slices Eprover, legacy = false}
+   slices = portfolio_slices Eprover}
 
 val vampire_config : prover_config =
   {name = hhConfig.prover_name Vampire, exec_names = ["vampire"],
@@ -445,7 +444,7 @@ val vampire_config : prover_config =
    supported_formats = ["fof", "tf0", "tf1", "tx0", "th0", "th1"],
    mk_command = vampire_command,
    parse_output = parse_vampire, mono_instances = 256,
-   slices = portfolio_slices Vampire, legacy = false}
+   slices = portfolio_slices Vampire}
 
 val zipperposition_config : prover_config =
   {name = hhConfig.prover_name Zipperposition, exec_names = ["zipperposition"],
@@ -454,7 +453,7 @@ val zipperposition_config : prover_config =
    supported_formats = ["fof", "th1"],
    mk_command = zipperposition_command, parse_output = parse_tstp,
    mono_instances = 100,
-   slices = portfolio_slices Zipperposition, legacy = false}
+   slices = portfolio_slices Zipperposition}
 
 val z3_config : prover_config =
   {name = hhConfig.prover_name Z3, exec_names = ["z3_tptp"],
@@ -463,7 +462,7 @@ val z3_config : prover_config =
    tested_versions = ["4.11.2"], supported_formats = ["fof"],
    mk_command = z3_command,
    parse_output = parse_z3, mono_instances = 100,
-   slices = [], legacy = true}
+   slices = []}
 
 fun builtin_config Eprover = e_config
   | builtin_config Vampire = vampire_config
@@ -490,14 +489,6 @@ fun with_override prover config f =
 
 fun find_exec ({name, exec_names, env_var, ...} : prover_config) =
   hhConfig.find_exec name env_var exec_names
-
-fun is_found config = Option.isSome (find_exec config)
-
-fun default_provers () =
-  List.filter (fn prover =>
-    let val config = config_of prover
-    in not (#legacy config) andalso is_found config end)
-    hhConfig.all_provers
 
 fun elapsed started = Time.toReal (Time.- (Time.now (), started))
 

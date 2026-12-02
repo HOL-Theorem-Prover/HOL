@@ -107,9 +107,6 @@ fun create_idf_table facts =
     {dffreq = dffreq, weights = weights}
   end
 
-fun document_frequency ({dffreq, ...} : idf_table) feature =
-  Redblackmap.peek (dffreq, feature)
-
 fun idf_of ({weights, ...} : idf_table) feature =
   Redblackmap.peek (weights, feature)
 
@@ -726,15 +723,9 @@ fun merge_mash_channels_by key
      subtract_by key used_unknown unknown)
   end
 
-fun merge_mash_channels parameters =
-  merge_mash_channels_by I parameters
-
 fun over_request n =
   n * #over_request_numerator default_constants div
     #over_request_denominator default_constants
-
-fun exclude_and_take excluded n facts =
-  take n (filter (not o excluded) facts)
 
 type context =
   {thmdata : mlThmData.thmdata,
@@ -877,9 +868,6 @@ fun create_context_for current thmdata =
 fun create_deferred_context_for current thmdata =
   cached_or_build_context I current thmdata
 
-fun create_context thmdata =
-  create_context_for (Theory.current_theory ()) thmdata
-
 fun context_thmids ({pool_order, ...} : context) = pool_order
 
 fun restrict_thmdata ({thmdata = (weights, facts), ...} : context) NONE =
@@ -1008,9 +996,6 @@ fun expand_knn_for filters =
 fun rank_knn_with resolve_dependencies thmdata n goal =
   expand_knn (knn_expander resolve_dependencies) n
     (knn_predict thmdata (fn () => mlFeature.fea_of_goal true goal) n)
-
-fun rank_knn thmdata n goal =
-  rank_knn_with (dependency_resolver ()) thmdata n goal
 
 fun make_dependency_lookup () =
   let

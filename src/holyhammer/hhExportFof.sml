@@ -162,8 +162,6 @@ val cval_extra = boolop_cval @ combin_cval @ app_p_cval
    Higher-order theorems
    ------------------------------------------------------------------------- *)
 
-val hocaster_extra = "extra-ho" (* fake theory for these theorems *)
-
 fun fof_boolext oc =
   let val (v0,v1) = (mk_var ("V0",bool),mk_var ("V1",bool)) in
     fof_quant_vl oc "!" [v0,v1];

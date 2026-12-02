@@ -311,9 +311,6 @@ fun pconsts_of_table table =
         result ptypes)
     [] table
 
-fun pconsts_in_term thy tm =
-  pconsts_of_table (add_pconsts_in_term thy tm (empty_pconst_table ()))
-
 fun pconst_hyper_mem match table (name, ptype) =
   case Redblackmap.peek (table, name) of
       NONE => false
@@ -696,26 +693,6 @@ fun create_deferred_context_from_conclusions current conclusions =
       {current_theory = current, facts = map fact conclusions}
   end
 
-fun create_context_from_conclusions current conclusions =
-  prepare_context
-    (create_deferred_context_from_conclusions current conclusions)
-
-fun create_context_for current (_, thm_features) statures =
-  let
-    fun fetch (thmid, _) =
-      case total mlThmData.thm_of_name thmid of
-          SOME (SOME (_, theorem)) =>
-            SOME (thmid, Thm.concl theorem,
-                  hhStature.stature_of statures thmid)
-        | _ => NONE
-  in
-    create_context_from_conclusions current
-      (List.mapPartial fetch thm_features)
-  end
-
-fun create_context thmdata statures =
-  create_context_for (Theory.current_theory ()) thmdata statures
-
 fun context_thmids ({facts, ...} : context) = map #thmid facts
 
 fun restrict_context_to
@@ -742,11 +719,6 @@ fun restrict_context_to
             else rebuild restricted
           end
   end
-
-fun restrict_context context thmids =
-  restrict_context_to context
-    (foldl (fn (thmid, set) => dadd thmid () set)
-      (dempty String.compare) thmids)
 
 fun add_fact_pconsts fact table =
   foldl (fn ((pconst, _), result) => add_pconst_to_table pconst result)

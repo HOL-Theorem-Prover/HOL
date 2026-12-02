@@ -26,9 +26,6 @@ struct
     | HAtom of term
   type formula_ir = {conjecture : hol_formula,
                      facts : (string * hol_formula) list}
-  type proxy_ir = {conjecture : hol_formula,
-                   facts : (string * hol_formula) list,
-                   proxies : string list}
 
   datatype fo_term =
       FOHead of term * fo_term list
@@ -161,11 +158,6 @@ struct
        facts = hhMonomorph.monomorph caps conjecture facts}
     else {conjecture = conjecture, facts = facts}
 
-  fun pass_monomorph_pool encoding caps pool facts =
-    if is_monomorphic encoding then
-      hhMonomorph.monomorph_pool caps pool facts
-    else facts
-
   fun skeleton tm =
     if is_forall tm then
       let val (var, body) = dest_forall tm in
@@ -209,14 +201,13 @@ struct
   fun builtin_head name head = mk_var (name, type_of head)
   fun is_cond_head head = same_const head conditional
 
-  fun transform_term format record tm =
+  fun transform_term format tm =
     let
       val (head, args) = strip_comb tm
-      val args' = map (transform_term format record) args
+      val args' = map (transform_term format) args
       val argc = length args
       val {with_ite, ...} = syntax_of format
-      fun use_proxy name =
-        (record name; rebuild (proxy_head name head) args')
+      fun use_proxy name = rebuild (proxy_head name head) args'
       fun use_builtin name = rebuild (builtin_head name head) args'
     in
       if is_cond_head head andalso with_ite andalso argc >= 3 then
@@ -229,7 +220,7 @@ struct
                   if is_abs head then
                     let
                       val (var, body) = dest_abs head
-                      val body' = transform_term format record body
+                      val body' = transform_term format body
                     in
                       if Portable.pointer_eq (body, body') then head
                       else mk_abs (var, body')
@@ -249,11 +240,10 @@ struct
               else use_proxy name
     end
 
-  (* The proxy transformation of one formula.  [record] is called with
-     the name of each proxy as it is introduced. *)
-  fun proxy_formula format record =
+  (* The proxy transformation of one formula. *)
+  fun proxy_formula format =
     let
-      val transform = transform_term format record
+      val transform = transform_term format
       (* An equation in formula position is TPTP equality.  Only equations
          below other symbols need the pxy.eq proxy. *)
       fun atom tm =
@@ -271,25 +261,10 @@ struct
     end
 
   fun introduce_proxies format ({conjecture, facts} : formula_ir) =
-    let
-      val seen = ref []
-      fun record name =
-        if List.exists (fn old => old = name) (!seen) then ()
-        else seen := !seen @ [name]
-      val formula = proxy_formula format record
-      val conjecture' = formula conjecture
-      val facts' = map (fn (name, body) => (name, formula body)) facts
-    in
-      {conjecture = conjecture', facts = facts', proxies = !seen}
+    let val formula = proxy_formula format in
+      {conjecture = formula conjecture,
+       facts = map (fn (name, body) => (name, formula body)) facts}
     end
-
-  fun translate_front {format, type_enc, lam_trans, mono_iters,
-                       mono_instances} terms =
-    introduce_proxies format
-      (formula_skeleton
-        (pass_monomorph type_enc
-          {max_iters = mono_iters, max_new_instances = mono_instances}
-          (pass_lambda format lam_trans (presimp format terms))))
 
   fun type_is_fun ty =
     (ignore (Type.dom_rng ty); true) handle HOL_ERR _ => false
@@ -309,7 +284,6 @@ struct
       consume arity ty []
     end
 
-  fun term_head tm = fst (strip_comb tm)
   fun is_generated_var tm =
     is_var tm andalso
     let val name = fst (dest_var tm) in
@@ -1539,10 +1513,9 @@ struct
       val caps = {max_iters = mono_iters, max_new_instances = mono_instances}
       val main_terms = if main_is_mono then lambda_terms
                        else pass_monomorph type_enc caps lambda_terms
-      (* First-orderization reads only the conjecture and facts, so the proxy
-         names are not recorded.  The main problem is transformed once;
-         helper lists are transformed alone and appended to it. *)
-      val proxied = proxy_formula format (fn _ => ())
+      (* The main problem is transformed once; helper lists are transformed
+         alone and appended to it. *)
+      val proxied = proxy_formula format
       fun proxy_facts facts = map (fn (name, tm) =>
         (name, proxied (skeleton tm))) facts
       val main_conjecture = proxied (skeleton (#conjecture main_terms))
@@ -1779,12 +1752,6 @@ struct
     "; mono_iters=" ^ Int.toString mono_iters ^
     "; mono_instances=" ^ Int.toString mono_instances
 
-  fun write_problem file text =
-    let val output = TextIO.openOut file in
-      (TextIO.output (output, text); TextIO.closeOut output)
-      handle error => (TextIO.closeOut output handle _ => (); raise error)
-    end
-
   fun prepare_pb memo options input =
     let
       val {format, lam_trans, ...} = options
@@ -1798,12 +1765,4 @@ struct
   fun format_pb options problem =
     hhTptpProblem.string_of_problem (#format options) (header options)
       problem
-
-  fun export_pb_in memo options file input =
-    write_problem file
-      (format_pb options (prepare_pb memo options input ()))
-
-  fun export_pb options file input =
-    export_pb_in (new_export_memo ()) options file input
-
 end

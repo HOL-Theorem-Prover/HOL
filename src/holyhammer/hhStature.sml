@@ -55,8 +55,6 @@ fun simp_set_of_deltas deltas =
         | ThmSetData.REMOVE name => remove_from_set name names)
     (dempty String.compare) deltas
 
-val simp_thmids_of_deltas = dkeys o simp_set_of_deltas
-
 fun simp_deltas_of_theories theories =
   List.concat (map (fn thy =>
     ThmSetData.theory_data {settype = "simp", thy = thy}) theories)
@@ -134,8 +132,6 @@ fun create_statures_for current =
     foldl (add_db_stature current simp_names def_names
       induction_conclusions) (dempty String.compare) database
   end
-
-fun create_statures () = create_statures_for (Theory.current_theory ())
 
 fun stature_of statures thmid =
   case Redblackmap.peek (statures, thmid) of

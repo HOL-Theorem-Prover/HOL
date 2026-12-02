@@ -85,10 +85,6 @@ fun th0_quantv_mono oc v =
     os oc (name_v v ^ ":"); os oc (name_ty_mono ty)
   end
 
-fun th0_quant_vl_mono oc s vl =
-  if null vl then () else
-  (os oc s; os oc "["; oiter oc ", " th0_quantv_mono vl; os oc "]: ")
-
 (* poly *)
 fun th0_quantv_poly oc v =
   let val ty = type_of v in
@@ -327,8 +323,6 @@ fun th0def_objnamed_mono oc (name,ty) =
 
 fun th0def_obj_mono oc tm =
   th0def_objnamed_mono oc (name_obj_mono tm, type_of tm)
-
-fun rw_conv conv tm = (rhs o concl o conv) tm
 
 fun th0def_thm role oc (thy,name) =
   let

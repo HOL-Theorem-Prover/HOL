@@ -84,7 +84,6 @@ fun test_child root =
       \priority = user # comments are ignored\n\
       \integer = 42\n\
       \integer.junk = 12abc\n\
-      \enabled = YeS\n\
       \path.value = ~/.fixture\n\
       \plain = key = value\n\
       \timeout = 21\n\
@@ -106,8 +105,6 @@ fun test_child root =
     val _ = expect "integer configuration"
       (hhConfig.get_int "integer" = SOME 42 andalso
        hhConfig.get_int "integer.junk" = NONE)
-    val _ = expect "Boolean configuration"
-      (hhConfig.get_bool "enabled" = SOME true)
     val _ = expect "path configuration"
       (is_some (join home ".fixture") (hhConfig.get_path "path.value"))
     val _ = expect "option config overrides option environment"
@@ -307,7 +304,6 @@ fun test_child root =
     val _ = aiLib.write_file config
       ("priority = user # comments are ignored\n\
        \integer = 42\n\
-       \enabled = YeS\n\
        \path.value = ~/.fixture\n\
        \plain = key = value\n\
        \cache_max_entries = 7\n")
@@ -316,10 +312,6 @@ fun test_child root =
     val _ = expect "environment is effective after config removal"
       (hhConfig.hh_get "timeout" = "22" andalso
        has_parameter "timeout" "22" "env")
-    val _ = expect "dump reports provenance"
-      (List.exists (fn (key, value) =>
-         key = "priority" andalso String.isPrefix "config: " value)
-       (hhConfig.dump ()))
     val not_bool = Term.mk_var ("n", Type.alpha)
     fun rejects_not_bool call =
       case hh_error call of
@@ -484,14 +476,12 @@ fun test_hhTptpProblem () =
          Atom (Tm (("p", []), [a])))])]
     val tf0 = TFF {poly = false, fool = NoFool}
     val tx0 = TFF {poly = false,
-                   fool = Fool {with_ite = true, with_let = true}}
+                   fool = Fool {with_ite = true}}
     val tf1 = TFF {poly = true, fool = NoFool}
     val th0 = THF {poly = false,
-                   syntax = {with_ite = false, with_let = false},
-                   choice = false}
+                   syntax = {with_ite = false}}
     val th1 = THF {poly = true,
-                   syntax = {with_ite = true, with_let = false},
-                   choice = false}
+                   syntax = {with_ite = true}}
     val ite = Tm (("$ite", []),
       [Tm (("c", []), [x]), f_x_a, a])
     val tx0_formula =
@@ -589,14 +579,12 @@ fun test_hhTypeEnc () =
     val fof = FOF
     val tf0 = TFF {poly = false, fool = NoFool}
     val tx0 = TFF {poly = false,
-                   fool = Fool {with_ite = true, with_let = true}}
+                   fool = Fool {with_ite = true}}
     val tf1 = TFF {poly = true, fool = NoFool}
     val th0 = THF {poly = false,
-                   syntax = {with_ite = false, with_let = false},
-                   choice = false}
+                   syntax = {with_ite = false}}
     val th1 = THF {poly = true,
-                   syntax = {with_ite = true, with_let = false},
-                   choice = false}
+                   syntax = {with_ite = true}}
     fun adjusted format encoding =
       adjust_type_enc format (of_string encoding)
     fun matrix format expected =
@@ -1385,13 +1373,11 @@ fun test_hhProblemGen () =
     val fof = FOF
     val tf0 = TFF {poly = false, fool = NoFool}
     val tx0 = TFF {poly = false,
-                   fool = Fool {with_ite = true, with_let = true}}
+                   fool = Fool {with_ite = true}}
     val th0 = THF {poly = false,
-                   syntax = {with_ite = false, with_let = false},
-                   choice = false}
+                   syntax = {with_ite = false}}
     val th1 = THF {poly = true,
-                   syntax = {with_ite = true, with_let = false},
-                   choice = false}
+                   syntax = {with_ite = true}}
     fun input conjecture : named_terms = {conjecture = conjecture, facts = []}
     fun head_name tm =
       let
@@ -1452,17 +1438,6 @@ fun test_hhProblemGen () =
       (is_cond cond_tf0 andalso is_cond cond_tx0)
     val _ = expect "hhProblemGen downgrades keep_lams outside THF"
       (not (null (#facts downgraded)) andalso null (#facts kept))
-    val poly_pool = hhMonomorph.mk_pool schematic
-    val pool_dispatch = pass_monomorph_pool
-      (hhTypeEnc.of_string "poly_native")
-      {max_iters = 3, max_new_instances = 100}
-      poly_pool
-      [("schematic", schematic)]
-    val _ = expect "hhProblemGen poly encodings bypass the ground pool"
-      (not (hhMonomorph.pool_indexed poly_pool) andalso
-       ListPair.allEq (fn ((left_name, left), (right_name, right)) =>
-         left_name = right_name andalso Term.aconv left right)
-         (pool_dispatch, [("schematic", schematic)]))
     val _ = expect "hhProblemGen dispatches monomorphization by encoding"
       (List.exists (fn (_, tm) => not (Term.aconv tm schematic)) (#facts mono)
        andalso ListPair.allEq (fn ((left_name, left), (right_name, right)) =>
@@ -1488,26 +1463,6 @@ fun test_hhProblemGen () =
     val _ = expect "hhProblemGen gates $ite on the format syntax"
       (head_name (rand (proxied_atom tx0 ite_atom)) = "$ite" andalso
        is_cond (rand (proxied_atom tf0 ite_atom)))
-    val proxy_ir = introduce_proxies fof
-      (formula_skeleton (input logical_argument))
-    val _ = expect "hhProblemGen records used proxies"
-      (#proxies proxy_ir = ["not"])
-    (* The conjecture uses the not proxy and a later fact the eq proxy, so
-       the recorded list must be in first-seen order across both. *)
-    val proxy_order_input : named_terms =
-      {conjecture = applied_not, facts = [("eq_fact", applied_eq)]}
-    val _ = expect "hhProblemGen records proxies in first-seen order"
-      (#proxies (introduce_proxies fof
-         (formula_skeleton proxy_order_input)) = ["not", "eq"])
-    val _ = expect "hhProblemGen composes its front-end passes"
-      (#proxies (translate_front
-        {format = fof, type_enc = hhTypeEnc.of_string "mono_guards",
-         lam_trans = hhLamTrans.Lifting, mono_iters = 3, mono_instances = 100}
-        (input logical_argument)) = ["not"] andalso
-       #proxies (translate_front
-        {format = fof, type_enc = hhTypeEnc.of_string "mono_guards",
-         lam_trans = hhLamTrans.Lifting, mono_iters = 3, mono_instances = 100}
-        proxy_order_input) = ["not", "eq"])
     (* The errors of every problem this section generates, each labelled
        with its problem. *)
     val problem_errors_found = ref ([] : string list)
@@ -1849,7 +1804,7 @@ fun test_hhProblemGen () =
     val memo_facts = [("truth", DB.fetch "bool" "TRUTH")]
     val exported = (memo_goal, memo_facts)
     fun memo_export () =
-      written_by (fn file => export_pb_in memo export_options file exported)
+      format_pb export_options (prepare_pb memo export_options exported ())
     val first_export = memo_export ()
     val second_export = memo_export ()
     val _ = expect "hhProblemGen export is stable and memoizes lambda handling"
@@ -1898,7 +1853,7 @@ fun test_hhProblemGen () =
     val golden_specs =
       [("hhproblemgen-tx0-lifting.p", tx0, "mono_native_fool", "lifting"),
        ("hhproblemgen-tx0minus-lifting.p",
-        TFF {poly = false, fool = Fool {with_ite = false, with_let = false}},
+        TFF {poly = false, fool = Fool {with_ite = false}},
         "mono_native_fool", "lifting"),
        ("hhproblemgen-th1-keep-lams.p", th1, "mono_native_higher_fool",
         "keep_lams"),
@@ -1979,8 +1934,8 @@ fun test_hhProblemGen () =
     val roundtrip_input = (mk_conj (mk_eq (cond_tm, x), lambda),
       [(roundtrip_name, roundtrip_theorem),
        (roundtrip_name, roundtrip_theorem)])
-    val roundtrip_problem = written_by (fn file =>
-      export_pb export_options file roundtrip_input)
+    val roundtrip_problem = format_pb export_options
+      (prepare_pb (new_export_memo ()) export_options roundtrip_input ())
     val escaped_roundtrip = aiLib.escape ("thm." ^ roundtrip_name)
     val escaped_copy = aiLib.escape ("thm2." ^ roundtrip_name)
     val _ = expect
@@ -2302,8 +2257,9 @@ fun test_hhProblemGen_counter_window () =
           lam_trans = hhLamTrans.Combs, mono_iters = 3, mono_instances = cap}
         val _ = advance_to start
         val first = counter ()
-        val text = written_by (fn file =>
-          hhProblemGen.export_pb options file (goal, premises))
+        val text = hhProblemGen.format_pb options
+          (hhProblemGen.prepare_pb (hhProblemGen.new_export_memo ()) options
+             (goal, premises) ())
       in
         (counter () - first - 1, text, first)
       end
@@ -2376,9 +2332,6 @@ fun test_hhProver () =
          hhConfig.prover_of_name (hhConfig.prover_name p) = SOME p)
          hhConfig.all_provers andalso
        hhConfig.prover_of_name "eprover" = NONE)
-    val _ = expect "default provers are found and non-legacy"
-      (List.all (fn p => not (#legacy (prover p)))
-       (hhProver.default_provers ()))
     val _ = expect "with_override replaces a config only while it runs"
       (hhProver.with_override Z3 e (fn () => #name (prover Z3) = "e")
        andalso #name (prover Z3) = "z3")
@@ -2763,18 +2716,20 @@ fun test_hhCache () = with_fresh_dir (fn root =>
     val changed : hhCache.key_parts =
       {prover = "e", version = SOME "3.2.5",
        argv = ["--cpu-limit=10", problem3], problem = problem3}
-    val first_key = hhCache.key_of first
+    fun key_of (parts : hhCache.key_parts) =
+      hhCache.key_of_digest (SHA1.sha1_file {filename = #problem parts}) parts
+    val first_key = key_of first
     val _ = expect "cache key is a SHA-1 digest"
       (String.size first_key = 40 andalso
        List.all Char.isHexDigit (String.explode first_key))
     val _ = expect "cache key ignores the problem path"
-      (first_key = hhCache.key_of relocated)
+      (first_key = key_of relocated)
     val _ = expect "cache key includes timeout and options"
-      (first_key <> hhCache.key_of longer)
+      (first_key <> key_of longer)
     val _ = expect "cache key includes the probed prover version"
-      (first_key <> hhCache.key_of upgraded)
+      (first_key <> key_of upgraded)
     val _ = expect "cache key includes problem contents"
-      (first_key <> hhCache.key_of changed)
+      (first_key <> key_of changed)
     val boundary1 : hhCache.key_parts =
       {prover = "ab", version = NONE, argv = ["c", problem1],
        problem = problem1}
@@ -2782,13 +2737,13 @@ fun test_hhCache () = with_fresh_dir (fn root =>
       {prover = "a", version = NONE, argv = ["bc", problem1],
        problem = problem1}
     val _ = expect "cache key fields have unambiguous boundaries"
-      (hhCache.key_of boundary1 <> hhCache.key_of boundary2)
+      (key_of boundary1 <> key_of boundary2)
     val options = cache_options cache 100 true
     val stored : hhProver.run_result =
       {szs = hhProver.SzsTheorem, used_axioms = SOME ["a", "b"],
        time = 1.25, version = SOME "3.2.5", output_file = "ignored.out"}
-    val _ = hhCache.store options (hhCache.key_of first) stored
-    val round_trip = hhCache.lookup options (hhCache.key_of relocated)
+    val _ = hhCache.store options (key_of first) stored
+    val round_trip = hhCache.lookup options (key_of relocated)
     val _ = expect "cache store and relocated lookup round-trip"
       (case round_trip of
            SOME result =>
@@ -2800,23 +2755,23 @@ fun test_hhCache () = with_fresh_dir (fn root =>
          | NONE => false)
     val _ = expect "a longer timeout is a cache miss"
       (not (Option.isSome
-        (hhCache.lookup options (hhCache.key_of longer))))
+        (hhCache.lookup options (key_of longer))))
     val timeout_result : hhProver.run_result =
       {szs = hhProver.SzsTimeout, used_axioms = NONE, time = 10.0,
        version = SOME "3.2.5", output_file = "timeout.out"}
-    val _ = hhCache.store options (hhCache.key_of longer) timeout_result
+    val _ = hhCache.store options (key_of longer) timeout_result
     val _ = expect "timeout results are cached"
-      (case hhCache.lookup options (hhCache.key_of longer) of
+      (case hhCache.lookup options (key_of longer) of
            SOME result => #szs result = hhProver.SzsTimeout
          | NONE => false)
     val corrupt : hhCache.key_parts =
       {prover = "e", version = NONE, argv = ["--corrupt", problem1],
        problem = problem1}
-    val corrupt_path = join cache (hhCache.key_of corrupt)
+    val corrupt_path = join cache (key_of corrupt)
     val _ = aiLib.write_file corrupt_path "this is not JSON"
     val _ = expect "corrupt cache entries are misses"
       (not (Option.isSome
-        (hhCache.lookup options (hhCache.key_of corrupt))))
+        (hhCache.lookup options (key_of corrupt))))
     val _ = expect "corrupt cache entries are deleted"
       (not (OS.FileSys.access (corrupt_path, [])))
       handle OS.SysErr _ => OK ()
@@ -2824,9 +2779,9 @@ fun test_hhCache () = with_fresh_dir (fn root =>
       {prover = "e", version = NONE, argv = ["--disabled", problem1],
        problem = problem1}
     val _ = hhCache.store (cache_options cache 100 false)
-      (hhCache.key_of disabled) stored
+      (key_of disabled) stored
     val _ = expect "disabled cache does not store entries"
-      (not (OS.FileSys.access (join cache (hhCache.key_of disabled), [])))
+      (not (OS.FileSys.access (join cache (key_of disabled), [])))
       handle OS.SysErr _ => OK ()
     fun lru_parts number : hhCache.key_parts =
       {prover = "e", version = SOME "3.2.5",
@@ -2835,9 +2790,9 @@ fun test_hhCache () = with_fresh_dir (fn root =>
     val lru_parts_list = List.tabulate (6, lru_parts)
     val lru_options = cache_options lru_cache 5 true
     val _ = List.app
-      (fn parts => hhCache.store lru_options (hhCache.key_of parts) stored)
+      (fn parts => hhCache.store lru_options (key_of parts) stored)
       lru_parts_list
-    fun path_of parts = join lru_cache (hhCache.key_of parts)
+    fun path_of parts = join lru_cache (key_of parts)
     fun set_times ([], _) = ()
       | set_times (parts :: rest, seconds) =
           (OS.FileSys.setTime
@@ -2847,7 +2802,7 @@ fun test_hhCache () = with_fresh_dir (fn root =>
     val _ = set_times (lru_parts_list, 10)
     val oldest = hd lru_parts_list
     val before_touch = OS.FileSys.modTime (path_of oldest)
-    val _ = ignore (hhCache.lookup lru_options (hhCache.key_of oldest))
+    val _ = ignore (hhCache.lookup lru_options (key_of oldest))
     val after_touch = OS.FileSys.modTime (path_of oldest)
     val _ = expect "cache lookup refreshes the LRU mtime"
       (Time.compare (after_touch, before_touch) = GREATER)
@@ -2871,8 +2826,7 @@ fun fake_config name exec_name args parser : hhProver.prover_config =
    tested_versions = ["test"], supported_formats = ["fof"],
    mk_command = fn executable => fn _ => (executable, args),
    parse_output = parser, mono_instances = 100,
-   slices = [],
-   legacy = false}
+   slices = []}
 
 fun wait_until deadline predicate =
   if predicate () then true
@@ -3058,7 +3012,7 @@ fun test_runner () = with_fresh_dir (fn root =>
        mk_command = fn _ => fn _ =>
          ("/definitely/missing/holyhammer-prover", []),
        parse_output = #parse_output e,
-       mono_instances = 100, slices = [], legacy = false}
+       mono_instances = 100, slices = []}
     (* The first run probes (and so spawns) the executable. *)
     val _ = hhProver.run exec_failure timeout_request
     val spawns_before = hhProver.spawn_count ()
@@ -3076,7 +3030,7 @@ fun test_runner () = with_fresh_dir (fn root =>
        tested_versions = [], supported_formats = ["fof"],
        mk_command = fn executable => fn _ => (executable, []),
        parse_output = #parse_output e,
-       mono_instances = 100, slices = [], legacy = false}
+       mono_instances = 100, slices = []}
     val missing_result = hhProver.run missing timeout_request
     val _ = expect "missing prover names downloader"
       (case #szs missing_result of
@@ -3399,7 +3353,7 @@ fun printer_config_formats formats name slices note parser
    mk_command = fn executable => fn request =>
      (note request; (executable, #extra request)),
    parse_output = parser, mono_instances = 100,
-   slices = slices, legacy = false}
+   slices = slices}
 
 fun printer_config name slices note parser =
   printer_config_formats ["fof"] name slices note parser
@@ -3412,7 +3366,7 @@ fun sleeper_config_sized size prover name parser
      tested_versions = ["test"], supported_formats = ["fof"],
      mk_command = fn executable => fn _ => (executable, []),
      parse_output = parser, mono_instances = 100,
-     slices = [slice], legacy = false}
+     slices = [slice]}
   end
 
 fun sleeper_config prover name parser =
@@ -4074,14 +4028,13 @@ fun test_schedule_mono_cap_export () = with_fresh_dir (fn root =>
   let
     val {name, exec_names, env_var, version_args, parse_version,
          tested_versions, supported_formats, mk_command, parse_output,
-         slices, legacy, ...} = prover Eprover
+         slices, ...} = prover Eprover
     val small_cap : hhProver.prover_config =
       {name = name, exec_names = exec_names, env_var = env_var,
        version_args = version_args, parse_version = parse_version,
        tested_versions = tested_versions,
        supported_formats = supported_formats, mk_command = mk_command,
-       parse_output = parse_output, mono_instances = 2, slices = slices,
-       legacy = legacy}
+       parse_output = parse_output, mono_instances = 2, slices = slices}
     val facts = ["APPEND_NIL", "APPEND_ASSOC", "LENGTH_APPEND",
                  "REVERSE_APPEND"]
     val slice = mk_slice Eprover ("tx0-", "mono_native_fool", "lifting")
@@ -4971,19 +4924,18 @@ fun test_hhPool () =
     (* Bounded workers: two run, the others wait. *)
     val _ = reset ()
     val (fork, threads) = recording_fork (fn start => start)
-    val (stats_full, values, stats_end) =
+    val (started_full, values) =
       hhPool.with_pool {workers = 2, fork = fork} (fn pool =>
         let
           val jobs = List.tabulate (5, fn i => hhPool.submit pool (job i))
           val _ = monitor_until gates "two workers did not start"
             (fn () => length (!started) = 2)
-          val full = hhPool.stats pool
+          val full = monitor_do gates (fn () => length (!started))
           val _ = open_all 5
           val values = map hhPool.await jobs
-        in (full, values, hhPool.stats pool) end)
+        in (full, values) end)
     val _ = expect "pool: running workers and waiting jobs are bounded"
-      (#running stats_full = 2 andalso #waiting stats_full = 3 andalso
-       #max_running stats_end = 2 andalso !most = 2 andalso
+      (started_full = 2 andalso !most = 2 andalso
        length (!started) = 5 andalso length (threads ()) = 5)
     val _ = expect "pool: with_pool returns only after every worker exited"
       (all_exited threads)
@@ -6059,7 +6011,8 @@ fun test_hhStature_pure () =
        ThmSetData.REMOVE "removed",
        ThmSetData.ADD ({Thy = "second", Name = "other"}, truth),
        ThmSetData.REMOVE "second.other"]
-    val simp_names = hhStature.simp_thmids_of_deltas deltas
+    val simp_names =
+      Redblackmap.listKeys (hhStature.simp_set_of_deltas deltas)
     val list_induction = TypeBase.induction_of ``:'a list``
     val conclusions = hhStature.induction_concls_of [list_induction]
     val p = Term.mk_var
@@ -6100,11 +6053,12 @@ fun test_hhStature_registered_definition () =
     val _ = BasicProvers.export_rewrites [raw_name]
     val _ = DefnBaseCore.register_defn
       {tag = "user", thmname = registered_name}
-    val inherited_statures = hhStature.create_statures ()
+    val inherited_statures =
+      hhStature.create_statures_for (Theory.current_theory ())
     val inherited = hhStature.stature_of inherited_statures inherited_simp
     val _ = BasicProvers.delsimps
       ["arithmetic.NOT_LT_ZERO_EQ_ZERO"]
-    val statures = hhStature.create_statures ()
+    val statures = hhStature.create_statures_for (Theory.current_theory ())
     val removed = hhStature.stature_of statures inherited_simp
     val raw = hhStature.stature_of statures
       ("hhStatureTestTheory." ^ raw_name)
@@ -6229,12 +6183,16 @@ fun test_hhMePo_matching_and_defaults () =
 
 val _ = test_hhMePo_matching_and_defaults ()
 
+fun pconsts_in_term thy tm =
+  hhMePo.pconsts_of_table
+    (hhMePo.add_pconsts_in_term thy tm (hhMePo.empty_pconst_table ()))
+
 fun test_hhMePo_extraction () =
   let
     val bool_type = Type.bool
-    val instantiated = hhMePo.pconsts_in_term "fixture"
+    val instantiated = pconsts_in_term "fixture"
       ``CONS T [] = [T]``
-    val skeleton = hhMePo.pconsts_in_term "fixture"
+    val skeleton = pconsts_in_term "fixture"
       ``!x : bool. ?y : bool. ?!z : bool.
           (p x /\ q y) \/ ~r z ==>
           (s x = if c then t y else u z)``
@@ -6245,7 +6203,7 @@ fun test_hhMePo_extraction () =
         val restriction = Term.mk_var ("restriction", function_type)
         val body = Term.mk_comb (Term.mk_var ("body", function_type), x)
       in
-        hhMePo.pconsts_in_term "fixture"
+        pconsts_in_term "fixture"
           (boolSyntax.mk_res_forall (x, restriction, body))
       end
     val restricted_exists =
@@ -6256,16 +6214,16 @@ fun test_hhMePo_extraction () =
         val body = Term.mk_comb
           (Term.mk_var ("exists_body", function_type), x)
       in
-        hhMePo.pconsts_in_term "fixture"
+        pconsts_in_term "fixture"
           (boolSyntax.mk_res_exists (x, restriction, body))
       end
-    val set_term = hhMePo.pconsts_in_term "fixture"
+    val set_term = pconsts_in_term "fixture"
       ``x IN {y | p y}``
-    val bare_abs = hhMePo.pconsts_in_term "fixture"
+    val bare_abs = pconsts_in_term "fixture"
       ``\x : bool. p x``
-    val equality_rhs = hhMePo.pconsts_in_term "fixture"
+    val equality_rhs = pconsts_in_term "fixture"
       ``(f : bool -> bool) = (\x. p x)``
-    val applied_abs = hhMePo.pconsts_in_term "fixture"
+    val applied_abs = pconsts_in_term "fixture"
       ``h (\x : bool. p x)``
     val skeleton_names = ["p", "q", "r", "s", "c", "t", "u"]
     val skeleton_consts =
@@ -6418,6 +6376,10 @@ val _ = test_hhMePo_weight_arithmetic ()
 fun mepo_context current facts =
   hhMePo.make_context {current_theory = current, facts = facts}
 
+fun restrict_context context thmids =
+  hhMePo.restrict_context_to context
+    (Redblackmap.fromList String.compare (map (fn id => (id, ())) thmids))
+
 fun mepo_fixture thmid theory concl stature =
   {thmid = thmid, theory = theory, concl = concl, stature = stature}
 
@@ -6467,7 +6429,7 @@ fun test_hhMePo_loop_thresholds_and_goal_context () =
        [mepo_fixture "HopelessTheory.never_relevant" "Hopeless"
           (Term.mk_var ("mepo_hopeless", Type.bool))
           mepo_plain_stature])
-    val restricted = hhMePo.restrict_context fallback_context
+    val restricted = restrict_context fallback_context
       ["OtherTheory.not_local"]
   in
     expect "hhMePo preserves tied candidate order when lowering the threshold"
@@ -6519,8 +6481,8 @@ fun test_hhMePo_pool_restrictions () =
       end
     val sparse_names = [name 40, "missing", duplicate, name 10, duplicate]
     val dense_names = List.tabulate (60, name)
-    val dense = hhMePo.restrict_context context dense_names
-    val nested = hhMePo.restrict_context dense sparse_names
+    val dense = restrict_context context dense_names
+    val nested = restrict_context dense sparse_names
     (* A wide parent keeps the selected facts' pconst indices high, even
        though this restriction only needs a few cached weights. *)
     fun noise i =
@@ -6529,14 +6491,14 @@ fun test_hhMePo_pool_restrictions () =
     val wide = mepo_context "Fixture" (List.tabulate (2048, noise) @ facts)
   in
     expect "hhMePo sparse restriction keeps original order and duplicates"
-      (matches (hhMePo.restrict_context context sparse_names)
+      (matches (restrict_context context sparse_names)
         (keep sparse_names));
     expect "hhMePo dense restriction agrees with a fresh pool"
       (matches dense (keep dense_names));
     expect "hhMePo nested restriction stays within its parent pool"
       (matches nested (keep [name 10, name 40]));
     expect "hhMePo ranks a tiny pool with high pconst indices"
-      (matches (hhMePo.restrict_context wide sparse_names) (keep sparse_names))
+      (matches (restrict_context wide sparse_names) (keep sparse_names))
   end
 
 val _ = test_hhMePo_pool_restrictions ()
@@ -6578,22 +6540,6 @@ fun test_hhMePo_special_facts () =
 
 val _ = test_hhMePo_special_facts ()
 
-fun test_hhMePo_live_context_constructor () =
-  let
-    val thmid = "arithmeticTheory.ADD1"
-    val theorem = DB.fetch "arithmetic" "ADD1"
-    val thmdata : mlThmData.thmdata =
-      (#1 mlThmData.empty_thmdata, [(thmid, [])])
-    val context = hhMePo.create_context thmdata
-      (hhStature.create_statures ())
-  in
-    expect "hhMePo live context fetches and ranks named theorem conclusions"
-      (hhMePo.context_thmids context = [thmid] andalso
-       hhMePo.mepo_rank context ([], Thm.concl theorem) 1 = [thmid])
-  end
-
-val _ = test_hhMePo_live_context_constructor ()
-
 fun test_hhLearn_constants_idf_and_dependencies () =
   let
     val constants = hhLearn.default_constants
@@ -6617,10 +6563,7 @@ fun test_hhLearn_constants_idf_and_dependencies () =
        #def_prior_weight constants = 1000 andalso
        #max_dependencies constants = 20);
     expect "hhLearn computes plain IDF in one fact-list fold"
-      (hhLearn.document_frequency idf 1 = SOME 1 andalso
-       hhLearn.document_frequency idf 2 = SOME 3 andalso
-       hhLearn.document_frequency idf 3 = SOME 1 andalso
-       case (hhLearn.idf_of idf 1, hhLearn.idf_of idf 2,
+      (case (hhLearn.idf_of idf 1, hhLearn.idf_of idf 2,
              hhLearn.idf_of idf 3) of
            (SOME one, SOME two, SOME three) =>
              real_close (Math.ln 3.0) one andalso
@@ -6815,7 +6758,7 @@ fun test_hhLearn_unselected_stale_fact () =
     val _ = Theory.delete_binding stale_base
     val legacy = mlNearestNeighbor.thmknn_wdep thmdata 1 features
     val _ = hhLearn.clean_context_cache ()
-    val context = hhLearn.create_context thmdata
+    val context = hhLearn.create_context_for (Theory.current_theory ()) thmdata
   in
     expect "hhLearn skips missing facts when collecting dependencies"
       (hhLearn.dependencies_of (hhLearn.create_dep_table thmdata) stale =
@@ -6854,18 +6797,6 @@ fun test_hhLearn_curves_and_mesh () =
     val proposition_unknown = hhLearn.mesh_facts_by alias_key 2
       [(0.5, ([("same_prop", 1.0)], [])),
        (0.5, ([("right", 1.0)], ["same_prop_alias"]))]
-    fun is_induct name = name = "induct"
-    val raw_mepo = ["induct", "a", "b"]
-    val raw_mash = ["c", "d", "e"]
-    val completed_first = hhLearn.mesh_facts 2
-      [(0.5, (hhLearn.weight_facts_steeply
-         (hhLearn.exclude_and_take is_induct 2 raw_mepo), [])),
-       (0.5, (hhLearn.weight_facts_steeply
-         (hhLearn.exclude_and_take is_induct 2 raw_mash), []))]
-    val excluded_late = hhLearn.exclude_and_take is_induct 2
-      (hhLearn.mesh_facts 2
-        [(0.5, (hhLearn.weight_facts_steeply raw_mepo, [])),
-         (0.5, (hhLearn.weight_facts_steeply raw_mash, []))])
   in
     expect "hhLearn ports the steep and smooth rank curves exactly"
       (real_close 1.0 (hhLearn.steep_weight 0) andalso
@@ -6885,9 +6816,7 @@ fun test_hhLearn_curves_and_mesh () =
     expect "hhLearn mesh deduplicates alpha-equivalent proposition aliases"
       (proposition_dedup = ["same_prop", "right", "left"]);
     expect "hhLearn mesh excludes proposition aliases marked unknown"
-      (proposition_unknown = ["same_prop", "right"]);
-    expect "hhLearn mesh completes and refills each leg before combining"
-      (length completed_first = 2 andalso length excluded_late = 1)
+      (proposition_unknown = ["same_prop", "right"])
   end
 
 val _ = test_hhLearn_curves_and_mesh ()
@@ -6897,7 +6826,7 @@ fun test_hhLearn_mash_channels () =
     val filler = List.tabulate (100, fn index =>
       "known" ^ Int.toString index)
     val facts = "recent" :: filler @ ["chained"]
-    val (ranking, remaining) = hhLearn.merge_mash_channels
+    val (ranking, remaining) = hhLearn.merge_mash_channels_by Lib.I
       {max_facts = 4, suggestions = ["learner"], facts = facts,
        chained = ["chained"], unknown = ["recent", "chained"]}
   in
@@ -6920,7 +6849,7 @@ fun test_hhLearn_dispatch_cache_and_knn_anchor () =
     val thmdata : mlThmData.thmdata =
       (weights, [(primary, goal_features), (secondary, [])])
     val _ = hhLearn.clean_context_cache ()
-    val context = hhLearn.create_context thmdata
+    val context = hhLearn.create_context_for (Theory.current_theory ()) thmdata
     val expected_knn = mlNearestNeighbor.thmknn_wdep thmdata 2
       goal_features
     val actual_knn = hhLearn.rank context
@@ -6941,13 +6870,16 @@ fun test_hhLearn_dispatch_cache_and_knn_anchor () =
       {filter = Mesh, pool = NONE, goal = goal, n = 1}
     val same_key_data : mlThmData.thmdata =
       (#1 mlThmData.empty_thmdata, [(secondary, [])])
-    val cached = hhLearn.create_context same_key_data
+    val cached =
+      hhLearn.create_context_for (Theory.current_theory ()) same_key_data
     val local_name =
       "hhStatureTestTheory.hh_stature_registered_fixture"
     val changed_key_data : mlThmData.thmdata =
       (#1 mlThmData.empty_thmdata, [(local_name, [])])
-    val changed = hhLearn.create_context changed_key_data
-    val replaced = hhLearn.create_context same_key_data
+    val changed =
+      hhLearn.create_context_for (Theory.current_theory ()) changed_key_data
+    val replaced =
+      hhLearn.create_context_for (Theory.current_theory ()) same_key_data
     fun from_fixture names =
       List.all (fn name => name = primary orelse name = secondary) names
   in
@@ -6964,10 +6896,7 @@ fun test_hhLearn_dispatch_cache_and_knn_anchor () =
        hhLearn.context_thmids changed = [local_name] andalso
        hhLearn.context_thmids replaced = [secondary]);
     expect "hhLearn uses exact 51/50 induction slack before exclusion"
-      (hhLearn.over_request 50 = 51 andalso
-       hhLearn.exclude_and_take (fn name => name = "induct") 50
-         ("induct" :: List.tabulate (50, Int.toString)) =
-       List.tabulate (50, Int.toString))
+      (hhLearn.over_request 50 = 51)
   end
 
 val _ = test_hhLearn_dispatch_cache_and_knn_anchor ()
@@ -7004,7 +6933,7 @@ fun test_hhLearn_production_exclusion_and_mash () =
     val thmdata : mlThmData.thmdata =
       (mlFeature.learn_tfidf rows, rows)
     val _ = hhLearn.clean_context_cache ()
-    val context = hhLearn.create_context thmdata
+    val context = hhLearn.create_context_for (Theory.current_theory ()) thmdata
     fun ranked filter = hhLearn.rank context
       {filter = filter, pool = SOME direct_names, goal = goal, n = 50}
     val mepo = ranked Mepo
@@ -7146,7 +7075,8 @@ fun test_hhLearn_dependency_lookup () =
     fun agrees theorem =
       let val goal = Thm.dest_thm theorem in
         intact theorem = mlThmData.intactdep_of_thm theorem andalso
-        knn data 12 goal = hhLearn.rank_knn data 12 goal
+        knn data 12 goal =
+          #knn (hhLearn.make_dependency_lookup ()) data 12 goal
       end
     val truth = "boolTheory.TRUTH"
     val t_def = "boolTheory.T_DEF"
@@ -7177,7 +7107,7 @@ fun test_hhLearn_shared_predictions () =
     (* Equal feature vectors force kNN to break ties at both cutoffs. *)
     val rows = map (fn (name, _) => ("listTheory." ^ name, features)) entries
     val data = (mlFeature.learn_tfidf rows, rows)
-    val context = hhLearn.create_context data
+    val context = hhLearn.create_context_for (Theory.current_theory ()) data
     val filters = [(Knn, 3), (Mash, 2), (Mesh, 14), (Knn, 11),
                    (Mash, 14), (Mepo, 14), (Mesh, 4), (Unfiltered, 0)]
     fun separate (filter, n) =
@@ -7244,7 +7174,7 @@ fun test_hypothesis_premises () = with_fresh_dir (fn root =>
     val filters = [(Knn, 1), (Unfiltered, 0)]
     val lightweight = hhLearn.rank_filters data goal filters
     val warm = hhLearn.rank_filters data goal filters
-    val context = hhLearn.create_context data
+    val context = hhLearn.create_context_for (Theory.current_theory ()) data
     val none = hhLearn.rank context
       {filter = Unfiltered, pool = NONE, goal = goal, n = 2}
     val knn = hhLearn.rank context

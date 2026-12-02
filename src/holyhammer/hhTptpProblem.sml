@@ -27,20 +27,18 @@ struct
     | Conn of conn * tptp_formula list
     | Atom of tptp_term
 
-  type syntax = {with_ite : bool, with_let : bool}
+  type syntax = {with_ite : bool}
   datatype fool = NoFool | Fool of syntax
   datatype format =
       FOF
     | TFF of {poly : bool, fool : fool}
-    | THF of {poly : bool, syntax : syntax, choice : bool}
+    | THF of {poly : bool, syntax : syntax}
   datatype role = Axiom | Hypothesis | Definition | Conjecture
   datatype line =
       TypeDecl of string * string * int
     | SymDecl of string * string * tptp_type
     | FormLine of string * role * tptp_formula
   type problem = (string * line list) list
-
-  val join = String.concatWith
 
   fun is_higher FOF = false
     | is_higher (TFF _) = false
@@ -49,9 +47,9 @@ struct
   fun is_typed FOF = false
     | is_typed _ = true
 
-  fun syntax_of FOF = {with_ite = false, with_let = false}
+  fun syntax_of FOF = {with_ite = false}
     | syntax_of (TFF {fool = NoFool, ...}) =
-        {with_ite = false, with_let = false}
+        {with_ite = false}
     | syntax_of (TFF {fool = Fool syntax, ...}) = syntax
     | syntax_of (THF {syntax, ...}) = syntax
 

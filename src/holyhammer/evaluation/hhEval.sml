@@ -1564,11 +1564,6 @@ fun chainy_for thy theorems =
 
 fun restrict_features permits = List.filter (permits o #1)
 
-fun restrict_features_to_pool pool features =
-  let val permitted = dset String.compare pool in
-    restrict_features (fn name => dmem name permitted) features
-  end
-
 type selection_data =
   {thmdata : mlThmData.thmdata Susp.susp,
    fact_index : (mlThmData.thmid * mlFeature.fea) hhFactIndex.index Susp.susp,

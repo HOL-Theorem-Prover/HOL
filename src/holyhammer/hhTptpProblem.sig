@@ -19,12 +19,12 @@ sig
     | Conn of conn * tptp_formula list
     | Atom of tptp_term
 
-  type syntax = {with_ite : bool, with_let : bool}
+  type syntax = {with_ite : bool}
   datatype fool = NoFool | Fool of syntax
   datatype format =
       FOF
     | TFF of {poly : bool, fool : fool}
-    | THF of {poly : bool, syntax : syntax, choice : bool}
+    | THF of {poly : bool, syntax : syntax}
   datatype role = Axiom | Hypothesis | Definition | Conjecture
   datatype line =
       TypeDecl of string * string * int

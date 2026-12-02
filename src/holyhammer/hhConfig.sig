@@ -85,14 +85,10 @@ sig
   (* get key: key's value from the first source that sets it: hh_set,
      ~/.hol4/hammer/config, $HOLDIR/etc/hammer-config, the environment
      variable HOL4_HAMMER_<KEY> (dots as underscores), the option's
-     default.  get_path expands a leading ~.  dump gives, with its
-     source, each option, each key of the config files and each key get
-     has read. *)
+     default.  get_path expands a leading ~. *)
   val get : string -> string option
   val get_int : string -> int option
-  val get_bool : string -> bool option
   val get_path : string -> string option
-  val dump : unit -> (string * string) list
 
   (* hh_set, hh_unset and hh_get set, unset and read an option for the
      session, raising on an unknown key or an invalid value.  hh_params

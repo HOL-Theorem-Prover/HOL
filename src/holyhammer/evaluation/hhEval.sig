@@ -112,10 +112,6 @@ sig
      excluded. *)
   val report : string -> unit
 
-  (* The rows whose name is in the pool, in their order. *)
-  val restrict_features_to_pool :
-    string list -> (string * 'a) list -> (string * 'a) list
-
   (* Query the union of ancestor facts and local facts whose oldest age is
      strictly before the given goal age.  Reuse the query within one worker. *)
   val chainy_pool_by_age :

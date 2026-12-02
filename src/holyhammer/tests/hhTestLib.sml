@@ -38,12 +38,6 @@ fun with_fresh_dir f =
     handle error => (hhConfig.remove_tree dir; raise error)
   end
 
-(* The text that write file writes to a fresh file. *)
-fun written_by write = with_fresh_dir (fn dir =>
-  let val file = join dir "written" in
-    write file; read_text file
-  end)
-
 (* f (), with stdout sent to a fresh file: its result and what it
    printed. *)
 fun capture_stdout f = with_fresh_dir (fn dir =>

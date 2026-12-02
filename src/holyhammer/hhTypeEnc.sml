@@ -30,17 +30,13 @@ struct
     | format_of_string "tf1" =
         hhTptpProblem.TFF {poly = true, fool = hhTptpProblem.NoFool}
     | format_of_string "tx0" = hhTptpProblem.TFF
-        {poly = false, fool = hhTptpProblem.Fool {with_ite = true,
-                                                  with_let = true}}
+        {poly = false, fool = hhTptpProblem.Fool {with_ite = true}}
     | format_of_string "tx0-" = hhTptpProblem.TFF
-        {poly = false, fool = hhTptpProblem.Fool {with_ite = false,
-                                                  with_let = false}}
+        {poly = false, fool = hhTptpProblem.Fool {with_ite = false}}
     | format_of_string "th0" = hhTptpProblem.THF
-        {poly = false, syntax = {with_ite = false, with_let = false},
-         choice = false}
+        {poly = false, syntax = {with_ite = false}}
     | format_of_string "th1" = hhTptpProblem.THF
-        {poly = true, syntax = {with_ite = true, with_let = false},
-         choice = false}
+        {poly = true, syntax = {with_ite = true}}
     | format_of_string format =
         fail ("unknown format " ^ String.toString format)
 
@@ -68,8 +64,6 @@ struct
   fun has_fool hhTptpProblem.NoFool = false
     | has_fool (hhTptpProblem.Fool _) = true
 
-  fun syntax_has_fool {with_ite, with_let} = with_ite orelse with_let
-
   fun adjust_type_enc hhTptpProblem.FOF (Native _) = Guards AllTypes
     | adjust_type_enc hhTptpProblem.FOF (enc as Guards _) = enc
     | adjust_type_enc hhTptpProblem.FOF LegacySP = LegacySP
@@ -80,7 +74,7 @@ struct
     | adjust_type_enc (hhTptpProblem.THF {poly, syntax, ...})
         (Native {higher, fool, poly = wants_poly}) =
         Native {higher = higher,
-                fool = fool andalso syntax_has_fool syntax,
+                fool = fool andalso #with_ite syntax,
                 poly = wants_poly andalso poly}
     | adjust_type_enc _ LegacySP =
         fail "the legacy s()/p() encoding is valid only with format fof"

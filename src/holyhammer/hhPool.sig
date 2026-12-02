@@ -54,8 +54,4 @@ sig
      is idempotent (the discard runs again, harmlessly) and may also follow
      an await, to clean up when the result was not safely received. *)
   val abandon : 'a job -> unit
-
-  (* For tests only: jobs running now, jobs waiting for a slot, and the most
-     that ever ran at once, read under the pool's lock. *)
-  val stats : pool -> {running : int, waiting : int, max_running : int}
 end

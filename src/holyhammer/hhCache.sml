@@ -40,9 +40,6 @@ fun key_of_digest content_hash ({prover, version, argv, problem} : key_parts) =
     aiLib.sha1_string material
   end
 
-fun key_of (parts : key_parts) =
-  key_of_digest (SHA1.sha1_file {filename = #problem parts}) parts
-
 fun json_string_option NONE = JSON.NULL
   | json_string_option (SOME text) = JSON.STRING text
 

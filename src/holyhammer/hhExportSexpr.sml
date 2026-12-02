@@ -23,9 +23,6 @@ fun endline_to_space x = case x of #"\n" => #" " | a => a
 
 fun rm_endline x = implode (map endline_to_space (explode x))
 
-fun type_vars_in_term tm =
-  type_varsl (map type_of (find_terms is_const tm @ all_vars tm))
-
 (* -------------------------------------------------------------------------
    Writer shortcuts
    ------------------------------------------------------------------------- *)
@@ -55,15 +52,6 @@ fun full_match_type t1 t2 =
     fun cmp (a,b) = Type.compare (#redex a, #redex b)
   in
     dict_sort cmp (sub1 @ sub2)
-  end
-
-fun typearg_of_const tm =
-  let
-    val {Thy, Name, Ty} = dest_thy_const tm
-    val mgty = type_of (prim_mk_const {Thy = Thy, Name = Name})
-    val subst = full_match_type mgty Ty
-  in
-    map #residue subst
   end
 
 (* -------------------------------------------------------------------------

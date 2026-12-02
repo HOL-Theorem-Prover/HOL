@@ -33,7 +33,6 @@ sig
   type idf_table
   val create_idf_table :
     (mlThmData.thmid * mlFeature.fea) list -> idf_table
-  val document_frequency : idf_table -> int -> int option
   val idf_of : idf_table -> int -> real option
 
   type dep_table
@@ -102,15 +101,14 @@ sig
     (mlThmData.thmid -> mlThmData.thmid) -> int ->
     mesh_channel list -> mlThmData.thmid list
   val mesh_facts : int -> mesh_channel list -> mlThmData.thmid list
-  val merge_mash_channels :
+  val merge_mash_channels_by :
+    (mlThmData.thmid -> mlThmData.thmid) ->
     {max_facts : int, suggestions : mlThmData.thmid list,
      facts : mlThmData.thmid list, chained : mlThmData.thmid list,
      unknown : mlThmData.thmid list} ->
     mlThmData.thmid list * mlThmData.thmid list
 
   val over_request : int -> int
-  val exclude_and_take : (mlThmData.thmid -> bool) -> int ->
-    mlThmData.thmid list -> mlThmData.thmid list
 
   type context
   type mash_result =
@@ -132,13 +130,10 @@ sig
      model training and proposition grouping until a filter needs them. *)
   val create_deferred_context_for : string -> mlThmData.thmdata -> context
   val create_thmdata_for : string -> mlThmData.thmdata
-  val create_context : mlThmData.thmdata -> context
   val context_thmids : context -> mlThmData.thmid list
   val mash_details : context ->
     {pool : mlThmData.thmid list option, goal : Abbrev.goal,
      max_facts : int} -> mash_result
-  val rank_knn : mlThmData.thmdata -> int -> Abbrev.goal ->
-    mlThmData.thmid list
   (* The lookup reuses dependency indices and resolutions for a fixed
      loaded corpus. *)
   val make_dependency_lookup : unit ->

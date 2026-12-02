@@ -44,8 +44,7 @@ sig
      mk_command : string -> run_request -> string * string list,
      parse_output : string list -> szs * string list option,
      mono_instances : int,
-     slices : slice list,
-     legacy : bool}
+     slices : slice list}
 
   val same_slice : slice -> slice -> bool
   (* mk_slice prover (format, type_enc, lam_trans) filter nfacts: the
@@ -63,7 +62,6 @@ sig
   (* The configs of all_provers, in that order. *)
   val all : unit -> prover_config list
   val config_of : prover -> prover_config
-  val default_provers : unit -> prover list
   (* Test hook: with_override prover config f runs f with config in place
      of prover's. *)
   val with_override : prover -> prover_config -> (unit -> 'a) -> 'a

@@ -833,18 +833,6 @@ fun test_hhEval_integration () =
         (tprint "hhEval integration (skipped: set HHEVAL_INTEGRATION_TEST)";
          OK ())
 
-fun test_hhEval_pool_restriction () =
-  let
-    val pool = ["kept", "other", "kept"]
-    val features =
-      [("absent", [0]), ("kept", [1]), ("other", [2]), ("tail", [3])]
-    fun restrict rows = List.filter (fn (name, _) =>
-      List.exists (fn allowed => allowed = name) pool) rows
-  in
-    expect "hhEval set pool restriction keeps the pool's rows in order"
-      (hhEval.restrict_features_to_pool pool features = restrict features)
-  end
-
 fun test_hhEval_chainy_pools () =
   let
     (* Most ages are shared by three facts. The order by name differs from
@@ -891,5 +879,4 @@ val _ =
         (run_hermetic_child ();
          test_actual_hhEval_corpus ();
          test_hhEval_integration ();
-         test_hhEval_pool_restriction ();
          test_hhEval_chainy_pools ())

@@ -16,7 +16,7 @@ datatype 'a state =
 type pool =
   {lock : Mutex.mutex, changed : ConditionVar.conditionVar, limit : int,
    fork : (unit -> unit) -> Thread.thread,
-   running : int ref, max_running : int ref, next : int ref,
+   running : int ref, next : int ref,
    threads : Thread.thread list ref,
    waiting : (int * (unit -> unit)) list ref,
    abandoners : (unit -> unit) list ref, closed : bool ref}
@@ -69,14 +69,13 @@ fun broadcast ({changed, ...} : pool) = ConditionVar.broadcast changed
 (* Called with the mutex held.  Starts the thread and registers the job in
    one step; the thread first takes the mutex, so it cannot run before it
    is registered.  The slot is counted only once the thread exists. *)
-fun start (pool as {running, max_running, fork, ...} : pool) state run =
+fun start (pool as {running, fork, ...} : pool) state run =
   let
     val thread = fork (fn () => worker pool state run)
   in
     state := Running thread;
     #threads pool := thread :: !(#threads pool);
-    running := !running + 1;
-    max_running := Int.max (!max_running, !running)
+    running := !running + 1
   end
 
 (* The always-run finalizer of a worker: it records the outcome, frees the
@@ -164,11 +163,6 @@ fun await (job as {pool, state, discard, ...} : 'a job) =
       | Exn.Exn exn => (discard (); raise exn)
   end
 
-fun stats pool =
-  locked pool (fn () =>
-    {running = !(#running pool), waiting = length (!(#waiting pool)),
-     max_running = !(#max_running pool)})
-
 (* No new job starts, every admitted job is abandoned (so every job has
    finished and its leftovers are discarded) and then every thread that was
    started is joined (polled until it is no longer active, with interrupts
@@ -192,7 +186,7 @@ fun with_pool {workers, fork} f =
     (fn () =>
        {lock = Mutex.mutex (), changed = ConditionVar.conditionVar (),
         limit = workers, fork = fork, running = ref 0,
-        max_running = ref 0, next = ref 0, threads = ref [], waiting = ref [],
+        next = ref 0, threads = ref [], waiting = ref [],
         abandoners = ref [], closed = ref false} : pool)
     close f
 
