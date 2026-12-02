@@ -3253,8 +3253,8 @@ structure Refute_Extract :> Refute_Extract = struct
     end
 
   (* Term tables shared by plan and narrowing extraction: terms the
-     generated code reconstructs are numbered here and registered with
-     Refute_EvalSML before the source is compiled. *)
+     generated code reconstructs are numbered here and returned with the
+     source; each run installs them in its own thread. *)
   fun new_term_table () =
     {list = ref ([] : term list), count = ref 0,
      indexes = ref (Redblackmap.mkDict Term.compare)}
