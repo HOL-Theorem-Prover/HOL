@@ -1106,11 +1106,13 @@ structure Refute_Extract :> Refute_Extract = struct
     "fun refute_word_lsr width value amount =\n" ^
     "  if amount >= IntInf.fromInt width then 0\n" ^
     "  else IntInf.~>> (refute_norm width value, refute_shift amount)\n" ^
+    (* division, not [IntInf.~>>], which Poly/ML 5.9.2 rounds toward
+       zero for a big negative number *)
     "fun refute_word_asr width value amount =\n" ^
     "  if amount >= IntInf.fromInt width then\n" ^
     "    if refute_signed width value < 0 then refute_norm width ~1 else 0\n" ^
-    "  else refute_norm width\n" ^
-    "    (IntInf.~>> (refute_signed width value, refute_shift amount))\n" ^
+    "  else refute_norm width (IntInf.div (refute_signed width value,\n" ^
+    "    IntInf.pow (2, IntInf.toInt amount)))\n" ^
     (* Bit fields: [h] above the top bit reads as the top bit
        (wordsTheory.word_bits_n2w's MIN), and [h < l] is 0. *)
     "fun refute_word_bits width h l w =\n" ^

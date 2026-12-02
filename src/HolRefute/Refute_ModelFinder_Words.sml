@@ -107,9 +107,11 @@ fun shift_left w a n =
 fun shift_right w a n =
   if n >= IntInf.fromInt w then 0
   else IntInf.~>> (a, Word.fromInt (IntInf.toInt n))
+(* Division, not [IntInf.~>>], which Poly/ML 5.9.2 rounds toward zero for a
+   big negative number. *)
 fun arith_shift_right w a n =
   if n >= IntInf.fromInt w then (if msb w a then mask w else 0)
-  else wrap w (IntInf.~>> (signed w a, Word.fromInt (IntInf.toInt n)))
+  else wrap w (IntInf.div (signed w a, IntInf.pow (2, IntInf.toInt n)))
 fun rotate_right w a n =
   let val k = IntInf.toInt (IntInf.mod (n, IntInf.fromInt w))
   in

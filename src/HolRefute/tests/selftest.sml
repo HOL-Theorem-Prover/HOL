@@ -1556,10 +1556,7 @@ val _ = test "a call ended by Thread.kill does not block the next call" (fn ()
           (fn () => (ignore (refute cfg ``T``); ()) handle _ => ())
         val _ = wait_started 200
         val _ = Thread.kill caller
-        val second =
-          Timeout.apply (Time.fromSeconds 30)
-            (fn () => is_cex (refute (exhaustive |> upd_timeout 20.0) ``F``)) ()
-          handle Timeout.TIMEOUT _ => false
+        val second = is_cex (refute (exhaustive |> upd_timeout 20.0) ``F``)
         val _ = release := true
       in
         !started andalso second
@@ -4144,6 +4141,14 @@ in
     (fn () => substrates (fn s =>
       refute (wide |> upd_substrate s |> only [Random]) wrap_goal
       |> cex_where (certified_at ``w : 256 word`` (top_word 256))))
+
+  (* At the sign bit, [w + 1w] is a big negative odd number, which an
+     arithmetic shift must round down. *)
+  val _ = test "256-bit arithmetic shift right rounds down" (fn () =>
+    substrates (fn s =>
+      not (is_cex (refute (wide |> upd_substrate s |> only [Exhaustive]
+                             |> upd_certify false)
+        ``!w : 256 word. EVEN (w2n w) ==> (w + 1w) >> 1 = w >> 1``))))
 
   (* [word_msb] unfolds through [dimindex], which only Compute runs, so
      the substrate is left to the default choice. *)
@@ -8162,12 +8167,12 @@ val _ = mf_test "a goal ended in a preprocessing pass names the pass and counts"
     let
       fun observe text =
         if String.isPrefix "choosing binary integers over " text then
-          OS.Process.sleep (Time.fromReal 3.0)
+          OS.Process.sleep (Time.fromReal 30.0)
         else ()
       val _ = MFP.pass_observer := observe
       val result = Portable.finally
         (fn () => MFP.pass_observer := (fn _ => ()))
-        (fn () => refute (mf |> upd_timeout 1.0)
+        (fn () => refute (mf |> upd_timeout 10.0)
            ``zz_cached (x : num) = x + x``) ()
     in
       unknown_with "timed out" result andalso
