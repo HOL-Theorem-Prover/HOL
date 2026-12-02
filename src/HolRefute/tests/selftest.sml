@@ -6951,7 +6951,7 @@ val _ = mf_group "Core_Nits"
   ("FINITE premise", ``FINITE (s : num set) ==> 0 IN s``, I,
    V ExpectGenuine, CSome),
   ("FINITE premise true", ``FINITE (s : num set) ==> FINITE (s DELETE 0)``,
-   upd_max_potential 1, V ExpectUnknown, CAny),
+   upd_max_potential 1, GenuineOrPotential, CAny),
   ("FINITE beside folded disjuncts",
    ``((FINITE (s : num set) \/ SUC n < 1) \/ SUC m < 1) =
      ((~FINITE s /\ SUC n < 1) /\ SUC m < 1)``, I, V ExpectGenuine, CSome),

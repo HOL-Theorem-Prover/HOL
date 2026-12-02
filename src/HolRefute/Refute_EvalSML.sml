@@ -394,10 +394,10 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
 
   val before_extract = ref (fn (_ : Refute_Eval.strategy) => ())
 
-  (* Extraction needs no lock: it builds its state per call and reads
-     only synchronized or unchanging shared state.  Exhaustive's
-     extraction waits, off its clock, for random's, so the two don't
-     share the cores random needs to check its counterexample in time. *)
+  (* Extraction builds its state per call; only [compile_install] takes
+     [compiler_mutex].  Exhaustive's extraction waits, off its clock, for
+     random's, so the two don't share the cores random needs to check its
+     counterexample in time. *)
   fun compile_problem extract (config : Refute_Core.config) strategy problem =
     let
       fun extraction () = (!before_extract strategy;
