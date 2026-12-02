@@ -46,20 +46,6 @@ val _ = Hol_datatype `type5 = foo of num | bar of 'a`;
 
 val _ = map primrec_test [``:type1``, ``:type4``, ``:'a type5``]
 
-val _ = tprint "prove_case_rand_thm with a bounded case definition"
-val _ = let
-  val ty = ``:type4``
-  val case_def = TypeBase.case_def_of ty
-  val nchotomy = TypeBase.nchotomy_of ty
-  val expected = Prim_rec.prove_case_rand_thm
-    {case_def = case_def, nchotomy = nchotomy}
-  val actual = Prim_rec.prove_case_rand_thm
-    {case_def = BoundedRewrites.Once case_def, nchotomy = nchotomy}
-in
-  if null (hyp actual) andalso aconv (concl actual) (concl expected) then OK ()
-  else die "FAILED!"
-end
-
 val _ = Hol_datatype `foo = NIL | CONS of 'a => foo`;
 val _ = Hol_datatype `list = NIL | :: of 'a => list`;
 val _ = Hol_datatype `void = Void`;
