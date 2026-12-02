@@ -95,7 +95,13 @@ require('hol4').setup {
   -- `limit`: most results a theorem search asks for. `width`: columns the
   -- server lays each statement out at. Defaults to about half the editor,
   -- which is roughly what a picker's preview window gets
-  search = { limit = 200, width = nil },
+  search = {
+    limit = 200,
+    width = nil,
+    -- In the picker: copy the selected theorem's name, or write it into the
+    -- window the search was started from. `false` turns one off
+    keys = { copy = '<C-y>', insert = '<C-o>' },
+  },
   hover_width = nil, -- columns hovers are laid out to. Defaults to the server's
 }
 ```

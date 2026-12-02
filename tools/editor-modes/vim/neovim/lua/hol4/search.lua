@@ -9,6 +9,7 @@ local M = {}
 ---@field mode hol4.SearchMode
 ---@field limit integer
 ---@field title string
+---@field origin? integer window the search was started from
 
 -- Split the prompt into the server's selectors, which narrow each other.
 -- `'thy'` picks a theory, and ``` ``term`` ``` a term pattern, by either
@@ -98,6 +99,119 @@ end
 
 M._width = width
 
+--- The theory a script builds, from its name: `listScript.lua` is not
+--- one, `listScript.sml` makes `list`.
+---@param buf integer
+---@return string?
+local function script_theory(buf)
+  local name = vim.api.nvim_buf_get_name(buf)
+  return name ~= ''
+      and vim.fn.fnamemodify(name, ':t'):match('^(.+)Script%.sml$')
+    or nil
+end
+
+--- How to write a hit in the script that WIN is showing:
+--- `arithmeticTheory.ADD_COMM`, or the bare name for a theorem that
+--- script is itself proving, where there is no `arithmeticTheory`
+--- structure yet and the qualified form is the one that will not
+--- compile. Qualifying is otherwise the safe direction: it wants the
+--- theory on the load path, not an `open`.
+---@param h hol4.SearchHit
+---@param win? integer the window the search was started from
+---@return string
+local function reference(h, win)
+  local own = win
+    and vim.api.nvim_win_is_valid(win)
+    and script_theory(vim.api.nvim_win_get_buf(win))
+  if own and own == h.theory then return h.name end
+  return (h.theory or '') .. 'Theory.' .. h.name
+end
+
+M._reference = reference
+
+--- Put a hit's name where the next command can use it: the unnamed
+--- register always, and the clipboard when there is one to write to.
+---@param h hol4.SearchHit
+---@param win? integer
+local function copy_name(h, win)
+  local text = reference(h, win)
+  vim.fn.setreg('"', text)
+  -- Guarded: without a provider, writing `+` is an error rather than
+  -- a no-op, and the unnamed register has already taken the name.
+  if vim.fn.has('clipboard') == 1 then vim.fn.setreg('+', text) end
+  vim.notify('hol4: copied ' .. text)
+end
+
+--- Write a hit's name into the window the search was started from, at
+--- that window's own cursor.
+---
+--- Through the window, not the buffer: a picker takes the cursor with
+--- it, and the position a user means is the one they left behind. The
+--- picker's own window is gone by the time this runs -- both pickers
+--- close before an action that edits -- so the window is the one
+--- captured when the search was opened, and it may since have been
+--- closed.
+---@param h hol4.SearchHit
+---@param win? integer
+local function insert_name(h, win)
+  if not (win and vim.api.nvim_win_is_valid(win)) then
+    vim.notify('hol4: no window to insert into', vim.log.levels.WARN)
+    return
+  end
+  local text = reference(h, win)
+  vim.api.nvim_win_call(win, function()
+    -- `nvim_put' with no newline puts the text at the cursor and
+    -- leaves the cursor on its last character, which is where typing
+    -- should carry on from.
+    vim.api.nvim_put({ text }, 'c', true, true)
+  end)
+  vim.api.nvim_set_current_win(win)
+  vim.notify('hol4: inserted ' .. text)
+end
+
+M._insert_name = insert_name
+M._copy_name = copy_name
+
+--- The keys for those two, from the options.
+---@return { copy: hol4.Keys, insert: hol4.Keys }
+local function action_keys()
+  local keys = require('hol4').opts.search.keys or {}
+  return { copy = keys.copy, insert = keys.insert }
+end
+
+--- Iterate a `hol4.Keys`: a string is one key, a list is several, and
+--- `false` or nil is none at all, which is how a user turns a binding
+--- off.
+---@param keys? hol4.Keys
+---@return fun(): string?
+local function each_key(keys)
+  local list = (type(keys) == 'table' and keys)
+    or (type(keys) == 'string' and { keys })
+    or {}
+  local i = 0
+  return function()
+    i = i + 1
+    return list[i]
+  end
+end
+
+M._each_key = each_key
+
+--- The same two keys in the shape `Snacks.picker` wants: a map from
+--- the key to the name of an action, bound in both modes because the
+--- picker's input starts in insert and `<Esc>` leaves it in normal.
+---@return table<string, table>
+local function snacks_keys()
+  local keys, out = action_keys(), {}
+  for lhs in each_key(keys.copy) do
+    out[lhs] = { 'hol_copy_name', mode = { 'n', 'i' } }
+  end
+  for lhs in each_key(keys.insert) do
+    out[lhs] = { 'hol_insert_name', mode = { 'n', 'i' } }
+  end
+  return out
+end
+
 ---@param client vim.lsp.Client
 ---@param buf integer
 ---@param prompt string
@@ -164,6 +278,19 @@ local function snacks(client, buf, q)
       if ctx.item.file then return Snacks.picker.preview.file(ctx) end
       return Snacks.picker.preview.preview(ctx)
     end,
+    actions = {
+      hol_copy_name = function(picker, item)
+        picker:close()
+        if item then copy_name(item.hit, q.origin) end
+      end,
+      hol_insert_name = function(picker, item)
+        -- Closed first: the picker owns the current window while it is
+        -- up, and `insert_name' ends by selecting the one it wrote to.
+        picker:close()
+        if item then insert_name(item.hit, q.origin) end
+      end,
+    },
+    win = { input = { keys = snacks_keys() } },
   }
 end
 
@@ -251,12 +378,28 @@ local function telescope(client, buf, q)
           })
         end,
       },
-      attach_mappings = function(prompt_bufnr)
+      attach_mappings = function(prompt_bufnr, map)
         -- Nowhere to jump for a theorem without a recorded source
         actions.select_default:replace_if(function()
           local entry = action_state.get_selected_entry()
           return entry ~= nil and entry.filename == nil
         end, function() actions.close(prompt_bufnr) end)
+        -- The name is what a search is usually asked for: to write
+        -- into the proof underway.
+        local function act(fn)
+          return function()
+            local entry = action_state.get_selected_entry()
+            actions.close(prompt_bufnr)
+            if entry then fn(entry.value, q.origin) end
+          end
+        end
+        local keys = action_keys()
+        for lhs in each_key(keys.copy) do
+          map({ 'i', 'n' }, lhs, act(copy_name))
+        end
+        for lhs in each_key(keys.insert) do
+          map({ 'i', 'n' }, lhs, act(insert_name))
+        end
         return true
       end,
     })
@@ -318,6 +461,11 @@ function M.open(opts)
     mode = mode,
     limit = opts.limit or require('hol4').opts.search.limit or 200,
     title = mode == 'term' and 'HOL theorems by term' or 'HOL theorems by name',
+    -- The window the search was asked from, for the key that writes a
+    -- name back into it.  Taken now: a picker takes the cursor with
+    -- it, so by the time the key is pressed this is no longer the
+    -- current window.
+    origin = vim.api.nvim_get_current_win(),
   }
 
   local picker = opts.picker or require('hol4').opts.picker
@@ -327,6 +475,15 @@ function M.open(opts)
       or 'select'
   end
   if picker == 'snacks' then
+    -- Asked for by name, snacks may not have been loaded yet: the
+    -- auto-detection above reads the global, and `snacks()' indexes
+    -- it, so without this an explicit `picker = "snacks"' under lazy
+    -- loading is an "attempt to index global 'Snacks'".
+    pcall(require, 'snacks')
+    if not rawget(_G, 'Snacks') then
+      vim.notify('hol4: snacks.nvim is not available', vim.log.levels.WARN)
+      return select(client, buf, q)
+    end
     snacks(client, buf, q)
   elseif picker == 'telescope' then
     telescope(client, buf, q)

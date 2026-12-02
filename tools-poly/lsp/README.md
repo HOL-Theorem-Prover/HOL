@@ -1788,7 +1788,8 @@ the name *that* script needs: `arithmeticTheory.ADD_COMM` from
 elsewhere, and the bare name for a theorem the script is itself
 proving, where there is no `arithmeticTheory` structure yet.  `RET`
 still visits where a theorem was proved.  The Neovim plugin's picker
-has no equivalent yet.
+has the same two on `<C-y>` and `<C-o>` (`search.keys` to rebind, or
+`false` to turn one off).
 
 `M-h M-C` (`hol-lsp-retry-compile`) is LSP-only — it has no
 `*HOL*`-process counterpart.  `M-h M-m` is `holmake` in both: a server
