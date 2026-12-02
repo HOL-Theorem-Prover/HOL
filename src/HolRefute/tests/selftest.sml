@@ -7662,11 +7662,16 @@ local
   fun eval_stuck ({Name, ...} : W.row) args =
     Name = "word_replicate" andalso List.hd args = 0
 
-  (* A quotient by the zero word is an unknown value in the row.  EVAL
-     leaves [x // 0w] as [n2w (x DIV 0)] but gives [0w] for [0w // 0w] in
-     this session, so no EVAL value is compared there. *)
+  (* A zero divisor gives HOL's value by [DIV_0] and [MOD_0]: [0w] for a
+     quotient, the dividend for a remainder.  EVAL leaves [x // 0w] as
+     [n2w (x DIV 0)], so those tuples are compared with that value. *)
   fun by_zero ({Name, ...} : W.row) args =
-    (Name = "word_div" orelse Name = "word_quot") andalso List.nth (args, 1) = 0
+    if List.length args = 2 andalso List.nth (args, 1) = 0 then
+      if Name = "word_div" orelse Name = "word_quot" then SOME 0
+      else if Name = "word_mod" orelse Name = "word_rem" then
+        SOME (List.hd args)
+      else NONE
+    else NONE
 
   (* [row] agrees with EVAL on every tuple of samples at one instance *)
   fun conforms (row : W.row) widths =
@@ -7693,7 +7698,8 @@ local
           val agrees =
             if over_bound row args then expected = NONE
             else if eval_stuck row args then expected = SOME 0
-            else if by_zero row args then expected = NONE
+            else if Option.isSome (by_zero row args) then
+              expected = by_zero row args
             else
               (* EVAL leaves a numeral above the width as it is ([2w] at
                  one bit), so a word result is compared modulo 2^width *)

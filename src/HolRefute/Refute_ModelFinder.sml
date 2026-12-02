@@ -1216,8 +1216,13 @@ fun run_instance deadline started (config : Refute_Core.config)
                        (which could be merely Potential), and consume
                        exactly one genuine slot before dropping the
                        remaining unsound problems.  Upstream never promotes
-                       a liberal model. *)
+                       a liberal model.  Once a genuine model has ended
+                       the potential search, a liberal model that arrives
+                       later in the same session is not reconstructed. *)
                     val (promoted, kept) =
+                      if found_really_genuine andalso max_potential <= 0
+                      then (false, 0)
+                      else
                       case reconstruct problem bounds of
                           SOME cex =>
                             if certainty_is_genuine (#certainty cex) then

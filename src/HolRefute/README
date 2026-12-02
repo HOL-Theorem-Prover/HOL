@@ -57,7 +57,11 @@ Verdicts and trust
   values are replayed by `Refute_Cert_Model` (Skolem provenance, bindings,
   bounded synthesis, one-layer cases, single-property induction, tautology,
   Presburger, `REAL_ARITH`); replay is deterministic and fail-closed and
-  never weakens the encoding-derived certainty.
+  never weakens the encoding-derived certainty.  A model replay stops as
+  `memory-exhausted` when the process's live heap grows 3 GiB above its
+  size at the replay's start; other threads' allocations count too, so
+  concurrent backends can stop a replay early, leaving its model
+  uncertified as a deadline would.
 * SETTLED, do not revisit without the owner: Refute trusts Kodkodi exactly
   as Nitpick trusts Kodkod and is never stricter.  A model-finder verdict is
   decided by the encoding (`Refute_ModelFinder_Model.fallback_certainty`),
@@ -231,8 +235,8 @@ orders, `n2w`/`w2n` and `ORD`/`CHR` keep Kodkod's integer encoding, and
 the other rows (division, remainder, `word_log2`, ...) are read from
 their tables.  So is `word_exp` with an exponent above 1024, never
 computed.  A carrier below its exact size never supports
-`NoCounterexample`, nor does a table entry HOL leaves unspecified (a
-zero divisor, `word_log2 0w`).
+`NoCounterexample`, nor does a table entry HOL leaves unspecified
+(`word_log2 0w`).
 A typedef over `:num` or `:int` also disables smart binarization.
 
 Only the equations a user wrote are harvested for a function: HOL4

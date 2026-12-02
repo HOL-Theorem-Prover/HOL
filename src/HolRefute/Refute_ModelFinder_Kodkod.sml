@@ -3361,7 +3361,7 @@ fun assemble_variant_in
     val need_us = map
       (MFNT.choose_reps_in_nut scope unsound rep_table false) need_us
     (* An entry a word table leaves unspecified
-       (a zero divisor) is an absent optional too, so it vetoes exhaustion
+       ([word_log2 0w]) is an absent optional too, so it vetoes exhaustion
        the same way.  A table too large to emit is rejected anyway. *)
     fun unspecified_table (MFNT.Cst (MFNT.WordTable (name, columns), _, _)) =
           (case Words.find_named name of

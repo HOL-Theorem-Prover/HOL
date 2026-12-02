@@ -349,7 +349,7 @@ struct
                       definition constraining nothing. *)
                    let val (name, ty) = Term.dest_var candidate
                    in
-                     if def andalso not (is_wide_tuple ty) andalso
+                     if def andalso
                         not (List.exists (Term.aconv candidate) shared)
                      then candidate
                      else

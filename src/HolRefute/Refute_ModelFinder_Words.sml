@@ -36,9 +36,10 @@ fun from_bits bs =
 fun popcount a = if a = 0 then 0 else IntInf.mod (a, 2) + popcount (IntInf.div
   (a, 2))
 
-(* The unspecified divisor is 0: HOL's [DIV] and [MOD] leave it open. *)
-fun divide a b = if b = 0 then NONE else SOME (IntInf.div (a, b))
-fun remainder a b = if b = 0 then NONE else SOME (IntInf.mod (a, b))
+(* A zero divisor follows HOL's [DIV_0] and [MOD_0]: [k DIV 0 = 0] and
+   [k MOD 0 = k]. *)
+fun divide a b = SOME (if b = 0 then 0 else IntInf.div (a, b))
+fun remainder a b = SOME (if b = 0 then a else IntInf.mod (a, b))
 
 (* HOL's [word_quot] and [word_rem]: divide the magnitudes, then negate the
    result when the signs differ (the remainder takes the dividend's sign). *)

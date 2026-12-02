@@ -41,7 +41,7 @@ sig
   val build_table : row -> column list -> table
 
   (* Whether some argument tuple of the columns has a value HOL leaves
-     unspecified (a zero divisor, [word_log2 0w]). *)
+     unspecified ([word_log2 0w]). *)
   val has_unspecified_entry : row -> column list -> bool
 
   (* The registry, one line per row. *)

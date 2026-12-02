@@ -2674,9 +2674,17 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                (List.exists should_use_binary_ints all_axioms andalso
                 not (List.exists vetoes_binarization all_axioms)))
       val box = List.exists (fn (_, value) => value <> SOME false) boxes
+      val needed_terms =
+        case needs of
+            SOME terms => map (MFH.unfold_defs_in_term context) terms
+          | NONE => []
+      (* The needed values pass through [uncurry_term] too, so the table
+         is built from them as well: a constant they apply to fewer
+         arguments than the axioms do is uncurried at that arity. *)
       val uncurry_terms =
-        if binarize then map binarize_nat_and_int_in_term all_axioms
-        else all_axioms
+        if binarize then
+          map binarize_nat_and_int_in_term (all_axioms @ needed_terms)
+        else all_axioms @ needed_terms
       val uncurry_table =
         if box then
           let
@@ -2709,10 +2717,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       val shared_variables =
         if box then
           List.concat (map (Term.free_vars o before_box)
-            (nondefinitions @
-             (case needs of
-                  SOME terms => map (MFH.unfold_defs_in_term context) terms
-                | NONE => [])))
+            (nondefinitions @ needed_terms))
         else []
       fun do_middle definitional term =
         if box then
@@ -2722,8 +2727,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       val need_ts =
         case needs of
             (* counted *)
-            SOME terms => map_counted "boxing the needed values" (fn term =>
-              do_middle false (MFH.unfold_defs_in_term context term)) terms
+            SOME _ => map_counted "boxing the needed values"
+              (do_middle false) needed_terms
           (* Upstream leaves automatic needed-value inference as a FIXME.
              NONE therefore deliberately enables no needed-value reasoning. *)
           | NONE => []

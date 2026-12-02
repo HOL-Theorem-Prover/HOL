@@ -135,7 +135,12 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
      until the heap is full and the collector thrashes to the deadline,
      which on a goal whose model is found early costs the rest of the call
      and every later goal in the same process.  What the session already
-     held is not the replay's, so it does not count.  The heap is only
+     held when the replay started does not count.  The heap is the
+     process's, though: what other threads (a backend or another
+     certification running at the same time) allocate during the replay
+     counts too, so under such load a replay can stop early.  Its model
+     then stays uncertified, as after a deadline, and keeps the certainty
+     its encoding gave it.  The heap is only
      inspected when it is larger than the limit, after a full collection,
      so garbage does not count either. *)
   val replay_live_heap_limit = Int.toLarge 3 * 1024 * 1024 * 1024

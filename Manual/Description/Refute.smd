@@ -189,11 +189,17 @@ val it =
 ```
 
 With `upd_falsify false`, `kodkod` searches for a model of the goal
-instead, reporting `Model` or `NoModel`.  A word of width `w` is
-encoded exactly as `2^w` atoms, up to 1024 (width 10); `:char` as 256
-atoms.  Word constants other than literals, `n2w`, `w2n`, arithmetic,
-bitwise operations, shifts and comparisons are refused, as is a word
-or character goal with binary integers forced on.
+instead, reporting `Model` or `NoModel`.  A word of any width, and
+`:char`, is searched on a value-list carrier: `k` atoms stand for the
+`k` values nearest 0 and the goal's literals of that type, and where
+all `2^w` values fit in 1024 atoms (256 for `:char`) the exact carrier
+is searched last.  A word operation with a row in the registry
+`Refute_ModelFinder_Words` (arithmetic, division, bitwise operations,
+shifts, comparisons, `n2w`, `w2n`, `ORD`, `CHR` and more) is computed
+from a table over the carrier's values; any other word constant is an
+unknown value, named in the reasons.  Only an exact carrier can give
+`NoCounterexample`.  A word or character goal with binary integers
+forced on is refused.
 
 ### What testing can reach
 
@@ -451,8 +457,9 @@ directory; there are none for Apple Silicon.
 * Smart generators do not complement recursive relations; function
   inversion covers only self-recursive functions.
 * `upd_use_subtype` does not reach inside other types, such as `t list`.
-* The model finder refuses word widths above 10 and unsupported word
-  constants.  `WF`, `CARD`, `SUM_IMAGE`, `WFREC`, `FAPPLY` and Hilbert
+* The model finder searches a word wider than 10 bits on a partial
+  carrier, which never gives `NoCounterexample`, and treats a word
+  constant with no registry row as an unknown value.  `WF`, `CARD`, `SUM_IMAGE`, `WFREC`, `FAPPLY` and Hilbert
   choice are encoded approximately, which can cost a goal its
   `NoCounterexample` or its `Genuine` certainty.
 
