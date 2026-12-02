@@ -19,6 +19,20 @@ set -eu
 cat > /dev/null
 first() { printf '*** PROBLEM 1 ***\n---OUTCOME---\nUNSATISFIABLE\n\n'; }
 sat() { printf '*** PROBLEM 2 ***\n---OUTCOME---\nSATISFIABLE\n\n'; }
+spawn_failure() {
+  printf '%s\n' \
+    "Solve error: SAT solver aborted: java.io.IOException: Cannot run program \"/opt/provers/bin/minisat\": Failed to exec spawn helper: pid: $1, signal: 15, error: 0 (none) " \
+    'Possible reasons:' \
+    '  - Spawn helper ran into JDK version mismatch' \
+    '  - Spawn helper ran into unexpected internal error' \
+    '  - Spawn helper was terminated by another process' \
+    'Possible solutions:' \
+    '  - Restart JVM, especially after in-place JDK updates' \
+    '  - Check system logs for JDK-related errors' \
+    '  - Re-install JDK to fix permission/versioning problems' \
+    '  - Switch to legacy launch mechanism with -Djdk.lang.Process.launchMechanism=VFORK' \
+    '' >&2
+}
 pad() {
   bytes=$1
   {
@@ -42,9 +56,34 @@ case "$FORL_LIMIT_CASE" in
     while [ ! -s "$FORL_PIDFILE" ]; do /bin/sleep 0.01; done
     first
     exec /bin/sleep 60 ;;
+  cut)
+    # Killed at the deadline, the JVM fails the SAT launches and reads it
+    # was in, and its own timer may still print.
+    printf 'Solve error: before.\n' >&2
+    trap 'spawn_failure 101; spawn_failure 102
+          printf "Solve error: invalid minisat output (unknown result).\nRan out of time\n" >&2
+          echo stopped > "$FORL_LIMITFILE"
+          exit 143' TERM
+    first
+    /bin/sleep 60 &
+    wait $! ;;
+  timer|timer_model)
+    # Stopped by its own timer, Kodkodi prints this line and exits 2.
+    first
+    if [ "$FORL_LIMIT_CASE" = timer_model ]; then
+      printf '*** PROBLEM 2 ***\n---OUTCOME---\nSATISFIABLE\n\n---INSTANCE---\nrelations: {r0 = [[A0, A0]]}\n\n'
+      printf 'EXIT\n\n' >&2
+    else
+      printf 'Solve error: before.\n' >&2
+    fi
+    printf 'Ran out of time\n' >&2
+    spawn_failure 101
+    exit 2 ;;
   errors)
     first
-    printf 'Solve error: boom.\nSolve error: boom.\nSolve error: other.\n' >&2
+    printf 'Solve error: boom.\nSolve error: boom.\nSolve error: other.\nstandalone notice\n' >&2
+    spawn_failure 101
+    spawn_failure 101
     # A stack trace's frames, and two lines alike in their quoted prefix.
     printf 'java.lang.IllegalStateException: bad\n\tat a.B.c(B.java:1)\n\tat a.B.d(B.java:2)\n\t... 3 more\n' >&2
     long=$(printf '%090d' 0)
@@ -82,8 +121,8 @@ else
 fi
 LAUNCHER
 chmod +x "$scratch/launcher"
-for mode in stdout stdout_marker stderr stream stubborn deadline errors \
-    malformed limit split; do
+for mode in stdout stdout_marker stderr stream stubborn deadline cut timer \
+    timer_model errors malformed limit split; do
   FORL_LIMIT_CASE="$mode" HOL4_KODKODI_EXEC="$scratch/launcher" \
     FORL_PIDFILE="$scratch/pid" FORL_LIMITFILE="$scratch/limit" \
     "$HOLDIR/bin/hol" --gcthreads=1 run forl_limits

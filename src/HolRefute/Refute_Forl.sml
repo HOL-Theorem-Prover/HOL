@@ -944,12 +944,19 @@ structure Refute_Forl :> Refute_Forl = struct
   val instance_marker = "---INSTANCE---\n"
 
   (* Solver output is not ours to quote at length. A diagnostic that
-     embeds any of it shows an excerpt only. *)
+     embeds any of it shows an excerpt only: its start and, since a Java
+     message ends with the detail (an exit code or a signal), its end. *)
   val max_quoted_output = 80
+  val quoted_tail = 30
 
   fun quote_output text =
-    if String.size text <= max_quoted_output then text
-    else String.substring (text, 0, max_quoted_output) ^ "..."
+    let val size = String.size text
+    in
+      if size <= max_quoted_output then text
+      else
+        String.substring (text, 0, max_quoted_output - quoted_tail) ^
+        "..." ^ String.extract (text, size - quoted_tail, NONE)
+    end
 
   (* Raised where the transcript stops in the middle of a section.  What
      was written before that point is still sound, so [parse_output] keeps
@@ -1473,14 +1480,45 @@ structure Refute_Forl :> Refute_Forl = struct
       (String.isPrefix "... " text andalso String.isSuffix " more" text)
     end
 
+  (* The JDK's spawn-helper failure is one message over ten lines: the
+     lines after its first are its own. *)
+  fun jdk_continuation line =
+    line = "Possible reasons:" orelse line = "Possible solutions:" orelse
+    String.isPrefix "  - " line
+
+  (* What Kodkodi writes once it is stopped is how a stopped batch ends,
+     not a solver error: the dying JVM reports every external SAT launch or
+     read it was in the middle of as failed.
+     It was stopped either by [cancel], [cut_at] bytes into its stderr, or
+     by its own timer, which prints "Ran out of time". *)
+  fun before_stop cut_at error_text =
+    let
+      val text = case cut_at of
+          SOME bytes =>
+            String.substring (error_text, 0,
+              Int.min (bytes, String.size error_text))
+        | NONE => error_text
+      fun upto_timer [] = []
+        | upto_timer (line :: rest) =
+            if trim_line line = "Ran out of time" then []
+            else line :: upto_timer rest
+    in
+      String.concatWith "\n"
+        (upto_timer (String.fields (fn character => character = #"\n") text))
+    end
+
   fun error_counts error_text =
     let
+      (* JDK messages can end in a space. *)
       fun clean line =
         remove_prefix "Error: "
-          (remove_prefix "Solve error: " (remove_suffix "." line))
+          (remove_prefix "Solve error: " (remove_suffix "."
+             (Substring.string (Substring.dropr Char.isSpace
+                (Substring.full line)))))
       val lines = List.filter
         (fn line => line <> "" andalso line <> "EXIT" andalso
-                    not (stack_frame line))
+                    not (stack_frame line) andalso
+                    not (jdk_continuation line))
         (List.map clean (trim_split_lines error_text))
       fun add line [] = [(line, 1)]
         | add line ((message, n) :: rest) =
@@ -1623,13 +1661,22 @@ structure Refute_Forl :> Refute_Forl = struct
                     let val status = Unix.reap proc
                     in reaped := true; exit_code status end) ()
               | _ => 0
+          (* How much of its stderr Kodkodi had written when it was
+             cancelled ([before_stop]). *)
+          val cut_at = ref (NONE : int option)
+          fun stderr_size () =
+            Position.toInt (Posix.FileSys.ST.size
+              (Posix.FileSys.stat error_path))
+            handle Interrupt => raise Interrupt | _ => 0
           (* A session cancelled before it started never starts. *)
           fun cancel () =
             case (!reaped, !process) of
                 (_, NONE) => stopped := true
               | (true, _) => ()
               | (false, SOME proc) =>
-                  ((Unix.kill (proc, Posix.Signal.term)
+                  ((if Option.isSome (!cut_at) then ()
+                    else cut_at := SOME (stderr_size ()));
+                   (Unix.kill (proc, Posix.Signal.term)
                       handle Interrupt => raise Interrupt | _ => ());
                    (ignore (reap ())
                       handle Interrupt => raise Interrupt | _ => ()))
@@ -1747,10 +1794,17 @@ structure Refute_Forl :> Refute_Forl = struct
                 | NONE => (cancel (); 2)
               val _ = read_more ()
               val truncated = parse_new (!output_truncated)
-              val (errors, errors_truncated) =
+              val (all_errors, errors_truncated) =
                 read_output error_path
                 handle Interrupt => raise Interrupt | _ => ("", false)
-              val solver_message = first_error errors
+              val errors = before_stop (!cut_at) all_errors
+              (* With nothing before the stop, the first line after it is
+                 the message, so a batch its own timer stopped after a
+                 model ends with one and is not cached ([submit]). *)
+              val solver_message =
+                case first_error errors of
+                    "" => first_error all_errors
+                  | message => message
               val message = String.concatWith "; "
                 (List.filter (fn text => text <> "")
                   [solver_message,
@@ -1763,9 +1817,9 @@ structure Refute_Forl :> Refute_Forl = struct
                    if errors_truncated then "Kodkodi stderr was truncated"
                    else ""])
               val _ =
-                if errors <> "" andalso Refute_Core.Private.enabled 2
+                if all_errors <> "" andalso Refute_Core.Private.enabled 2
                 then Refute_Core.Private.warn "Refute_Forl"
-                  "submit" errors
+                  "submit" all_errors
                 else ()
               val ending =
                 if natural_code = NONE then Cut

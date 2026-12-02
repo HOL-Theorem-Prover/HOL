@@ -121,17 +121,56 @@ val _ =
         (events = [Unsat 0] andalso #ending ended = Cut andalso
          not (alive ()))
     end
+  else if mode = "cut" then
+    let
+      (* The launcher marks this file once it has written its errors. *)
+      val marker = valOf (OS.Process.getEnv "FORL_LIMITFILE")
+      val _ = OS.FileSys.remove marker handle OS.SysErr _ => ()
+      val (events, ended) = solve_for 4 256 [problem, problem]
+    in
+      check "what the solver writes once it is cut is not counted as errors"
+        (events = [Unsat 0] andalso #ending ended = Cut andalso
+         #errors ended = [("before", 1)] andalso
+         OS.FileSys.access (marker, []))
+    end
+  else if mode = "timer" then
+    let val (events, ended) = solve 256 [problem, problem]
+    in
+      check "what the solver writes from its own timeout on is not counted"
+        (events = [Unsat 0] andalso #ending ended = Cut andalso
+         #errors ended = [("before", 1)])
+    end
+  else if mode = "timer_model" then
+    let
+      val first = solve 256 [problem, problem]
+      (* Kodkodi would run again: the stopped batch is not cached. *)
+      val again = with_backend (fn _ =>
+                    static_session [Ended {ending = Finished, message = "",
+                                           errors = []}])
+                    (fn () => solve 256 [problem, problem])
+    in
+      check "a batch its own timer stopped after a model is not cached"
+        (case first of
+             ([Unsat 0, Sat (1, _)], {ending = Finished, errors = [], ...}) =>
+               #1 again = []
+           | _ => false)
+    end
   else if mode = "errors" then
     let
       val (events, ended) = solve 256 [problem, problem, problem]
-      (* Messages are quoted to 80 characters. *)
-      val long = CharVector.tabulate (80, fn _ => #"0") ^ "..."
+      (* Messages are quoted to 80 characters: their start and their end. *)
+      val zeros = CharVector.tabulate (50, fn _ => #"0")
+      fun long last =
+        zeros ^ "..." ^ CharVector.tabulate (29, fn _ => #"0") ^ last
+      val spawn = "SAT solver aborted: java.io.IOException: Cannot ru" ^
+                  "...1, signal: 15, error: 0 (none)"
     in
       check "errors are counted by message and the batch ended by itself"
         (events = [Unsat 0] andalso #ending ended = Finished andalso
          #errors ended = [("boom", 2), ("other", 1),
+                          ("standalone notice", 1), (spawn, 2),
                           ("java.lang.IllegalStateException: bad", 1),
-                          (long, 1), (long, 1)])
+                          (long "x", 1), (long "y", 1)])
     end
   else if mode = "malformed" then
     check "a result before an unreadable block is kept"
