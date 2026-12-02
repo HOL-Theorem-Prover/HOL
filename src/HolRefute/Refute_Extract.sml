@@ -4794,41 +4794,38 @@ structure Refute_Extract :> Refute_Extract = struct
             Refute_Gen.GenDatatype {constrs, ...} =>
               #2 (List.nth (constrs, id))
           | _ => []
-      fun exact_entries_in target_ty ty
+      (* Every (depth, type) shape under the rows, once.  The shapes are
+         shared by depth and type, so a walk of every path through them is
+         exponential in the depth. *)
+      fun add_shape ty
             (shape as Refute_Narrow.Narrowing_sum_of_products
-              {depth, depth_stable, alternatives, ...}) =
-        let
-          fun one alternative =
-            (if Util.same_type target_ty ty then
-               case #exact alternative of
-                   SOME value =>
-                     [((depth, #id alternative), depth_stable, value)]
-                 | NONE => []
-             else []) @
-            List.concat (ListPair.mapEq (fn (arg_ty, argument) =>
-              exact_entries_in target_ty arg_ty argument)
-              (argument_types ty (#id alternative), #arguments alternative))
-        in
-          List.concat (map one alternatives)
-        end
-      fun exact_entries_in_rows ty =
-        List.concat (map (fn row =>
-          List.concat (ListPair.mapEq (fn (row_ty, shape) =>
-            exact_entries_in ty row_ty shape) (types, row)))
-          shape_rows)
-      (* Each type's entries are walked by the conversion, reconstruction
-         and replay renderers alike, so gather them once per type. *)
-      val exact_entries_memo :
-        (hol_type * ((int * int) * bool * term) list) list ref = ref []
+              {depth, alternatives, ...}) result =
+        if List.exists (fn (other_depth, other_ty, _) =>
+             depth = other_depth andalso Util.same_type ty other_ty)
+             result then result
+        else
+          let
+            fun add_alternative (alternative, result) =
+              ListPair.foldlEq (fn (arg_ty, argument, accumulated) =>
+                add_shape arg_ty argument accumulated) result
+                (argument_types ty (#id alternative),
+                 #arguments alternative)
+          in
+            List.foldl add_alternative ((depth, ty, shape) :: result)
+              alternatives
+          end
+      val distinct_shapes = List.foldl (fn (row, result) =>
+        ListPair.foldlEq (fn (ty, shape, accumulated) =>
+          add_shape ty shape accumulated) result (types, row)) [] shape_rows
       fun exact_entries_of ty =
-        case List.find (fn (other, _) => Util.same_type ty other)
-               (!exact_entries_memo) of
-            SOME (_, entries) => entries
-          | NONE =>
-              let val entries = exact_entries_in_rows ty in
-                exact_entries_memo := (ty, entries) :: !exact_entries_memo;
-                entries
-              end
+        List.concat (map (fn (_, other,
+            Refute_Narrow.Narrowing_sum_of_products
+              {depth, depth_stable, alternatives, ...}) =>
+          if Util.same_type ty other then
+            List.mapPartial (fn {id, exact, ...} =>
+              Option.map (fn value => ((depth, id), depth_stable, value))
+                exact) alternatives
+          else []) distinct_shapes)
 
       (* The shape says whether an id denotes the same value at every
          depth; only a shape that disclaims it needs the depth in the
@@ -5055,26 +5052,6 @@ structure Refute_Extract :> Refute_Extract = struct
       fun shape_binding depth (ty, shape) =
         "val " ^ shape_name depth ty ^ " =\n  " ^
         shape_source depth ty shape ^ "\n"
-      fun add_shape ty
-            (shape as Refute_Narrow.Narrowing_sum_of_products
-              {depth, alternatives, ...}) result =
-        if List.exists (fn (other_depth, other_ty, _) =>
-             depth = other_depth andalso Util.same_type ty other_ty)
-             result then result
-        else
-          let
-            fun add_alternative (alternative, result) =
-              ListPair.foldlEq (fn (arg_ty, argument, accumulated) =>
-                add_shape arg_ty argument accumulated) result
-                (argument_types ty (#id alternative),
-                 #arguments alternative)
-          in
-            List.foldl add_alternative ((depth, ty, shape) :: result)
-              alternatives
-          end
-      val distinct_shapes = List.foldl (fn (row, result) =>
-        ListPair.foldlEq (fn (ty, shape, accumulated) =>
-          add_shape ty shape accumulated) result (types, row)) [] shape_rows
       fun shape_entry_compare ((left, _, _), (right, _, _)) =
         Int.compare (left, right)
       val shape_bindings =

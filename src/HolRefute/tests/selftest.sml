@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Thirteen deliberate reaches outside the [Refute] signature.  One is a
+(* Fourteen deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -54,7 +54,11 @@ local open byteTheory in end
    representation pass's DAG ([Refute_ModelFinder_Nut]'s cache, [share_nut]
    and [expand_shared], and [Refute_ModelFinder_Kodkod.check_sharing] and
    its counters): that equal results are one node and that the shared form
-   expands to the tree pass's output cannot be seen in a verdict. *)
+   expands to the tree pass's output cannot be seen in a verdict.  The
+   fourteenth is [Refute_Extract.extract_problem], called by "narrowing
+   extracts a wide datatype's shapes once": the Poly/ML compile that
+   follows extraction has its own cost on that type, so extraction alone
+   is timed. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -2506,6 +2510,27 @@ val _ = test "a ground hit is certified" (fn () =>
   refute (nar |> upd_size 1) ``(b : bool)`` |> single_cex_where (fn c =>
     #backend c = "narrowing" andalso #substrate c = "native" andalso
     certifies ``(b : bool)`` c andalso binding_is c ``b : bool`` ``F``))
+
+(* Narrowing's shapes are shared by depth and type, so extraction reads
+   each once: at size 10 this type's shapes unfold to about 8^10 nodes,
+   which a walk of every path never finishes. *)
+val _ = Datatype.Datatype
+  `rf_wide = RFWLeaf bool
+           | RFWNode rf_wide rf_wide rf_wide rf_wide
+                     rf_wide rf_wide rf_wide rf_wide`
+
+val _ = test "narrowing extracts a wide datatype's shapes once" (fn () =>
+  let
+    val t = ``t : rf_wide``
+    val problem = Refute_Eval.Pnf
+      {prefix = [(Refute_Eval.Forall, t)], body = ``^t <> RFWLeaf F``}
+  in
+    case Timeout.apply (Time.fromReal 10.0)
+           (Refute_Extract.extract_problem (nar |> upd_size 10)
+              Refute_Eval.Narrowing) problem of
+        Refute_EvalSML.Extracted _ => true
+      | Refute_EvalSML.ExtractionFailed _ => false
+  end handle Timeout.TIMEOUT _ => false)
 
 val _ = test "a partial hit keeps its hole and is certified" (fn () =>
   let
