@@ -392,6 +392,19 @@ in
   ]
 end;
 
+val _ = let
+  val x = mk_var ("x",bool)
+  val leaves = List.tabulate (100,fn i => mk_var ("p" ^ Int.toString i,bool))
+  val duplicates = [“!u:bool. x \/ u”, “!v:bool. x \/ v”]
+  val tm = mk_exists (x,list_mk_conj (mk_eq (x,T) :: leaves @ duplicates))
+  val th = Unwind.UNWIND_EXISTS_CONV tm
+  val names = map (#1 o dest_var o #1 o dest_forall)
+                (List.drop (strip_conj (rhs (concl th)), length leaves))
+in
+  tprint "UNWIND_EXISTS_CONV keeps the first alpha-equivalent binder name";
+  if names = ["u","u"] then OK () else die (String.concatWith ", " names)
+end
+
 fun printgoal (asms,w) =
     "([" ^ String.concatWith "," (map term_to_string asms) ^ "], " ^
     term_to_string w ^ ")"

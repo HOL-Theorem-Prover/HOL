@@ -129,16 +129,25 @@ and ac_term_ord_equal_size n (e as (env1, env2)) (tm1, tm2) =
     in
       case hd_compare e (f, g) of
         EQUAL =>
-          (case (xs, ys) of
-             (* The non-abstraction heads each contribute one to size. *)
-             ([x], [y]) =>
-               if is_abs f orelse is_abs g then ac_term_ord0 n e (x, y)
-               else if n = 0 andalso fast_term_eq x y then EQUAL
-               else ac_term_ord_equal_size n e (x, y)
-           | _ =>
-               case Int.compare (length xs, length ys) of
-                 EQUAL => list_compare (ac_term_ord0 n e) (xs, ys)
-               | ord => ord)
+          let
+            fun args ([], []) = EQUAL
+              | args ([x], [y]) =
+                  (* The heads and preceding arguments have equal weights. *)
+                  if n = 0 andalso fast_term_eq x y then EQUAL
+                  else ac_term_ord_equal_size n e (x, y)
+              | args (x::xs, y::ys) =
+                  (case ac_term_ord0 n e (x, y) of
+                     EQUAL => args (xs, ys)
+                   | ord => ord)
+              | args _ = raise Fail "ac_term_ord: unequal arity"
+          in
+            case Int.compare (length xs, length ys) of
+              EQUAL =>
+                if is_abs f orelse is_abs g then
+                  list_compare (ac_term_ord0 n e) (xs, ys)
+                else args (xs, ys)
+            | ord => ord
+          end
       | ord => ord
     end
 val empty_dict = Termtab.empty

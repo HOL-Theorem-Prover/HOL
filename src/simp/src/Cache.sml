@@ -218,7 +218,9 @@ fun hypinfo_addth (th, {hyps, thms, bloom} : hypinfo) : hypinfo =
       val c       = concl th
       val newbits =
           HOLset.foldl
-            (fn (h, acc) => BloomApprox.union (acc, BloomApprox.from_term h))
+            (fn (h, acc) =>
+              if Portable.pointer_eq (h,c) then acc
+              else BloomApprox.union (acc, BloomApprox.from_term h))
             (BloomApprox.from_term c) newhyps
     in
       {hyps  = HOLset.union (hyps, newhyps),

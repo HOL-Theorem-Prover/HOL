@@ -388,11 +388,13 @@ val empty_frag_data =
    relsimps=[], loopers=[], unsafe_solvers=[], safe_solvers=[]}
 val empty_ssfrag = SSFRAG_CON empty_frag_data
 
+fun tag_legacy_conv conv : tagged_convdata =
+  {thypart=NONE, cd=lift_convdata conv, legacy= #conv conv,
+   source=NONE, prepared=NONE, bound=NONE}
+
 fun SSFRAG {name,convs,rewrs,ac,filter,dprocs,congs} =
   let
-    val convs = map (fn c => {thypart=NONE,cd=lift_convdata c,
-                             legacy= #conv c,source=NONE,
-                             prepared=NONE,bound=NONE}) convs
+    val convs = map tag_legacy_conv convs
     val rewrs = map source_slot rewrs
     val ac = map source_slot ac
     val congs = map normCong congs
@@ -462,14 +464,14 @@ fun ac_ss aclist =
      filter=NONE, dprocs=[], congs=[], threaded_congs=[], relsimps=[],
      loopers=[], unsafe_solvers=[], safe_solvers=[]}
 
-fun conv_ss conv =
+fun conv_fragment convs =
   SSFRAG_CON
-    {name=NONE, convs=[{thypart=NONE,cd=lift_convdata conv,
-                       legacy= #conv conv,source=NONE,
-                       prepared=NONE,bound=NONE}],
+    {name=NONE, convs=convs,
      rewrs=[], ac=[], views=[], filter=NONE, dprocs=[], congs=[],
      threaded_congs=[], relsimps=[], loopers=[],
      unsafe_solvers=[], safe_solvers=[]}
+
+fun conv_ss conv = conv_fragment [tag_legacy_conv conv]
 
 fun relsimp_ss rsdata =
   SSFRAG_CON
@@ -545,12 +547,13 @@ fun named_merge_ss name = (name_ss name) o merge_ss;
 
 fun std_conv_ss {name,conv,pats} =
   let
-    fun cnv k = conv_ss {conv = K (K conv), trace = 2, name = name, key = k}
+    val legacy = K (K conv)
+    fun cnv key =
+      tag_legacy_conv {conv=legacy, trace=2, name=name, key=key}
   in
-    if null pats then
-      cnv NONE
-    else
-      merge_ss (map (fn p => cnv (SOME([],p))) pats)
+    case pats of
+        [] => conv_fragment [cnv NONE]
+      | _ => conv_fragment (map (fn p => cnv (SOME ([],p))) pats)
   end
 
 fun ssfrag_name (SSFRAG_CON s) = #name s
@@ -1668,6 +1671,7 @@ fun mk_tactic_solver (name,tac) =
  end
 
  datatype munge_action = TH of thm | POP
+ type relational_rewrite = control * thm * conv Susp.susp
 
  fun munge base subsets asms (thlistlist, n) = let
    val munge = munge base subsets
@@ -1699,7 +1703,15 @@ fun mk_tactic_solver (name,tac) =
                  in
                    if looksloopy then n
                    else
-                     Net.insert (t, (bound, List.foldl foldthis th asms)) n
+                     let
+                       val th = List.foldl foldthis th asms
+                       (* Preparation failures remain candidate failures. *)
+                       val matcher =
+                         Susp.delay (fn () =>
+                           PART_MATCH (rator o #2 o strip_imp) th)
+                     in
+                       Net.insert (t, (bound,th,matcher)) n
+                     end
                  end
 
                in
@@ -1722,7 +1734,7 @@ fun mk_tactic_solver (name,tac) =
  end
 
  fun mk_reducer rel_t subsets initial_rewrites = let
-   exception redExn of (control * thm) Net.net
+   exception redExn of relational_rewrite Net.net
    fun munge_subset_th th = let
      val (_, impn) = strip_forall (concl th)
      val (a, _) = dest_imp impn
@@ -1740,7 +1752,7 @@ fun mk_tactic_solver (name,tac) =
      redExn n'
    end
    val initial_ctxt = addcontext (redExn Net.empty, initial_rewrites)
-   fun applythm solver t (bound, th) = let
+   fun applythm solver t (bound, th, matcher) = let
      val _ =
          trace(7, Trace.LZ_TEXT (fn () =>
            "Attempting rewrite: " ^ Hol_pp.thm_to_string th))
@@ -1752,7 +1764,7 @@ fun mk_tactic_solver (name,tac) =
                                        "Bound exceeded on rwt.")
                      end
                  | UNBOUNDED => ()
-     val matched = PART_MATCH (rator o #2 o strip_imp) th t
+     val matched = Susp.force matcher t
      fun do_sideconds th =
          if is_imp (concl th) then let
            val (h,c) = dest_imp (concl th)
@@ -2083,8 +2095,6 @@ fun mk_tactic_solver (name,tac) =
        end
 
    val reltravs = map rsd_travrules relsimps
-   val relrels = List.concat (map travrel reltravs)
-   val relations = sset_rels @ relrels
    val strategy = #strategy sset
    val strategy =
      if null (#loopers ssf) andalso null (#unsafe_solvers ssf) andalso
@@ -2097,7 +2107,8 @@ fun mk_tactic_solver (name,tac) =
  in
    let
      val history = ADDFRAG
-       (setfrag_views (map #2 compiled_views) f,event,
+       (if null views then f else setfrag_views (map #2 compiled_views) f,
+        event,
         native_override,suspended)
        :: history
      fun retain_source ({source,...} : tagged_convdata,sources) =
@@ -2112,11 +2123,16 @@ fun mk_tactic_solver (name,tac) =
        case (sset_rels,congs,threaded_congs,relsimps) of
            ([_],[],[],[]) => travrules
          | _ =>
-             merge_travrules
-               (travrules::mk_travrules relations congs::
-                (if null threaded_congs then reltravs
-                 else Travrules.mk_threaded_travrules relations
-                                                  threaded_congs::reltravs))
+             let
+               val relations =
+                 sset_rels @ List.concat (map travrel reltravs)
+             in
+               merge_travrules
+                 (travrules::mk_travrules relations congs::
+                  (if null threaded_congs then reltravs
+                   else Travrules.mk_threaded_travrules relations
+                                                    threaded_congs::reltravs))
+             end
    in
      SS {mk_rewrs = mk_rewrs, history = history, initial_net = net,
          rewrite_sources = rewrite_sources, native_sources = native_sources,

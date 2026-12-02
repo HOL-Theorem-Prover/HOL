@@ -256,28 +256,17 @@ in fn relation =>
        alone would call an antecedent that states an intermediate result
        -- the rebuilt form a further antecedent consumes -- a side
        condition, and hand a term with an unknown in it to the solver.
-       The right-hand side answers the usual case cheaply; the whole
-       conclusion, which holds the traversed term, is scanned at most
-       once and only for a genvar the right-hand side lacks. *)
-    val rhs_genvars = filter is_genvar (free_vars (rand conc))
-    val is_result =
-        if not threaded then (fn v => op_mem aconv v rhs_genvars)
+       Look up results on demand. A short rule can search for the few
+       variables it needs; rules with more premises use a shared set. *)
+    fun result_in tm =
+        if nconds <= 2 then fn v => var_occurs v tm
         else
-        let
-            val all_genvars = ref NONE
-            fun conclusion_genvars () =
-                case !all_genvars of
-                    SOME gvs => gvs
-                  | NONE =>
-                      let
-                        val gvs = filter is_genvar
-                                         (free_vars (concl match_thm))
-                      in all_genvars := SOME gvs; gvs end
-          in
-            fn v => is_genvar v andalso
-                    (op_mem aconv v rhs_genvars orelse
-                     op_mem aconv v (conclusion_genvars ()))
-        end
+          let val fvs = Susp.delay (fn () => FVL [tm] empty_tmset)
+          in fn v => HOLset.member (Susp.force fvs, v) end
+    val in_rhs = result_in (rand conc)
+    val in_conclusion = if threaded then result_in (concl match_thm)
+                        else K false
+    fun is_result v = is_genvar v andalso (in_rhs v orelse in_conclusion v)
 
     (* this function does all the work of solving the side conditions
        one by one.  The integer is the number of side conditions
@@ -311,30 +300,36 @@ in fn relation =>
                   let val thm = refl {Rinst = oper, arg = orig}
                   in (trace(5,PRODUCE(orig,"UNCHANGED",thm));(thm,false))
                   end
-                val absify =
-                    CONV_RULE (RAND_CONV (liteLib.MK_ABSL_CONV ho_vars))
+                val arity = length ho_vars
                 val abs_rewr_thm =
-                    if null ho_vars then rewr_thm
+                    if arity = 0 then rewr_thm
                     else
-                      let val r = rand (concl rewr_thm)
-                      in
-                        case strip_ncomb (length ho_vars) [] r of
-                            NONE => absify rewr_thm
-                          | SOME (fxs, sfx) =>
-                            if list_eq aconv sfx ho_vars then
-                              let val fvs = free_vars fxs
+                      let
+                        val r = rand (concl rewr_thm)
+                        fun absify () =
+                          CONV_RULE (RAND_CONV (liteLib.MK_ABSL_CONV ho_vars))
+                                    rewr_thm
+                        fun independent f =
+                          case ho_vars of
+                            [v] => not (var_occurs v f)
+                          | _ =>
+                              let val fvs = FVL [f] empty_tmset
                               in
-                                if List.all (fn hv => not (op_mem aconv hv fvs))
-                                            ho_vars
-                                then rewr_thm
-                                else absify rewr_thm
+                                List.all
+                                  (fn v => not (HOLset.member (fvs,v))) ho_vars
                               end
-                            else absify rewr_thm
+                      in
+                        case strip_ncomb arity [] r of
+                            NONE => absify ()
+                          | SOME (fxs, sfx) =>
+                            if list_eq aconv sfx ho_vars andalso independent fxs
+                            then rewr_thm
+                            else absify ()
                       end
                 val disch_abs_rewr_thm = itlist DISCH assums abs_rewr_thm
                 val gen_abs_rewr_thm = GENL ho_vars disch_abs_rewr_thm
                 val gen_abs_res =
-                    funpow (length ho_vars) rator (rand (concl abs_rewr_thm))
+                    funpow arity rator (rand (concl abs_rewr_thm))
                 val spec_match_thm = SPEC gen_abs_res (GEN genv match_thm)
                 val rebuilt_thm = MP spec_match_thm gen_abs_rewr_thm
                 val new_match_thm =

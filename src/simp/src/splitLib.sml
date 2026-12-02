@@ -453,7 +453,7 @@ fun scan best_only candidates tm =
           in
             if not (matching rule redex) then NONE
             else
-              case List.find (fn {var,...} => free_in var redex) binders of
+              case List.find (fn {var,...} => var_occurs var redex) binders of
                   NONE => if root_type = bool then matched 0 [] else NONE
                 | SOME {body,body_path,depth=binder_depth,...} =>
                     if type_of body = bool then
