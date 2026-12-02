@@ -3960,6 +3960,14 @@ in
           certifies goal c andalso length (#evals c) = 1
       | _ => false
     end)
+
+  (* Native code ends this loop, and rebuilding [x] from it takes more
+     unfoldings than one certification evaluation runs. *)
+  val _ = if selftest_level < 2 then () else
+    test "a loop native code ends past the certification bound is found"
+      (fn () =>
+        is_cex (refute (on NativeSML)
+          ``OWHILE (\n:num. n < 150000) SUC 0 = SOME x ==> x < 150000``))
 end
 
 (* ------------------------------------------------------------------- *)

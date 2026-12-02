@@ -138,13 +138,14 @@ place of the definition (`Refute_Core.executable_equations`), Compute
 adding it to its own copy of the compset only, and NativeSML has a
 primitive.  A loop that hasn't ended after 1,000,000 native
 iterations, or within Compute's evaluation-step budget (1,000,000 by
-default), leaves its sample stuck.  Certification and display
-evaluation stop unfolding it after 100,000 iterations and leave it
-unreduced, so a counterexample whose loop needs more is reported
-uncertified.  Each unfolding is a kernel step, and a stuck sample takes
-all of them, once to certify it and once per evaluated display term: at
-1,000,000 that is about 9 s per evaluation on the standard kernel, at
-100,000 about 1 s, while native code runs 1,000,000 iterations in
+default), leaves its sample stuck.  Each certification and display
+evaluation stops unfolding it after 100,000 iterations and leaves it
+unreduced, so a counterexample whose loop needs more may be reported
+uncertified; rebuilding the values native code computed unfolds as
+many times as native code iterates.  Each unfolding is a kernel step,
+and a stuck sample takes all of them in every evaluation: at 1,000,000
+that is about 9 s per evaluation on the standard kernel, at 100,000
+about 1 s, while native code runs 1,000,000 iterations in
 milliseconds.
 
 A quantifier over the members of a set the goal spells out,
