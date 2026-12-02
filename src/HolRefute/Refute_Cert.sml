@@ -130,10 +130,10 @@ structure Refute_Cert :> Refute_Cert = struct
      stays unreduced.  Every unfolding is a kernel step, and a stuck
      sample takes all of them in each evaluation, so the bound is a tenth
      of the iterations native code runs
-     ([Refute_EvalSML.owhile_iterations]): a sample whose loop native
+     ([Refute_Extract.owhile_iterations]): a sample whose loop native
      code finishes after more than [owhile_unfoldings] iterations may be
-     reported uncertified.  Rebuilding the values native code computed
-     unfolds as many times as native code iterates ([eval_unfolding]).
+     reported uncertified.  [eval_unbounded] rebuilds the values native
+     code computed: native code has run each of their loops to its end.
      Installed when this structure loads; any other thread's evaluation
      goes to the stopper found there. *)
   val owhile_unfoldings = 100000
@@ -158,13 +158,14 @@ structure Refute_Cert :> Refute_Cert = struct
         | NONE => previous_stop head
     val _ = computeLib.stoppers := SOME stop
   in
-    fun bounded_owhile n f x =
-      Thread_Data.setmp unfoldings_left (SOME (ref n)) f x
+    fun bounded_owhile bound f x =
+      Thread_Data.setmp unfoldings_left (Option.map ref bound) f x
   end
 
-  fun eval_unfolding n tm =
-    bounded_owhile n (computeLib.CBV_CONV (default_compset tm)) tm
-  val eval = eval_unfolding owhile_unfoldings
+  fun eval_within bound tm =
+    bounded_owhile bound (computeLib.CBV_CONV (default_compset tm)) tm
+  val eval = eval_within (SOME owhile_unfoldings)
+  val eval_unbounded = eval_within NONE
 
   (* [has_bounded_quantifier] is a syntactic over-approximation of what
      [bounded_rewrites] can rewrite; when the two disagree, [REWRITE_CONV]

@@ -4,12 +4,6 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
   type term = Term.term
 
   exception Stuck of string
-
-  (* A native [OWHILE] stops after as many iterations as Compute's
-     default step budget and the sample is stuck: whether a loop ends is
-     undecidable, and without a bound a sample whose loop doesn't end
-     would hold the search until its deadline. *)
-  val owhile_iterations = 1000000
   (* A position is the constructor-field path from the quantified root.
      Narrowing catches this precise sentinel and re-runs from scratch after
      refining that position; unrelated exceptions must remain unrelated. *)
@@ -250,7 +244,7 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
   fun split_term constructor_index argument_index expression_index
       environment =
     constructor_argument constructor_index argument_index
-      (boolSyntax.rhs (Thm.concl (Refute_Cert.eval_unfolding owhile_iterations
+      (boolSyntax.rhs (Thm.concl (Refute_Cert.eval_unbounded
          (instantiate (raw_term expression_index) environment))))
 
   fun pretty_string pretty =
