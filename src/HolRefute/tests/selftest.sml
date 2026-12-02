@@ -1528,7 +1528,8 @@ val _ = test "interrupting the caller unwinds the backends" (fn () =>
 
 (* A call that its caller's timeout ends with
    [Thread.kill] leaves the output scope it held; the next call takes it
-   over instead of waiting on it for good. *)
+   over instead of waiting on it for good.  The test has no wall-clock
+   bound: a regression makes it hang, not fail on a loaded host. *)
 val _ = test "a call ended by Thread.kill does not block the next call" (fn ()
   =>
   let
@@ -1542,25 +1543,22 @@ val _ = test "a call ended by Thread.kill does not block the next call" (fn ()
     val _ = register_backend (stub "selftest-killed-owner" ~76 enabled run)
     val cfg = default_config |> quiet |> upd_sequential false
       |> upd_timeout 60.0 |> only [RegisteredBackend "selftest-killed-owner"]
-    fun wait_started 0 = ()
-      | wait_started n =
-          if !started then ()
-          else (OS.Process.sleep (Time.fromMilliseconds 50);
-                wait_started (n - 1))
+    fun wait_started () =
+      if !started then ()
+      else (OS.Process.sleep (Time.fromMilliseconds 50); wait_started ())
   in
     with_enabled [enabled] (fn () =>
-      let
-        val caller = Standard_Thread.fork
-          {name = "selftest killed caller", stack_limit = NONE,
-           interrupts = false}
-          (fn () => (ignore (refute cfg ``T``); ()) handle _ => ())
-        val _ = wait_started 200
-        val _ = Thread.kill caller
-        val second = is_cex (refute (exhaustive |> upd_timeout 20.0) ``F``)
-        val _ = release := true
-      in
-        !started andalso second
-      end)
+      Portable.finally (fn () => release := true) (fn () =>
+        let
+          val caller = Standard_Thread.fork
+            {name = "selftest killed caller", stack_limit = NONE,
+             interrupts = false}
+            (fn () => (ignore (refute cfg ``T``); ()) handle _ => ())
+          val _ = wait_started ()
+          val _ = Thread.kill caller
+        in
+          is_cex (refute (exhaustive |> upd_timeout 20.0) ``F``)
+        end) ())
   end)
 
 (* Racing: a Genuine answer is never cut off by an earlier weaker one, a
@@ -8170,24 +8168,56 @@ val _ = mf_test "a second call on an unchanged theory scans no ancestor"
     end)
 
 (* A preprocessing pass that outruns the deadline ends the call with its
-   name and the count it had reached. *)
+   name and the count it had reached.  The observer raises what the pass's
+   deadline check raises, so no wall clock decides where the call ends. *)
 val _ = mf_test "a goal ended in a preprocessing pass names the pass and counts"
   (fn () =>
     let
       fun observe text =
         if String.isPrefix "choosing binary integers over " text then
-          OS.Process.sleep (Time.fromReal 30.0)
+          raise Timeout.TIMEOUT Time.zeroTime
         else ()
       val _ = MFP.pass_observer := observe
       val result = Portable.finally
         (fn () => MFP.pass_observer := (fn _ => ()))
-        (fn () => refute (mf |> upd_timeout 10.0)
-           ``zz_cached (x : num) = x + x``) ()
+        (fn () => refute mf ``zz_cached (x : num) = x + x``) ()
     in
       unknown_with "timed out" result andalso
       progress_has
         ["phase reached: preprocessing (choosing binary integers over ",
                     " axioms and ", " definitions)"] result
+    end)
+
+(* An interrupt from outside the search is passed on even when it lands in
+   a certification past the certification deadline (1 s before the call's
+   at a 10 s timeout): only the call's own timer, at the call's deadline,
+   keeps the model there.  The new constant [zz_int_probe] is evaluated by
+   a conversion alone, when the certified model's [evals] are; it waits
+   past the certification deadline, then raises the interrupt. *)
+val _ = mf_test "an outside interrupt in a late certification is passed on"
+  (fn () =>
+    let
+      val _ = new_constant ("zz_int_probe", ``:num -> num``)
+      val config = mf |> upd_timeout 10.0
+                      |> upd_evals [``zz_int_probe (n : num)``]
+      fun conv _ =
+        let
+          val context = Refute_Core.search_context_for config "kodkod"
+          fun wait () =
+            if Time.> (#remaining context (), Time.fromMilliseconds 800)
+            then (OS.Process.sleep (Time.fromMilliseconds 10); wait ())
+            else ()
+        in
+          wait (); raise Interrupt
+        end
+      val saved = computeLib.the_compset ()
+      val _ = computeLib.put_compset
+        (computeLib.add_conv (``zz_int_probe``, 1, conv)
+           (computeLib.copy saved))
+    in
+      Portable.finally (fn () => computeLib.put_compset saved) (fn () =>
+        (ignore (refute config ``(n : num) <> 2``); false)
+        handle Interrupt => true) ()
     end)
 
 end
