@@ -1269,14 +1269,13 @@ fun set_cond_depth depth =
 fun set_term_ord term_ord = strategy_op (SET_TERM_ORD_EVENT (SOME term_ord))
 
 (* Deleting an absent looper is a no-op; only the exported [del_looper]
-   warns about it. *)
+   warns about it.  Resolved exclusion targets are known to be present. *)
 fun del_looper_id_quiet id ss =
   if has_looper_id id ss then strategy_op (DEL_LOOPER_EVENT id) ss else ss
 
-fun del_looper_quiet name = del_looper_id_quiet (OrdinaryLooper,name)
-
 fun del_looper name ss =
-  if has_looper_id (OrdinaryLooper,name) ss then del_looper_quiet name ss
+  if has_looper_id (OrdinaryLooper,name) ss then
+    strategy_op (DEL_LOOPER_EVENT (OrdinaryLooper,name)) ss
   else (HOL_WARNING "simpLib" "del_looper" ("No looper called " ^ name); ss)
 
 fun remove_solver name ss =
@@ -1535,15 +1534,16 @@ fun resolve_exclusion {pending} ss original =
 
 fun exclude_split_display (display,ss) =
   let
-    val ids =
-      List.mapPartial
-        (fn entry as LooperEntry {kind=SplitLooper _,name,...} =>
-              if looper_display entry = display
-              then SOME (#kind (looper_data entry),name) else NONE
-          | _ => NONE)
-        (#loopers (strategy_of ss))
+    (* A split display names a single looper id. *)
     val without_local =
-      List.foldl (fn (id,result) => del_looper_id_quiet id result) ss ids
+      case List.find
+             (fn entry as LooperEntry {kind=SplitLooper _,...} =>
+                   looper_display entry = display
+               | _ => false)
+             (#loopers (strategy_of ss)) of
+          SOME (LooperEntry {kind,name,...}) =>
+            strategy_op (DEL_LOOPER_EVENT (kind,name)) ss
+        | NONE => ss
   in
     strategy_op (EXCLUDE_LOOPER_EVENT display) without_local
   end
@@ -1551,8 +1551,8 @@ fun exclude_split_display (display,ss) =
 fun apply_exclusion (target,ss) =
   case target of
       ExcludeRule excl => delete_exclusions [excl] ss
-    | ExcludeLooper id => del_looper_id_quiet id ss
-    | ExcludeSolver solver => remove_solver solver ss
+    | ExcludeLooper id => strategy_op (DEL_LOOPER_EVENT id) ss
+    | ExcludeSolver solver => strategy_op (REMOVE_SOLVER_EVENT solver) ss
     | ExcludeSplits displays => List.foldl exclude_split_display ss displays
     | ExcludeCase display => strategy_op (EXCLUDE_LOOPER_EVENT display) ss
 
@@ -2118,7 +2118,29 @@ fun mk_tactic_solver (name,tac) =
        travrules = #travrules s, limit = #limit s,
        excluded = e, strategy = #strategy s}
 
- fun install_rewrite_bundle (RewriteBundle {parts,...}) views
+ (* Installs a bundle not yet in the simpset. *)
+ fun add_rewrite_bundle (RewriteBundle {parts,...}) views ss =
+   let
+     val views_by_event = grouped_by Int.compare (source_event o #1) views
+     fun unexclude name (ss as SS data) =
+       if Binaryset.isEmpty (#excluded data) then ss
+       else
+         setexcluded (Binaryset.delete (#excluded data,name)) ss
+         handle NotFound => ss
+     fun install ((fragment,event,native),ss) =
+       let
+         val name = valOf (frag_name fragment)
+         val ss = unexclude name ss
+         val fragment =
+           case group_items views_by_event event of
+               [] => fragment
+             | views => setfrag_views (map (fn (s,th) => (s,th,NONE)) views)
+                          fragment
+       in add_frag_native BundleSources (SOME native) [] NONE event
+            (ss,fragment) end
+   in List.foldl install ss parts end
+
+ fun install_rewrite_bundle (bundle as RewriteBundle {parts,...}) views
        (ss as SS data) =
    let
      fun installed_single _ [] = false
@@ -2139,26 +2161,11 @@ fun mk_tactic_solver (name,tac) =
                    | _ => false)
                  (#history data)
              end
-     val _ = not duplicate orelse
+   in
+     if duplicate then
        raise ERR ("install_rewrite_bundle","binding already installed")
-     val views_by_event = grouped_by Int.compare (source_event o #1) views
-     fun unexclude name (ss as SS data) =
-       if Binaryset.isEmpty (#excluded data) then ss
-       else
-         setexcluded (Binaryset.delete (#excluded data,name)) ss
-         handle NotFound => ss
-     fun install ((fragment,event,native),ss) =
-       let
-         val name = valOf (frag_name fragment)
-         val ss = unexclude name ss
-         val fragment =
-           case group_items views_by_event event of
-               [] => fragment
-             | views => setfrag_views (map (fn (s,th) => (s,th,NONE)) views)
-                          fragment
-       in add_frag_native BundleSources (SOME native) [] NONE event
-            (ss,fragment) end
-   in List.foldl install ss parts end
+     else add_rewrite_bundle bundle views ss
+   end
 
 val mk_simpset = foldl (fn (f,ss) => ss ++ f) empty_ss
 
@@ -2221,9 +2228,8 @@ fun build_from_history_with rebind h0 =
                       NONE => Option.map freshen_prepared_native cached
                     | SOME _ => cached
                 in
-                  if is_excluded ss sf then ss
-                  else add_frag_native AvailableSources native suspended
-                         rebind event (ss,sf)
+                  add_frag_native AvailableSources native suspended
+                    rebind event (ss,sf)
                 end
             | DELETE_EVENT excls =>
                 delete_exclusions (map replay_exclusion excls) ss
@@ -3258,8 +3264,9 @@ fun gen_simp_tac_with_rounds rounds traversal
           (* A supplied allowance belongs to the invocation, not to each
              looper branch or solver recursion. Solver facts are untagged. *)
           val bundle = prepare_rewrite_bundle base rules
+          (* The bundle's events are fresh, so it is not yet in [base]. *)
           val invocation = if null rules then base
-            else install_rewrite_bundle bundle [] base
+            else add_rewrite_bundle bundle [] base
           val RewriteBundle {context,...} = bundle
           val solver_context = context @ solver_context
           fun main tagged_thms =
@@ -3329,8 +3336,7 @@ fun strategy_free ss ths =
        bound falls through to that same head. Do not build proofs or run
        monitor hooks here, nor inspect payloads underneath AC or Cong. *)
     fun arg_free th =
-      if (same_const markerSyntax.Split_tm
-            (#1 (strip_comb (concl th))) handle HOL_ERR _ => false) then
+      if same_const markerSyntax.Split_tm (#1 (strip_comb (concl th))) then
         false
       else
         case markerLib.destFRAG th of

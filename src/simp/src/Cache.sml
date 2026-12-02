@@ -517,13 +517,13 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
             else raise mk_HOL_ERR "Cache" "RCACHE" "not applicable"
     val prevs = Option.getOpt (peek cache t, [])
     val curr = summary ctxt
-    fun oksome (prev, SOME thm) = prev << curr
-      | oksome (_, NONE) = false
+    fun cached_success (prev, SOME thm) =
+          if prev << curr then SOME thm else NONE
+      | cached_success (_, NONE) = NONE
   in
-    case List.find oksome prevs of
-      SOME (_, SOME x) =>
+    case Lib.get_first cached_success prevs of
+      SOME x =>
         (trace(1,PRODUCE(t, "cache hit!", x)); bump cache t; x)
-    | SOME (_, NONE) => raise Fail "RCACHE: Invariant failure"
     | NONE => let
         (* No cached success matches the full hypothesis union; we have
            to do real work.  Begin with the connected-component
@@ -605,10 +605,8 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
         fun oknone (prev, NONE) = glhyps << prev
           | oknone _            = false
       in
-        case List.find oknone prevs of
-          SOME (_, NONE) => by_contradiction ()
-        | NONE           => direct_then_contradiction ()
-        | SOME _ => raise Fail "RCACHE: invariant failure the second"
+        if List.exists oknone prevs then by_contradiction ()
+        else direct_then_contradiction ()
       end
   end
 in

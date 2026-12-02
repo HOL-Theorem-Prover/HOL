@@ -633,7 +633,7 @@ fun split_asm_tac cmap =
     fun first_split [] =
           raise ERR "SPLIT_ASM_TAC" "no assumption contains a split key"
       | first_split (asm :: rest) =
-          if Lib.total contains_head asm = SOME true then
+          if contains_head asm then
             case Lib.total (asm_eq candidates) asm of
                 SOME eq => (asm, eq)
               | NONE => first_split rest

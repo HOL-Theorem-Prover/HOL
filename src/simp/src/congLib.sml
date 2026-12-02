@@ -333,8 +333,7 @@ fun FULL_CONGRUENCE_SIMP_TAC cs ss l =
            MAP_EVERY ASSUME_TAC
                                  (rev (fst (split_after (l-n) asms)))
          in
-                 if (n > l) then STRUCT_ERR "congLib" ("drop", "Bad cut off number")
-           else POP_ASSUM_LIST f (asms,g)
+           POP_ASSUM_LIST f (asms,g)
          end
 
            (* differs only in that it doesn't call DISCARD_TAC *)

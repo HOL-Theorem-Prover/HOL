@@ -205,12 +205,8 @@ fun add_context collect_thms rewriters dprocs = let
         val more_freevars = free_varsl (flatten (map hyp thms))
         val _ = map (fn thm => trace(2,MORE_CONTEXT thm)) thms
         fun mk_privcontext maker privcontext = maker (privcontext,thms)
-        val newcontexts1 =
-          if null thms then contexts1
-          else map2 mk_privcontext rewrite_collectors' contexts1
-        val newcontexts2 =
-          if null thms then contexts2
-          else map2 mk_privcontext dproc_collectors' contexts2
+        val newcontexts1 = map2 mk_privcontext rewrite_collectors' contexts1
+        val newcontexts2 = map2 mk_privcontext dproc_collectors' contexts2
         val newfreevars =
           if null more_freevars then freevars
           else more_freevars@freevars
