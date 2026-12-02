@@ -193,7 +193,16 @@ fun mk_rewr_convdata (nmopt,(thm,tag)) : tagged_convdata option = let
         | SOME (thypart,b) => (thypart, "rewrite:"^b)
 in
   let
-    val key = SOME (free_varsl (hyp th), lhs(#2 (strip_imp(concl th))))
+    fun key_lhs tm =
+      if is_comb tm then
+        let val (f,r) = dest_comb tm
+        in
+          if is_comb f andalso same_const (rator f) boolSyntax.implication
+          then key_lhs r
+          else lhs tm
+        end
+      else lhs tm
+    val key = SOME (free_varsl (hyp th), key_lhs (concl th))
     val bound = case tag of
                     UNBOUNDED => NONE | BOUNDED r => SOME (r, !r)
     val prepared = Cond_rewr.prepare (nm,th) tag
@@ -2096,11 +2105,14 @@ fun mk_tactic_solver (name,tac) =
          (List.foldr (fn ((data,_),sources) => retain_source (data,sources))
             view_rewrites native) convs
      val travrules =
-       merge_travrules
-         (travrules::mk_travrules relations congs::
-          (if null threaded_congs then reltravs
-           else Travrules.mk_threaded_travrules relations
-                                            threaded_congs::reltravs))
+       case (sset_rels,congs,threaded_congs,relsimps) of
+           ([_],[],[],[]) => travrules
+         | _ =>
+             merge_travrules
+               (travrules::mk_travrules relations congs::
+                (if null threaded_congs then reltravs
+                 else Travrules.mk_threaded_travrules relations
+                                                  threaded_congs::reltravs))
    in
      SS {mk_rewrs = mk_rewrs, history = history, initial_net = net,
          rewrite_sources = rewrite_sources, native_sources = native_sources,
@@ -2979,8 +2991,9 @@ fun rewrite_sources (SS data) thl =
   let
     fun supplied th =
       let
-        val plain = #1 (BoundedRewrites.DEST_BOUNDED th)
-                    handle HOL_ERR _ => th
+        val plain =
+          if HOLset.isEmpty (hypset th) then th
+          else #1 (BoundedRewrites.DEST_BOUNDED th) handle HOL_ERR _ => th
         val _ = case markerLib.dest_directive plain of
                     NONE => ()
                   | SOME _ => raise ERR ("rewrite_sources",

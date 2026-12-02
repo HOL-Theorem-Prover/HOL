@@ -6,11 +6,10 @@ open HolKernel boolLib Sequence liteLib Unify Trace;
 (*-----------------------------------------------------------------
  * satisfy_in_envs
  *
- * return all the unifications of a single term against a sequence of terms,
- * over a sequence of environments.
- * Do not return instantiations local to the terms from the sequence
- * This corresponds to matching a goal against a series of facts, where
- * some of the facts are universally quantified.
+ * Return the unifications of a single term against a list of facts,
+ * over a sequence of environments. Start scanning the facts for an
+ * environment when its results are pulled. Omit instantiations local
+ * to the facts, which may be universally quantified.
  *
  * satisfyl_in_envs
  *
@@ -23,18 +22,24 @@ open HolKernel boolLib Sequence liteLib Unify Trace;
  *----------------------------------------------------------------*)
 
 fun satisfy_in_envs consts tms (tm1,envs) =
-  let fun f env tm2 =
+  let
+    fun unify env tm2 =
       let val new_env = simp_unify_terms_in_env consts tm1 tm2 env
       in
         if null new_env then new_env
         else restrict_tmenv (not o C (op_mem aconv) (free_vars tm2)) new_env
       end
-  in seq_flat (seq_map (fn env => seq_mapfilter (f env) tms) envs)
+    fun scan env [] () = NONE
+      | scan env (tm2 :: rest) () =
+          SOME (unify env tm2, mk_seq (scan env rest))
+          handle Interrupt => raise Interrupt
+               | _ => scan env rest ()
+  in
+    seq_flat (seq_map (fn env => mk_seq (scan env tms)) envs)
   end;
 
 fun satisfyl_in_envs consts tms1 tms2 envs =
-    seq_iterate (satisfy_in_envs consts (seq_of_list tms1))
-    (seq_of_list tms2,envs);
+    seq_iterate (satisfy_in_envs consts tms1) (seq_of_list tms2,envs);
 
 fun satisfy consts tms1 tms2 =
     seq_hd (satisfyl_in_envs consts tms1 tms2 (seq_single []))

@@ -148,11 +148,11 @@ fun bump (c : cache) k : unit =
    dropping an evicted entry is slower but always correct. *)
 fun take_at_most n xs =
     let
-      fun loop _ acc [] = List.rev acc
-        | loop 0 acc _  = List.rev acc
-        | loop i acc (x :: rest) = loop (i - 1) (x :: acc) rest
+      fun fits _ [] = true
+        | fits 0 _ = false
+        | fits i (_ :: rest) = fits (i - 1) rest
     in
-      loop n [] xs
+      if fits n xs then xs else List.take (xs, n)
     end
 
 (* Insert/update k -> v, promote it, then evict if over capacity. *)
@@ -395,13 +395,15 @@ end
 fun build_graph fvs_of tmlist =
     List.foldl (make_links fvs_of) Termtab.empty tmlist
 
-(* given a list of list of variables; build a map where all the variables
-   in the same list point to the same updatable reference cell *)
+type context = hypinfo * thm list
+
+(* All the variables of a component share its context and visited flag. *)
 val build_var_to_group_map = let
   fun foldthis (tlist, acc) = let
-    val r = Uref.new (empty_hypinfo, [] : thm list)
+    val group = {context = ref ((empty_hypinfo, []) : context),
+                 seen = ref false}
   in
-    List.foldl (fn (t, acc) => Termtab.update (t, r) acc) acc tlist
+    List.foldl (fn (t, acc) => Termtab.update (t, group) acc) acc tlist
   end
 in
   List.foldl foldthis Termtab.empty
@@ -412,8 +414,6 @@ fun thmlistrefcmp(r1, r2) =
     if r1 = r2 then EQUAL
     else Term.compare (concl (hd (!r1)), concl (hd (!r2)))
 
-type context = hypinfo * thm list
-               (* terms are the union of all the theorems hypotheses *)
 datatype result = proved_it of thm
                 | possible_ctxts of context list
 fun mk_goal t = let
@@ -476,7 +476,6 @@ in
 end
 
 fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
-  open Uref
   val cache = new_cache spec
   (* The simplifier calls the decider on every candidate subterm under a
      context, passing the same list each time, and summarising it hashes
@@ -506,10 +505,10 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
     case dpfvs c of
       [] => ()
     | (v::_) => let
-        val r = valOf (Termtab.lookup mp v)
-        val (oldhyps, oldthms) = !r
+        val {context, seen = _} = valOf (Termtab.lookup mp v)
+        val (oldhyps, oldthms) = !context
       in
-        r := (hypinfo_addth(th, oldhyps), th::oldthms)
+        context := (hypinfo_addth(th, oldhyps), th::oldthms)
       end
   end
   fun decider ctxt t = let
@@ -542,29 +541,26 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
         val group_map = build_var_to_group_map comps
         val _ = app (build_up_ctxt group_map) ctxt
 
-        (* extract the goal-relevant component, if any.  For goals with
-           no DP-variables (notably t = F), glstmtref stays as a fresh
-           empty Uref since no context theorem references it. *)
-        val (group_map', glstmtref) =
+        (* Mark the goal-relevant component so the contradiction pass
+           skips it. Goals without DP variables use an empty context. *)
+        val (glhyps, thmlist) =
           case dpfvs t of
-            [] => (group_map, Uref.new (empty_hypinfo, []))
+            [] => (empty_hypinfo, [])
           | (glvar::_) =>
-              let val r = valOf (Termtab.lookup group_map glvar)
-              in (Termtab.delete glvar group_map, r) end
+              let
+                val {context, seen} = valOf (Termtab.lookup group_map glvar)
+              in seen := true; !context end
 
         (* every non-goal component plus each ground hypothesis as its
            own singleton — the list to try for a contradiction proof *)
-        fun unique (_, v) (acc as (setlist, seen)) =
-            if mem v seen then acc
-            else (!v::setlist, v::seen)
-        val (divided_clist0, _) =
-            Termtab.fold unique group_map' ([], [glstmtref])
+        fun unique (_, {context, seen}) acc =
+            if !seen then acc
+            else (seen := true; !context :: acc)
+        val divided_clist0 = Termtab.fold unique group_map []
         val divided_clist =
             divided_clist0 @
             map (fn th => (hypinfo_addth(th, empty_hypinfo), [th]))
                 ground_ctxt_ths
-
-        val (glhyps, thmlist) = !glstmtref
 
         (* Look for any component already covered by a cached F-proof
            (return early via CCONTR) or already shown to be a subset of

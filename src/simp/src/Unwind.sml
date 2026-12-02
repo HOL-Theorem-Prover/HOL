@@ -78,39 +78,27 @@ fun WRAP_ERR x = STRUCT_WRAP "Unwind" x;
  * find_var_value
  *
  * Given a quantified variable $var$, and a list of possible restricting
- * terms, we return
- * a conjunct from the list of the form $(var = val)$ or $(val = var)$
- * or $var$ or $~var$.
- * If there is no such conjunct, then the function simply fails.  This
- * whole function would be a whole lot easier in Prolog.
- *
- * It is the [[check_var]] function which actually does the work.  It
- * takes a variable and a conjunct and returns a value for that variable
- * or fails.
- *
+ * terms, return the first conjunct of the form $(var = val)$,
+ * $(val = var)$, $var$ or $~var$ that supplies a value for $var$.
+ * If there is no such conjunct, the function fails.
  *------------------------------------------------------------------------*)
 
-val false_tm = F
-val truth_tm = T
-
-fun check_var var conj =
-  if is_eq conj then let
-    val (arg1, arg2) = dest_eq conj in
-      if (op_mem aconv arg1 (free_vars arg2) orelse
-          op_mem aconv arg2 (free_vars arg1))
-      then
-         failwith "check_var - Duplicate values" else
-      if aconv arg1 var then arg2 else
-      if aconv arg2 var then arg1
-      else failwith "check_var - No value" end
-  else if is_neg conj andalso aconv (dest_neg conj) var then false_tm
-  else if aconv var conj then truth_tm
-  else failwith "check_var - No value";
-
-fun find_var_value var =
-  let fun fvv [] = failwith "find_var_value - No value equality"
-        | fvv (c::cs) = (c, check_var var c) handle HOL_ERR _ => fvv cs;
-  in fvv
+fun find_var_value var conjs =
+  let
+    fun usable conj =
+      if is_eq conj then
+        let val (left,right) = dest_eq conj
+        in
+          if aconv var left then not (var_occurs var right)
+          else aconv var right andalso not (var_occurs var left)
+        end
+      else (is_neg conj andalso aconv var (dest_neg conj)) orelse
+           aconv var conj
+      handle HOL_ERR _ => false
+  in
+    case List.find usable conjs of
+        SOME conj => conj
+      | NONE => failwith "find_var_value - No value equality"
   end
 
 (*-------------------------------------------------------------------
@@ -501,8 +489,8 @@ fun ELIM_FORALL_CONV (var,conj) =
 
 fun UNWIND_EXISTS_CONV tm =
   let val (vars, body) = strip_exists tm
-  in if length vars = 0 then failwith "UNWIND_EXISTS_CONV: not applicable" else
-  let val (conj,value) = find_var_value (hd vars) (strip_conj body)
+  in if null vars then failwith "UNWIND_EXISTS_CONV: not applicable" else
+  let val conj = find_var_value (hd vars) (strip_conj body)
       handle HOL_ERR _ => failwith "UNWIND_EXISTS_CONV: can't eliminate"
   in (MOVE_EXISTS_RIGHT_CONV
       THENC LAST_EXISTS_CONV (ELIM_EXISTS_CONV (hd vars,conj))) tm
@@ -528,8 +516,8 @@ val UNWIND_EXISTS_RULE = CONV_RULE UNWIND_EXISTS_CONV
 
 fun UNWIND_FORALL_CONV tm =
   let val (vars, body) = strip_forall tm
-  in if length vars = 0 then failwith "UNWIND_FORALL_CONV: not applicable" else
-  let val (ant,value) = find_var_value (hd vars) (strip_univ body)
+  in if null vars then failwith "UNWIND_FORALL_CONV: not applicable" else
+  let val ant = find_var_value (hd vars) (strip_univ body)
       handle HOL_ERR _ => failwith "UNWIND_FORALL_CONV: no value to eliminate"
   in (MOVE_FORALL_RIGHT_CONV
       THENC LAST_FORALL_CONV (ELIM_FORALL_CONV (hd vars,ant))) tm
