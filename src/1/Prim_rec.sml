@@ -1910,13 +1910,20 @@ fun prove_case_rand_thm {nchotomy, case_def} = let
   val disjs = strip_disj (concl nch_v)
   val ret_ty = #2 (strip_fun (type_of const))
   val case_def_inst = INST_TYPE [ret_ty |-> fresh_tyvar] case_def
+  val case_rewrites = [case_def, case_def_inst]
+  (* A rewrite with hypotheses can carry a mutable bound. *)
+  val case_rewrite_conv =
+      if HOLset.isEmpty (hypset case_def) then
+        K (PURE_REWRITE_CONV case_rewrites)
+      else
+        fn () => PURE_REWRITE_CONV case_rewrites
   fun try_conv c t = c t handle Conv.UNCHANGED => Thm.REFL t
   fun prove_under_disj disj_body =
     let
       val (vars, eqn) = strip_exists' [] disj_body
       val eq_asm = ASSUME eqn
       val conv = PURE_ONCE_REWRITE_CONV [eq_asm] THENC
-                 PURE_REWRITE_CONV [case_def, case_def_inst] THENC
+                 case_rewrite_conv () THENC
                  Conv.DEPTH_CONV BETA_CONV
       val lhs_r = try_conv conv new_lhs
       val rhs_r = try_conv conv rhs'
