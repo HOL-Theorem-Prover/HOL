@@ -1,6 +1,6 @@
 (* Isolated processes let the transcript regressions override the launcher. *)
 val _ = Thm.setCT "scratch"
-open Refute_Forl
+open HolKernel Parse boolLib bossLib Refute_Forl
 val mode = Option.getOpt (OS.Process.getEnv "FORL_LIMIT_CASE", "cnf")
 (* Only the real solver's run reads the solver setting; a test launcher
    ignores the problem it is given. *)

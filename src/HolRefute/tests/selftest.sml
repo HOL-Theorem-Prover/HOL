@@ -2,7 +2,7 @@
    API only.  Level 1 (default) runs in a few minutes; HOLSELFTESTLEVEL=2
    adds the substrate matrix and the model-finder acceptance corpus. *)
 
-open testutils
+open HolKernel Parse boolLib bossLib testutils
 open refuteTheory refuteTableZooTheory refuteUnusedTheory
 open Refute
 open refutePersistentTypeTheory
