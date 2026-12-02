@@ -998,12 +998,12 @@ structure Refute_Extract :> Refute_Extract = struct
       declarations (List.map one types @ helpers)
     end
 
-  (* A native [OWHILE] stops after as many iterations as Compute takes
-     evaluation steps ([Refute_EvalCompute.evaluation_steps]) and the
-     sample is stuck:
-     whether a loop ends is undecidable, and without a bound a sample
-     whose loop doesn't end would hold the search until its deadline. *)
-  val owhile_iterations = "1000000"
+  (* A native [OWHILE] stops after as many iterations as certification
+     unfolds it ([Refute_Cert.owhile_unfoldings]) and the sample is
+     stuck: whether a loop ends is undecidable, and without a bound a
+     sample whose loop doesn't end would hold the search until its
+     deadline. *)
+  val owhile_iterations = "100000"
 
   val prelude =
     "fun refute_num_sub a b = if a < b then 0 else a - b\n" ^

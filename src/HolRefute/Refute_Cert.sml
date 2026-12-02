@@ -126,11 +126,14 @@ structure Refute_Cert :> Refute_Cert = struct
      ([Refute_Core.executable_equations]), so a loop that doesn't end
      would rewrite forever, in certification and display evaluation too.
      Each [eval] call unfolds [OWHILE] at most [owhile_unfoldings] times,
-     as many iterations as native code runs; past that the stopper refuses
-     the rewrite and the [OWHILE] term stays unreduced.  Installed when
-     this structure loads; any other thread's evaluation goes to the
-     stopper found there. *)
-  val owhile_unfoldings = 1000000
+     as many iterations as native code runs
+     ([Refute_Extract.owhile_iterations]); past that the stopper refuses
+     the rewrite and the [OWHILE] term stays unreduced.  Every unfolding
+     is a kernel step, and a stuck sample takes all of them, once to
+     certify and once more per evaluated display term, so the bound is
+     kept small.  Installed when this structure loads; any other
+     thread's evaluation goes to the stopper found there. *)
+  val owhile_unfoldings = 100000
 
   local
     val unfoldings_left : int ref Thread_Data.var = Thread_Data.var ()
