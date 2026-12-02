@@ -391,11 +391,8 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
       else raise Deadline
     end
 
-  (* No lock around a whole compilation: extraction builds its state
-     per call and reads only synchronized or unchanging shared state, so
-     back ends extract at once, and only [compile_install]'s Poly/ML compile waits for [compiler_mutex].
-     A lock over extraction and compile let one back end's slow
-     extraction spend another's time limit. *)
+  (* Extraction needs no lock: it builds its state per call and reads
+     only synchronized or unchanging shared state. *)
   fun compile_problem extract (config : Refute_Core.config) strategy problem =
     let
       val extracted = extract config strategy problem
