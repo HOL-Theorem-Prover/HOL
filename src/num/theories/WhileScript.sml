@@ -384,20 +384,6 @@ Proof
   simp[] >> METIS_TAC[]
 QED
 
-Theorem OWHILE_nested_trace:
-  (!z. H z ==> G z) /\ ~G (FUNPOW f n x) ==>
-  ?m. m <= n /\ OWHILE H f x = SOME (FUNPOW f m x) /\
-      ~H (FUNPOW f m x) /\ (!k. k < m ==> H (FUNPOW f k x))
-Proof
-  strip_tac >>
-  Q.EXISTS_TAC `LEAST m. ~H (FUNPOW f m x)` >>
-  LEAST_ELIM_TAC >> conj_tac >- METIS_TAC[] >>
-  rpt strip_tac
-  >- METIS_TAC[NOT_LESS]
-  >- METIS_TAC[OWHILE_EQ_SOME]
-  >> METIS_TAC[]
-QED
-
 Theorem OWHILE_RTC:
   !x y. RTC (\x y. G x /\ f x = y) x y ==> OWHILE G f x = OWHILE G f y
 Proof
