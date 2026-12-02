@@ -41,7 +41,8 @@ type decoded = {thyname : string,
                 refs : kernel_ref list,
                 strings : string vector, terms : term vector,
                 theorems : (string * thm * DB_dtype.thminfo) list,
-                thydata : {data : HOLsexp.t, ty : string} list}
+                thydata : {data : HOLsexp.t, ty : string} list,
+                shard : DB.shard option}
 
 val decoded_tag : decoded MLSYSPortable.persistent_tag =
     MLSYSPortable.new_persistent_tag ()
@@ -53,6 +54,13 @@ val digest_tag : string MLSYSPortable.persistent_tag =
 fun decoded_name ({thyname,...} : decoded) = thyname
 fun decoded_parents ({parents,...} : decoded) = map #1 parents
 fun decoded_theorems ({theorems,...} : decoded) = theorems
+
+fun prepare ({thyname,parents,new_types,new_consts,refs,strings,terms,
+              theorems,thydata,...} : decoded) : decoded =
+    {thyname = thyname, parents = parents, new_types = new_types,
+     new_consts = new_consts, refs = refs, strings = strings, terms = terms,
+     theorems = theorems, thydata = thydata,
+     shard = SOME (DB.shard_of thyname theorems)}
 
 fun kernel_ref (id as {Thy,Other}) : kernel_ref =
     (id, Type.op_arity {Thy = Thy, Tyop = Other},
@@ -89,8 +97,10 @@ fun note_load thyname (parents : (string * string) list) stamps_canonical =
     else ()
 
 (* The rest of a load, once the theory's types and constants exist. *)
-fun bind_data ({thyname,strings,terms,theorems,thydata,...} : decoded) =
-    (DB.bindl thyname theorems;
+fun bind_data ({thyname,strings,terms,theorems,thydata,shard,...} : decoded) =
+    ((case shard of
+          SOME s => DB.bind_shard s
+        | NONE => DB.bindl thyname theorems);
      app (temp_encoded_update (strings, terms) thyname) thydata;
      theorems)
 
@@ -180,7 +190,7 @@ fun decode_thydata {thyname,path,hash} =
       ({thyname = thyname, parents = parents,
         new_types = new_types, new_consts = !consts, refs = refs,
         strings = strings, terms = terms, theorems = theorems,
-        thydata = thydata},
+        thydata = thydata, shard = NONE},
        is_canonical thyname)
     end
 

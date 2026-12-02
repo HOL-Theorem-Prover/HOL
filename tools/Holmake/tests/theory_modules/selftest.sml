@@ -58,7 +58,9 @@ fun move_written () =
   app (fn f => OS.FileSys.rename {old = OS.Path.concat ("written", f),
                                   new = OS.Path.concat ("modules", f)})
       (List.filter (String.isSuffix ".pmo") (children "written"));
-val source_fingerprint = (probe ["abcd", "nocache"]; read "fingerprint");
+val _ = probe ["abcd", "nocache", "dborder"];
+val source_fingerprint = read "fingerprint";
+val source_db_order = read "db-order";
 
 fun rollback args =
   command ["/usr/bin/env", "ROLLBACK_ARGS=" ^ args,
@@ -88,6 +90,11 @@ val _ = if not supported then () else
     val _ = tprint "warm theorems are the source load's"
     val _ = if read "fingerprint" = source_fingerprint then OK ()
             else die "warm fingerprint differs"
+    val _ = tprint "warm indexes preserve name and reverse lookup order"
+    val _ = probe ["abcd", "dborder"]
+    val _ = if stats () = [5, 0, 0] andalso read "db-order" = source_db_order
+            then OK ()
+            else die "warm database order differs"
     val _ = tprint "modules load in the original order"
     val _ = probe ["dcba"]
     val _ = expect "warm" [5, 0, 0]
@@ -224,6 +231,6 @@ val _ = if not supported then () else
   end;
 val _ = clear "modules";
 val _ = clear "written";
-val _ = app remove ["module-stats", "loaded-modules", "fingerprint",
+val _ = app remove ["module-stats", "loaded-modules", "fingerprint", "db-order",
                     "probe-fingerprint", "nosha1.cnf"];
 val _ = command [holmake, "--no-cache", "cleanAll"];

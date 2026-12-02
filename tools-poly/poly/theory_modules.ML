@@ -389,7 +389,8 @@ fun module_roots name dat_digest data bindings =
                                         (name, signature_value) ::
                     Universal.tagInject TheoryReader.values_tag
                                         (name, RunCall.unsafeCast words) ::
-                    Universal.tagInject TheoryReader.decoded_tag data ::
+                    Universal.tagInject TheoryReader.decoded_tag
+                                        (TheoryReader.prepare data) ::
                     Universal.tagInject TheoryReader.digest_tag dat_digest ::
                     map (fn b => Universal.tagInject Tags.structureTag ("", b))
                         bindings)

@@ -91,6 +91,20 @@ val _ =
         (map thy_of (explode "abcde"));
     TextIO.closeOut out
   end;
+val _ = if flag "dborder" then
+  let
+    val out = TextIO.openOut "db-order"
+    fun name (DB_dtype.Stored {Thy, Name}) = Thy ^ "." ^ Name
+      | name (DB_dtype.Local n) = n
+    fun entry (n, th) =
+        TextIO.output (out, n ^ ": " ^
+                            String.concatWith " " (map name (DB.revlookup th))
+                            ^ "\n")
+  in
+    app (app entry o DB.thms o thy_of) (explode order);
+    TextIO.closeOut out
+  end
+  else ();
 val _ = not (flag "shadow") orelse !shadow_calls > 0 orelse
         raise Fail "load ignored the rebound Theory structure";
 val _ = not (flag "customloader") orelse !loader_calls = 5 orelse

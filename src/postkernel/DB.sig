@@ -55,6 +55,11 @@ sig
      after thy's types and constants exist; revhead relies on no earlier
      binding mentioning them *)
   val bindl : string -> (string * thm * thminfo) list -> unit
+  (* bind_shard (shard_of thy blist) does what bindl thy blist does,
+     using indexes prepared in advance. *)
+  type shard
+  val shard_of : string -> (string * thm * thminfo) list -> shard
+  val bind_shard : shard -> unit
 
   (* Derived search functions *)
   val find_consts_thy : string list -> hol_type -> term list

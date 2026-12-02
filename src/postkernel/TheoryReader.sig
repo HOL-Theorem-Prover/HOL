@@ -33,6 +33,8 @@ sig
   val decoded_parents : decoded -> string list
   val decoded_theorems : decoded -> (string * Thm.thm * DB_dtype.thminfo) list
   val capture_decoded : ('a -> 'b) -> 'a -> 'b * decoded option
+  (* Cache the data derived from a decoded theory for a value module. *)
+  val prepare : decoded -> decoded
   val register_decoded : string -> decoded -> unit
   (* Whether the other theories' kernel entries the decoded values refer
      to are still the ones they were decoded against: those theories are

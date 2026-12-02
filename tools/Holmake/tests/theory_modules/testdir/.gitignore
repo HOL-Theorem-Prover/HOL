@@ -3,5 +3,6 @@ loaded-modules
 modules/
 written/
 fingerprint
+db-order
 probe-fingerprint
 moduleProbeTheory.*
