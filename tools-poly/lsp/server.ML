@@ -1192,11 +1192,11 @@ fun splitQuery q = let
     end
   in scan (0, [], []) end
 
-val searchParams = map3 (fn (sels, query, limit) =>
+val searchParams = map4 (fn (sels, query, limit, width) =>
     {selectors = sels @ (case query of NONE => [] | SOME q => splitQuery q),
-     limit = limit})
+     limit = limit, width = width})
   (fieldD "selectors" (array string) [], fieldO "query" string,
-   fieldD "limit" int 100)
+   fieldD "limit" int 100, fieldO "width" int)
 
 val cancelParams = field "id" req_id
 
@@ -6132,6 +6132,20 @@ fun start {diag, dbg, warnings} = let
                                     (fromBuffers @ fromHol)))
       in List.take (all, maxWorkspaceSymbols) handle Subscript => all end
 
+  (* What width to lay a search result out at.  A client that measures
+     the pane it is going to show these in sends that width; one that
+     does not gets `hoverWidth', which is the width it has told us
+     about elsewhere and so the best guess available.
+
+     Checked against the same bounds `$/setConfig' puts on
+     `hoverWidth', and a width outside them falls back rather than
+     being clamped into range: a client asking to render at 3 columns
+     has a bug, and one character per line is not a kinder answer than
+     the default. *)
+  fun searchWidth NONE = !hoverWidth
+    | searchWidth (SOME w) =
+      if w >= 20 andalso w <= 500 then w else !hoverWidth
+
   (* One theorem the search found.  `statement` is laid out here, at the
      width the client asked for, because the client wanted a string and
      the printer wanted to break the lines. *)
@@ -6587,8 +6601,8 @@ fun start {diag, dbg, warnings} = let
                       print "}"))
           end)
     | Request {method = "$/hol/search", id, params} =>
-      spawnJob id params searchParams (fn {selectors, limit} =>
-        Ok (encArray (encSearchResult (!hoverWidth))
+      spawnJob id params searchParams (fn {selectors, limit, width} =>
+        Ok (encArray (encSearchResult (searchWidth width))
                      (!LSPExtension.dbSearch {selectors = selectors,
                                               limit = limit})))
     | Request {method = "workspace/symbol", id, params} =>

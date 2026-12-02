@@ -9169,11 +9169,13 @@ def test_search_finds_theorems_by_name_theory_and_pattern():
                         "compileCompleted")
             rid = [1600]
 
-            def search(selectors, limit=50):
+            def search(selectors, limit=50, width=None):
                 rid[0] += 1
                 params = ({"query": selectors, "limit": limit}
                           if isinstance(selectors, str)
                           else {"selectors": selectors, "limit": limit})
+                if width is not None:
+                    params["width"] = width
                 c.send({"jsonrpc": "2.0", "id": rid[0],
                         "method": "$/hol/search", "params": params})
 
@@ -9237,6 +9239,43 @@ def test_search_finds_theorems_by_name_theory_and_pattern():
             assert_true(mixed and all(h["theory"] == "arithmetic"
                                       for h in mixed),
                         f"quoted and bare together narrow ({mixed!r})")
+
+            # The statements are laid out here, by HOL's printer, at a
+            # width the client may send: a pane the user has dragged
+            # can be fitted only by asking again, the breaks being the
+            # server's to choose.
+            def widest(res):
+                return max((max((len(l) for l in h["statement"].split("\n")),
+                                default=0)
+                            for h in res), default=0)
+
+            def breaks(res):
+                return sum(h["statement"].count("\n") for h in res)
+
+            thy = ["'arithmetic'"]
+            default = search(thy, limit=50)
+            # Precondition: without something longer than the narrow
+            # width asked for below, every comparison here would hold
+            # of a server that ignored `width' entirely.
+            assert_true(widest(default) > 40,
+                        f"something is wider than 40 to begin with "
+                        f"({widest(default)})")
+            narrow = search(thy, limit=50, width=40)
+            assert_true(widest(narrow) <= 40,
+                        f"a width is honoured ({widest(narrow)} > 40)")
+            assert_true(breaks(narrow) > breaks(default),
+                        f"which means more lines, not fewer characters "
+                        f"({breaks(narrow)} vs {breaks(default)})")
+            # The same question, same answers: only the layout moved.
+            assert_eq(names(narrow), names(default),
+                      "the width changes the layout and nothing else")
+
+            # A client asking for three columns has a bug, and one
+            # character per line is not a kinder answer than the
+            # default; same bounds `$/setConfig' puts on `hoverWidth'.
+            silly = search(thy, limit=50, width=3)
+            assert_eq(widest(silly), widest(default),
+                      "a nonsense width falls back rather than being used")
         finally:
             c.close()
     finally:

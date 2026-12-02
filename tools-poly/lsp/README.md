@@ -619,6 +619,19 @@ eglot, hovers land in the frame-wide echo area, so
 `hol-lsp-hover-width` is nil (leave it at 100) unless you set a number
 or the symbol `frame`.
 
+`hoverWidth` is also the width a **theorem search**'s statements are
+laid out at: `$/hol/search` prints them here for the same reason
+hovers are printed here, and the client wanted a string.  A client
+showing them in a pane rather than a tooltip can say so per request --
+`$/hol/search` takes an optional `width`, bounded as above, falling
+back to `hoverWidth` when it is absent or out of range.  A pane the
+user can drag needs that: the line breaks are chosen here, so a
+resized pane can only be fitted by asking the question again.
+`$/hol/goalState` and `$/hol/declResults` take a `width` of their own
+for the same reason.  The VS Code extension's search pane measures
+itself and sends one; hol-mode's `*HOL Search*` buffer does not, and
+renders at `hoverWidth`.
+
 ## The heap a directory asks for
 
 `bin/hol lsp` picks its heap the way the REPL does: the `HOLHEAP` of
