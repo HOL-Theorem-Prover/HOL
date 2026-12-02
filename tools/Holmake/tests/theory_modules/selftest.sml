@@ -228,8 +228,20 @@ val _ = if not supported then () else
     val _ = if List.drop (stats, 3) = ["6"] then OK ()
             else die ("writer wrote " ^
                       String.concatWith " " (List.drop (stats, 3)))
+    val _ = tprint "warm replay uses prepared data only with its reader"
+    val _ = clear "modules"
+    val bare = OS.Path.concat (Systeml.HOLDIR, "bin/hol.state0")
+    val _ = command [hol, "run", "--holstate=" ^ bare, "--noconfig",
+                     "prepared-base.sml"]
+    fun prepared mode =
+        command ["/usr/bin/env", "PREPARED_MODE=" ^ mode,
+                 hol, "run", "--holstate=prepared.state", "--noconfig",
+                 "prepared.sml"]
+    val _ = app prepared ["write", "reuse", "replace"]
+    val _ = app remove ["prepared.state", "modulePreparedTheory.dat",
+                        "modulePreparedTheory.sig", "modulePreparedTheory.sml"]
   in
-    ()
+    OK ()
   end;
 val _ = clear "modules";
 val _ = clear "written";

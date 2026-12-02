@@ -38,7 +38,9 @@ Loaded theories are sealed as before, so they cannot be loaded again.
 
 A module holds a theory's theorem values, its signature, and its data
 as decoded from its `.dat` (`TheoryReader.decoded`): its parents,
-types, constants, theorems, sharing tables and theory data. It depends
+types, constants, theorems, sharing tables and theory data. It also
+holds the theory's name and reverse theorem indexes and any data entries
+its base-state readers can decode without the loading context. It depends
 only on the saved state. Values shared with other theories, such as
 their constants, are copied into it. The signature is the one
 `export_theory` prints for the theory's theorems (`TheoryPP.pp_sig`),
@@ -51,10 +53,12 @@ dependencies listed in `FooTheory.uo` as usual, then replaces compiling
 `FooTheory.sml` with the same registration steps in the same order
 (`TheoryReader.register_decoded`, `Theory.record_metadata`,
 `Theory.load_complete`) and only then binds the structure. Load hooks
-and theory data run exactly as for a source load. The theory is linked
-into the graph under the hash `FooTheory.sml` names, as a source load
-does; build tools may write a hash there other than the `.dat`'s
-SHA-1.
+run as for a source load. The loader binds the theorem indexes, then
+replays theory data in its original order, merging and installing as on
+source loads. It decodes any unprepared entry or entry whose registered
+type has changed. The theory is linked into the graph under the hash
+`FooTheory.sml` names, as a source load does. Build tools may write a
+hash there other than the `.dat`'s SHA-1.
 
 A module is used only when the theory's parents are canonical, the
 other theories' types and constants its `.dat` refers to have the same

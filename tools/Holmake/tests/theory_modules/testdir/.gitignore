@@ -6,3 +6,5 @@ fingerprint
 db-order
 probe-fingerprint
 moduleProbeTheory.*
+prepared.state
+modulePreparedTheory.*
