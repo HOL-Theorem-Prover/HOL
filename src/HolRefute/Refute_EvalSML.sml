@@ -83,7 +83,6 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
      terms = Vector.fromList terms}
 
   val compiler_mutex = Mutex.mutex ()
-  val goal_compile_mutex = Mutex.mutex ()
 
   fun lock_interruptibly restore lock =
     Refute_Util.acquire_interruptibly restore (fn () => Mutex.trylock lock)
@@ -385,7 +384,12 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
       else raise Deadline
     end
 
-  fun compile_locked extract (config : Refute_Core.config) strategy problem =
+  (* No lock around a whole compilation: extraction builds its state
+     per call and reads only synchronized or unchanging shared state, so
+     back ends extract at once, and only [compile_install]'s Poly/ML compile waits for [compiler_mutex].
+     A lock over extraction and compile let one back end's slow
+     extraction spend another's time limit. *)
+  fun compile_problem extract (config : Refute_Core.config) strategy problem =
     let
       val extracted = extract config strategy problem
     in
@@ -476,27 +480,6 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
              in
                Refute_Eval.Inapplicable [reason]
              end
-
-  fun compile_problem extract config strategy problem =
-    Thread_Attributes.uninterruptible
-      (fn restore => fn () =>
-        let
-          val _ = lock_interruptibly restore goal_compile_mutex
-          (* One restore type per [uninterruptible] call: the compilation
-             result travels through a slot, as in [with_term_tables]. *)
-          val slot = ref NONE
-          val result = Exn.capture
-            (restore (fn () =>
-              slot := SOME
-                (compile_locked extract config strategy problem))) ()
-          val _ = Mutex.unlock goal_compile_mutex
-          val _ = Exn.release result
-        in
-          case !slot of
-              SOME value => value
-            | NONE => raise Fail
-                "Refute_EvalSML.compile_problem: no value"
-        end) ()
 
   fun native_substrate {preflight, extract} : Refute_Eval.substrate =
     {name = "native", priority = 10,
