@@ -202,7 +202,8 @@ fun add_context collect_thms rewriters dprocs = let
   in
     if null thms then context
     else let
-        val more_freevars = free_varsl (flatten (map hyp thms))
+        val more_freevars =
+          HOLset.listItems (FVL (flatten (map hyp thms)) empty_tmset)
         val _ = map (fn thm => trace(2,MORE_CONTEXT thm)) thms
         fun mk_privcontext maker privcontext = maker (privcontext,thms)
         val newcontexts1 = map2 mk_privcontext rewrite_collectors' contexts1
