@@ -65,11 +65,19 @@ end
  * need var < f(var2,var3))                                               *
  * -----------------------------------------------------------------------*)
 
+(* Count an abstraction's body without opening its binder. *)
+val size_under_binders =
+    Term.raw_fold {atom = fn _ => fn _ => 1,
+                   bv = fn _ => fn _ => 1,
+                   comb = fn _ => fn f => fn x => f + x,
+                   abs = fn _ => fn _ => fn b => 1 + b} 0
+
 fun size_of_term tm =
-     case dest_term tm
-      of LAMB(Bvar,Body) => 1 + size_of_term Body
-       | COMB(Rator,Rand) => size_of_term Rator + size_of_term Rand
-       | _ => 1
+  if is_comb tm then
+    let val (f,x) = dest_comb tm
+    in size_of_term f + size_of_term x end
+  else if is_abs tm then size_under_binders tm
+  else 1
 
 val op lex_cmp = pair_compare
 infix lex_cmp

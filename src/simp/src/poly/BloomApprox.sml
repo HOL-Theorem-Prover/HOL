@@ -25,7 +25,8 @@ local
       else if is_comb t then
         mix (term_hash (rator t), term_hash (rand t))
       else if is_abs t then
-        mix (Word64.<< (term_hash (bvar t), 0w3), term_hash (body t))
+        let val (v, b) = dest_abs t
+        in mix (Word64.<< (term_hash v, 0w3), term_hash b) end
       else 0w0 : Word64.word
 in
   (* Three 6-bit positions in the 64-bit filter per term. *)

@@ -75,7 +75,7 @@ fun ERR x = STRUCT_ERR "Travrules" x;
 
    fun rel_of_preorder (PREORDER(r,_,_)) = r
 
-   fun merge_travrules tl = let
+   fun merge_travrules_general tl = let
      val ts = map dest tl
      fun sort_unique l = let
        val sorted = Listsort.sort (inv_img_cmp rel_of_preorder Term.compare) l
@@ -99,6 +99,17 @@ fun ERR x = STRUCT_ERR "Travrules" x;
                 congprocs=foldl (op @) [] (map #congprocs ts),
                 weakenprocs=flatten (map #weakenprocs ts)}
      end;
+
+   fun merge_travrules
+         (tl as [TRAVRULES {relations=[p],congprocs=older,
+                           weakenprocs=older_weak},
+                 TRAVRULES {relations=[q],congprocs=newer,
+                           weakenprocs=newer_weak}]) =
+       if Portable.pointer_eq (p,q) then
+         TRAVRULES {relations=[q], congprocs=newer @ older,
+                    weakenprocs=older_weak @ newer_weak}
+       else merge_travrules_general tl
+     | merge_travrules tl = merge_travrules_general tl
 
 
 (* ---------------------------------------------------------------------

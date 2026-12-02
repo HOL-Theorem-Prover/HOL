@@ -64,6 +64,17 @@ fun source_index include_source sources =
 fun many_source_queries (_::_::_::_::_) = true
   | many_source_queries _ = false
 
+(* Test the ratio without measuring either list in full. *)
+fun at_least_four_per [] _ = true
+  | at_least_four_per (_::xs) (_::_::_::_::ys) =
+      at_least_four_per xs ys
+  | at_least_four_per _ _ = false
+
+(* A sparse query index requires one additional group of four sources. *)
+fun sparse_source_queries queries (_::_::_::_::sources) =
+      at_least_four_per queries sources
+  | sparse_source_queries _ _ = false
+
 (* Lookups select the last source-list entry at each origin, then check
    its statement. Sparse lookups index only requested origins. Report
    completeness so replay can reuse a dense index for surviving controls. *)
@@ -75,7 +86,7 @@ fun queried_source_index queries sources =
       val index = source_index
         (fn source => Lib.mem (origin source) wanted) sources
     in (index,false) end
-  else if length queries < length sources div 4 then
+  else if sparse_source_queries queries sources then
     let
       val wanted = Binaryset.addList
         (Binaryset.empty rewrite_source_compare,queries)
@@ -99,17 +110,11 @@ fun group_items groups key =
 (* Match within each origin bucket because replay can change a statement
    without changing its origin. *)
 fun source_finder sources query_key queries =
-  let
-    (* Index sources directly when there are at least four queries per
-       source. Stop the ratio check as soon as it can be decided. *)
-    fun many_queries [] _ = true
-      | many_queries (_::ss) (_::_::_::_::qs) = many_queries ss qs
-      | many_queries _ _ = false
-  in case (sources,queries) of
+  case (sources,queries) of
       (_::_::_::_,_::_::_::_::_) =>
         let
           val matching_origins =
-            if many_queries sources queries then sources
+            if at_least_four_per sources queries then sources
             else
               let
                 val wanted = Binaryset.addList
@@ -125,7 +130,6 @@ fun source_finder sources query_key queries =
         end
     | _ => fn wanted =>
         List.find (fn other => same_rewrite_source (wanted,other)) sources
-  end
 
 local open markerTheory in end;
 
@@ -3070,7 +3074,7 @@ fun prepare_child_first_with_observer observer
       (fn ({configured={bound,...},...} : net_conv_info) => fn found =>
         case bound of NONE => found | SOME allowance => allowance :: found)
       (#initial_net data) []
-    fun scoped conversion tm =
+    fun with_bounds conversion tm =
       let
         val saved = map (fn (r, _) => (r, !r)) bounds
         fun restore () = List.app (fn (r, n) => r := n) saved
@@ -3080,6 +3084,9 @@ fun prepare_child_first_with_observer observer
       in
         Portable.finally restore run tm
       end
+    val scoped =
+      if null bounds then with_child_first_callbacks callback_failure
+      else with_bounds
     fun traversal premises =
       Traverse.CHILD_FIRST_WITH_ABORT check_abort observer policy xdata
         {reducer_context=premises,solver_context=[]}

@@ -8,23 +8,23 @@ structure Unify :> Unify = struct
 open HolKernel Psyntax liteLib Abbrev;
 infix 5 |->;
 
-val ERR = mk_HOL_ERR "Unify";
-
-fun lookup x [] = raise ERR "lookup" "not found"
-  | lookup x ({redex,residue}::t) =
-      if aconv redex x then residue else lookup x t;
+fun lookup x = Lib.subst_assoc (fn redex => aconv redex x);
 
 fun deref_tmenv env tm =
-  if is_var tm then lookup tm env handle HOL_ERR _ => tm
+  if is_var tm then Option.getOpt (lookup tm env, tm) handle HOL_ERR _ => tm
                else tm;
 
 fun restrict_tmenv P E =
  mapfilter (fn {redex,residue} =>
               if P redex then redex |-> deref_tmenv E redex else fail()) E;
 
-fun occ env v =
+fun occ [] v = (fn t => Term.var_occurs v t handle HOL_ERR _ => false)
+  | occ env v =
     let fun f t =
-        exists (fn fv => aconv fv v orelse f (lookup fv env)
+        exists (fn fv => aconv fv v orelse
+                         (case lookup fv env of
+                            NONE => false
+                          | SOME residue => f residue)
                 handle HOL_ERR _ => false) (free_vars t)
         handle HOL_ERR _ => false
     in f

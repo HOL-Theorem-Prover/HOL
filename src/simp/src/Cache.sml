@@ -506,12 +506,15 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
     val _ = if check t then ()
             else raise mk_HOL_ERR "Cache" "RCACHE" "not applicable"
     val prevs = Option.getOpt (peek cache t, [])
-    val curr = summary ctxt
-    fun cached_success (prev, SOME thm) =
+    fun cached_success curr (prev, SOME thm) =
           if prev << curr then SOME thm else NONE
-      | cached_success (_, NONE) = NONE
+      | cached_success _ (_, NONE) = NONE
+    fun find_success [] = NONE
+      | find_success ((_, NONE)::rest) = find_success rest
+      | find_success candidates =
+          Lib.get_first (cached_success (summary ctxt)) candidates
   in
-    case Lib.get_first cached_success prevs of
+    case find_success prevs of
       SOME x =>
         (trace(1,PRODUCE(t, "cache hit!", x)); bump cache t; x)
     | NONE => let
