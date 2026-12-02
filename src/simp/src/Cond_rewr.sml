@@ -525,13 +525,16 @@ end handle e => WRAP_ERR("IMP_EQ_CANON",e);
 fun QUANTIFY_CONDITIONS (thm, bnd) =
     if is_imp (concl thm) then
       let
-        fun subtract p = HOLset.difference p
-        val free_in_eqn = FVL [snd(dest_imp (concl thm))] empty_tmset
-        val free_in_thm = FVL [concl thm] empty_tmset
-        val free_in_hyp = FVL (hyp thm) empty_tmset
-        val free_in_conditions0 =
-            subtract (subtract(free_in_thm, free_in_eqn), free_in_hyp)
-        val free_in_conditions = HOLset.listItems free_in_conditions0
+        val (condition, consequent) = dest_imp (concl thm)
+        val condition_fvs = FVL [condition] empty_tmset
+        val candidates =
+            if HOLset.isEmpty condition_fvs then condition_fvs
+            else HOLset.difference
+                     (condition_fvs, FVL [consequent] empty_tmset)
+        val free_in_conditions =
+            if HOLset.isEmpty candidates then []
+            else HOLset.listItems
+                     (HOLset.difference (candidates, hyp_frees thm))
         fun quantify fv = CONV_RULE (HO_REWR_CONV LEFT_FORALL_IMP_THM) o GEN fv
         val quan_thm = itlist quantify free_in_conditions thm
       in

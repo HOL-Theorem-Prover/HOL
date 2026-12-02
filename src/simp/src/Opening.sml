@@ -10,7 +10,8 @@ in
 val dest_imp = liteLib.dest_imp
 
 
-fun samerel t1 t2 = can (match_term t1) t2
+fun samerel t1 t2 =
+    Portable.pointer_eq (t1, t2) orelse can (match_term t1) t2
 
 type congproc  = term -> (* relation *)
                  {solver : term -> thm,

@@ -322,12 +322,6 @@ fun FIRSTCQC_CONV [] t = failwith "no conversion worked"
    FIRST_CONV, and not FIRSTCQC_CONV above because weakening
    congruences should probably all get a bite at the cherry. *)
 
-fun mapfilter2 f (h1::t1) (h2::t2) =
-      let val X = mapfilter2 f t1 t2
-      in f h1 h2::X handle Interrupt => raise Interrupt | _ => X
-      end
-  | mapfilter2 f _ _ = [];
-
 (* A function argument written as [\x. f x] names the same head as [f].
    Contracting it before visiting the body keeps that head available to a
    parent rewrite unless the policy keeps the abstraction. Walk the
@@ -496,7 +490,7 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
         trav_with_rel' equality stack context tm
         handle e as HOL_ERR _ => (lim_r := old ; raise e)
       end
-      fun apply_reducer (REDUCER rdata) context tm =
+      fun apply_reducer (REDUCER rdata, context, tm) =
           ((if plain then () else charge tm);
            (#apply rdata) {solver=ctxt_solver,
                            conv=ctxt_conv,
@@ -504,14 +498,16 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
                            stack=stack, relation=(relname, mkrefl)}
                           tm before
            dec lim_r)
-        | apply_reducer _ _ _ =
+        | apply_reducer _ =
             raise ERR "TRAVERSE_IN_CONTEXT" "not a plain reducer"
+      fun first_reducer tm (r::rs) (c::cs) =
+            (apply_reducer (r, c, tm)
+             handle HOL_ERR _ => first_reducer tm rs cs)
+        | first_reducer tm _ _ = NO_CONV tm
       fun high_priority tm =
-          (check lim_r;
-           FIRST_CONV (mapfilter2 apply_reducer rewriters contexts1) tm)
+          (check lim_r; first_reducer tm rewriters contexts1)
       fun low_priority tm =
-          (check lim_r ;
-           FIRST_CONV (mapfilter2 apply_reducer dprocs contexts2) tm)
+          (check lim_r; first_reducer tm dprocs contexts2)
       fun depther (thms,relation) =
           ((if plain then () else check_abort ());
            trav_with_rel' relation stack (add_context' (context,thms)))

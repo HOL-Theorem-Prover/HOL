@@ -180,6 +180,10 @@ type stdconvdata = { name: string,
 (* Make a rewrite rule into a conversion.                                    *)
 (*---------------------------------------------------------------------------*)
 
+fun dest_tagged_rewrite th =
+  if HOLset.isEmpty (hypset th) then (th,UNBOUNDED)
+  else BoundedRewrites.dest_tagged_rewrite th
+
 fun split_name {Thy,Name} = (SOME Thy, Name)
 fun mk_rewr_convdata (nmopt,(thm,tag)) : tagged_convdata option = let
   val th = SPEC_ALL thm

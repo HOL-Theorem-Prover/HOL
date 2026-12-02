@@ -25,7 +25,9 @@ open HolKernel boolLib Sequence liteLib Unify Trace;
 fun satisfy_in_envs consts tms (tm1,envs) =
   let fun f env tm2 =
       let val new_env = simp_unify_terms_in_env consts tm1 tm2 env
-      in restrict_tmenv (not o C (op_mem aconv) (free_vars tm2)) new_env
+      in
+        if null new_env then new_env
+        else restrict_tmenv (not o C (op_mem aconv) (free_vars tm2)) new_env
       end
   in seq_flat (seq_map (fn env => seq_mapfilter (f env) tms) envs)
   end;
@@ -60,7 +62,7 @@ fun satisfy1 (consts,facts) gl =
       val gvars = map (genvar o type_of) vars  (* rename to avoid clashes *)
       val g' = subst (map2 (curry op |->) vars gvars) g
       val goals = strip_conj g'
-      val facts' = map (snd o strip_forall) facts
+      val facts' = map (snd o strip_forall o concl) facts
       fun choose choices v =
         deref_tmenv choices v handle HOL_ERR _ => mk_select(v,T)
       val choices = satisfy (op_union aconv consts (free_vars gl)) facts' goals
@@ -68,7 +70,7 @@ fun satisfy1 (consts,facts) gl =
   end;
 
 fun SATISFY (consts,facts) gl =
-    let val choices = satisfy1 (consts,map concl facts) gl
+    let val choices = satisfy1 (consts,facts) gl
     in TAC_PROOF ((op_U aconv (map hyp facts),gl),
                   EVERY (map EXISTS_TAC choices) THEN
                   REPEAT CONJ_TAC THEN FIRST (map MATCH_ACCEPT_TAC facts))
