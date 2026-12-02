@@ -2301,13 +2301,17 @@ fun suspend_rewrite_sources [] ss = ss
             end
     end
 
+(* Whether a history item adds a fragment named in `names`; the name ""
+   stands for the unnamed fragments. *)
+fun adds_named_frag names =
+  let val member = names_member names o frag_name
+  in fn ADDFRAG (f,_,_,_) => member f | _ => false end
+
 fun remove_ssfrags_with_controls _ [] _ = raise Conv.UNCHANGED
   | remove_ssfrags_with_controls preserve names
       (SS{history,limit,excluded,native_sources,...}) =
     let
-      val member = names_member names o frag_name
-      fun removes (ADDFRAG (f,_,_,_)) = member f
-        | removes _ = false
+      val removes = adds_named_frag names
       (* A miss can leave the history in place. *)
       val _ = List.exists removes history orelse raise Conv.UNCHANGED
       val history' = List.filter (not o removes) history
@@ -2395,25 +2399,12 @@ val filter_rewrites_preserving_controls = filter_rewrites_with_controls true
    skipped.  `force_add` is the override that bypasses (and clears) this
    prohibition for a given fragment.  Never raises Conv.UNCHANGED.
 
-   Desired invariant on every simpset:
-       no ADDFRAG in `history` has a name in `excluded`.
-   The other simpset operations (`++`, `-*`, `add_weakener`, `force_add`,
-   `remove_ssfrags`) all preserve this invariant, so in principle we
-   could filter `history` against `names` alone here.  We defensively
-   filter against `excluded ∪ names` instead so that this function stays
-   correct in isolation even if some future operation accidentally
-   introduces an ADDFRAG of an already-excluded name. *)
-fun exclude_ssfrags names (ss as SS{history,limit,excluded,...}) =
-    let
-      val excluded' = Binaryset.addList (excluded, names)
-      val isexcl = name_set_member excluded' o frag_name
-      fun filterthis (ADDFRAG (f,_,_,_)) = not(isexcl f)
-        | filterthis hi = true
-      val history' = List.filter filterthis history
-    in
-      build_from_history history' |> fupdlimit (fn _ => limit)
-                                  |> setexcluded excluded'
-    end
+   `++` never adds a fragment whose name is in `excluded`, so only the
+   fragments named in `names` need dropping here. *)
+fun exclude_ssfrags names (SS{history,limit,excluded,...}) =
+    build_from_history (List.filter (not o adds_named_frag names) history)
+      |> fupdlimit (fn _ => limit)
+      |> setexcluded (Binaryset.addList (excluded, names))
 
 (* Force-include a fragment, even if its name is in the simpset's
    excluded set — and remove that name from the excluded set so that
