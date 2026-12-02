@@ -27,7 +27,16 @@ fun satisfy_in_envs consts tms (tm1,envs) =
       let val new_env = simp_unify_terms_in_env consts tm1 tm2 env
       in
         if null new_env then new_env
-        else restrict_tmenv (not o C (op_mem aconv) (free_vars tm2)) new_env
+        else
+          let
+            val locals = free_vars tm2
+            (* These environments start empty and unification keeps one
+               binding per variable, so dereferencing it returns its residue. *)
+          in
+            if null locals then new_env
+            else List.filter (fn {redex,...} =>
+                   not (op_mem aconv redex locals)) new_env
+          end
       end
     fun scan env [] () = NONE
       | scan env (tm2 :: rest) () =

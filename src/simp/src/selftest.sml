@@ -32,6 +32,25 @@ in
                test_term
 end
 
+val _ = let
+  val x = mk_var ("x", bool)
+  val y = mk_var ("y", bool)
+  val f = mk_var ("f", bool --> bool)
+  val fx = mk_comb (f, x)
+  fun expect_less message (l, r) =
+    (tprint message;
+     if Cond_rewr.ac_term_ord (l, r) = LESS andalso
+        Cond_rewr.ac_term_ord (r, l) = GREATER
+     then OK ()
+     else die "unexpected AC term order")
+in
+  expect_less "AC order distinguishes shared variables under binders"
+    (mk_abs (x, fx), mk_abs (y, fx));
+  expect_less "AC order compares argument sizes under lambda heads"
+    (``(\x. (b : bool -> bool) x) z``,
+     ``(\x. x) ((a : bool -> bool) z)``)
+end
+
 fun infloop_protect msg check f x =
     (tprint msg; require (check_result check) f x)
 

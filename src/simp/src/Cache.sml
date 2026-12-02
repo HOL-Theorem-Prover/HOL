@@ -354,25 +354,16 @@ end
 
 fun make_links fvs_of (t, G) = let
   val fvs = fvs_of t
-  fun mk_link1 t1 t2 G = let
-    val newset =
-        case Termtab.lookup G t1 of
-          NONE => HOLset.singleton Term.compare t2
-        | SOME s => HOLset.add(s, t2)
-  in
-    Termtab.update (t1, newset) G
-  end
+  fun mk_link1 t1 t2 =
+    Termtab.map_default (t1, empty_tmset) (fn s => HOLset.add (s, t2))
   fun mk_link t1 t2 G = mk_link1 t1 t2 (mk_link1 t2 t1 G)
   fun mk_links [] G = G
     | mk_links [_] G = G
     | mk_links (x::y::rest) G = mk_link x y (mk_links (y::rest) G)
-  fun enter_domain x G =
-      case Termtab.lookup G x of
-        NONE => Termtab.update (x, HOLset.empty Term.compare) G
-      | SOME _ => G
 in
   case fvs of
-    [x] => enter_domain x G
+    [x] =>
+      if Termtab.defined G x then G else Termtab.update (x, empty_tmset) G
   | _ => mk_links fvs G
 end
 

@@ -148,8 +148,8 @@ val cong_reducer =
           fun insert_one (thm, net) =
             (let
               val concl = rand (rator (concl thm));
-              val boundvars = free_varsl (hyp thm);
-              val boundvars_set = FVL (hyp thm) empty_varset;
+              val boundvars_set = hyp_frees thm;
+              val boundvars = HOLset.listItems boundvars_set;
             in
               Ho_Net.enter (boundvars, concl, (boundvars_set, thm)) net
             end) handle HOL_ERR _ => net
@@ -159,13 +159,13 @@ val cong_reducer =
 
       fun addcontext (context,thms) =
         let
-          val net = (raise context) handle CONVNET net => net
+          val net = case context of CONVNET net => net | _ => raise context
         in
           CONVNET (insertThms net thms)
         end
       fun apply {solver,conv,context,stack,relation} tm =
         let
-            val net = ((raise context) handle CONVNET net => net)
+            val net = case context of CONVNET net => net | _ => raise context
             val thm = cong_rewrite net relation tm
         in
           thm

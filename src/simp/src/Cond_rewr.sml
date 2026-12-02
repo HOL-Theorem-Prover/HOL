@@ -91,38 +91,48 @@ fun hd_compare (env1, env2) (t1, t2) =
      lex_cmp Type.compare)
     (dest_hd env1 t1, dest_hd env2 t2)
 
-fun ac_term_ord0 n (e as (env1, env2)) (tm1, tm2) = let
-  val cmp = ac_term_ord0 n e
-in
-  case Int.compare (size_of_term tm1, size_of_term tm2) of
-    EQUAL => let
+fun ac_term_ord0 n e (pair as (tm1, tm2)) =
+  (* Under binders, a shared term can have different environments. *)
+  if n = 0 andalso fast_term_eq tm1 tm2 then EQUAL
+  else
+    case Int.compare (size_of_term tm1, size_of_term tm2) of
+      EQUAL => ac_term_ord_equal_size n e pair
+    | ord => ord
+and ac_term_ord_equal_size n (e as (env1, env2)) (tm1, tm2) =
+  if is_abs tm1 then
+    if is_abs tm2 then
+      let
+        val (bv1, bdy1) = dest_abs tm1
+        val (bv2, bdy2) = dest_abs tm2
+      in
+        case Type.compare (type_of bv1, type_of bv2) of
+          EQUAL =>
+            ac_term_ord_equal_size (n + 1)
+              (Termtab.update (bv1, n) env1, Termtab.update (bv2, n) env2)
+              (bdy1, bdy2)
+        | ord => ord
+      end
+    else GREATER
+  else if is_abs tm2 then LESS
+  else
+    let
+      val (f, xs) = strip_comb tm1
+      val (g, ys) = strip_comb tm2
     in
-      if is_abs tm1 then
-        if is_abs tm2 then let
-            val (bv1, bdy1) = dest_abs tm1
-            val (bv2, bdy2) = dest_abs tm2
-          in
-            case Type.compare(type_of bv1, type_of bv2) of
-              EQUAL => let
-                val env1' = Termtab.update (bv1, n) env1
-                val env2' = Termtab.update (bv2, n) env2
-              in
-                ac_term_ord0 (n + 1) (env1', env2') (bdy1, bdy2)
-              end
-            | x => x
-          end
-        else GREATER
-      else if is_abs tm2 then LESS
-      else let
-          val (f, xs) = strip_comb tm1
-          val (g, ys) = strip_comb tm2
-        in
-          (hd_compare e lex_cmp Int.compare lex_cmp list_compare cmp)
-          (((f, length xs), xs), ((g, length ys), ys))
-        end
+      case hd_compare e (f, g) of
+        EQUAL =>
+          (case (xs, ys) of
+             (* The non-abstraction heads each contribute one to size. *)
+             ([x], [y]) =>
+               if is_abs f orelse is_abs g then ac_term_ord0 n e (x, y)
+               else if n = 0 andalso fast_term_eq x y then EQUAL
+               else ac_term_ord_equal_size n e (x, y)
+           | _ =>
+               case Int.compare (length xs, length ys) of
+                 EQUAL => list_compare (ac_term_ord0 n e) (xs, ys)
+               | ord => ord)
+      | ord => ord
     end
-  | x => x
-end
 val empty_dict = Termtab.empty
 val ac_term_ord = ac_term_ord0 0 (empty_dict, empty_dict)
 
@@ -294,8 +304,8 @@ fun ac_term_ord(tm1,tm2) =
                  failwith "looping rewrite")
               else ()
 
-            val _ = if isperm andalso ac_term_ord(l, r) <> GREATER andalso
-                       not bounded
+            val _ = if isperm andalso not bounded andalso
+                       ac_term_ord(l, r) <> GREATER
                     then
                       (trace(4, IGNORE("possibly looping",conditional_eqn));
                        failwith "permutative rewr: not applied")
@@ -431,7 +441,7 @@ fun IMP_EQ_CANON (thm,bnd) = let
   fun IMP_EQ_CANONb th = IMP_EQ_CANON (th, bnd)
   val undisch_rewrites =
       if (is_eq conc) then
-        if loops undisch_thm andalso bnd = BoundedRewrites.UNBOUNDED then
+        if bnd = BoundedRewrites.UNBOUNDED andalso loops undisch_thm then
           (trace(1,IGNORE("looping rewrite (but adding EQT versions)",thm));
            [(EQT_INTRO undisch_thm, bnd), (EQT_INTRO (SYM undisch_thm), bnd)])
         else
@@ -450,9 +460,7 @@ fun IMP_EQ_CANON (thm,bnd) = let
                   not (is_var t) orelse type_of t <> bool orelse
                   t IN hypfvs orelse bnd <> BoundedRewrites.UNBOUNDED
                 val base =
-                    if HOLset.isEmpty
-                         (HOLset.difference(FVL [r] empty_tmset,
-                                            FVL (l::hyp thm) empty_tmset))
+                    if HOLset.isSubset (FVL [r] empty_tmset, FVL [l] hypfvs)
                        andalso safelhs l
                     then undisch_thm
                     else

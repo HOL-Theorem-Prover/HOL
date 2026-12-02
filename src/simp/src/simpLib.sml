@@ -2655,6 +2655,8 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
 (*---------------------------------------------------------------------------*)
 
  exception CONVNET of net;
+ fun context_net (CONVNET net) = net
+   | context_net context = raise context
 
  (* Invocation-supplied bounded rewrites are decoded once, then compiled
     against each marker-adjusted simpset without allocating fresh controls. *)
@@ -2682,7 +2684,7 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
      net_add_convs initial_net
        (context_convdata "rewrite: prepared context" mk_rewrs prepared)
    fun addcontext (context,thms) = let
-     val net = (raise context) handle CONVNET net => net
+     val net = context_net context
      val cthms = map dest_tagged_rewrite thms
      val data = context_convdata "rewrite: from context" mk_rewrs cthms
    in
@@ -2692,7 +2694,7 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
 
  fun legacy_rewriter {initial,addcontext} = let
    fun apply {solver,conv,context,stack,relation} tm = let
-     val net = (raise context) handle CONVNET net => net
+     val net = context_net context
    in
      tryfind (fn {ci = {conval,...},...} => conval solver stack tm)
              (lookup tm net)
@@ -2708,7 +2710,7 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
    val {initial,addcontext} = rewriter_context_for_ss_prepared ss prepared
    exception PolicyAbort of exn
    fun apply {solver,conv,context,stack,cond_depth,term_ord,relation} tm = let
-     val net = (raise context) handle CONVNET net => net
+     val net = context_net context
      val ctxt = {solver=solver, stack=stack, cond_depth=cond_depth,
                  term_ord=term_ord}
      (* Only the policy check is an abort; conversion exceptions remain
@@ -2792,7 +2794,7 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
    let
      val {mk_rewrs,initial_net,...} = data
      fun addcontext (context,thms) = let
-       val net = (raise context) handle CONVNET net => net
+       val net = context_net context
      in
        CONVNET
          (net_add_convs net (List.concat (map (convdata mk_rewrs) thms)))

@@ -193,6 +193,12 @@ fun initial_context {rewriters:reducer list,
 (* The side-condition provers see a bounded rewrite without its bound *)
 fun unbounded th = #1 (BoundedRewrites.DEST_BOUNDED th) handle HOL_ERR _ => th
 
+fun context_freevars thms =
+  HOLset.listItems
+    (List.foldl (fn (thm, fvs) => FVL (hyp thm) fvs) empty_tmset thms)
+
+fun trace_context thms = List.app (fn thm => trace(2,MORE_CONTEXT thm)) thms
+
 fun add_context collect_thms rewriters dprocs = let
   val rewrite_collectors' = map (#addcontext o dest_reducer) rewriters
   val dproc_collectors' = map (#addcontext o dest_reducer) dprocs
@@ -202,9 +208,8 @@ fun add_context collect_thms rewriters dprocs = let
   in
     if null thms then context
     else let
-        val more_freevars =
-          HOLset.listItems (FVL (flatten (map hyp thms)) empty_tmset)
-        val _ = map (fn thm => trace(2,MORE_CONTEXT thm)) thms
+        val more_freevars = context_freevars thms
+        val _ = trace_context thms
         fun mk_privcontext maker privcontext = maker (privcontext,thms)
         val newcontexts1 = map2 mk_privcontext rewrite_collectors' contexts1
         val newcontexts2 = map2 mk_privcontext dproc_collectors' contexts2
@@ -233,15 +238,15 @@ fun add_solver_context collect_thms (context, thms) =
     let
       val TSTATE {contexts1,contexts2,context_thms,freevars,
                   relation_info,relation} = context
-      val more_freevars =
-        HOLset.listItems (FVL (flatten (map hyp thms)) empty_tmset)
-      val _ = map (fn thm => trace(2,MORE_CONTEXT thm)) thms
+      val more_freevars = context_freevars thms
+      val _ = trace_context thms
     in
       TSTATE
         {contexts1=contexts1, contexts2=contexts2,
          context_thms=if collect_thms then context_thms @ thms
                       else context_thms,
-         freevars=freevars @ more_freevars,
+         freevars=if null more_freevars then freevars
+                  else freevars @ more_freevars,
          relation=relation, relation_info=relation_info}
     end
 
