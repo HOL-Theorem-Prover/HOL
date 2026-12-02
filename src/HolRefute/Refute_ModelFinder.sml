@@ -1166,6 +1166,8 @@ fun run_instance deadline started (config : Refute_Core.config)
             val co_indices = ref ([] : int list)
             val model_handled = ref false
             val resubmitted = ref false
+            (* [finish] has counted the session's errors *)
+            val errors_counted = ref false
             val current = ref (found_really_genuine, max_potential,
                                max_genuine, donno)
 
@@ -1349,6 +1351,7 @@ fun run_instance deadline started (config : Refute_Core.config)
                   | _ => ()
                 val _ = List.app (fn (text, count) =>
                   add_solver_error progress text count) errors
+                val _ = errors_counted := true
                 val unfinished = length (List.filter
                   (fn index => not (Lib.mem index (!received))) indices)
                 val state as (found, max_potential, max_genuine, donno) =
@@ -1444,14 +1447,14 @@ fun run_instance deadline started (config : Refute_Core.config)
                  session reports the cut (it then interrupts the search),
                  so starvation is noted here for either, after the drain
                  has received what the solver had finished.  A session
-                 that finished and was resubmitted had its errors counted
-                 by [finish]; the stop came from the next one. *)
+                 whose errors [finish] counted has ended, and is not
+                 drained again. *)
               ((case error of
                     Timeout.TIMEOUT _ =>
-                      if !resubmitted then ()
+                      if !errors_counted then ()
                       else (use_finished (); note_cut ())
                   | Interrupt =>
-                      if !resubmitted then ()
+                      if !errors_counted then ()
                       else (use_finished (); note_cut ())
                   | _ => ());
                bump (#unused progress)

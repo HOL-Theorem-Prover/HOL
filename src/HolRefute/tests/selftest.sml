@@ -4152,12 +4152,12 @@ in
       |> cex_where (certified_at ``w : 256 word`` (top_word 256))))
 
   (* At the sign bit, [w + 1w] is a big negative odd number, which an
-     arithmetic shift must round down. *)
+     arithmetic shift must round down.  Native code alone shifts with
+     [IntInf]; Compute rewrites by HOL's theorems. *)
   val _ = test "256-bit arithmetic shift right rounds down" (fn () =>
-    substrates (fn s =>
-      not (is_cex (refute (wide |> upd_substrate s |> only [Exhaustive]
-                             |> upd_certify false)
-        ``!w : 256 word. EVEN (w2n w) ==> (w + 1w) >> 1 = w >> 1``))))
+    not (is_cex (refute (wide |> upd_timeout 10.0 |> upd_substrate NativeSML
+                           |> only [Exhaustive] |> upd_certify false)
+      ``!w : 256 word. EVEN (w2n w) ==> (w + 1w) >> 1 = w >> 1``)))
 
   (* [word_msb] unfolds through [dimindex], which only Compute runs, so
      the substrate is left to the default choice. *)

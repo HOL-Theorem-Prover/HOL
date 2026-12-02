@@ -2684,7 +2684,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
          arguments than the axioms do is uncurried at that arity. *)
       val uncurry_terms =
         if binarize then
-          map binarize_nat_and_int_in_term (all_axioms @ needed_terms)
+          map_counted "binarizing the axioms and needed values"
+            binarize_nat_and_int_in_term (all_axioms @ needed_terms)
         else all_axioms @ needed_terms
       val uncurry_table =
         if box then
