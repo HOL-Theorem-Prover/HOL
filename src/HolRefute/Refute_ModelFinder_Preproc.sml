@@ -586,11 +586,14 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           in
             (boolSyntax.mk_eq (left', right'), pulled'')
           end
+        (* A conditional definition is kept whole, as Nitpick keeps one
+           stated with Pure.imp: a constructor pulled from its right side or
+           premises ranges over the atoms only, so the definition said
+           nothing of the values without one. *)
+        else if boolSyntax.is_imp_only candidate andalso relaxed then
+          (candidate, pulled)
         else if boolSyntax.is_imp_only candidate then
           let
-            (* HOL4 has only object implication here.  Nitpick resets the
-               definition flag on both sides of object implication; only
-               Isabelle's separate Pure.imp keeps a definition body opaque. *)
             val (left, right) = boolSyntax.dest_imp candidate
             val (right', pulled') =
               recurse forbidden false right pulled

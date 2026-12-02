@@ -4826,6 +4826,15 @@ val _ = mf_test "only sent equations close a definition cycle" (fn () =>
          not (List.exists (circular_reason "zoo_cyc_alias") cexs)
      | _ => false))
 
+(* A constructor pulled from a conditional definition's right side or
+   premises ranges over the atoms only, so [zoo_cond_rhs] was free where the
+   list it builds has no atom, and these true goals came back Genuine. *)
+val _ = mf_test "conditional definitions are not taken apart" (fn () =>
+  List.all (never_genuine o refute (mf_short |> upd_certify false))
+    [``!ps. EVERY (\(x, t). x < 5) ps ==>
+            EVERY (\(x, t). zoo_cond_rhs (\n. n < 5) x t <> []) ps``,
+     ``!ps. EVERY (\(x, t). zoo_cond_premise (\n. 0) x t = 0) ps``])
+
 (* A definition's own pattern variable over a pair type stays unboxed: boxed,
    it ranged over the box atoms only, and with none in scope [MAP f (h::t)]
    or [EVERY P (h::t)] matched no list of flat tuples. *)
