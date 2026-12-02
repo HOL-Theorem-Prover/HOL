@@ -794,6 +794,14 @@ in
     (splitLib.is_asm_split o splitLib.type_asm_split_of) bool;
   leaves "SPLIT_TAC splits a conditional"
          (splitLib.SPLIT_TAC [bool_split]) ([], cond_goal) [split_goal];
+  tprint "SPLIT_CONV leaves a redex under a rebinding binder in place";
+  let
+    val t = “P (if b then x else (y:'a)) /\
+             !b. Q (if b then x else (y:'a))”
+  in
+    require_msg (check_result (fn th => lhs (concl th) ~~ t))
+                thm_to_string (splitLib.SPLIT_CONV [bool_split]) t
+  end;
   tprint "[split] theorems are split rules until excluded";
   require_msg (check_result (equal (["scratch$bool_split"], [])))
     (fn (l1, l2) => String.concatWith "," l1 ^ "; " ^

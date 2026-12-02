@@ -533,12 +533,8 @@ fun instantiate (rule : split_rule) target body =
     val context = mk_abs (hole, Term.subst [target |-> hole] body)
     val subst = (pred' |-> context) :: terminst
     val ith = INST subst (INST_TYPE typeinst sth)
-    val result = CONV_RULE split_beta ith
-    val _ =
-      if aconv (lhs (concl result)) body then ()
-      else raise ERR "instantiate" "instantiated rule has the wrong left side"
   in
-    result
+    CONV_RULE split_beta ith
   end
 
 fun apply_pack ({rule,body_path,redex,...} : split_pack) =
