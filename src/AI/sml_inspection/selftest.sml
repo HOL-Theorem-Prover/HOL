@@ -27,6 +27,18 @@ local open aiLib smlTimeout in
           else raise Fail "timeout interrupted worker cleanup";
 end
 
+(* is_tactic checks a text's type without running it *)
+local open smlExecute in
+  val _ = sml_bool_glob := false;
+  val ran = "smlExecute.sml_bool_glob := true; Tactical.ALL_TAC";
+  val _ = if is_tactic ("(" ^ ran ^ ")") then ()
+          else raise Fail "is_tactic: tactic rejected";
+  val _ = if !sml_bool_glob then raise Fail "is_tactic: tactic text ran"
+          else ();
+  val _ = if is_tactic "boolTheory.TRUTH"
+          then raise Fail "is_tactic: theorem accepted" else ();
+end
+
 (* Unless HOL4_SCRATCH names it, aiLib.scratch_dir is private to each
    process and removed when the process exits.  Probed in child HOL
    processes, so that the environment is under the test's control. *)
