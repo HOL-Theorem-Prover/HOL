@@ -169,6 +169,14 @@ New features
     The default artifact layout is unchanged.
     See *Artifact layout* in the Description manual.
 
+-   A `Definition`'s `Termination` proof can `suspend` goals: `Resume`
+    them, then `Finalise` the definition to store its equations and
+    induction theorem.
+    `TotalDefn.prepare_qDefine` returns a definition's termination goal,
+    and `TotalDefn.complete_definition` completes the definition from a
+    proof of it, so the proof can be done elsewhere, such as after
+    saving a heap.
+
 Bugs fixed
 ----------
 
@@ -258,6 +266,10 @@ Bugs fixed
 -   The language server's 30-second backstop on a goal-state or try-tactic answer could fail to fire, leaving the server unresponsive to every later request.
     Its single interrupt was caught by the pretty-printing of the answer, which renders as empty on any error, so a rendering that looped ran on unbounded.
     The pretty-printer now lets the interrupt through, and the request answers with a timeout instead.
+
+-   The language server's goal state treated `FIRST_PROVE` like `FIRST`, keeping the first alternative that did not fail even when it left goals.
+    `FIRST_PROVE` runs each alternative as `t THEN NO_TAC`, so on `T /\ T` the goal state after `FIRST_PROVE [conj_tac, simp[]]` showed `conj_tac`'s two goals where HOL proves the theorem, and `FIRST_PROVE [conj_tac]` was not reported as failing.
+    An alternative now counts only if it proves its goal.
     
 -   Loading a theory merged its parents' simpsets, grammars and other ancestry-based data by walking each parent's whole ancestry again and decoding every parent list on the way, once per kind of data.
     Each theory's ancestry is now computed once, from its parents', and kept; loading a theory with 945 ancestors now takes about half the CPU time it did.
@@ -285,9 +297,8 @@ Bugs fixed
     With `Timeout.apply`, a tactic that returned just before its deadline could leave a slow restore half done.
     The restores (and the matching ones in `Context.with_context`, `Context.in_proof` and `Context.Data.with_slot_value`) now run with interrupts deferred, on the new `Portable.bracket`; an interrupt that arrives meanwhile is delivered once the restore is done.
 
--   The arithmetic decision procedure (`ARITH_CONV`, `ARITH_ss`) and `congLib` caught `Interrupt` in their catch-all failure handlers.
-    Under `Timeout.apply`, whose timer interrupts once, the interrupt became an ordinary `HOL_ERR`, or the search carried on past the deadline.
-    The handlers now catch only the exceptions they expect (mostly `HOL_ERR`), so `Interrupt` passes through.
+-   In related work, a number of `handle _ => ...` occurrences (*e.g.*, in `ARITH_CONV`, `congLib`, and the dependent rewriting tactics in `dep_rewrite`) 
+    were replaced with `handle HOL_ERR _ => ...`, making sure that `Interrupt` exceptions would not get caught inappropriately. 
 
 New theories
 ------------
@@ -309,8 +320,10 @@ New tools
     printer annotations for highlighting, types and links. Optional prose
     sections are checked against the theorem's hypotheses and database.
     The Poly/ML `statement-dossier` command reads a TOML configuration
-    and loads the selected theories. See `src/statementdossier/README.md`
-    for examples.
+    and loads the selected theories. A `case` whose arms pattern completion
+    made of a wildcard prints with the wildcard arm where that reads back
+    as the stored term; the flag `statementdossier.case_wildcards` turns
+    this off. See `src/statementdossier/README.md` for examples.
 
 -   A Neovim plugin for HOL's language server (`hol lsp`), in
     `tools/editor-modes/vim/neovim`. Besides the server's diagnostics,

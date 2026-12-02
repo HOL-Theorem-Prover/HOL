@@ -107,6 +107,25 @@ fun call_hooks td =
       List.app error_report (Listener.call_listener delta_hook td)
     end
 
+(* For a definition the kernel has already made: store it and send its
+   events.  An Interrupt while doing so is raised again once every event
+   has been sent, so that every hook hears of the new constants and
+   types. *)
+fun store_and_announce store events =
+    let
+      fun interrupted f x = (f x; false) handle Portable.Interrupt => true
+      val stored = Exn.capture store ()
+      val lost = case stored of
+                     Exn.Exn Portable.Interrupt => true
+                   | Exn.Exn e => raise e
+                   | Exn.Res _ => false
+      val lost =
+          List.foldl (fn (ev, l) => interrupted call_hooks ev orelse l)
+                     lost events
+    in
+      if lost then raise Portable.Interrupt else Exn.release stored
+    end
+
 fun hooks_or_abort td =
     case Listener.call_listener delta_hook td of
         [] => ()
@@ -155,33 +174,48 @@ fun thyname_assoc x [] = raise ERR "thyname_assoc" "not found"
 
 
 (*---------------------------------------------------------------------------
-    The theory graph is quite basic: just a list of pairs (thyid,parents).
-    The "min" theory is already installed; it has no parents.
+    The theory graph is a list of pairs (thyid,parents), newest first.
+    The "min" theory is already installed; it has no parents.  The same
+    nodes are also kept by theory name, newest first for each name, so
+    that finding a node or a theory's newest node doesn't walk the list.
  ---------------------------------------------------------------------------*)
 
 structure Graph = struct type graph = (thyid * thyid list) list
+type indexed = {list : graph, by_name : graph Symtab.table}
 local
-  val graph_slot : (thyid * thyid list) list Context.Data.slot =
+  fun index_add (p as (n, _)) tab = Symtab.cons_list (thyid_name n, p) tab
+  val graph_slot : indexed Context.Data.slot =
       Context.Data.new
         {name = "theory.graph",
-         empty = [(min_thyid,[])],
+         empty = {list = [(min_thyid,[])],
+                  by_name = index_add (min_thyid,[]) Symtab.empty},
          pp = fn _ => "<theory.graph>"}
   fun read_of ctxt = Context.Data.get graph_slot ctxt
   fun read () = read_of (Context.snapshot())
+  fun named ({by_name, ...} : indexed) n =
+      Symtab.lookup_list by_name (thyid_name n)
 in
-   fun add p = Context.Data.modify graph_slot (fn g => p :: g)
+   fun add p = Context.Data.modify graph_slot
+                 (fn {list, by_name} => {list = p :: list,
+                                         by_name = index_add p by_name})
    fun add_parent (n,newp) =
      let fun same (node,_) = thyid_eq node n
          fun addp(node,parents) = (node, op_union thyid_eq [newp] parents)
          fun ins (a::rst) = if same a then addp a::rst else a::ins rst
            | ins [] = raise ERR "Graph.add_parent.ins" "not found"
-     in Context.Data.modify graph_slot ins
+         fun upd {list, by_name} =
+             {list = ins list,
+              by_name = Symtab.update (thyid_name n,
+                                       ins (named {list = list,
+                                                   by_name = by_name} n))
+                                      by_name}
+     in Context.Data.modify graph_slot upd
      end
-   fun isin n = Lib.can (thyid_assoc n) (read ());
-   fun parents_of n = thyid_assoc n (read ());
+   fun isin n = Lib.can (thyid_assoc n) (named (read ()) n);
+   fun parents_of n = thyid_assoc n (named (read ()) n);
    fun ancestryl L =
     let val g = read ()
-        fun local_parents_of n = thyid_assoc n g
+        fun local_parents_of n = thyid_assoc n (named g n)
         fun Anc P Q = rev_itlist
            (fn nde => fn A => if op_mem thyid_eq nde A then A
              else Anc (local_parents_of nde handle HOL_ERR _ => []) (nde::A))
@@ -189,12 +223,16 @@ in
     in Anc L []
     end;
    fun fringe () =
-     let val g = read ()
+     let val g = #list (read ())
          val all_parents = List.map #2 g
          fun is_parent y = Lib.exists (Lib.op_mem thyid_eq y) all_parents
      in List.filter (not o is_parent) (List.map #1 g)
      end;
-   fun first P = Lib.first P (read ())
+   (* the newest node of the theory named [s] *)
+   fun newest s =
+       case Symtab.lookup (#by_name (read ())) s of
+           SOME (p :: _) => p
+         | _ => raise ERR "Graph.newest" "not found"
 end
 end; (* structure Graph *)
 
@@ -305,11 +343,8 @@ local
 in
 fun thy_types thyname               = Type.thy_types thyname
 fun thy_constants thyname           = Term.thy_consts thyname
-fun thy_hash thyname                = thyid_hash (
-                                      fst (Graph.first
-                                           (equal thyname o thyid_name o fst)))
-fun thy_parents thyname             = snd (Graph.first
-                                           (equal thyname o thyid_name o fst))
+fun thy_hash thyname                = thyid_hash (fst (Graph.newest thyname))
+fun thy_parents thyname             = snd (Graph.newest thyname)
 fun thy_axioms (th:segment)   = filter is_axiom   (#facts th)
 fun thy_theorems (th:segment) = filter is_theorem (#facts th)
 fun thy_defns (th:segment)    = filter is_defn    (#facts th)
@@ -1425,8 +1460,9 @@ fun located_new_type_definition0 fnm (loc,name,thm) = let
   val _ = is_temp_binding name orelse check_name fnm name
   val tydef = Thm.prim_type_definition(name, thm)
  in
-   gen_store_definition (name^"_TY_DEF", tydef,loc) before
-   call_hooks (TheoryDelta.NewTypeOp{Name = name, Thy = Thy})
+   store_and_announce
+     (fn () => gen_store_definition (name^"_TY_DEF", tydef,loc))
+     [TheoryDelta.NewTypeOp{Name = name, Thy = Thy}]
  end
  handle e => raise (wrap_exn "Theory.Definition" fnm e);
 
@@ -1441,9 +1477,9 @@ fun located_gen_new_specification0 fnm (loc, name, th) = let
   val thy = current_theory()
   val (cnames,def) = Thm.gen_prim_specification th
  in
-  gen_store_definition (name, def,loc) before
-  List.app (fn s => call_hooks (TheoryDelta.NewConstant{Name=s, Thy=thy}))
-           cnames
+  store_and_announce
+    (fn () => gen_store_definition (name, def,loc))
+    (map (fn s => TheoryDelta.NewConstant{Name=s, Thy=thy}) cnames)
  end
  handle e => raise (wrap_exn "Definition" fnm e);
 
@@ -1462,11 +1498,10 @@ fun located_new_specification0 fnm {name, constnames=cnames, witness=th,loc} =
       val _     = is_temp_binding name orelse
                   List.all (check_name fnm) cnames
       val def   = Thm.prim_specification cnames th
-      val final = gen_store_definition (name, def,loc)
     in
-      List.app (fn s => call_hooks (TheoryDelta.NewConstant{Name=s, Thy = thy}))
-               cnames
-    ; final
+      store_and_announce
+        (fn () => gen_store_definition (name, def,loc))
+        (map (fn s => TheoryDelta.NewConstant{Name=s, Thy = thy}) cnames)
     end
     handle e => raise (wrap_exn "Definition" fnm e);
 val located_new_specification =
@@ -1489,8 +1524,9 @@ fun located_new_definition0 fnm {name,def=M,loc} =
      val (cn,def_th) = Thm.gen_prim_specification (Thm.ASSUME eq)
      val Name        = case cn of [Name] => Name | _ => raise Match
  in
-   gen_store_definition (name, post(V,def_th),loc) before
-   call_hooks (TheoryDelta.NewConstant{Name=Name, Thy=Thy})
+   store_and_announce
+     (fn () => gen_store_definition (name, post(V,def_th),loc))
+     [TheoryDelta.NewConstant{Name=Name, Thy=Thy}]
  end
  handle e => raise wrap_exn "Definition" fnm e
 ;

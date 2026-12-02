@@ -33,14 +33,18 @@ fun remove_listener (r:'a t) s =
 
 fun listeners (t:'a t) = (!t)
 
+(* An Interrupt is not a listener's failure: it is raised again once
+   every listener has seen the event. *)
 fun call_listener (t:'a t) v =
     let
-      fun foldthis (kf as (k,f), A) =
+      fun foldthis ((k,f), (interrupted, A)) =
           case Exn.capture f v of
-              Exn.Res () => A
-            | Exn.Exn e => (k,f,e) :: A
+              Exn.Res () => (interrupted, A)
+            | Exn.Exn Portable.Interrupt => (true, A)
+            | Exn.Exn e => (interrupted, (k,f,e) :: A)
+      val (interrupted, errors) = List.foldr foldthis (false, []) (!t)
     in
-      List.foldr foldthis [] (!t)
+      if interrupted then raise Portable.Interrupt else errors
     end
 
 fun without_one (r:'a t) s f x =

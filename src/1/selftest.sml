@@ -1517,6 +1517,19 @@ in
   if ok then OK() else die "side condition leaked a captured bound variable"
 end
 
+val _ = tprint "dep_rewrite lets an Interrupt from its tactic through"
+val _ = let
+  open dep_rewrite
+  val rule = ASSUME “p ==> ((q:bool) = r)”
+  fun raise_interrupt _ _ _ = raise Interrupt
+  val interrupted =
+      (ignore (runtac (DEP_FIND_THEN raise_interrupt [rule]) ([], “s:bool”));
+       false)
+      handle Interrupt => true | _ => false
+in
+  if interrupted then OK() else die "Interrupt lost"
+end
+
 (* Regression test for #1870 and analogous cross-theory redefinition
    attacks (see also the paste attached to #2027).  The old exploits
    passed a target thyname directly to prim_specification /
@@ -1791,4 +1804,26 @@ in
   tprint "SUBST_CONV: repeated template variable, later theorem wins";
   require (check_result (aconv (mk_eq(a, c)) o concl))
           (Drule.SUBST_CONV [x |-> th1, x |-> th2] x) a
+end
+
+(* A definition is in the kernel before its events are sent, so an
+   interrupt landing in one hook must not keep the others from hearing
+   of it: here the grammar would never learn the new constant. *)
+val _ = tprint "new_definition: an interrupted hook still lets the grammar see it"
+val _ = let
+  val hookname = "selftest_interrupt_binding"
+  fun hook (TheoryDelta.NewBinding _) = raise Portable.Interrupt
+    | hook _ = ()
+  val () = Theory.register_hook (hookname, hook)
+  val c = mk_var ("interrupted_c", bool)
+  val interrupted =
+      (ignore (new_definition ("interrupted_c_def",
+                               mk_eq (c, boolSyntax.T)));
+       false)
+      handle Portable.Interrupt => true
+  val _ = Listener.remove_listener Theory.delta_hook hookname
+in
+  if interrupted andalso is_const (Parse.Term ‘interrupted_c’) then OK()
+  else die ("FAILED: " ^ (if interrupted then "parses as a variable"
+                          else "the Interrupt was lost"))
 end
