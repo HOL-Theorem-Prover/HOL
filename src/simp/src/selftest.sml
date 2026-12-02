@@ -180,6 +180,15 @@ val _ = shouldfail {testfn = (fn () => remove_ssfrags ["FOOBAR"] bool_ss),
                     checkexn = fn Conv.UNCHANGED => true | _ => false} ()
 
 val _ = let
+  val ss1 = exclude_ssfrags [""] bool_ss ++ rewrites [AND_CLAUSES]
+  val n1 = length (ssfrags_of ss1)
+  val ss2 = exclude_ssfrags ["FOOBAR"] ss1
+in
+  tprint "exclude_ssfrags keeps unnamed frags added after excluding \"\"";
+  if length (ssfrags_of ss2) = n1 then OK() else die "unnamed frag dropped"
+end
+
+val _ = let
   open boolSimps
   val t = ``(!n:'a. P n n) ==> ?m. P c m``
   val result = ``T``
