@@ -10,7 +10,6 @@ struct
 
 open HolKernel boolLib aiLib mlThmData hhTranslate holyHammer hhExportLib
 
-val ERR = mk_HOL_ERR "hhExportSexpr"
 fun foralls (vl,t) = case vl of
     [] => t
   | a :: m => mk_forall (a, foralls (m,t))
@@ -131,14 +130,13 @@ fun sexpr_term oc tm =
       os oc "("; sexpr_term oc rator;
       os oc " "; oiter oc " " sexpr_term argl; os oc ")"
     end
-  else if is_abs tm then
+  else
     let val (bvar,body) = dest_abs tm in
       os oc "("; os oc "lambda"; os oc " ";
       os oc (sexpr_var bvar); os oc " ";
       sexpr_type oc (type_of bvar); os oc " ";
       sexpr_term oc body; os oc ")"
     end
-  else raise ERR "sexpr_term" ""
 
 (* -------------------------------------------------------------------------
    S-expression definitions

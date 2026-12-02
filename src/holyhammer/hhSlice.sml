@@ -28,17 +28,15 @@ fun round_robin count items =
   end
 
 fun schedule_of_provers requested count =
-  if count <= 0 then []
-  else
-    let
-      val requested' = distinct requested
-      val initial =
-        List.filter (fn prover => Lib.mem prover requested') rotation
-      val initial_count = length initial
-    in
-      if count <= initial_count then aiLib.first_n count initial
-      else initial @ round_robin (count - initial_count) requested'
-    end
+  let
+    val requested' = distinct requested
+    val initial =
+      List.filter (fn prover => Lib.mem prover requested') rotation
+    val initial_count = length initial
+  in
+    if count <= initial_count then aiLib.first_n count initial
+    else initial @ round_robin (count - initial_count) requested'
+  end
 
 fun cap NONE nfacts = nfacts
   | cap (SOME maximum) nfacts = Int.min (maximum, nfacts)
@@ -63,10 +61,11 @@ fun encoding_of ({format, type_enc, lam_trans, ...} : hhProver.slice) =
     case parsed_type_enc of
         hhTypeEnc.LegacySP => if lam_trans = "" then Legacy else invalid ()
       | _ =>
-          if hhLamTrans.valid_mode lam_trans then
-            Generated {format = parsed_format, type_enc = parsed_type_enc,
-                       lam_trans = hhLamTrans.mode_of_string lam_trans}
-          else invalid ()
+          case hhLamTrans.mode_of_string lam_trans of
+              SOME mode =>
+                Generated {format = parsed_format, type_enc = parsed_type_enc,
+                           lam_trans = mode}
+            | NONE => invalid ()
   end
 
 fun validate_slice (config : hhProver.prover_config)
@@ -161,15 +160,13 @@ fun filter_maxima schedule =
 
 fun slice_budget schedule_len (options : hhConfig.hh_options)
     (slice : hhProver.slice) =
-  if schedule_len <= 0 orelse #cores options <= 0 then 0.0
-  else
-    let
-      (* Deliberately use the actual schedule length.  Unlike Sledgehammer's
-         requested-count formula, this does not starve short slice tables. *)
-      val batches = (schedule_len + #cores options - 1) div #cores options
-    in
-      Real.fromInt (#slice_size slice) * Real.fromInt (#timeout options) /
-      Real.fromInt batches
-    end
+  let
+    (* Deliberately use the actual schedule length.  Unlike Sledgehammer's
+       requested-count formula, this does not starve short slice tables. *)
+    val batches = (schedule_len + #cores options - 1) div #cores options
+  in
+    Real.fromInt (#slice_size slice) * Real.fromInt (#timeout options) /
+    Real.fromInt batches
+  end
 
 end

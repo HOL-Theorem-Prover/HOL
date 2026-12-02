@@ -7,7 +7,7 @@ sig
   datatype type_level = AllTypes | NonmonoNonUniform
   datatype type_enc =
       Native of {higher : bool, fool : bool, poly : bool}
-    | Guards of {poly : bool, level : type_level}
+    | Guards of type_level
     | LegacySP
 
   (* The formats are fof, tf0, tf1, tx0, tx0- (tx0 without $ite and
@@ -22,7 +22,6 @@ sig
      native encoding in THF as higher, and the problem header names the
      requested encoding. *)
   val of_string : string -> type_enc
-  val to_string : type_enc -> string
 
   (* Fits an encoding to a format: under fof a native encoding becomes
      mono_guards; under tff it loses higher; under tff and thf FOOL and

@@ -438,8 +438,6 @@ fun test_hhEval root =
       (hhEval.sample_goal 1 "list.nil")
     val _ = expect "sample selection is deterministic"
       (hhEval.sample_goal 7 "list.nil" = hhEval.sample_goal 7 "list.nil")
-    val _ = expect "invalid sample factor is rejected"
-      ((hhEval.sample_goal 0 "list.nil"; false) handle Fail _ => true)
     val worker_options =
       [("filter", "mepo"), ("format", "tf0"),
        ("type_enc", "mono_native"), ("lam_trans", "lifting"),

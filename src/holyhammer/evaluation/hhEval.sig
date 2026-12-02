@@ -135,8 +135,8 @@ sig
   val write_run_header : string -> run_header -> unit
   val validate_run_header : string -> run_header -> unit
 
-  (* sample_goal n goal_id selects about one goal in n, by a hash of
-     goal_id. *)
+  (* sample_goal n goal_id selects about one goal in n (n >= 1), by a hash
+     of goal_id. *)
   val sample_goal : int -> string -> bool
 
   (* The worker side.  write_evalscript expdir thy conditions sample writes

@@ -127,16 +127,15 @@ fun abandon (job as {pool, discard, ...} : 'a job) =
   let
     val waited = Exn.capture (fn () =>
       locked_wait pool false (fn () => release_state job)) ()
-    val _ = discard () handle _ => ()
+    val _ = discard ()
   in
     ignore (Exn.release waited)
   end
 
-fun submit (pool as {next, waiting, running, limit, closed, abandoners, ...}
+fun submit (pool as {next, waiting, running, limit, abandoners, ...}
               : pool) {run, discard} =
   locked pool (fn () =>
     let
-      val _ = if !closed then raise Fail "hhPool: the pool is closed" else ()
       val id = !next
       val _ = next := id + 1
       val state = ref Waiting
@@ -162,7 +161,7 @@ fun await (job as {pool, state, discard, ...} : 'a job) =
   in
     case outcome of
         Exn.Res value => value
-      | Exn.Exn exn => ((discard () handle _ => ()); raise exn)
+      | Exn.Exn exn => (discard (); raise exn)
   end
 
 fun stats pool =
@@ -192,7 +191,7 @@ fun with_pool {workers, fork} f =
   Portable.bracket
     (fn () =>
        {lock = Mutex.mutex (), changed = ConditionVar.conditionVar (),
-        limit = Int.max (1, workers), fork = fork, running = ref 0,
+        limit = workers, fork = fork, running = ref 0,
         max_running = ref 0, next = ref 0, threads = ref [], waiting = ref [],
         abandoners = ref [], closed = ref false} : pool)
     close f

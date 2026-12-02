@@ -10,7 +10,6 @@ struct
 
 open HolKernel boolLib aiLib mlThmData hhTranslate hhExportLib
 
-val ERR = mk_HOL_ERR "hhExportTf0"
 type thmid = string * string
 val tffpar = "tff("
 
@@ -302,8 +301,7 @@ fun tf0def_obj_poly oc (tm,a) =
   tf0def_objnamed_poly oc (namea_cv (tm,a), a)
 
 fun namea_ty_mono (ty,arity) = case strip_funty_n arity ty of
-    [] => raise ERR "namea_ty_mono" ""
-  | [a] => name_tyu_mono a
+    [a] => name_tyu_mono a
   | [a,b] => name_tyu_mono a ^ " > " ^ name_tyu_mono b
   | l => "(" ^ String.concatWith " * " (map name_tyu_mono (butlast l))
     ^ ") > " ^ name_tyu_mono (last l)

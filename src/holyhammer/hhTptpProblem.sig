@@ -36,7 +36,7 @@ sig
   val format_name : format -> string
   (* [string_of_problem format header sections] prints [header] as a
      comment line, then each section after a comment naming it and its
-     line count.  It fails on a construct that [format] lacks. *)
+     line count. *)
   val string_of_problem : format -> string -> problem -> string
 
   (* Unescaped TPTP names of premise copies (the monomorphic instances of

@@ -19,7 +19,7 @@ struct
   datatype type_level = AllTypes | NonmonoNonUniform
   datatype type_enc =
       Native of {higher : bool, fool : bool, poly : bool}
-    | Guards of {poly : bool, level : type_level}
+    | Guards of type_level
     | LegacySP
 
   fun fail message = raise Fail ("hhTypeEnc: " ^ message)
@@ -47,8 +47,7 @@ struct
   fun valid_format format =
     (ignore (format_of_string format); true) handle Fail _ => false
 
-  (* The slice vocabulary, in one table so that of_string and to_string
-     stay mutually inverse. *)
+  (* The slice vocabulary. *)
   val encodings =
     [("mono_native", Native {higher = false, fool = false, poly = false}),
      ("mono_native_fool", Native {higher = false, fool = true, poly = false}),
@@ -57,8 +56,8 @@ struct
      ("mono_native_higher_fool",
       Native {higher = true, fool = true, poly = false}),
      ("poly_native", Native {higher = false, fool = false, poly = true}),
-     ("mono_guards", Guards {poly = false, level = AllTypes}),
-     ("mono_guards??", Guards {poly = false, level = NonmonoNonUniform}),
+     ("mono_guards", Guards AllTypes),
+     ("mono_guards??", Guards NonmonoNonUniform),
      ("", LegacySP)]
 
   fun of_string string =
@@ -66,22 +65,13 @@ struct
         SOME (_, enc) => enc
       | NONE => fail ("unknown type encoding " ^ String.toString string)
 
-  fun to_string enc =
-    case List.find (fn (_, other) => other = enc) encodings of
-        SOME (name, _) => name
-      | NONE => fail "encoding is outside the slice vocabulary"
-
   fun has_fool hhTptpProblem.NoFool = false
     | has_fool (hhTptpProblem.Fool _) = true
 
   fun syntax_has_fool {with_ite, with_let} = with_ite orelse with_let
 
-  fun adjust_type_enc hhTptpProblem.FOF (Native _) =
-        Guards {poly = false, level = AllTypes}
-    | adjust_type_enc hhTptpProblem.FOF (enc as Guards {poly = false, ...}) =
-        enc
-    | adjust_type_enc hhTptpProblem.FOF (Guards {poly = true, ...}) =
-        fail "polymorphic guards are not in the slice vocabulary"
+  fun adjust_type_enc hhTptpProblem.FOF (Native _) = Guards AllTypes
+    | adjust_type_enc hhTptpProblem.FOF (enc as Guards _) = enc
     | adjust_type_enc hhTptpProblem.FOF LegacySP = LegacySP
     | adjust_type_enc (hhTptpProblem.TFF {poly, fool})
         (Native {fool = wants_fool, poly = wants_poly, ...}) =

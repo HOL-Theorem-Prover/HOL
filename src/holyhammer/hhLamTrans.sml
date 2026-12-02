@@ -9,8 +9,6 @@ struct
 
   open HolKernel boolSyntax
 
-  fun fail message = raise Fail ("hhLamTrans: " ^ message)
-
   datatype mode = Lifting | Combs | CombsAndLifting | KeepLams
 
   val modes =
@@ -18,14 +16,11 @@ struct
      ("combs_and_lifting", CombsAndLifting), ("keep_lams", KeepLams)]
 
   fun mode_of_string string =
-    case List.find (fn (name, _) => name = string) modes of
-        SOME (_, mode) => mode
-      | NONE => fail ("unknown lambda mode " ^ String.toString string)
+    Option.map #2 (List.find (fn (name, _) => name = string) modes)
 
   fun mode_name mode = #1 (valOf (List.find (fn (_, m) => m = mode) modes))
 
-  fun valid_mode string =
-    List.exists (fn (name, _) => name = string) modes
+  val valid_mode = Option.isSome o mode_of_string
 
   fun generated_symbol variable =
     let val name = #1 (dest_var variable) in

@@ -40,8 +40,6 @@ struct
     | FormLine of string * role * tptp_formula
   type problem = (string * line list) list
 
-  fun fail message = raise Fail ("hhTptpProblem: " ^ message)
-
   val join = String.concatWith
 
   fun is_higher FOF = false
@@ -50,10 +48,6 @@ struct
 
   fun is_typed FOF = false
     | is_typed _ = true
-
-  fun is_poly FOF = false
-    | is_poly (TFF {poly, ...}) = poly
-    | is_poly (THF {poly, ...}) = poly
 
   fun syntax_of FOF = {with_ite = false, with_let = false}
     | syntax_of (TFF {fool = NoFool, ...}) =
@@ -137,74 +131,41 @@ struct
         if is_typed format then type_into format (" : " :: name :: acc) ty
         else name :: acc
 
-  fun check_special format name =
-    let val {with_ite, with_let} = syntax_of format in
-      if name = "$ite" andalso not with_ite then
-        fail "$ite is not enabled for this format"
-      else if name = "$let" andalso not with_let then
-        fail "$let is not enabled for this format"
-      else if name = "@+" orelse name = "@@+" then
-        fail "choice is not supported"
-      else ()
-    end
-
-  fun term_into format acc (Tm ((name, tys), terms)) =
+  fun term_into format acc (Tm (("$ite", _), [cond, then_tm, else_tm])) =
         let
-          val _ = check_special format name
+          val acc = term_into format ("$ite(" :: acc) cond
+          val acc = term_into format ("," :: acc) then_tm
         in
-          if name = "$ite" then
-            (case terms of
-               [cond, then_tm, else_tm] =>
-                 let
-                   val acc = term_into format ("$ite(" :: acc) cond
-                   val acc = term_into format ("," :: acc) then_tm
-                 in
-                   ")" :: term_into format ("," :: acc) else_tm
-                 end
-             | _ => fail "$ite needs exactly three term arguments")
-          else if name = "$let" then
-            (case terms of
-               [value, TmAbs ((var, ty), body)] =>
-                 let
-                   val acc = type_into format
-                     (" : " :: var :: "$let(" :: acc) ty
-                   val acc = term_into format
-                     (" := " :: var :: ", " :: acc) value
-                 in
-                   ")" :: term_into format (", " :: acc) body
-                 end
-             | _ => fail "$let needs a value and a lambda abstraction")
-          else if null tys andalso null terms then name :: acc
-          else
-            let
-              val higher = is_higher format
-              val sep = if higher then " @ " else ","
-              fun separate first acc =
-                if first andalso not higher then acc else sep :: acc
-              fun ty_into acc ty =
-                if higher then ")" :: type_into format ("(" :: acc) ty
-                else type_into format acc ty
-              fun tys_into first acc [] = (first, acc)
-                | tys_into first acc (ty :: rest) =
-                    tys_into false (ty_into (separate first acc) ty) rest
-              fun tms_into first acc [] = acc
-                | tms_into first acc (tm :: rest) =
-                    tms_into false (term_into format (separate first acc) tm)
-                      rest
-              val (first, acc) =
-                tys_into true
-                  (if higher then name :: "(" :: acc
-                   else "(" :: name :: acc) tys
-            in
-              ")" :: tms_into first acc terms
-            end
+          ")" :: term_into format ("," :: acc) else_tm
         end
-    | term_into (format as THF _) acc (TmAbs ((name, ty), body)) =
+    | term_into _ acc (Tm ((name, []), [])) = name :: acc
+    | term_into format acc (Tm ((name, tys), terms)) =
+        let
+          val higher = is_higher format
+          val sep = if higher then " @ " else ","
+          fun separate first acc =
+            if first andalso not higher then acc else sep :: acc
+          fun ty_into acc ty =
+            if higher then ")" :: type_into format ("(" :: acc) ty
+            else type_into format acc ty
+          fun tys_into first acc [] = (first, acc)
+            | tys_into first acc (ty :: rest) =
+                tys_into false (ty_into (separate first acc) ty) rest
+          fun tms_into first acc [] = acc
+            | tms_into first acc (tm :: rest) =
+                tms_into false (term_into format (separate first acc) tm)
+                  rest
+          val (first, acc) =
+            tys_into true
+              (if higher then name :: "(" :: acc
+               else "(" :: name :: acc) tys
+        in
+          ")" :: tms_into first acc terms
+        end
+    | term_into format acc (TmAbs ((name, ty), body)) =
         ")" :: term_into format
           (": " :: "]" :: type_into format (" : " :: name :: "(^[" :: acc) ty)
           body
-    | term_into _ _ (TmAbs _) =
-        fail "lambda abstraction in a first-order format"
 
   fun conn_name Not = "~"
     | conn_name And = "&"
@@ -222,17 +183,15 @@ struct
     (* A TFF formula binds its type variables with the ordinary
        quantifiers; !> and ?> are for THF formulas and for symbol types. *)
     | formula_into format acc (TyQuant (all, vars, body)) =
-        if is_poly format then
-          ")" :: formula_into format
-            ("]: " ::
-             join_into ", " (fn acc => fn name => " : $tType" :: name :: acc)
-               ((case (is_higher format, all) of
-                     (true, true) => "!>["
-                   | (true, false) => "?>["
-                   | (false, true) => "!["
-                   | (false, false) => "?[") :: "(" :: acc) vars)
-            body
-        else fail "type quantifier in a monomorphic format"
+        ")" :: formula_into format
+          ("]: " ::
+           join_into ", " (fn acc => fn name => " : $tType" :: name :: acc)
+             ((case (is_higher format, all) of
+                   (true, true) => "!>["
+                 | (true, false) => "?>["
+                 | (false, true) => "!["
+                 | (false, false) => "?[") :: "(" :: acc) vars)
+          body
     | formula_into format acc
         (Conn (Not, [Conn (Equal, [Atom left, Atom right])])) =
         ")" :: term_into format
@@ -243,31 +202,23 @@ struct
         ")" :: term_into format
           (" = " :: term_into format ("(" :: acc) left) right
     | formula_into format acc (Conn (conn, bodies)) =
-        if null bodies then fail "connective has no operands"
-        else if conn = Not orelse conn = Equal then
-          fail "connective has the wrong number of operands"
-        else
-          ")" :: join_into (" " ^ conn_name conn ^ " ") (formula_into format)
-            ("(" :: acc) bodies
+        ")" :: join_into (" " ^ conn_name conn ^ " ") (formula_into format)
+          ("(" :: acc) bodies
     | formula_into format acc (Atom term) = term_into format acc term
 
   fun nary_type 0 = TyCon ("$tType", [])
     | nary_type n = TyFun (TyCon ("$tType", []), nary_type (n - 1))
 
   fun line_into format acc (TypeDecl (ident, tyop, arity)) =
-        if is_typed format then
-          ").\n" :: type_into format
-            (" : " :: tyop :: ", type,\n    " :: ident :: "(" ::
-             format_name format :: acc)
-            (nary_type arity)
-        else fail "type declaration in FOF"
+        ").\n" :: type_into format
+          (" : " :: tyop :: ", type,\n    " :: ident :: "(" ::
+           format_name format :: acc)
+          (nary_type arity)
     | line_into format acc (SymDecl (ident, symbol, ty)) =
-        if is_typed format then
-          ").\n" :: type_into format
-            (" : " :: symbol :: ", type,\n    " :: ident :: "(" ::
-             format_name format :: acc)
-            ty
-        else fail "symbol declaration in FOF"
+        ").\n" :: type_into format
+          (" : " :: symbol :: ", type,\n    " :: ident :: "(" ::
+           format_name format :: acc)
+          ty
     | line_into format acc (FormLine (ident, role, formula)) =
         ")).\n" :: formula_into format
           (",\n    (" :: role_name role :: ", " :: ident :: "(" ::

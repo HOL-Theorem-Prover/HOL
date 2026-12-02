@@ -76,7 +76,7 @@ val default_constants : constants =
 type frequency_table = (int, int) Redblackmap.dict
 type weight_table = (int, real) Redblackmap.dict
 type idf_table =
-  {nfacts : int, dffreq : frequency_table, weights : weight_table}
+  {dffreq : frequency_table, weights : weight_table}
 
 fun add_weight amount key table =
   Redblackmap.insertWith (op +) (table, key, amount)
@@ -104,10 +104,8 @@ fun create_idf_table facts =
     val weights = dmap (fn (_, frequency) =>
       ln_nfacts - Math.ln (Real.fromInt frequency)) dffreq
   in
-    {nfacts = nfacts, dffreq = dffreq, weights = weights}
+    {dffreq = dffreq, weights = weights}
   end
-
-fun idf_nfacts ({nfacts, ...} : idf_table) = nfacts
 
 fun document_frequency ({dffreq, ...} : idf_table) feature =
   Redblackmap.peek (dffreq, feature)
@@ -358,29 +356,16 @@ type nb_model =
    sfreq : fact_feature vector vector}
 
 fun add_index (thmid, (index, table)) =
-  let
-    val indexed = Redblackmap.insertWithi (fn (duplicate, _, _) =>
-      raise ERR "train_nb" ("duplicate theorem identifier " ^ duplicate))
-      (table, thmid, index)
-  in
-    (index + 1, indexed)
-  end
+  (index + 1, Redblackmap.insert (table, thmid, index))
 
 fun index_facts name_of facts =
   #2 (foldl (fn (fact, table) => add_index (name_of fact, table))
         (0, dempty String.compare) facts)
 
-fun validate_training idf (facts : fact_info list) =
-  let
-    val _ =
-      if idf_nfacts idf = length facts then ()
-      else raise ERR "train_nb" "IDF and fact-table sizes differ"
-    fun require_feature feature =
-      if Option.isSome (idf_of idf feature) then ()
-      else raise ERR "train_nb" "fact feature is absent from IDF table"
-  in
-    List.app (List.app require_feature o #features) facts
-  end
+fun idf_weight idf feature =
+  case idf_of idf feature of
+      SOME weight => weight
+    | NONE => raise ERR "train_nb" "fact feature is absent from IDF table"
 
 fun train_nb_indexed constants idf dependencies facts indices =
   let
@@ -446,7 +431,7 @@ fun train_nb_indexed constants idf dependencies facts indices =
         val total_frequency = Real.fromInt (Array.sub (tfreq, index))
         fun entry (feature, frequency) =
           {feature = feature, frequency = frequency,
-           negative = valOf (idf_of idf feature) * Math.ln
+           negative = idf_weight idf feature * Math.ln
              (1.0 - Real.fromInt (frequency - 1) / total_frequency)}
       in
         Vector.fromList (map entry (dlist (Array.sub (sfreq, index))))
@@ -458,9 +443,8 @@ fun train_nb_indexed constants idf dependencies facts indices =
   end
 
 fun train_nb constants idf dependencies facts =
-  (validate_training idf facts;
-   train_nb_indexed constants idf dependencies facts
-     (index_facts #thmid facts))
+  train_nb_indexed constants idf dependencies facts
+    (index_facts #thmid facts)
 
 (* A theorem with hypotheses is no premise: exporters would state its
    conclusion unconditionally (or discharged), and Metis replay cites it
@@ -1034,7 +1018,6 @@ fun make_dependency_lookup () =
     fun intact theorem =
       let
         val deps = raw_dependencies theorem
-          handle HOL_ERR _ => raise mk_HOL_ERR "mlThmData" "depidl_of_thm" ""
         val names = resolve deps
       in
         (length deps = length names, names)

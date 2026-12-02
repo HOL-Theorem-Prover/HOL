@@ -20,8 +20,8 @@ sig
   type fork = (unit -> unit) -> Thread.thread
   val default_fork : fork
 
-  (* with_pool {workers, fork} f applies f to a fresh pool of
-     max (1, workers) slots and, however f exits (an interrupt included),
+  (* with_pool {workers, fork} f applies f to a fresh pool of workers
+     slots (at least one) and, however f exits (an interrupt included),
      cancels every job that is still waiting or running, discards what the
      unconsumed jobs left and waits until every worker thread has exited,
      before returning or raising.  An interrupt that arrives while this
@@ -36,8 +36,8 @@ sig
      write: on abandon (or the closing of the pool), and after an await
      that raises.  It must be idempotent and must not raise.
 
-     Raises if the pool is closed or the thread cannot be started (the job
-     is then not admitted).  A failure to start the thread of a job that
+     Raises if the thread cannot be started (the job is then not
+     admitted).  A failure to start the thread of a job that
      was queued is that job's outcome, raised by its await.  There is no
      fallback to running a job inline: the caller treats it like any other
      failure of that job. *)

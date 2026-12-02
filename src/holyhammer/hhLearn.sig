@@ -33,7 +33,6 @@ sig
   type idf_table
   val create_idf_table :
     (mlThmData.thmid * mlFeature.fea) list -> idf_table
-  val idf_nfacts : idf_table -> int
   val document_frequency : idf_table -> int -> int option
   val idf_of : idf_table -> int -> real option
 

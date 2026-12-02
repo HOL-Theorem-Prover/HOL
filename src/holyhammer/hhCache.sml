@@ -161,8 +161,7 @@ fun entry_before (time1, name1, _) (time2, name2, _) =
     | EQUAL => String.compare (name1, name2) <> GREATER
 
 fun ninety_percent maximum =
-  if maximum <= 0 then 0
-  else (maximum div 10) * 9 + ((maximum mod 10) * 9) div 10
+  (maximum div 10) * 9 + ((maximum mod 10) * 9) div 10
 
 fun prune (options : hhConfig.hh_options) =
   if not (#cache options) then ()

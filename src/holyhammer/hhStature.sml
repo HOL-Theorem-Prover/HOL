@@ -140,8 +140,6 @@ fun create_statures () = create_statures_for (Theory.current_theory ())
 fun stature_of statures thmid =
   case Redblackmap.peek (statures, thmid) of
       NONE => empty_stature
-    | SOME stature =>
-        if Option.isSome (theory_name_of thmid) then stature
-        else empty_stature
+    | SOME stature => stature
 
 end

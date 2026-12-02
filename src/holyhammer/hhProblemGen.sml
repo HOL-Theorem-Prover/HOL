@@ -46,20 +46,6 @@ struct
   type fo_ir = {conjecture : fo_formula, facts : (string * fo_formula) list,
                 used_app : bool, used_pp : bool}
 
-  fun fail message = raise Fail ("hhProblemGen: " ^ message)
-
-  exception Lambda_survived of string list * term
-
-  fun describe_failure (Lambda_survived (labels, tm)) =
-        let
-          val base = "hhProblemGen: lambda survived first-order lambda " ^
-            "handling: " ^ Parse.term_to_string tm
-        in
-          Fail (List.foldl (fn (label, message) =>
-            "hhProblemGen: " ^ label ^ ": " ^ message) base labels)
-        end
-    | describe_failure exn = exn
-
   val syntax_of = hhTptpProblem.syntax_of
 
   fun is_full_ho (hhTptpProblem.THF _) = true
@@ -166,7 +152,7 @@ struct
     end
 
   fun is_monomorphic (hhTypeEnc.Native {poly = false, ...}) = true
-    | is_monomorphic (hhTypeEnc.Guards {poly = false, ...}) = true
+    | is_monomorphic (hhTypeEnc.Guards _) = true
     | is_monomorphic _ = false
 
   fun pass_monomorph encoding caps ({conjecture, facts} : named_terms) =
@@ -316,10 +302,9 @@ struct
     let
       fun consume 0 ty domains = (List.rev domains, ty)
         | consume count ty domains =
-            (case dom_rng ty of
-                 SOME (domain, range) =>
-                   consume (count - 1) range (domain :: domains)
-               | NONE => fail "symbol arity exceeds its HOL function type")
+            let val (domain, range) = Type.dom_rng ty in
+              consume (count - 1) range (domain :: domains)
+            end
     in
       consume arity ty []
     end
@@ -392,7 +377,8 @@ struct
         "c." ^ Thy ^ "." ^ Name
       end
     else if is_var head then fst (dest_var head)
-    else fail "term head is neither a constant nor a variable"
+    else raise Fail ("hhProblemGen: term head is neither a constant nor " ^
+      "a variable")
 
   fun generic_proxy_type head =
     let
@@ -495,70 +481,57 @@ struct
           ref (Option.getOpt (Option.map #used_app previous, false))
         val used_pp = ref (Option.getOpt (Option.map #used_pp previous, false))
         fun term in_position tm =
-          if is_abs tm then
-            raise Lambda_survived ([], tm)
-          else
-            let
-              val (head, args) = strip_comb tm
-              val minimum =
-                if is_var head andalso #1 (dest_var head) = "$equal" then 2
-                else if is_var head andalso #1 (dest_var head) = "$ite" then 3
-                else if is_symbol head then arity_for head arities else 0
-              val direct_arity = if length args < minimum then 0 else minimum
-              val direct_args = List.take (args, direct_arity)
-              val head_type = type_of head
-              val direct =
-                if direct_arity = 0 andalso type_is_fun head_type then
-                  FOValue head
-                else FOHead (head, map (term true) direct_args)
-              (* The HOL spine is already checked.  Follow its function
-                 ranges instead of rebuilding and retyping each prefix. *)
-              val direct_type = List.foldl
-                (fn (_, ty) => #2 (Type.dom_rng ty)) head_type direct_args
-              val (applied, final_type) = List.foldl
-                (fn (arg, (result, function_type)) =>
-                let
-                  val (argument_type, result_type) = Type.dom_rng function_type
-                in
-                  used_app := true;
-                  (FOApp {left = result, right = term true arg,
-                          function_type = function_type,
-                          argument_type = argument_type,
-                          result_type = result_type}, result_type)
-                end) (direct, direct_type) (List.drop (args, direct_arity))
-              val boolean = final_type = Type.bool
-              val equation =
-                is_var head andalso #1 (dest_var head) = "$equal"
-            in
-              (* Without FOOL a Boolean is a term of the bool sort, so a
-                 formula atom reads it through pp. *)
-              if not in_position andalso boolean andalso not equation andalso
-                 not (is_fool format) then
-                (used_pp := true; FOPred applied)
-              else applied
-            end
+          let
+            val (head, args) = strip_comb tm
+            val minimum =
+              if is_var head andalso #1 (dest_var head) = "$equal" then 2
+              else if is_var head andalso #1 (dest_var head) = "$ite" then 3
+              else if is_symbol head then arity_for head arities else 0
+            val direct_arity = if length args < minimum then 0 else minimum
+            val direct_args = List.take (args, direct_arity)
+            val head_type = type_of head
+            val direct =
+              if direct_arity = 0 andalso type_is_fun head_type then
+                FOValue head
+              else FOHead (head, map (term true) direct_args)
+            (* The HOL spine is already checked.  Follow its function
+               ranges instead of rebuilding and retyping each prefix. *)
+            val direct_type = List.foldl
+              (fn (_, ty) => #2 (Type.dom_rng ty)) head_type direct_args
+            val (applied, final_type) = List.foldl
+              (fn (arg, (result, function_type)) =>
+              let
+                val (argument_type, result_type) = Type.dom_rng function_type
+              in
+                used_app := true;
+                (FOApp {left = result, right = term true arg,
+                        function_type = function_type,
+                        argument_type = argument_type,
+                        result_type = result_type}, result_type)
+              end) (direct, direct_type) (List.drop (args, direct_arity))
+            val boolean = final_type = Type.bool
+            val equation =
+              is_var head andalso #1 (dest_var head) = "$equal"
+          in
+            (* Without FOOL a Boolean is a term of the bool sort, so a
+               formula atom reads it through pp. *)
+            if not in_position andalso boolean andalso not equation andalso
+               not (is_fool format) then
+              (used_pp := true; FOPred applied)
+            else applied
+          end
         fun formula (HQuant (all, vars, body)) =
               FOQuant (all, vars, formula body)
           | formula (HConn (conn, bodies)) = FOConn (conn, map formula bodies)
           | formula (HAtom tm) = FOAtom (term false tm)
-        fun named_formula (name, body) =
-          (name, formula body)
-          handle Fail message => fail ("fact " ^ name ^ ": " ^ message)
-               | Lambda_survived (labels, tm) =>
-                   raise Lambda_survived (labels @ ["fact " ^ name], tm)
+        fun named_formula (name, body) = (name, formula body)
         val (conjecture', facts') =
           case previous of
               SOME {conjecture, facts, ...} =>
                 (conjecture, facts @ map named_formula helpers)
             | NONE =>
-                let val goal = formula conjecture
-                  handle Fail message => fail ("conjecture: " ^ message)
-                       | Lambda_survived (labels, tm) =>
-                           raise Lambda_survived (labels @ ["conjecture"], tm)
-                in
-                  (goal, map named_formula
-                    (if null helpers then facts else facts @ helpers))
-                end
+                (formula conjecture, map named_formula
+                  (if null helpers then facts else facts @ helpers))
       in
         {conjecture = conjecture',
          facts = facts',
@@ -714,10 +687,10 @@ struct
         val {Thy, Tyop, Args} = Type.dest_thy_type ty
       in
         if higher andalso Thy = "min" andalso Tyop = "fun" then
-          (case Args of
-             [domain, range] => hhTptpProblem.TyFun
-               (native_type flags domain, native_type flags range)
-           | _ => fail "malformed function type")
+          let val (domain, range) = Type.dom_rng ty in
+            hhTptpProblem.TyFun
+              (native_type flags domain, native_type flags range)
+          end
         else if (higher orelse fool) andalso Thy = "min" andalso
                 Tyop = "bool" then
           hhTptpProblem.TyCon ("$o", [])
@@ -731,11 +704,11 @@ struct
     else
       let val {Thy, Tyop, Args} = Type.dest_thy_type ty in
         if Thy = "min" andalso Tyop = "fun" then
-          (case Args of
-               [domain, range] => hhTptpProblem.TyFun
-                 (mono_higher_type mangle domain,
-                  mono_higher_type mangle range)
-             | _ => fail "malformed function type")
+          let val (domain, range) = Type.dom_rng ty in
+            hhTptpProblem.TyFun
+              (mono_higher_type mangle domain,
+               mono_higher_type mangle range)
+          end
         else if Thy = "min" andalso Tyop = "bool" then
           hhTptpProblem.TyCon ("$o", [])
         else hhTptpProblem.TyCon (mangle ty, [])
@@ -883,7 +856,7 @@ struct
         case encoding of
             hhTypeEnc.Native {poly = false, ...} =>
               (memoise Term.compare mono_value_symbol, mono_app)
-          | hhTypeEnc.Guards {poly = false, ...} => (head, mono_app)
+          | hhTypeEnc.Guards _ => (head, mono_app)
           | _ => (head, fn _ => "app_2E")
       val mangle = memoise Type.compare mangle_type
       val ty = memoise Type.compare (type_for mangle encoding)
@@ -956,11 +929,9 @@ struct
   fun guard_atom (symbols : symbols) ty tm =
     hhTptpProblem.Atom (hhTptpProblem.Tm ((#guard symbols ty, []), [tm]))
 
-  fun guarded_type
-      (hhTypeEnc.Guards {level = hhTypeEnc.AllTypes, ...}) _ _ = true
-    | guarded_type
-        (hhTypeEnc.Guards {level = hhTypeEnc.NonmonoNonUniform, ...})
-        needs ty = Redblackset.member (needs, ty)
+  fun guarded_type (hhTypeEnc.Guards hhTypeEnc.AllTypes) _ _ = true
+    | guarded_type (hhTypeEnc.Guards hhTypeEnc.NonmonoNonUniform) needs ty =
+        Redblackset.member (needs, ty)
     | guarded_type _ _ _ = false
 
   (* Pass 8 soundness argument.  Mangled native symbols interpret every
@@ -1554,7 +1525,7 @@ struct
      it. *)
   fun needs_input encoding main_terms helpers =
     case encoding of
-        hhTypeEnc.Guards {level = hhTypeEnc.NonmonoNonUniform, ...} =>
+        hhTypeEnc.Guards hhTypeEnc.NonmonoNonUniform =>
           SOME {conjecture = #conjecture main_terms,
                 facts = map #2 (#facts main_terms @ helpers)}
       | _ => NONE
@@ -1641,20 +1612,15 @@ struct
                     translated @ retained
                   end
           end
-      (* The caller-side first-orderizations report as the tail's
-         failures do after describe_failure. *)
       val (main_fo, firstorder_main) = prepare_main ()
-        handle (exn as Lambda_survived _) => raise describe_failure exn
       fun firstorder helpers = firstorder_main (proxy_facts helpers)
-      fun firstorder_now helpers = firstorder helpers
-        handle (exn as Lambda_survived _) => raise describe_failure exn
       val main_heads = heads_of main_fo
       val initial = hol_helpers format lam_trans (#used_app main_fo) main_heads
       val preliminary_helpers = translate_helpers initial
       val (preliminary_fo, preliminary_heads) =
         if null preliminary_helpers then (main_fo, main_heads)
         else
-          let val fo = firstorder_now preliminary_helpers in
+          let val fo = firstorder preliminary_helpers in
             (fo, heads_of fo)
           end
       val proxy_source = proxy_helpers preliminary_heads
@@ -1723,8 +1689,6 @@ struct
 
   type tail = unit -> hhTptpProblem.problem
 
-  fun force_tail tail = tail () handle exn => raise describe_failure exn
-
   (* The lambda pass, by lambda unless combs with a monomorphic encoding
      needs the problem monomorphized first, and whether it was (if not,
      make_problem monomorphizes the result). *)
@@ -1746,7 +1710,7 @@ struct
         lambda_stage (pass_lambda format lam_trans) options
           (presimp format terms)
     in
-      force_tail (make_problem pre_mono options lambda_terms)
+      make_problem pre_mono options lambda_terms ()
     end
 
   type export_memo =
@@ -1799,8 +1763,8 @@ struct
   fun encoding_name (hhTypeEnc.Native {higher, fool, poly}) =
         (if poly then "poly_native" else "mono_native") ^
         (if higher then "_higher" else "") ^ (if fool then "_fool" else "")
-    | encoding_name (hhTypeEnc.Guards {poly, level}) =
-        (if poly then "poly_guards" else "mono_guards") ^
+    | encoding_name (hhTypeEnc.Guards level) =
+        "mono_guards" ^
         (case level of
              hhTypeEnc.AllTypes => ""
            | hhTypeEnc.NonmonoNonUniform => "??")
@@ -1837,7 +1801,7 @@ struct
 
   fun export_pb_in memo options file input =
     write_problem file
-      (format_pb options (force_tail (prepare_pb memo options input)))
+      (format_pb options (prepare_pb memo options input ()))
 
   fun export_pb options file input =
     export_pb_in (new_export_memo ()) options file input

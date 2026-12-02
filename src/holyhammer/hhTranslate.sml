@@ -218,9 +218,8 @@ fun strip_funty_aux ty =
       else [ty]
     end
 
-fun strip_funty ty = case strip_funty_aux ty of
-    [] => raise ERR "strip_funty" ""
-  | x => (last x, butlast x)
+fun strip_funty ty =
+  let val x = strip_funty_aux ty in (last x, butlast x) end
 
 fun mgty_of c =
   let val {Thy, Name, Ty} = dest_thy_const c in

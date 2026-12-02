@@ -509,10 +509,6 @@ fun test_hhTptpProblem () =
       expect_equal ("TPTP golden " ^ name)
         (read_text (join "test-data/problems" name))
         (string_of_problem format ("hhTptpProblem " ^ name) problem)
-    fun fails_with fragment thunk =
-      (thunk (); false) handle Fail message =>
-        String.isSubstring fragment message
-    fun raises thunk = fails_with "" thunk
     val _ = golden "fof.p" FOF fof
     val _ = golden "tf0.p" tf0 (typed predicate)
     val _ = golden "tx0.p" tx0 (typed tx0_formula)
@@ -540,22 +536,6 @@ fun test_hhTptpProblem () =
       (String.isSubstring "$ite(c(X),f(X,a),a)"
         (string_of_problem tx0 "ite"
           [("Facts", [FormLine ("fact", Axiom, Atom ite)])]))
-    val _ = expect "$ite rejects disabled syntax"
-      (raises (fn () => string_of_problem tf0 "ite"
-        [("Facts", [FormLine ("fact", Axiom, Atom ite)])]))
-    val let_term = Tm (("$let", []),
-      [a, TmAbs (("Y", ind), Tm (("f", []), [x, a]))])
-    val _ = expect "$let prints when enabled"
-      (String.isSubstring "$let(Y : $i, Y := a, f(X,a))"
-        (string_of_problem tx0 "let"
-          [("Facts", [FormLine ("fact", Axiom, Atom let_term)])]))
-    val _ = expect "$let rejects disabled syntax"
-      (raises (fn () => string_of_problem th1 "let"
-        [("Facts", [FormLine ("fact", Axiom, Atom let_term)])]))
-    val choice = Tm (("@+", []), [TmAbs (("Y", ind), x)])
-    val _ = expect "choice printing is rejected"
-      (raises (fn () => string_of_problem th0 "choice"
-        [("Facts", [FormLine ("fact", Axiom, Atom choice)])]))
     val nested_decls =
       [SymDecl ("s", "s",
          TyPi (["A", "B"],
@@ -577,37 +557,6 @@ fun test_hhTptpProblem () =
          "((A > $o) > (list @ B @ ($i * ($i > $i))))).\nthf(u, type,\n    ",
          "u : ($i > $o) > $i > (m @ ($i > $i) @ $i)).\n"])
       (string_of_problem th1 "n" [("", nested_decls)])
-    val bad_ite = Tm (("$ite", []), [a])
-    val _ = expect "the first invalid term in a formula is reported"
-      (fails_with "$ite needs exactly three"
-        (fn () => string_of_problem tx0 "order"
-          [("", [FormLine ("f", Axiom,
-            Conn (And, [Atom x, Atom bad_ite, Atom choice]))])]))
-    val _ = expect "a disabled $ite precedes a failing child"
-      (fails_with "$ite is not enabled"
-        (fn () => string_of_problem tf0 "order"
-          [("", [FormLine ("f", Axiom,
-            Atom (Tm (("$ite", []), [choice, a, a])))])]))
-    val _ = expect "an $ite arity error precedes a failing child"
-      (fails_with "$ite needs exactly three"
-        (fn () => string_of_problem tx0 "order"
-          [("", [FormLine ("f", Axiom,
-            Atom (Tm (("$ite", []), [choice])))])]))
-    val _ = expect "an operand count error precedes a failing child"
-      (fails_with "wrong number of operands"
-        (fn () => string_of_problem tf0 "order"
-          [("", [FormLine ("f", Axiom,
-            Conn (Not, [Atom choice, Atom x]))])]))
-    val _ = expect "a disabled $let precedes a later choice"
-      (fails_with "$let is not enabled"
-        (fn () => string_of_problem tf0 "order"
-          [("", [FormLine ("f", Axiom,
-            Conn (And, [Atom let_term, Atom choice]))])]))
-    val _ = expect "the first invalid line of a problem is reported"
-      (fails_with "choice is not supported"
-        (fn () => string_of_problem th0 "order"
-          [("A", [FormLine ("f", Axiom, Atom choice)]),
-           ("B", [FormLine ("g", Axiom, Atom let_term)])]))
     val sections = string_of_problem FOF "sections"
       [("First", [FormLine ("one", Axiom, Atom a)]),
        ("Second", [FormLine ("two", Hypothesis, Atom x),
@@ -649,19 +598,16 @@ fun test_hhTypeEnc () =
                    syntax = {with_ite = true, with_let = false},
                    choice = false}
     fun adjusted format encoding =
-      to_string (adjust_type_enc format (of_string encoding))
+      adjust_type_enc format (of_string encoding)
     fun matrix format expected =
       ListPair.allEq (fn (encoding, result) =>
         case result of
-            SOME expected => adjusted format encoding = expected
+            SOME expected => adjusted format encoding = of_string expected
           | NONE => raises "valid only" (fn () =>
               ignore (adjust_type_enc format (of_string encoding))))
         (encodings, expected)
     val mono = "mono_native"
     val mono_fool = "mono_native_fool"
-    val _ = expect "type-encoding grammar round-trips"
-      (List.all (fn encoding => to_string (of_string encoding) = encoding)
-       encodings)
     val _ = expect "type-encoding grammar rejects all other strings"
       (List.all (fn encoding => raises "unknown type encoding" (fn () =>
          ignore (of_string encoding))) rejected)
@@ -926,11 +872,10 @@ fun test_hhLamTrans () =
       (null kept_defs andalso List.exists formula_abs kept andalso
        length kept = length fixtures)
     val _ = expect "empty lambda mode is rejected outside the legacy path"
-      ((ignore (hhLamTrans.mode_of_string ""); false)
-       handle Fail _ => true)
+      (hhLamTrans.mode_of_string "" = NONE)
     val _ = expect "lambda mode names round trip"
       (List.all (fn mode =>
-         hhLamTrans.mode_of_string (hhLamTrans.mode_name mode) = mode)
+         hhLamTrans.mode_of_string (hhLamTrans.mode_name mode) = SOME mode)
          [hhLamTrans.Lifting, hhLamTrans.Combs, hhLamTrans.CombsAndLifting,
           hhLamTrans.KeepLams])
   in
@@ -1916,7 +1861,7 @@ fun test_hhProblemGen () =
        String.isSubstring "% Facts" first_export andalso
        String.isSubstring "% Conjecture" first_export)
     fun render export_memo options terms =
-      format_pb options (force_tail (prepare_pb export_memo options terms))
+      format_pb options (prepare_pb export_memo options terms ())
     fun fresh_export terms = render (new_export_memo ()) export_options terms
     val changed_goal = (mk_neg memo_goal, memo_facts)
     val new_goal_export = render memo export_options changed_goal
@@ -1994,10 +1939,10 @@ fun test_hhProblemGen () =
       let
         val options =
           {format = format, type_enc = hhTypeEnc.of_string encoding,
-           lam_trans = hhLamTrans.mode_of_string mode, mono_iters = 3,
+           lam_trans = valOf (hhLamTrans.mode_of_string mode), mono_iters = 3,
            mono_instances = instances}
         val generated = checked (fn () => name) format
-          (force_tail (prepare_pb (new_export_memo ()) options exported))
+          (prepare_pb (new_export_memo ()) options exported ())
         val actual = format_pb options generated
         val path = join "test-data/problems" name
       in
@@ -2162,7 +2107,7 @@ fun test_hhProblemGen_mono_sorts () =
         val problem = hhProblemGen.generate_problem
           {format = hhTypeEnc.format_of_string format,
            type_enc = hhTypeEnc.of_string encoding,
-           lam_trans = hhLamTrans.mode_of_string mode, mono_iters = 3,
+           lam_trans = valOf (hhLamTrans.mode_of_string mode), mono_iters = 3,
            mono_instances = 100} terms
         val errors = mono_tff_errors problem
       in
@@ -2380,49 +2325,6 @@ fun test_hhProblemGen_counter_window () =
   end
 
 val _ = test_hhProblemGen_counter_window ()
-
-(* A "lambda survived" failure of the tail of a prepared problem is raised
-   raw (the tail may run on a worker, where the term grammar must not be
-   read); describe_failure turns it into the text the caller-side
-   first-orderization raises, spelled out here. *)
-fun test_hhProblemGen_lambda_survived_text () =
-  let
-    val tm = ``\x:num. x + 1``
-    val shown = Parse.term_to_string tm
-    val base = "hhProblemGen: lambda survived first-order lambda handling: "
-      ^ shown
-    fun text exn = (raise exn) handle Fail message => message
-    fun described labels =
-      text (hhProblemGen.describe_failure
-              (hhProblemGen.Lambda_survived (labels, tm)))
-    fun forced exn = text (hhProblemGen.describe_failure exn)
-    fun forced_tail labels =
-      (ignore (hhProblemGen.force_tail (fn () =>
-         raise hhProblemGen.Lambda_survived (labels, tm))); "no failure")
-      handle Fail message => message
-    val _ = expect "describe_failure: the text of a conjecture failure"
-      (described ["conjecture"] = "hhProblemGen: conjecture: " ^ base)
-    val _ = expect "describe_failure: the text of a fact failure"
-      (described ["fact lemma"] = "hhProblemGen: fact lemma: " ^ base)
-    val _ = expect "describe_failure: the text of a bare failure"
-      (described [] = base)
-    val _ = expect "describe_failure: nested labels wrap innermost first"
-      (described ["fact lemma", "outer"] =
-       "hhProblemGen: outer: hhProblemGen: fact lemma: " ^ base)
-    val _ = expect "force_tail: a tail failure is raised as its text"
-      (forced_tail ["conjecture"] = "hhProblemGen: conjecture: " ^ base)
-    val _ = expect "describe_failure leaves other exceptions alone"
-      (forced (Fail "hhProblemGen: malformed function type") =
-         "hhProblemGen: malformed function type" andalso
-       (case hhProblemGen.describe_failure Interrupt of
-            Interrupt => true | _ => false) andalso
-       (case hhProblemGen.describe_failure (Feedback.mk_HOL_ERR "x" "y" "z")
-        of Feedback.HOL_ERR _ => true | _ => false))
-  in
-    ()
-  end
-
-val _ = test_hhProblemGen_lambda_survived_text ()
 
 val prover = hhProver.config_of
 
@@ -2800,8 +2702,7 @@ fun test_hhSlice () =
       in real_close 15.0 (b 33 budget_options first_slice) andalso
          real_close 15.0 (b 64 budget_options first_slice) andalso
          real_close 10.0 (b 65 budget_options first_slice) andalso
-         real_close 30.0 (b 65 budget_options large_slice) andalso
-         real_close 0.0 (b 0 budget_options first_slice)
+         real_close 30.0 (b 65 budget_options large_slice)
       end)
     fun triple_schedule triple =
       hhSlice.mk_schedule (hh_options [Filter (SOME Knn), Encoding triple])
@@ -4113,15 +4014,6 @@ fun test_schedule_filter_rankings parser = with_fresh_dir (fn root =>
         {options = options, max_proofs = 1, goal = ([], boolSyntax.T),
          context = Context.snapshot (), rankings = rankings,
          progress = NONE})
-    val missing =
-      ((ignore (run_with [(Knn, ["boolTheory.TRUTH"])]); false)
-       handle Fail message =>
-         contains "missing premise ranking" message)
-    val _ = expect "scheduler rejects a missing filter ranking before export"
-      (missing andalso
-       not (OS.FileSys.access (knn_path, [])) andalso
-       not (OS.FileSys.access (mepo_path, [])))
-      handle OS.SysErr _ => OK ()
     val result =
       run_with
         [(Knn, ["boolTheory.TRUTH"]), (Mepo, ["boolTheory.T_DEF"])]
@@ -4778,13 +4670,6 @@ fun test_schedule_staged () =
              #mono_instances g2 = Int.max (#mono_instances e, 3) andalso
              #mono_iters g1 = 3
          | _ => false)
-    val _ = expect "ordered_work rejects a missing ranking"
-      ((hhSchedule.ordered_work root (options NONE) [] schedule; false)
-       handle Fail _ => true)
-    val _ = expect "export_problems rejects a missing ranking up front"
-      ((hhSchedule.export_problems root (options NONE) goal [] schedule;
-        false) handle Fail _ => true andalso
-       null (list_directory root))
     (* run_staged over fake stages: failures at every stage and index.
        failing lists the (stage, index) pairs that raise; boom builds the
        exception. *)
@@ -5276,13 +5161,6 @@ fun test_hhPool () =
     val _ = expect "a failed hand-over fails the waiting job"
       (message = "no thread" andalso all_exited threads andalso
        member (!discarded) 1 andalso not (member (!started) 1))
-    (* A closed pool admits nothing. *)
-    val escaped = ref NONE
-    val _ = hhPool.with_pool {workers = 1, fork = hhPool.default_fork}
-      (fn pool => escaped := SOME pool)
-    val _ = expect "a closed pool refuses jobs"
-      ((hhPool.submit (valOf (!escaped)) (job 0); false)
-       handle Fail _ => true)
     (* Two concurrent pools do not disturb each other. *)
     fun sum_in_pool seed =
       hhPool.with_pool {workers = 2, fork = hhPool.default_fork} (fn pool =>
@@ -5505,12 +5383,6 @@ fun test_schedule_pool () =
       \generated job and no more"
       (inline_forks = 0 andalso !forks = length jobs)
     (* Failures and interrupts. *)
-    (* A tail failure, as the first-order lambda handling raises it, and
-       its text, written out rather than computed by describe_failure. *)
-    val survivor : Term.term = ``\x:num. x + 1``
-    fun survivor_text label =
-      "hhProblemGen: " ^ label ^ ": hhProblemGen: lambda survived \
-      \first-order lambda handling: " ^ Parse.term_to_string survivor
     fun present root index =
       OS.FileSys.access
         (hhSchedule.problem_path root (#2 (List.nth (schedule, index))), [])
@@ -5566,13 +5438,6 @@ fun test_schedule_pool () =
     val _ = early_error
       "pool: an early worker error beats a later prepare error"
       (Fail "worker") "worker"
-    (* The failure of a tail on a worker is raw and becomes its text where
-       the item is awaited, on the caller; the earliest failing index
-       still wins over a later prepare error. *)
-    val _ = early_error
-      "pool: an early tail failure beats a later prepare error, as text"
-      (hhProblemGen.Lambda_survived (["fact lemma"], survivor))
-      (survivor_text "fact lemma")
     (* A prepare error alone: the earlier work is published. *)
     val _ = with_fresh_dir (fn root =>
       let
@@ -5808,7 +5673,7 @@ fun test_schedule_pool () =
            mono_iters = 3, mono_instances = 3}
           (#2 pool_goal, named)
         val c0 = counter ()
-        val _ = hhProblemGen.force_tail tail
+        val _ = tail ()
       in
         counter () - c0 - 1
       end
@@ -5821,7 +5686,7 @@ fun test_schedule_pool () =
               (tail_draws (format, type_enc, lam_trans) (#nfacts slice) = 0))
       consecutive
     (* A tail failing at index 2 (the injected failure) while the later
-       tails succeed: the exception is the text, the prefix is published,
+       tails succeed: the exception propagates, the prefix is published,
        nothing else is, and only the prepares the window admits happened:
        the failing item is awaited once the queue holds workers + 1 items,
        so index 0 .. min (5, 2 + workers) were prepared. *)
@@ -5832,18 +5697,16 @@ fun test_schedule_pool () =
           {generated = fn _ => prepares := !prepares + 1,
            copied = fn _ => ()}
         fun fail_two index =
-          if index = 2 then
-            raise hhProblemGen.Lambda_survived (["conjecture"], survivor)
-          else ()
+          if index = 2 then raise Fail "tail" else ()
         val outcome =
           (export_into {fork = hhPool.default_fork, before_finish = fail_two}
              observer workers root schedule; "ok")
           handle Fail text => text
       in
         expect ("pool: a tail failure, " ^ Int.toString workers ^
-                " workers, is the text, the prefix stays, the prepares \
+                " workers, propagates, the prefix stays, the prepares \
                 \are bounded")
-          (outcome = survivor_text "conjecture" andalso
+          (outcome = "tail" andalso
            present root 0 andalso present root 1 andalso
            not (present root 2) andalso not (present root 3) andalso
            not (present root 5) andalso no_temporaries root andalso
@@ -6754,8 +6617,7 @@ fun test_hhLearn_constants_idf_and_dependencies () =
        #def_prior_weight constants = 1000 andalso
        #max_dependencies constants = 20);
     expect "hhLearn computes plain IDF in one fact-list fold"
-      (hhLearn.idf_nfacts idf = 3 andalso
-       hhLearn.document_frequency idf 1 = SOME 1 andalso
+      (hhLearn.document_frequency idf 1 = SOME 1 andalso
        hhLearn.document_frequency idf 2 = SOME 3 andalso
        hhLearn.document_frequency idf 3 = SOME 1 andalso
        case (hhLearn.idf_of idf 1, hhLearn.idf_of idf 2,

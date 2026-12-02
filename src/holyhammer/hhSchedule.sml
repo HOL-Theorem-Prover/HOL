@@ -231,7 +231,7 @@ fun selection_sizes (options : hhConfig.hh_options) rankings problems =
       in
         (filter, case bound of
                      NONE => length premises
-                   | SOME n => prefix_size (Int.max (0, n)) premises 0)
+                   | SOME n => prefix_size n premises 0)
       end
   in
     map size (hhSlice.filter_maxima problems)
@@ -247,8 +247,6 @@ type work =
    path : string, key : hhConfig.premise_filter * int,
    kind : kind}
 
-(* Every ranking is checked before the caller creates a directory or
-   problem file. *)
 fun ordered_work_for options rankings scheduled_paths =
   let
     val problems = distinct_problems scheduled_paths
@@ -260,7 +258,7 @@ fun ordered_work_for options rankings scheduled_paths =
         (* The conjecture and the legacy printer are fixed, so slices
            with the same selection share one legacy problem. *)
         val count = if filter = hhConfig.Unfiltered then size
-                    else Int.max (0, Int.min (#nfacts slice, size))
+                    else Int.min (#nfacts slice, size)
         val key = (filter, count)
         fun work kind =
           {index = index, config = config, slice = slice, path = path,
@@ -377,8 +375,7 @@ fun prepare_work (observer : export_observer) conjecture memo named_for
 
 (* The finishing work of a generated problem.  The temporary's name is
    chosen beforehand, so that whoever drops the item can remove it
-   whatever the writer did.  A failure of the tail is raw
-   (hhProblemGen.Lambda_survived); await_pending turns it into its text. *)
+   whatever the writer did. *)
 fun finish_problem started options tail temporary =
   (hhConfig.stage_to
      {open_out = TextIO.openOut, close_out = TextIO.closeOut} temporary
@@ -426,10 +423,7 @@ fun submit_pooled pool before_finish after_submit
         end
     | _ => submit_inline (work, prepared)
 
-(* The caller-side conversion of a tail's failure to its text: the
-   grammar is not read on a worker. *)
-fun await_pending ({await, ...} : pending) =
-  await () handle exn => raise hhProblemGen.describe_failure exn
+fun await_pending ({await, ...} : pending) = await ()
 
 fun abandon_pending ({cancel, ...} : pending) = cancel ()
 

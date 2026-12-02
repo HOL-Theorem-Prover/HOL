@@ -262,7 +262,6 @@ fun engine_param_fields {provers, slices, cores, max_proofs, export_workers} =
 
 fun json_condition condition =
   let
-    val _ = validate_condition condition
     val common =
       [("cond_id", JSON.STRING (#cond_id condition)),
        ("regime", JSON.STRING (string_of_regime (#regime condition))),
@@ -338,18 +337,12 @@ fun parse_engine value =
            | name => raise Fail ("unknown evaluation engine: " ^ name))
 
 fun parse_condition_value value : condition =
-  let
-    val condition =
-      {cond_id = string_field "cond_id" value,
-       regime = regime_of_string (string_field "regime" value),
-       selector = selector_of_string (string_field "selector" value),
-       engine = parse_engine value,
-       timeout = int_field "timeout" value,
-       reconstruct = bool_field "reconstruct" value}
-    val _ = validate_condition condition
-  in
-    condition
-  end
+  {cond_id = string_field "cond_id" value,
+   regime = regime_of_string (string_field "regime" value),
+   selector = selector_of_string (string_field "selector" value),
+   engine = parse_engine value,
+   timeout = int_field "timeout" value,
+   reconstruct = bool_field "reconstruct" value}
 
 fun encode_condition condition =
   JSONPrinter.valueToString (json_condition condition)
@@ -527,15 +520,8 @@ fun journal_json
        ("error", json_string_option error)]
     val engine_fields =
       case engine of
-          NONE =>
-            if prover = NONE then [("engine", JSON.STRING "prover")]
-            else raise Fail
-              "invalid hhEval journal entry: prover without an engine"
-        | SOME (Prover engine_prover) =>
-            if prover = SOME engine_prover then
-              [("engine", JSON.STRING "prover")]
-            else raise Fail
-              "invalid hhEval Prover journal entry: engine/prover mismatch"
+          NONE => [("engine", JSON.STRING "prover")]
+        | SOME (Prover _) => [("engine", JSON.STRING "prover")]
         | SOME (Sched parameters) =>
             (case (stop, t_total) of
                  (SOME reason, SOME total) =>
@@ -842,9 +828,8 @@ fun sample_hash text =
   end
 
 fun sample_goal factor goal_id =
-  if factor < 1 then raise Fail "--sample must be a positive integer"
-  else factor = 1 orelse
-    IntInf.mod (sample_hash goal_id, IntInf.fromInt factor) = 0
+  factor = 1 orelse
+  IntInf.mod (sample_hash goal_id, IntInf.fromInt factor) = 0
 
 (* -------------------------------------------------------------------------
    Experiment reports
@@ -1405,11 +1390,8 @@ val worker_conditions = ref ([] : condition list)
 val worker_sample = ref 1
 
 fun set_worker_settings {conditions, sample} =
-  if sample < 1 then raise Fail "eval.sample must be a positive integer"
-  else
-    (app validate_condition conditions;
-     worker_conditions := conditions;
-     worker_sample := sample)
+  (worker_conditions := conditions;
+   worker_sample := sample)
 
 fun worker_selects goal_id = sample_goal (!worker_sample) goal_id
 

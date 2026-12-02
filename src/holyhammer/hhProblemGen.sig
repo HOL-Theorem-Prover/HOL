@@ -81,29 +81,16 @@ sig
   val new_export_memo : unit -> export_memo
   val memo_lambda_runs : export_memo -> int
 
-  (* An abstraction survived first-order lambda handling; the labels are
-     the context prefixes ("fact NAME", "conjecture"), innermost first.
-     A tail (below) raises it instead of a Fail, whose text needs the term
-     grammar.  describe_failure, run on the calling thread, maps it to the
-     Fail that the caller-side first-orderization raises, and every other
-     exception to itself. *)
-  exception Lambda_survived of string list * term
-  val describe_failure : exn -> exn
-
-  (* export_pb_in writes format_pb of force_tail of prepare_pb.  prepare_pb
+  (* export_pb_in writes format_pb of the tail of prepare_pb.  prepare_pb
      runs on the caller: it draws the fresh names and reads the memo and
-     theorem data (its failures carry their text).  It returns the tail: the
-     final first-orderization and the build of the AST, which draw no
-     names and use no shared state but read the live signature and type
-     database.  A tail may run on another thread, only where no context is
-     pinned (see hhSchedule), and fails with the raw exception
-     (Lambda_survived, not its text); force_tail runs a tail on the calling
-     thread and applies describe_failure.  format_pb touches no HOL state.
-     export_pb is export_pb_in with a fresh memo. *)
+     theorem data.  It returns the tail: the final first-orderization and
+     the build of the AST, which draw no names and use no shared state but
+     read the live signature and type database.  A tail may run on another
+     thread, only where no context is pinned (see hhSchedule).  format_pb
+     touches no HOL state.  export_pb is export_pb_in with a fresh memo. *)
   type tail = unit -> hhTptpProblem.problem
   val prepare_pb : export_memo -> problem_options
     -> term * (string * thm) list -> tail
-  val force_tail : tail -> hhTptpProblem.problem
   val format_pb : problem_options -> hhTptpProblem.problem -> string
 
   val export_pb_in : export_memo -> problem_options -> string
