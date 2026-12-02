@@ -231,7 +231,7 @@ signature Refute_Config = sig
   val upd_debug : bool -> config -> config
   val upd_overlord : bool -> config -> config
   val upd_max_threads : int -> config -> config
-  (* Per-file disk limit in MiB; positive, default 256. *)
+  (* Per-file disk limit in MiB; positive, default 1024. *)
   val upd_max_file_size : int -> config -> config
   val upd_tac_timeout : real -> config -> config
   val upd_specialize : bool -> config -> config

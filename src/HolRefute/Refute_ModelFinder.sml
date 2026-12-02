@@ -1168,7 +1168,7 @@ fun run_instance deadline started (config : Refute_Core.config)
                                max_genuine, donno)
 
             (* A liberal problem that is unsatisfiable settles its sound
-               sibling too. *)
+               sibling too, so the sibling's scope counts as checked. *)
             fun note_unsat index =
               let
                 val sound_index = index - 1
@@ -1178,7 +1178,8 @@ fun run_instance deadline started (config : Refute_Core.config)
                    MFS.scopes_equivalent
                      (#scope (metadata (List.nth (problems, sound_index))),
                       #scope (metadata (List.nth (problems, index))))
-                then co_indices := sound_index :: !co_indices
+                then (co_indices := sound_index :: !co_indices;
+                      update_checked problems [sound_index])
                 else ()
               end
 

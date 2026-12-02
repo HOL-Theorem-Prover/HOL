@@ -6,6 +6,11 @@ if [ -z "${HOL4_KODKODI:-}${HOL4_KODKODI_EXEC:-}" ] ||
 else
   "$HOLDIR/bin/hol" --gcthreads=1 run forl_limits
 fi
+# The fake-launcher cases need what any Kodkodi launch needs.
+if ! command -v setsid > /dev/null 2>&1 || [ ! -x /bin/sleep ]; then
+  echo "skipped: Kodkodi launcher cases need setsid and /bin/sleep"
+  exit 0
+fi
 scratch=$(mktemp -d)
 trap 'rm -f "$scratch/launcher" "$scratch/pid" "$scratch/limit"; rmdir "$scratch"' EXIT HUP INT TERM
 cat > "$scratch/launcher" <<'LAUNCHER'
