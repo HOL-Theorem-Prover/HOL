@@ -229,12 +229,18 @@ fun hypinfo_addth (th, {hyps, thms, bloom} : hypinfo) : hypinfo =
     end
 val all_hyps = List.foldl hypinfo_addth empty_hypinfo
 
-(* A subsetof B: Bloom-mask reject, then HOLset.isSubset. *)
+(* A singleton lookup avoids walking the larger set in key order. *)
+fun subset (a,b) =
+    case HOLset.numItems a of
+      0 => true
+    | 1 => HOLset.foldl (fn (t, _) => HOLset.member (b,t)) false a
+    | _ => HOLset.isSubset (a,b)
+
+(* A subsetof B: Bloom-mask reject, then exact set checks. *)
 infix <<;
 fun {hyps=h1, thms=ths1, bloom=b1} << {hyps=h2, thms=ths2, bloom=b2} =
     BloomApprox.maybeSubset (b1, b2) andalso
-    HOLset.isSubset (h1, h2) andalso
-    HOLset.isSubset (ths1, ths2)
+    subset (h1, h2) andalso subset (ths1, ths2)
 val _ = op<< : hypinfo * hypinfo -> bool
 fun hypinfo_list ({hyps, thms, ...} : hypinfo) =
     HOLset.foldl op:: (HOLset.listItems hyps) thms

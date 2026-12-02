@@ -45,8 +45,7 @@ fun simp_unify_terms_in_env consts tm1 tm2 env =
      val tm2' = deref_tmenv env tm2
  in
    if is_var tm1' andalso not (op_mem aconv tm1' consts)
-   then if is_var tm2' andalso not (op_mem aconv tm2' consts)
-        then if aconv tm1' tm2' then env else bind env tm1' tm2'
+   then if is_var tm2' andalso aconv tm1' tm2' then env
         else bind env tm1' tm2'
    else
    if is_var tm2' andalso not (op_mem aconv tm2' consts)

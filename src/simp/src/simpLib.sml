@@ -2141,11 +2141,13 @@ fun mk_tactic_solver (name,tac) =
    end
  end
 
+ fun add_fragment (ss,fragment) =
+   add_frag_native AvailableSources NONE [] NONE
+     (source_token ()) (ss,fragment)
+
  fun op++ (ss,fragment) =
    (* A prohibited addition preserves the simpset and source serial. *)
-   if is_excluded ss fragment then ss
-   else add_frag_native AvailableSources NONE [] NONE
-          (source_token ()) (ss,fragment)
+   if is_excluded ss fragment then ss else add_fragment (ss,fragment)
 
  fun setexcluded e (SS s) =
    SS {mk_rewrs = #mk_rewrs s, history = #history s,
@@ -2154,15 +2156,16 @@ fun mk_tactic_solver (name,tac) =
        travrules = #travrules s, limit = #limit s,
        excluded = e, strategy = #strategy s}
 
+ fun unexclude name (ss as SS data) =
+   if Binaryset.isEmpty (#excluded data) then ss
+   else
+     setexcluded (Binaryset.delete (#excluded data,name)) ss
+     handle NotFound => ss
+
  (* Installs a bundle not yet in the simpset. *)
  fun add_rewrite_bundle (RewriteBundle {parts,...}) views ss =
    let
      val views_by_event = grouped_by Int.compare (source_event o #1) views
-     fun unexclude name (ss as SS data) =
-       if Binaryset.isEmpty (#excluded data) then ss
-       else
-         setexcluded (Binaryset.delete (#excluded data,name)) ss
-         handle NotFound => ss
      fun install ((fragment,event,native),ss) =
        let
          val name = valOf (frag_name fragment)
@@ -2451,15 +2454,10 @@ fun exclude_ssfrags names (SS{history,limit,excluded,...}) =
 (* Force-include a fragment, even if its name is in the simpset's
    excluded set — and remove that name from the excluded set so that
    subsequent `++` of the same fragment also succeeds. *)
-fun force_add (ss as SS sset) f =
-    let val excluded' =
-            case frag_name f of
-                SOME n => (Binaryset.delete(#excluded sset, n)
-                           handle NotFound => #excluded sset)
-              | NONE => #excluded sset
-    in
-      setexcluded excluded' ss ++ f
-    end
+fun force_add ss f =
+    case frag_name f of
+        SOME name => add_fragment (unexclude name ss,f)
+      | NONE => add_fragment (ss,f)
 
 fun clear_rules (SS s) =
   let
@@ -2497,13 +2495,18 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
           | scan (item::rest) excluded convs structural makers =
               case item of
                   DELETE_EVENT excls =>
-                    scan rest (map #pattern excls @ excluded)
-                         convs structural makers
+                    let
+                      val matches =
+                        prepare_entry_name_match (map #pattern excls)
+                    in
+                      scan rest (matches::excluded) convs structural makers
+                    end
                 | ADDFRAG (SSFRAG_CON f,event,_,_) =>
                     let
                       fun add ([],_,found) = found
                         | add ({thypart,cd={name,key,...},...}::cs,i,found) =
-                            if entry_name_match (thypart,name) excluded then
+                            if List.exists (fn matches => matches thypart name)
+                                           excluded then
                               add (cs,i+1,found)
                             else add (cs,i+1,((event,i),key)::found)
                       val special =
@@ -3605,20 +3608,9 @@ fun bind_annotated (annotated,validation) next ctxt =
     in (output,validation o validate)
     end
 
-fun continue_annotated (annotated,validation) next ctxt =
-    let
-      fun tag_result state g ctxt =
-        let val (goals,validate) = next state g ctxt
-        in (map (fn goal => (goal,())) goals,validate)
-        end
-      val (tagged,validate) = map_annotated tag_result annotated ctxt
-    in
-      (map #1 tagged,validation o validate)
-    end
-
 (* Continue from an unannotated tactic result. *)
 fun then_annotated (goals,validation) next ctxt =
-    continue_annotated
+    bind_annotated
       (map (fn g => (g,())) goals,validation) (fn () => next) ctxt
 
 fun rotate_assumption cfg =
@@ -3884,7 +3876,7 @@ fun gen_global_simp_tac_with_bound traversal bound mode
                      (map (fn (g,state) => (g,clear_change state)) annotated,
                       validation)
                  in
-                   continue_annotated pass' after_pass ctxt
+                   bind_annotated pass' after_pass ctxt
                  end
 
                and after_pass state goal ctxt =

@@ -165,23 +165,24 @@ val plain_run : run_config =
  * ---------------------------------------------------------------------*)
 
 datatype trav_state =
-  TSTATE of {relation_info : preorder,
-             relation : term,
-             contexts1 : context list,
+  TSTATE of {contexts1 : context list,
              contexts2 : context list,
              context_thms : thm list,
              freevars : term list};
 
-fun initial_context {rewriters:reducer list,
-                     dprocs:reducer list,
-                     travrules=TRAVRULES tsdata,
-                     relation, limit} =
-  TSTATE{contexts1=map (#initial o dest_reducer) rewriters,
-         contexts2=map (#initial o dest_reducer) dprocs,
-         context_thms=[],
-         freevars=[],
-         relation_info = find_relation relation (#relations tsdata),
-         relation = relation};
+fun get_relation (TRAVRULES{relations,...}) rel =
+    let val PREORDER(_,TRANS,refl) = find_relation rel relations
+    in PREORDER (rel,TRANS,refl) end
+
+fun initial_context rewriters dprocs travrules relation =
+  let
+    val context =
+      TSTATE {contexts1=map (#initial o dest_reducer) rewriters,
+              contexts2=map (#initial o dest_reducer) dprocs,
+              context_thms=[], freevars=[]}
+  in
+    (context, get_relation travrules relation)
+  end
 
 (* ---------------------------------------------------------------------
  * add_context
@@ -203,8 +204,7 @@ fun add_context collect_thms rewriters dprocs = let
   val rewrite_collectors' = map (#addcontext o dest_reducer) rewriters
   val dproc_collectors' = map (#addcontext o dest_reducer) dprocs
   fun doit (context, thms) = let
-    val TSTATE {contexts1,contexts2,context_thms,freevars,relation_info,
-                relation} = context
+    val TSTATE {contexts1,contexts2,context_thms,freevars} = context
   in
     if null thms then context
     else let
@@ -222,8 +222,7 @@ fun add_context collect_thms rewriters dprocs = let
                context_thms=if collect_thms then map unbounded thms @
                                                  context_thms
                             else context_thms,
-               freevars=newfreevars,
-               relation=relation, relation_info = relation_info}
+               freevars=newfreevars}
       end
   end
 in
@@ -236,8 +235,7 @@ fun add_solver_context collect_thms (context, thms) =
   if null thms then context
   else
     let
-      val TSTATE {contexts1,contexts2,context_thms,freevars,
-                  relation_info,relation} = context
+      val TSTATE {contexts1,contexts2,context_thms,freevars} = context
       val more_freevars = context_freevars thms
       val _ = trace_context thms
     in
@@ -246,19 +244,9 @@ fun add_solver_context collect_thms (context, thms) =
          context_thms=if collect_thms then context_thms @ thms
                       else context_thms,
          freevars=if null more_freevars then freevars
-                  else freevars @ more_freevars,
-         relation=relation, relation_info=relation_info}
+                  else freevars @ more_freevars}
     end
 
-
-(* ---------------------------------------------------------------------
- * get_relation
- *
- * ---------------------------------------------------------------------*)
-
-fun get_relation (TRAVRULES{relations,...}) rel =
-    let val PREORDER(_,TRANS,refl) = find_relation rel relations
-    in PREORDER (rel,TRANS,refl) end
 
 (* ---------------------------------------------------------------------
  * Quick, General conversion routines.  These work for any preorder,
@@ -376,13 +364,12 @@ fun eta_argument (policy : child_first_policy) tm =
  * ---------------------------------------------------------------------*)
 
 fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
-                        dprocs travrules rel stack ctxt tm = let
+                        dprocs travrules add_context' root_rel ctxt tm = let
   open Uref
   val {policy,subgoaler,solvers,root_only,check_abort=check_external_abort,
        observer} = config
-  val TRAVRULES {relations,congprocs,weakenprocs,...} = travrules
+  val TRAVRULES {congprocs,weakenprocs,...} = travrules
   val configured = not (null solvers) orelse isSome subgoaler
-  val add_context' = add_context configured rewriters dprocs
   val get_relation' = get_relation travrules
   val lim_r = Uref.new limit
   val plain =
@@ -577,7 +564,7 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
   in
     trav_entry select_root stack context
   end
-  val entry = trav_with_rel root_only (get_relation' rel) stack ctxt
+  val entry = trav_with_rel root_only root_rel [] ctxt
 in
   if plain then entry tm
   else
@@ -616,13 +603,15 @@ fun plain_data
    conversion, and builds the congruence procedures eagerly. *)
 fun TRAVERSE data thms =
    let
-     val data as {limit,dprocs,rewriters,travrules,relation} =
+     val {limit,dprocs,rewriters,travrules,relation} =
          plain_data data default_config
-     val context' =
-         add_context false rewriters dprocs (initial_context data,thms)
+     val add_context' = add_context false rewriters dprocs
+     val (context, rel_info) =
+       initial_context rewriters dprocs travrules relation
+     val context' = add_context' (context,thms)
    in
      TRAVERSE_IN_CONTEXT true plain_run limit rewriters dprocs travrules
-                         relation [] context'
+                         add_context' rel_info context'
    end;
 
 (* The configured entry points add the theorems to the contexts at each
@@ -634,21 +623,22 @@ fun GEN_TRAVERSE_WITH_CONTEXT check_abort observer policy root_only
      val run = {policy=policy, subgoaler=subgoaler, solvers=solvers,
                 root_only=root_only, check_abort=check_abort,
                 observer=observer}
-     val data as {limit,dprocs,rewriters,travrules,relation} =
+     val {limit,dprocs,rewriters,travrules,relation} =
          plain_data data config
      val collect = not (null solvers) orelse isSome subgoaler
+     val add_context' = add_context collect rewriters dprocs
    in
      fn tm =>
        let
          val _ = case check_abort of NONE => () | SOME check => check ()
+         val (context, rel_info) =
+           initial_context rewriters dprocs travrules relation
          val context' =
            add_solver_context collect
-             (add_context collect rewriters dprocs
-                (initial_context data,reducer_context),
-              solver_context)
+             (add_context' (context,reducer_context),solver_context)
        in
          TRAVERSE_IN_CONTEXT false run limit rewriters dprocs travrules
-                             relation [] context' tm
+                             add_context' rel_info context' tm
        end
    end
 
