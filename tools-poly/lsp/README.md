@@ -628,9 +628,12 @@ back to `hoverWidth` when it is absent or out of range.  A pane the
 user can drag needs that: the line breaks are chosen here, so a
 resized pane can only be fitted by asking the question again.
 `$/hol/goalState` and `$/hol/declResults` take a `width` of their own
-for the same reason.  The VS Code extension's search pane measures
-itself and sends one; hol-mode's `*HOL Search*` buffer does not, and
-renders at `hoverWidth`.
+for the same reason.  All three shipped clients send one: the VS Code
+extension's search pane measures itself and re-asks when it is
+dragged, hol-mode's `*HOL Search*` buffer sends that window's width,
+and the Neovim plugin sends what a picker's preview gets (`search.
+width` to override).  `hoverWidth` is the fallback for a client that
+sends none.
 
 ## The heap a directory asks for
 
@@ -1776,6 +1779,16 @@ where none is:
 | `M-h p` | `hol-lsp-show-goal-state` | `hol-print-goal` |
 | `M-h g` | `hol-lsp-show-goal-state` | `hol-do-goal` |
 | `M-h i` | hover, via `eldoc-doc-buffer` | `hol-type-info` |
+
+In the `*HOL Search*` buffer the two keys worth knowing are `w`, which
+puts a theorem's name on the kill ring, and `i`, which inserts it into
+the script the search was made from, at that buffer's own point, and
+selects its window so the proof can be carried on with.  Both write
+the name *that* script needs: `arithmeticTheory.ADD_COMM` from
+elsewhere, and the bare name for a theorem the script is itself
+proving, where there is no `arithmeticTheory` structure yet.  `RET`
+still visits where a theorem was proved.  The Neovim plugin's picker
+has no equivalent yet.
 
 `M-h M-C` (`hol-lsp-retry-compile`) is LSP-only — it has no
 `*HOL*`-process counterpart.  `M-h M-m` is `holmake` in both: a server

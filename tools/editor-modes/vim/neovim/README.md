@@ -29,6 +29,9 @@ up. No extra work is necessary, it will be used automatically once the plugin is
   back to the `bin/hol` of the HOL checkout the plugin is in.
 - Optional: snacks.nvim or telescope.nvim, for search as you type.
 
+Parsing and the layout rules behind theorem search can be checked without
+nvim: `texlua test/offline.lua lua/hol4/*.lua`.
+
 ## Installation
 
 The plugin is this directory. With
@@ -89,7 +92,10 @@ require('hol4').setup {
     enter = true, -- move the cursor into the float as it opens
     keys = { close = { 'q', '<Esc>' } },
   },
-  search = { limit = 200 }, -- most results a theorem search asks for
+  -- `limit`: most results a theorem search asks for. `width`: columns the
+  -- server lays each statement out at. Defaults to about half the editor,
+  -- which is roughly what a picker's preview window gets
+  search = { limit = 200, width = nil },
   hover_width = nil, -- columns hovers are laid out to. Defaults to the server's
 }
 ```

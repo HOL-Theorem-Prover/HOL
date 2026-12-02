@@ -1008,3 +1008,160 @@ position they hand it, so this is what that sharing could break."
     (with-temp-buffer
       (setq buffer-file-name "/hol/src/fooScript.sml")
       (should-error (hol-lsp-eval-string "val x = 1;") :type 'user-error))))
+
+;;; ---- taking a name out of *HOL Search* ---------------------------
+;; A search is nearly always asked in order to write a name into the
+;; proof underway.  `w' copies it and `i' inserts it; both have to
+;; write the name *that script* needs, and `i' has to write it where
+;; the user was rather than wherever the results happen to leave point.
+
+(ert-deftest hol-lsp-script-theory-comes-from-the-file-name ()
+  (let ((buf (generate-new-buffer " *theory*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf
+            (setq buffer-file-name "/h/src/num/arithmeticScript.sml"))
+          (should (equal (hol-lsp--script-theory buf) "arithmetic"))
+          (with-current-buffer buf (setq buffer-file-name "/h/selftest.sml"))
+          (should (null (hol-lsp--script-theory buf)))
+          (with-current-buffer buf
+            (setq buffer-file-name "/h/foobarScript.sml"))
+          (should (equal (hol-lsp--script-theory buf) "foobar")))
+      (kill-buffer buf))))
+
+(ert-deftest hol-lsp-search-reference-qualifies-all-but-its-own ()
+  "`fooTheory.BAR' needs `fooTheory' on the load path, not an `open',
+so qualifying is the safe direction -- except inside fooScript.sml,
+where there is no `fooTheory' structure yet and the qualified form is
+the one that will not compile."
+  (let ((buf (generate-new-buffer " *script*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf
+            (setq buffer-file-name "/h/fooScript.sml"))
+          (should (equal (hol-lsp--search-reference "arithmetic" "ADD_COMM" buf)
+                         "arithmeticTheory.ADD_COMM"))
+          (should (equal (hol-lsp--search-reference "foo" "lemma" buf)
+                         "lemma"))
+          ;; No buffer to judge against: qualify rather than guess.
+          (should (equal (hol-lsp--search-reference "foo" "lemma" nil)
+                         "fooTheory.lemma")))
+      (kill-buffer buf))))
+
+(defun hol-lsp-tests--search-fixture (origin)
+  "Render two hits with ORIGIN as the buffer searched from."
+  (hol-lsp--search-render
+   (list (list :name "ADD_COMM" :theory "arithmetic" :class "Thm"
+               :statement "⊢ !m n. m + n = n + m"
+               :uri "file:///tmp/arithmeticScript.sml" :line 310)
+         (list :name "NOWHERE" :theory "local" :class "Def"
+               :statement "⊢ T" :line 0))
+   '("\"COMM\"") origin))
+
+(ert-deftest hol-lsp-search-entries-carry-their-names ()
+  "Including the one whose script was never recorded: only the
+location depends on a `uri', and a name is worth copying either way."
+  (let ((buf (hol-lsp-tests--search-fixture nil)))
+    (unwind-protect
+        (with-current-buffer buf
+          (goto-char (point-min))
+          (should (search-forward "m + n = n + m" nil t))
+          (should (equal (get-text-property (point) 'hol-lsp-name)
+                         "ADD_COMM"))
+          (should (equal (get-text-property (point) 'hol-lsp-theory)
+                         "arithmetic"))
+          (goto-char (point-min))
+          (should (search-forward "NOWHERE" nil t))
+          (should (equal (get-text-property (point) 'hol-lsp-name)
+                         "NOWHERE")))
+      (kill-buffer buf))))
+
+(ert-deftest hol-lsp-search-copy-takes-the-name-the-script-needs ()
+  (let* ((origin (generate-new-buffer " *script*"))
+         (buf (progn (with-current-buffer origin
+                       (setq buffer-file-name "/h/fooScript.sml"))
+                     (hol-lsp-tests--search-fixture origin)))
+         (kill-ring nil))
+    (unwind-protect
+        (with-current-buffer buf
+          (goto-char (point-min))
+          (should (search-forward "m + n = n + m" nil t))
+          (hol-lsp-search-copy-name)
+          (should (equal (current-kill 0) "arithmeticTheory.ADD_COMM")))
+      (kill-buffer buf)
+      (kill-buffer origin))))
+
+(ert-deftest hol-lsp-search-insert-goes-to-the-buffer-searched-from ()
+  "At that buffer's own point -- not at its start, and not into the
+results.  The VS Code pane had this wrong: it opened the file afresh,
+which put the name at line 1 of a new window laid over the results."
+  (let* ((origin (generate-new-buffer " *script*"))
+         (buf (progn
+                (with-current-buffer origin
+                  (setq buffer-file-name "/h/fooScript.sml")
+                  (insert "Proof\n  simp[] >>\nQED\n")
+                  (goto-char (point-min))
+                  (forward-line 1)
+                  (end-of-line))
+                (hol-lsp-tests--search-fixture origin))))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf
+            (goto-char (point-min))
+            (should (search-forward "m + n = n + m" nil t))
+            (hol-lsp-search-insert-name))
+          (with-current-buffer origin
+            (should (equal (buffer-string)
+                           (concat "Proof\n  simp[] >>"
+                                   "arithmeticTheory.ADD_COMM\nQED\n")))
+            ;; Left before the text, a following insertion would read
+            ;; backwards.
+            (should (equal (point)
+                           (1+ (length (concat "Proof\n  simp[] >>"
+                                               "arithmeticTheory.ADD_COMM"))))))
+          ;; The results are still there to take a second name from.
+          (should (buffer-live-p buf)))
+      (kill-buffer buf)
+      (kill-buffer origin))))
+
+(ert-deftest hol-lsp-search-insert-survives-a-dead-origin ()
+  "The results outlive the buffer they were asked from."
+  (let* ((origin (generate-new-buffer " *script*"))
+         (buf (hol-lsp-tests--search-fixture origin)))
+    (unwind-protect
+        (progn
+          (kill-buffer origin)
+          (with-current-buffer buf
+            (goto-char (point-min))
+            (should (search-forward "m + n = n + m" nil t))
+            ;; A message, not an error about a dead buffer.
+            (should (hol-lsp-search-insert-name))))
+      (kill-buffer buf))))
+
+(ert-deftest hol-lsp-search-keys-are-bound ()
+  (should (eq (lookup-key hol-lsp-search-mode-map (kbd "w"))
+              'hol-lsp-search-copy-name))
+  (should (eq (lookup-key hol-lsp-search-mode-map (kbd "i"))
+              'hol-lsp-search-insert-name)))
+
+(ert-deftest hol-lsp-search-asks-for-a-width ()
+  "The server lays each statement out, so a width it is not told is a
+layout chosen for some other window.  `$/hol/goalState' has always
+sent one; search used to send none and take whatever `hoverWidth'
+happened to be."
+  (let ((params nil))
+    (cl-letf (((symbol-function 'hol-lsp--server) (lambda () 'server))
+              ((symbol-function 'hol-lsp--search-read-selectors)
+               (lambda () '("\"COMM\"")))
+              ((symbol-function 'hol-lsp--search-width) (lambda () 62))
+              ((symbol-function 'jsonrpc-request)
+               (lambda (_s _m p &rest _) (setq params p) nil))
+              ((symbol-function 'display-buffer) (lambda (b) b)))
+      (hol-lsp-search))
+    (should (equal (plist-get params :width) 62))
+    (should (equal (plist-get params :limit) hol-lsp-search-limit))))
+
+(ert-deftest hol-lsp-search-width-is-a-window-not-a-guess ()
+  "And never narrower than the bound the server would refuse."
+  (should (integerp (hol-lsp--search-width)))
+  (should (>= (hol-lsp--search-width) 20)))

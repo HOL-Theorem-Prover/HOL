@@ -56,22 +56,47 @@ M._selectors = selectors
 ---@field theory string
 ---@field name string
 ---@field class string
----@field statement string statement on one line
+---@field statement string statement on one line, for a picker row
+---@field pretty string statement as the server laid it out, for the preview
 ---@field file? string where it was proved, when the theory recorded it
 ---@field line? integer 1-based
 
 ---@param h table a `$/hol/search` result
 ---@return hol4.SearchHit
 local function hit(h)
+  local stmt = vim.trim(h.statement or '')
   return {
     theory = h.theory,
     name = h.name,
     class = h.class,
-    statement = vim.trim(h.statement or ''):gsub('%s*\n%s*', ' '),
+    -- A picker row is one line, so the row's copy is flattened ...
+    statement = stmt:gsub('%s*\n%s*', ' '),
+    -- ... and the preview's is not.  The server runs HOL's printer
+    -- over each statement and breaks the lines itself, at the width
+    -- we asked for; flattening it everywhere threw that away, and the
+    -- preview is the one place with room to show it.
+    pretty = stmt,
     file = h.uri and vim.uri_to_fname(h.uri) or nil,
     line = h.line,
   }
 end
+
+M._hit = hit
+
+--- How wide to have the server break the statements.
+---
+--- The preview is where a statement is read in full, and in both
+--- pickers' default layouts that is about half the editor; `select`
+--- has no preview and shows the flattened line, where the width does
+--- not matter.  Never below 20, which the server would refuse and
+--- answer at its own width instead.
+---@return integer
+local function width()
+  local opt = require('hol4').opts.search.width
+  return math.max(20, opt or math.floor(vim.o.columns / 2) - 6)
+end
+
+M._width = width
 
 ---@param client vim.lsp.Client
 ---@param buf integer
@@ -84,7 +109,7 @@ local function search(client, buf, prompt, q, cb)
   if #sels == 0 or client:is_stopped() then return cb {} end
   local ok, id = client:request(
     '$/hol/search',
-    { selectors = sels, limit = q.limit },
+    { selectors = sels, limit = q.limit, width = width() },
     function(err, result) cb(vim.tbl_map(hit, (not err and result) or {})) end,
     buf
   )
@@ -121,8 +146,8 @@ local function snacks(client, buf, q)
             file = h.file,
             pos = h.line and { h.line, 0 } or nil,
             -- No source recorded (e.g. a theory from sigobj): show the
-            -- statement instead
-            preview = not h.file and { text = h.statement } or nil,
+            -- statement instead, laid out as the server printed it
+            preview = not h.file and { text = h.pretty } or nil,
           }
         end
       end
@@ -193,12 +218,14 @@ local function telescope(client, buf, q)
         get_buffer_by_name = function(_, entry) return entry.filename end,
         define_preview = function(self, entry)
           if not entry.filename then
+            -- Split: `nvim_buf_set_lines' rejects a string with a
+            -- newline in it, and this one has the printer's.
             vim.api.nvim_buf_set_lines(
               self.state.bufnr,
               0,
               -1,
               false,
-              { entry.value.statement }
+              vim.split(entry.value.pretty, '\n')
             )
             return
           end
@@ -255,8 +282,10 @@ local function select(client, buf, q)
       }, function(h)
         if not h then return end
         if not h.file then
-          -- No source recorded (e.g. a theory from sigobj)
-          vim.notify(h.theory .. '$' .. h.name .. ': ' .. h.statement)
+          -- No source recorded (e.g. a theory from sigobj).  The
+          -- printer's layout, which `vim.notify' can show over several
+          -- lines where a picker row could not.
+          vim.notify(h.theory .. '$' .. h.name .. ':\n' .. h.pretty)
           return
         end
         vim.cmd.edit(vim.fn.fnameescape(h.file))

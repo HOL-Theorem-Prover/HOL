@@ -36,7 +36,10 @@ local own_hol = vim.fs.joinpath(holdir, 'bin', 'hol')
 ---@field goals? hol4.GoalsOpts
 --- The eval float
 ---@field eval? hol4.EvalOpts
----@field search? { limit?: integer } most results to ask for (default: 200)
+--- Theorem search: `limit` is the most results to ask for (default: 200),
+--- `width` the column width the server lays each statement out at (default:
+--- about half the editor, which is roughly what a picker's preview gets)
+---@field search? { limit?: integer, width?: integer }
 --- Width hovers are laid out to, in columns (default: the server's, 100)
 ---@field hover_width? integer
 

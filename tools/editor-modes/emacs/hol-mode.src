@@ -3605,9 +3605,97 @@ appended to `hol-lsp-eval-buffer-name'."
   :type 'integer
   :group 'hol)
 
+(defun hol-lsp--search-width ()
+  "Column width to ask the server to lay the statements out at.
+The width of the *HOL Search* window if one is showing, else this
+window's -- the buffer is about to be displayed, and this window is a
+better guess than the server's default.  A character of slack keeps a
+full-width line off the wrap column, as `hol-lsp--goals-width\=' does.
+
+The server breaks the lines, not us: `$/hol/search\=' prints each
+statement with HOL's own printer, so a width it was not told is a
+layout chosen for some other window."
+  (let* ((buf (get-buffer "*HOL Search*"))
+         (win (and buf (get-buffer-window buf t))))
+    (max 20 (1- (window-body-width (or win (selected-window)))))))
+
 (define-derived-mode hol-lsp-search-mode special-mode "HOL Search"
   "Major mode for the *HOL Search* buffer.
-RET on a theorem goes to where it was proved.")
+RET on a theorem goes to where it was proved; `w\=' puts its name on
+the kill ring and `i\=' inserts it into the script the search came
+from, at that buffer's point.")
+
+(defvar-local hol-lsp--search-origin nil
+  "The buffer `hol-lsp-search\=' was called from.
+What `hol-lsp-search-insert-name\=' writes into, and what decides
+whether a theorem needs its theory in front of it.  Buffer-local to
+*HOL Search*, and set afresh by each search.")
+
+(defun hol-lsp--script-theory (buffer)
+  "The theory BUFFER builds, from its file name, or nil.
+`listScript.sml\=' makes `list\='; anything else makes nil, which is
+read as some other theory -- qualifying a name there is at worst
+redundant, where failing to qualify it would be wrong."
+  (let ((file (and (buffer-live-p buffer)
+                   (buffer-local-value 'buffer-file-name buffer))))
+    (when file
+      (let ((base (file-name-nondirectory file)))
+        (when (string-match "\\`\\(.+\\)Script\\.sml\\'" base)
+          (match-string 1 base))))))
+
+(defun hol-lsp--search-reference (theory name buffer)
+  "How to write THEORY's NAME in BUFFER: qualified, or bare.
+`arithmeticTheory.ADD_COMM\=' anywhere but inside
+`arithmeticScript.sml\=', where there is no `arithmeticTheory\='
+structure yet and the qualified form is the one that does not
+compile.  Qualifying is otherwise the safe direction: it needs the
+theory on the load path, not an `open\='."
+  (if (and theory (equal theory (hol-lsp--script-theory buffer)))
+      name
+    (concat (or theory "") "Theory." name)))
+
+(defun hol-lsp--search-name-at (pos)
+  "The theorem at POS as (THEORY . NAME), or nil if there is none."
+  (let ((name (get-text-property pos 'hol-lsp-name)))
+    (when name (cons (get-text-property pos 'hol-lsp-theory) name))))
+
+(defun hol-lsp-search-copy-name (&optional pos)
+  "Put the theorem at POS, or at point, on the kill ring.
+The name as the script searched from would have to write it --
+`arithmeticTheory.ADD_COMM\=', or the bare name for a theorem that
+script is itself proving."
+  (interactive)
+  (let ((hit (hol-lsp--search-name-at (or pos (point)))))
+    (if (null hit)
+        (message "HOL: no theorem here")
+      (let ((text (hol-lsp--search-reference
+                   (car hit) (cdr hit) hol-lsp--search-origin)))
+        (kill-new text)
+        (message "HOL: copied %s" text)))))
+
+(defun hol-lsp-search-insert-name (&optional pos)
+  "Insert the theorem at POS, or at point, into the script searched from.
+It goes in at that buffer's own point, in the window showing it, and
+the window is then selected so the proof can be carried on with.  The
+results are left where they are.
+
+Through the window rather than the buffer: a buffer's point can lag
+the point of a window showing it, and the cursor the user means is
+the one they can see."
+  (interactive)
+  (let ((hit (hol-lsp--search-name-at (or pos (point))))
+        (origin hol-lsp--search-origin))
+    (cond
+     ((null hit) (message "HOL: no theorem here"))
+     ((not (buffer-live-p origin))
+      (message "HOL: the buffer this search came from is gone"))
+     (t
+      (let ((text (hol-lsp--search-reference (car hit) (cdr hit) origin))
+            (win (get-buffer-window origin t)))
+        (if win
+            (progn (select-window win) (insert text))
+          (with-current-buffer origin (insert text)))
+        (message "HOL: inserted %s" text))))))
 
 (defun hol-lsp-search-goto (&optional pos)
   "Visit the theorem at POS, or at point, where it was proved.
@@ -3631,6 +3719,11 @@ without moving point."
     (hol-lsp-search-goto (posn-point posn))))
 
 (define-key hol-lsp-search-mode-map (kbd "RET") 'hol-lsp-search-goto)
+;; The name is what a reader usually came for -- to write into the
+;; proof they are in the middle of -- so it is a key, not a kill-ring
+;; dance through the buffer's text.
+(define-key hol-lsp-search-mode-map (kbd "w") 'hol-lsp-search-copy-name)
+(define-key hol-lsp-search-mode-map (kbd "i") 'hol-lsp-search-insert-name)
 ;; The whole entry is clickable, not only the location: a mouse aimed
 ;; at the theorem's name should do the obvious thing too.
 (define-key hol-lsp-search-mode-map [mouse-2] 'hol-lsp-search-mouse-goto)
@@ -3647,19 +3740,29 @@ the path is a `help-echo\=' away."
       (concat (file-name-nondirectory path)
               (if line (format ":%d" line) "")))))
 
-(defun hol-lsp--search-render (hits selectors)
+(defun hol-lsp--search-render (hits selectors &optional origin)
   "Lay HITS out in the *HOL Search* buffer, SELECTORS being the question.
 Each entry shows where the theorem was proved, and carries that
 location as text properties, so RET anywhere in it -- or mouse-2 --
-goes to the script."
+goes to the script.  Its theory and name ride along too, for the keys
+that copy or insert them.
+
+ORIGIN is the buffer the search was made from; `w\=' and `i\=' need
+it, the first to decide whether a name wants its theory in front of
+it and the second to know where to write."
   (let ((buf (get-buffer-create "*HOL Search*")))
     (with-current-buffer buf
       (let ((inhibit-read-only t))
         (erase-buffer)
         (hol-lsp-search-mode)
-        (insert (format "%d theorem%s for %s\n\n"
+        (setq hol-lsp--search-origin origin)
+        (insert (format "%d theorem%s for %s\n"
                         (length hits) (if (= 1 (length hits)) "" "s")
                         (mapconcat #'identity selectors " ")))
+        ;; Said once, at the top: a key nobody knows about is not an
+        ;; obvious way to get a name into a proof.
+        (insert (propertize "RET visit  w copy name  i insert name\n\n"
+                            'face 'shadow))
         (dolist (h hits)
           (let ((start (point))
                 (name (plist-get h :name))
@@ -3683,6 +3786,11 @@ goes to the script."
                          'help-echo (format "mouse-2: visit %s"
                                             (hol-lsp--uri-to-path uri))))))
             (insert "\n" (or stmt "") "\n\n")
+            ;; Unconditionally: a theorem whose script was never
+            ;; recorded still has a name worth copying, and only the
+            ;; location depends on `uri'.
+            (put-text-property start (point) 'hol-lsp-name name)
+            (put-text-property start (point) 'hol-lsp-theory theory)
             (when uri
               (put-text-property start (point) 'hol-lsp-uri uri)
               (put-text-property start (point) 'hol-lsp-line line))))
@@ -3709,7 +3817,12 @@ The LSP counterpart of `hol-db-select', on \\[hol-select-theorems]:
 several selectors narrow rather than widen, so a name fragment and a
 theory together ask for that theory's theorems whose names match."
   (interactive)
-  (let ((server (hol-lsp--server)))
+  (let ((server (hol-lsp--server))
+        ;; Before the prompts: the script this was asked from is what
+        ;; `i' writes into, and reading the selectors does not change
+        ;; the current buffer, but nothing says a future prompt may
+        ;; not.
+        (origin (current-buffer)))
     (if (null server)
         (message "HOL: no LSP server for this buffer")
       (let ((sels (hol-lsp--search-read-selectors)))
@@ -3718,12 +3831,19 @@ theory together ask for that theory's theorems whose names match."
           (let ((hits (append
                        (jsonrpc-request server :$/hol/search
                                         (list :selectors (vconcat sels)
-                                              :limit hol-lsp-search-limit))
+                                              :limit hol-lsp-search-limit
+                                              ;; The server lays each
+                                              ;; statement out; a width
+                                              ;; it is not told is a
+                                              ;; layout for some other
+                                              ;; window.
+                                              :width (hol-lsp--search-width)))
                        nil)))
             (if (null hits)
                 (message "HOL: nothing matches %s"
                          (mapconcat #'identity sels " "))
-              (display-buffer (hol-lsp--search-render hits sels)))))))))
+              (display-buffer
+               (hol-lsp--search-render hits sels origin)))))))))
 
 (define-derived-mode hol-lsp-goals-mode special-mode "HOL Goals"
   "Major mode for the *HOL Goals* buffer populated by the HOL LSP.

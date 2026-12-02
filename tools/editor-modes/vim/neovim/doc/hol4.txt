@@ -80,7 +80,7 @@ Passed to |hol4.setup()|; these are the defaults: >lua
         enter = true,
         keys = { close = { 'q', '<Esc>' } },
       },
-      search = { limit = 200 },
+      search = { limit = 200, width = nil },
       hover_width = nil,
     }
 <
@@ -279,7 +279,14 @@ Results appear as you type in Snacks or Telescope. With neither, or with
 the results in |vim.ui.select()|.
 
 Confirming a result jumps to where the theorem was proved, if its theory
-recorded that.
+recorded that. A theorem whose theory recorded no source -- anything loaded
+from `sigobj` -- is previewed as its statement instead, laid out by HOL's own
+printer over as many lines as it takes.
+
+The server does that laying out, so it has to be told how wide to break the
+lines; `search.width` is that width, and defaults to about half the editor,
+which is roughly what a picker's preview window gets. A picker's *rows* are
+one line each regardless, so a statement is flattened for those.
 
 ==============================================================================
 7. PROOF CHECKING                                                *hol4-proofs*
