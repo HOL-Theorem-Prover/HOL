@@ -1383,10 +1383,16 @@ fun run_instance deadline started (config : Refute_Core.config)
                           let val remaining = remaining_problems state
                               val _ = resubmitted := true
                               (* The finished session holds its transcript
-                                 and files; free them before the next,
-                                 masked, as the other closes are. *)
-                              val _ = Thread_Attributes.uninterruptible
-                                (fn _ => fn () => #close session ()) ()
+                                 and files; free them before the next.  The
+                                 search is interruptible here, so the close
+                                 defers interrupts rather than masking them:
+                                 a mask clears the broadcast flag, and a
+                                 Ctrl-C ([Thread.broadcastInterrupt])
+                                 arriving then would be lost. *)
+                              val _ = Thread_Attributes.with_attributes
+                                (Thread_Attributes.defer_interrupts
+                                   (Thread_Attributes.get_attributes ()))
+                                (fn _ => #close session ())
                           in
                             solve_batch state false remaining
                           end

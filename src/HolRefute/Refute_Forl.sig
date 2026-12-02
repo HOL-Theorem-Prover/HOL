@@ -171,8 +171,8 @@ signature Refute_Forl = sig
      starts the solver at the first [next], which the call's timer may
      interrupt.  [cancel] stops the solver, or keeps it from starting;
      [close] cancels it if it still runs, removes its files and returns
-     how many finished results were never delivered; it may be called
-     more than once. *)
+     how many finished results were never delivered; once [next] has
+     returned [Ended], it may be called again. *)
   datatype ending =
       Finished
     | Cut

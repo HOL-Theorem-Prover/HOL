@@ -7996,6 +7996,29 @@ val _ = mf_test "a model event stops the search and cancels the session"
       length (List.filter (fn call => call = "close") (!log)) = 1
     end)
 
+(* A Ctrl-C (a broadcast interrupt) landing in the close of a finished
+   session, before the rest of its problems are resubmitted, is deferred
+   until the close is done, then reaches the caller; a plain mask would
+   drop it and the search would go on. *)
+val _ = mf_test "a Ctrl-C during the early close reaches the caller"
+  (fn () =>
+    let
+      val sent = ref false
+      fun interrupting req =
+        let val {next, cancel, close} = KK.kodkodi_session req
+        in
+          {next = next, cancel = cancel,
+           close = fn () =>
+             (if !sent then ()
+              else (sent := true; Thread.broadcastInterrupt ());
+              close ())}
+        end
+    in
+      (ignore (KK.with_backend interrupting (fn () =>
+         refute mf_num3 ``~zoo_rb_nm 1``)); false)
+      handle Interrupt => !sent
+    end)
+
 val _ = mf_test "an unnumbered solver error is counted and tied to the problems"
   (fn () =>
     let
