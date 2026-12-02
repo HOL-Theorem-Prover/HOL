@@ -3,6 +3,9 @@ signature Refute_EvalSML = sig
 
   exception Stuck of string
 
+  (* The most iterations a native [OWHILE] runs. *)
+  val owhile_iterations : int
+
   exception Hole of int list
 
   val lazy_hole : int list -> 'a Susp.susp

@@ -3962,7 +3962,8 @@ in
     end)
 
   (* Native code ends this loop, and rebuilding [x] from it takes more
-     unfoldings than one certification evaluation runs. *)
+     unfoldings than one certification evaluation runs; the counterexample
+     is found, certified or not. *)
   val _ = if selftest_level < 2 then () else
     test "a loop native code ends past the certification bound is found"
       (fn () =>

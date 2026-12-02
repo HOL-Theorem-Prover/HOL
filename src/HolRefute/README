@@ -141,8 +141,8 @@ iterations, or within Compute's evaluation-step budget (1,000,000 by
 default), leaves its sample stuck.  Each certification and display
 evaluation stops unfolding it after 100,000 iterations and leaves it
 unreduced, so a counterexample whose loop needs more may be reported
-uncertified; rebuilding the values native code computed runs their
-loops without a bound, since native code has run each to its end.
+uncertified; rebuilding a value native code computed allows 1,000,000
+unfoldings for each `OWHILE` written in it.
 Each unfolding is a kernel step, and a stuck sample takes all of them
 in every evaluation: at 1,000,000 that is about 9 s per evaluation on
 the standard kernel, at 100,000 about 1 s, while native code runs

@@ -130,24 +130,28 @@ structure Refute_Cert :> Refute_Cert = struct
      stays unreduced.  Every unfolding is a kernel step, and a stuck
      sample takes all of them in each evaluation, so the bound is a tenth
      of the iterations native code runs
-     ([Refute_Extract.owhile_iterations]): a sample whose loop native
+     ([Refute_EvalSML.owhile_iterations]): a sample whose loop native
      code finishes after more than [owhile_unfoldings] iterations may be
-     reported uncertified.  [eval_unbounded] rebuilds the values native
-     code computed: native code has run each of their loops to its end.
+     reported uncertified.  [eval_rebuilding iterations] rebuilds a value
+     native code computed, giving each [OWHILE] written in the term the
+     [iterations] native code allows one loop; the bound stays, since
+     native code may have decided the value without finishing every loop
+     in it, and a loop under a binder doesn't end under evaluation.
      Installed when this structure loads; any other thread's evaluation
      goes to the stopper found there. *)
   val owhile_unfoldings = 100000
+
+  fun is_owhile head =
+    Term.is_const head andalso
+    (case Term.dest_thy_const head of
+         {Name = "OWHILE", Thy = "While", ...} => true
+       | _ => false)
 
   local
     val unfoldings_left : int ref Thread_Data.var = Thread_Data.var ()
     val previous = !computeLib.stoppers
     fun previous_stop head =
       case previous of SOME f => f head | NONE => false
-    fun is_owhile head =
-      Term.is_const head andalso
-      (case Term.dest_thy_const head of
-           {Name = "OWHILE", Thy = "While", ...} => true
-         | _ => false)
     fun stop head =
       case Thread_Data.get unfoldings_left of
           SOME left =>
@@ -158,14 +162,17 @@ structure Refute_Cert :> Refute_Cert = struct
         | NONE => previous_stop head
     val _ = computeLib.stoppers := SOME stop
   in
-    fun bounded_owhile bound f x =
-      Thread_Data.setmp unfoldings_left (Option.map ref bound) f x
+    fun bounded_owhile n f x =
+      Thread_Data.setmp unfoldings_left (SOME (ref n)) f x
   end
 
-  fun eval_within bound tm =
-    bounded_owhile bound (computeLib.CBV_CONV (default_compset tm)) tm
-  val eval = eval_within (SOME owhile_unfoldings)
-  val eval_unbounded = eval_within NONE
+  fun eval_unfolding n tm =
+    bounded_owhile n (computeLib.CBV_CONV (default_compset tm)) tm
+  val eval = eval_unfolding owhile_unfoldings
+  fun eval_rebuilding iterations tm =
+    eval_unfolding
+      (Int.max (1, length (HolKernel.find_terms is_owhile tm)) * iterations)
+      tm
 
   (* [has_bounded_quantifier] is a syntactic over-approximation of what
      [bounded_rewrites] can rewrite; when the two disagree, [REWRITE_CONV]

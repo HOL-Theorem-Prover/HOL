@@ -998,12 +998,6 @@ structure Refute_Extract :> Refute_Extract = struct
       declarations (List.map one types @ helpers)
     end
 
-  (* A native [OWHILE] stops after as many iterations as Compute's
-     default step budget and the sample is stuck: whether a loop ends is
-     undecidable, and without a bound a sample whose loop doesn't end
-     would hold the search until its deadline. *)
-  val owhile_iterations = "1000000"
-
   val prelude =
     "fun refute_num_sub a b = if a < b then 0 else a - b\n" ^
     "fun refute_nonzero who b =\n" ^
@@ -1070,7 +1064,7 @@ structure Refute_Extract :> Refute_Extract = struct
     "  if n <= 0 then x else refute_funpow f (n - 1) (f x)\n" ^
     "fun refute_owhile g f x =\n" ^
     "  let fun loop k x =\n" ^
-    "        if k >= " ^ owhile_iterations ^ " then\n" ^
+    "        if k >= Refute_EvalSML.owhile_iterations then\n" ^
     "          raise Refute_EvalSML.Stuck \"OWHILE\"\n" ^
     "        else if g x then loop (k + 1) (f x) else SOME x\n" ^
     "  in loop 0 x end\n" ^
@@ -2543,7 +2537,7 @@ structure Refute_Extract :> Refute_Extract = struct
             in
               SOME (with3 (fn (g, f, x) =>
                 defer ("let fun refute_owhile refute_k refute_x = " ^
-                  "if refute_k >= " ^ owhile_iterations ^ " then " ^
+                  "if refute_k >= Refute_EvalSML.owhile_iterations then " ^
                   "raise Refute_EvalSML.Stuck \"OWHILE\" else if " ^
                   force (apply g "refute_x") ^
                   " then refute_owhile (refute_k + 1) " ^
