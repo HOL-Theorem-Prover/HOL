@@ -4987,6 +4987,11 @@ structure Refute_Extract :> Refute_Extract = struct
 
       fun shape_name depth ty =
         "narrow_shape_" ^ integer depth ^ "_" ^ integer (type_index ty)
+      (* Each shape is held in a ref and read through it.  As constants,
+         Poly/ML's simplifier folds the shapes into each other, so it
+         compiles the unshared tree: 8^d records for an eight-ary
+         datatype at depth d. *)
+      fun shape_value depth ty = "!" ^ shape_name depth ty
 
       fun shape_source row_depth ty
             (Refute_Narrow.Narrowing_sum_of_products
@@ -5013,7 +5018,7 @@ structure Refute_Extract :> Refute_Extract = struct
               "{id = " ^ integer id ^ ", exact = NONE" ^
               ", arguments = " ^
               term_list
-                (map (shape_name (row_depth - 1)) argument_types) ^ "}"
+                (map (shape_value (row_depth - 1)) argument_types) ^ "}"
             end
           (* A flat shape is one nullary alternative per enumerated value,
              so spelling the list out costs a line per value at every
@@ -5050,8 +5055,8 @@ structure Refute_Extract :> Refute_Extract = struct
         end
 
       fun shape_binding depth (ty, shape) =
-        "val " ^ shape_name depth ty ^ " =\n  " ^
-        shape_source depth ty shape ^ "\n"
+        "val " ^ shape_name depth ty ^ " =\n  ref (" ^
+        shape_source depth ty shape ^ ")\n"
       fun shape_entry_compare ((left, _, _), (right, _, _)) =
         Int.compare (left, right)
       val shape_bindings =
@@ -5059,7 +5064,7 @@ structure Refute_Extract :> Refute_Extract = struct
           shape_binding depth (ty, shape))
           (Listsort.sort shape_entry_compare distinct_shapes))
       fun shape_row_source depth =
-        "Vector.fromList " ^ term_list (map (shape_name depth) types)
+        "Vector.fromList " ^ term_list (map (shape_value depth) types)
       val shape_declaration =
         shape_bindings ^
         "val narrow_shape_rows = Vector.fromList " ^
