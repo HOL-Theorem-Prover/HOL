@@ -74,13 +74,20 @@ sig
     type t
     type shared_writemaps = TheoryPP.shared_writemaps
     type shared_readmaps = TheoryPP.shared_readmaps
-    val new : {thydataty : string, pp : 'a -> string,
-               merge : 'a * 'a -> 'a,
-               terms : 'a -> term list,
-               strings : 'a -> string list,
-               read : shared_readmaps -> HOLsexp.t -> 'a option,
-               write : shared_writemaps -> 'a -> HOLsexp.t} ->
-              ('a -> t) * (t -> 'a option)
+    type 'a operations =
+      {thydataty : string, pp : 'a -> string, merge : 'a * 'a -> 'a,
+       terms : 'a -> term list, strings : 'a -> string list,
+       read : shared_readmaps -> HOLsexp.t -> 'a option,
+       write : shared_writemaps -> 'a -> HOLsexp.t}
+    val new : 'a operations -> ('a -> t) * (t -> 'a option)
+
+    (* The extra reader has no load-time effects. If it returns a value,
+       it must give the same value as read from the same input. *)
+    val new_preparable : (shared_readmaps -> HOLsexp.t -> 'a option) ->
+                         'a operations -> ('a -> t) * (t -> 'a option)
+    (* Fix the readers available in the base heap, once. *)
+    val fix_preparers : unit -> unit
+    val prepare_entry : string -> shared_readmaps -> HOLsexp.t -> t option
     val segment_data : {thy: string, thydataty: string} -> t option
     val segment_data_string : {thy:string,thydataty:string} -> string option
 
@@ -98,6 +105,12 @@ sig
                                shared_readmaps : shared_readmaps,
                                data : HOLsexp.t} -> unit
     (* updates segment data using an encoded string *)
+    (* Use the result of prepare_entry on this input if it is still of
+       the registered type. Merge and install as for temp_encoded_update. *)
+    val temp_prepared_update : t option ->
+                               {thy : string, thydataty : string,
+                                shared_readmaps : shared_readmaps,
+                                data : HOLsexp.t} -> unit
   end
 
 (* Extensions by definition *)

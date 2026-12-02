@@ -15,15 +15,9 @@ type hol_type = Type.hol_type
 
 open HolKernel SharingTables RawTheory_dtype RawTheoryReader
 
-fun temp_encoded_update (strings, terms) thyname {data,ty} =
-    Theory.LoadableThyData.temp_encoded_update {
-      thy = thyname,
-      thydataty = ty,
-      shared_readmaps = {strings = fn i => Vector.sub (strings, i),
-                         terms = Term.read_raw terms},
-      data = data
-    }
-
+structure LTD = Theory.LoadableThyData
+fun shared_readmaps (strings, terms) =
+    {strings = fn i => Vector.sub (strings, i), terms = Term.read_raw terms}
 
 (* A theory's data as decoded from its .dat file, with the values the
    source loader built: enough to repeat its registration without
@@ -42,7 +36,8 @@ type decoded = {thyname : string,
                 strings : string vector, terms : term vector,
                 theorems : (string * thm * DB_dtype.thminfo) list,
                 thydata : {data : HOLsexp.t, ty : string} list,
-                shard : DB.shard option}
+                shard : DB.shard option,
+                prepared : LTD.t option list option}
 
 val decoded_tag : decoded MLSYSPortable.persistent_tag =
     MLSYSPortable.new_persistent_tag ()
@@ -57,10 +52,15 @@ fun decoded_theorems ({theorems,...} : decoded) = theorems
 
 fun prepare ({thyname,parents,new_types,new_consts,refs,strings,terms,
               theorems,thydata,...} : decoded) : decoded =
-    {thyname = thyname, parents = parents, new_types = new_types,
-     new_consts = new_consts, refs = refs, strings = strings, terms = terms,
-     theorems = theorems, thydata = thydata,
-     shard = SOME (DB.shard_of thyname theorems)}
+    let val maps = shared_readmaps (strings, terms)
+    in
+      {thyname = thyname, parents = parents, new_types = new_types,
+       new_consts = new_consts, refs = refs, strings = strings, terms = terms,
+       theorems = theorems, thydata = thydata,
+       shard = SOME (DB.shard_of thyname theorems),
+       prepared = SOME (map (fn {data,ty} => LTD.prepare_entry ty maps data)
+                            thydata)}
+    end
 
 fun kernel_ref (id as {Thy,Other}) : kernel_ref =
     (id, Type.op_arity {Thy = Thy, Tyop = Other},
@@ -97,12 +97,23 @@ fun note_load thyname (parents : (string * string) list) stamps_canonical =
     else ()
 
 (* The rest of a load, once the theory's types and constants exist. *)
-fun bind_data ({thyname,strings,terms,theorems,thydata,shard,...} : decoded) =
-    ((case shard of
-          SOME s => DB.bind_shard s
-        | NONE => DB.bindl thyname theorems);
-     app (temp_encoded_update (strings, terms) thyname) thydata;
-     theorems)
+fun bind_data ({thyname,strings,terms,theorems,thydata,shard,prepared,...}
+               : decoded) =
+    let
+      val maps = shared_readmaps (strings, terms)
+      fun bind (memo, {data,ty}) =
+          LTD.temp_prepared_update memo
+            {thy = thyname, thydataty = ty,
+             shared_readmaps = maps, data = data}
+    in
+      (case shard of
+           SOME s => DB.bind_shard s
+         | NONE => DB.bindl thyname theorems);
+      (case prepared of
+           NONE => app (fn e => bind (NONE, e)) thydata
+         | SOME entries => ListPair.appEq bind (entries, thydata));
+      theorems
+    end
 
 val capture = ref false
 val captured : decoded option ref = ref NONE
@@ -190,7 +201,7 @@ fun decode_thydata {thyname,path,hash} =
       ({thyname = thyname, parents = parents,
         new_types = new_types, new_consts = !consts, refs = refs,
         strings = strings, terms = terms, theorems = theorems,
-        thydata = thydata, shard = NONE},
+        thydata = thydata, shard = NONE, prepared = NONE},
        is_canonical thyname)
     end
 

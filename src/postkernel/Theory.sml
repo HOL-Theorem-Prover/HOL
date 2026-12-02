@@ -792,10 +792,18 @@ struct
   type t = UniversalType.t
   type shared_writemaps = {strings : string -> int, terms : term -> string}
   type shared_readmaps = shared_readmaps
+  type 'a operations =
+    {thydataty : string, pp : 'a -> string, merge : 'a * 'a -> 'a,
+     terms : 'a -> term list, strings : 'a -> string list,
+     read : shared_readmaps -> HOLsexp.t -> 'a option,
+     write : shared_writemaps -> 'a -> HOLsexp.t}
   type DataOps = {merge : t * t -> t, pp : t -> string,
                   read : shared_readmaps -> HOLsexp.t -> t option,
                   write : shared_writemaps -> t -> HOLsexp.t,
-                  terms : t -> term list, strings : t -> string list}
+                  terms : t -> term list, strings : t -> string list,
+                  owns : t -> bool,
+                  prepare : (unit ref *
+                    (shared_readmaps -> HOLsexp.t -> t option)) option}
   local
     val allthydata_slot : ThyDataMap Symtab.table Context.Data.slot =
         Context.Data.new {name = "theory.allthydata",
@@ -813,6 +821,31 @@ struct
     fun dataops () = dataops_of (Context.snapshot())
     val upd_dataops = Context.Data.modify dataops_slot
   end
+
+  val base_preparers : unit ref Symtab.table option ref = ref NONE
+  fun fix_preparers () =
+      if Option.isSome (!base_preparers) then ()
+      else
+        let
+          fun add (name, {prepare, ...} : DataOps) tab =
+              case prepare of
+                  NONE => tab
+                | SOME (id, _) => Symtab.update (name, id) tab
+        in
+          base_preparers := SOME (Symtab.fold add (dataops()) Symtab.empty)
+        end
+
+  fun prepare_entry ty maps data =
+      case !base_preparers of
+          NONE => NONE
+        | SOME base =>
+          case Symtab.lookup base ty of
+              NONE => NONE
+            | SOME id =>
+              case Symtab.lookup (dataops()) ty of
+                  SOME {prepare = SOME (id', read), ...} =>
+                  if id = id' then read maps data else NONE
+                | _ => NONE
 
   fun segment_data {thy,thydataty} = let
     val {thydata,...} = theCT()
@@ -891,25 +924,32 @@ struct
                         $$)
         end
 
-  fun temp_encoded_update (r as {thy,thydataty,data,shared_readmaps}) =
+  fun temp_prepared_update prepared {thy,thydataty,data,shared_readmaps} =
       let
         val (s as {thydata, ...}) = theCT()
         fun updatemap inmap = let
           val baddecode = ERR "temp_encoded_update"
                           ("Bad decode for "^thydataty^" (" ^
                            sexp_string_dbg data ^ ")" )
+          fun decode ({read, owns, ...} : DataOps) =
+              let
+                fun from_disk () =
+                    valOf (read shared_readmaps data)
+                    handle Option => raise baddecode
+              in
+                case prepared of
+                    SOME v => if owns v then v else from_disk ()
+                  | NONE => from_disk ()
+              end
           val newdata =
               case (Symtab.lookup inmap thydataty,
                     Symtab.lookup (dataops()) thydataty) of
                   (NONE, NONE) => Pending [(data,shared_readmaps)]
-                | (NONE, SOME {read,...}) =>
-                  Loaded (valOf (read shared_readmaps data)
-                          handle Option => raise baddecode)
+                | (NONE, SOME ops) => Loaded (decode ops)
                 | (SOME (Loaded t), NONE) =>
                   raise Fail "temp_encoded_update invariant failure 1"
-                | (SOME (Loaded t), SOME {merge,read,...}) =>
-                  Loaded (merge(t, valOf (read shared_readmaps data)
-                                   handle Option => raise baddecode))
+                | (SOME (Loaded t), SOME (ops as {merge,...})) =>
+                  Loaded (merge(t, decode ops))
                 | (SOME (Pending ds), NONE) =>
                     Pending ((data,shared_readmaps)::ds)
                 | (SOME (Pending _), SOME _) =>
@@ -929,6 +969,8 @@ struct
       upd_allthydata (Symtab.update (thy, newsubmap))
     end
   end
+
+fun temp_encoded_update args = temp_prepared_update NONE args
 
 fun update_pending (m,r) thydataty = let
   fun update1 inmap =
@@ -955,7 +997,8 @@ in
   makeCT (update_seg seg (U #thydata (update1 thydata)) $$)
 end
 
-fun 'a new {thydataty, merge, read, write, terms, strings, pp} = let
+fun 'a register prepare {thydataty, merge, read, write, terms, strings, pp} =
+let
   val (mk : 'a -> t, dest) = UniversalType.embed ()
   fun vdest t = valOf (dest t)
   fun merge' (t1, t2) = mk(merge(vdest t1, vdest t2))
@@ -964,14 +1007,20 @@ fun 'a new {thydataty, merge, read, write, terms, strings, pp} = let
   fun terms' t = terms (vdest t)
   fun strings' t = strings (vdest t)
   fun pp' t = pp (vdest t)
+  val prepare' =
+      Option.map (fn f => (ref (), fn maps => Option.map mk o f maps)) prepare
 in
   update_pending (merge',read') thydataty;
   upd_dataops (Symtab.update
                  (thydataty,
                   {merge=merge', read=read', write=write',
-                   terms=terms', pp=pp', strings=strings'}));
+                   terms=terms', pp=pp', strings=strings',
+                   owns=Option.isSome o dest, prepare=prepare'}));
   (mk,dest)
 end
+
+fun new ops = register NONE ops
+fun new_preparable prepare ops = register (SOME prepare) ops
 
 
 end (* struct *)

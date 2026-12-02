@@ -275,9 +275,13 @@ fun write (wrt as {strings,terms}) s =
                                                     HOLsexp.Integer o strings))
                               (Thy,Name)
 
-fun reader (rd as {strings,terms}) s = (* necessary eta-expansion! *)
+local
+exception AnonThm
+fun read allow_thms (rd as {strings,terms}) s =
   let
     fun opt_chr i = if i < 256 then SOME (Char.chr i) else NONE
+    (* Returning NONE here would let a tagged theorem decode as a list. *)
+    fun read_thm d = if allow_thms then thmreader terms d else raise AnonThm
     val core =
         (int_decode >> Int) ||
         (string_decode >> String) ||
@@ -285,14 +289,14 @@ fun reader (rd as {strings,terms}) s = (* necessary eta-expansion! *)
         (tagged_decode "tag-str" (int_decode >> strings >> SharedString)) ||
         (tagged_decode "tag-tm" string_decode >> terms >> Term) ||
         (tagged_decode "tag-ty" string_decode >> terms >> type_of >> Type) ||
-        (tagged_decode "tag-th" (thmreader terms) >> Thm) ||
+        (tagged_decode "tag-th" read_thm >> Thm) ||
         (tagged_decode "tag-ch" int_decode >~ opt_chr >> Char) ||
         (tagged_decode "tag-b"
                        (fn d => if d = HOLsexp.Symbol "f" then SOME (Bool false)
                                 else if d = HOLsexp.Symbol "t" then
                                   SOME (Bool true)
                                 else NONE)) ||
-        (tagged_decode "tag-some" (reader rd) >> SOME >> Option) ||
+        (tagged_decode "tag-some" (read allow_thms rd) >> SOME >> Option) ||
         (tagged_decode "tag-none" (fn d => if d = HOLsexp.Nil then
                                          SOME (Option NONE)
                                        else NONE)) ||
@@ -300,16 +304,21 @@ fun reader (rd as {strings,terms}) s = (* necessary eta-expansion! *)
                        (pair_decode (int_decode >> strings,
                                      int_decode >> strings)) >~
                        (fn (thy,name) => SOME (KName {Thy=thy,Name=name}))) ||
-        (list_decode (reader rd) >> List)
+        (list_decode (read allow_thms rd) >> List)
   in
     core s
   end
+in
+fun reader maps data = read true maps data
+fun prepare maps data = read false maps data handle AnonThm => NONE
+end
 
 structure LTD = LoadableThyData
 fun new {thydataty, load, other_tds, merge} =
   let
     val (todata, fromdata) =
-        LTD.new{thydataty = thydataty, pp = bare_toString,
+        LTD.new_preparable prepare
+               {thydataty = thydataty, pp = bare_toString,
                 merge = (fn (t1,t2) => merge {old = t1, new = t2}),
                 terms = #2 o sterms, strings = #1 o sterms,
                 read = reader, write = write}

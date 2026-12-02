@@ -95,6 +95,8 @@ val _ = if not supported then () else
     val _ = if stats () = [5, 0, 0] andalso read "db-order" = source_db_order
             then OK ()
             else die "warm database order differs"
+    val _ = tprint "prepared data leaves nested anonymous theorems to load"
+    val _ = (probe ["abcd", "prepared"]; expect "prepared" [5, 0, 0])
     val _ = tprint "modules load in the original order"
     val _ = probe ["dcba"]
     val _ = expect "warm" [5, 0, 0]
@@ -231,6 +233,7 @@ val _ = if not supported then () else
   end;
 val _ = clear "modules";
 val _ = clear "written";
-val _ = app remove ["module-stats", "loaded-modules", "fingerprint", "db-order",
+val _ = app remove ["module-stats", "loaded-modules",
+                    "fingerprint", "db-order",
                     "probe-fingerprint", "nosha1.cnf"];
 val _ = command [holmake, "--no-cache", "cleanAll"];

@@ -431,4 +431,6 @@ val wlog_then = wlog_then
 
 val suspend = markerLib.suspend
 
+val () = Theory.LoadableThyData.fix_preparers ()
+
 end (* struct *)

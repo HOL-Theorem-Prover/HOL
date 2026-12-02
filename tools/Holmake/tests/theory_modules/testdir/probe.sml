@@ -110,6 +110,43 @@ val _ = not (flag "shadow") orelse !shadow_calls > 0 orelse
 val _ = not (flag "customloader") orelse !loader_calls = 5 orelse
         raise Fail "load bypassed the custom theory loader";
 
+val _ = if flag "prepared" then
+  let
+    open Theory.LoadableThyData
+    open HOLsexp
+    val ty = "grammardelta"
+    val calls = ref 0
+    val maps = {strings = fn _ => "string", terms = fn _ => boolSyntax.T}
+    val plain = tagged_encode "tag-str" Integer 0
+    val tag = List [String "moduleA", Integer 0, Nil, Nil]
+    val th = Cons (Symbol "tag-th",
+                   List [tag, List [String "t"], String "moduleA", Integer 0])
+    val samples = [List [th], List [Cons (Symbol "tag-some", th)]]
+    val ctxt = Context.snapshot ()
+    val lookup = !ThyDataSexp.anon_thm_lookup
+    fun check data =
+        let
+          val cached = prepare_entry ty maps data
+          val _ = not (Option.isSome cached) orelse
+                  raise Fail "prepared an anonymous theorem"
+        in
+          temp_prepared_update cached
+            {thy = "moduleA", thydataty = ty,
+             shared_readmaps = maps, data = data};
+          Context.restore ctxt
+        end
+  in
+    Option.isSome (prepare_entry ty maps (List [plain])) orelse
+    raise Fail "did not prepare a base theory-data entry";
+    ThyDataSexp.anon_thm_lookup :=
+      (fn _ => (calls := !calls + 1; SOME TRUTH));
+    app check samples;
+    ThyDataSexp.anon_thm_lookup := lookup;
+    if !calls = length samples then ()
+    else raise Fail "bypassed anonymous lookup"
+  end
+  else ();
+
 (* A name gets the canonical stamp once per process: restoring the
    context does not make it available again, and loaded theories stay
    sealed. *)
