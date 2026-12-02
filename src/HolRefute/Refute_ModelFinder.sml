@@ -1443,10 +1443,16 @@ fun run_instance deadline started (config : Refute_Core.config)
               (* The search's own timer may fire before the solver's
                  session reports the cut (it then interrupts the search),
                  so starvation is noted here for either, after the drain
-                 has received what the solver had finished. *)
+                 has received what the solver had finished.  A session
+                 that finished and was resubmitted had its errors counted
+                 by [finish]; the stop came from the next one. *)
               ((case error of
-                    Timeout.TIMEOUT _ => (use_finished (); note_cut ())
-                  | Interrupt => (use_finished (); note_cut ())
+                    Timeout.TIMEOUT _ =>
+                      if !resubmitted then ()
+                      else (use_finished (); note_cut ())
+                  | Interrupt =>
+                      if !resubmitted then ()
+                      else (use_finished (); note_cut ())
                   | _ => ());
                bump (#unused progress)
                  (#close session () handle Interrupt => raise Interrupt

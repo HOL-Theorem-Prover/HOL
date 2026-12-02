@@ -3,8 +3,8 @@
    rest into every session that loaded it.  Refute is loaded here, not
    compiled in, so that the names can be taken before and after the load. *)
 fun top_level () =
-  map #1 (#allVal PolyML.globalNameSpace ()) @
-  map #1 (#allType PolyML.globalNameSpace ())
+  map (fn (name, _) => "val " ^ name) (#allVal PolyML.globalNameSpace ()) @
+  map (fn (name, _) => "type " ^ name) (#allType PolyML.globalNameSpace ())
 val declared =
   let val before_load = top_level ()
   in
