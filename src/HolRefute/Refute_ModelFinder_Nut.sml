@@ -2061,8 +2061,12 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                   val first' = sub first
                   val optional = MFR.is_opt_rep (rep_of first')
                   val representation =
+                    (* The liberal problem's sets are finite: a positive
+                       FINITE there is the exact Boolean, which Kodkod
+                       encodes as True.  The sound problem keeps False. *)
                     if operator = Finite then
-                      bool_rep polarity optional
+                      bool_rep (if unsound andalso polarity = Util.Pos
+                                then Util.Neut else polarity) optional
                     else if optional then
                       MFR.best_opt_set_rep_for_type scope ty
                     else MFR.best_non_opt_set_rep_for_type scope ty

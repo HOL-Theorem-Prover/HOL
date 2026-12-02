@@ -6741,6 +6741,15 @@ val _ = mf_group "Core_Nits"
   ("FINITE trio",
    ``FINITE (A : 'a set) /\ (FINITE A ==> FINITE (B : 'b set)) /\
      (!C : 'c set. FINITE C)``, I, V ExpectUnknown, CAny),
+  (* The liberal problem takes a FINITE premise over an infinite type as
+     true, so the goal reaches the solver. *)
+  ("FINITE premise", ``FINITE (s : num set) ==> 0 IN s``, I,
+   V ExpectGenuine, CSome),
+  ("FINITE premise true", ``FINITE (s : num set) ==> FINITE (s DELETE 0)``,
+   upd_max_potential 1, V ExpectUnknown, CAny),
+  ("FINITE beside folded disjuncts",
+   ``((FINITE (s : num set) \/ SUC n < 1) \/ SUC m < 1) =
+     ((~FINITE s /\ SUC n < 1) /\ SUC m < 1)``, I, V ExpectGenuine, CSome),
   ("ARB", ``(x : 'a) = ARB``, I, V ExpectGenuine, CNone),
   ("Eps bounded three card 2", ``($@ (\j : num. j > SUC 2 /\ j <= 3)) <> 0``,
    core_num 2 o upd_max_potential 1, V ExpectGenuine, CNone),
