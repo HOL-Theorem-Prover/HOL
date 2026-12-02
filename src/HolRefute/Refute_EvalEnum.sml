@@ -1,9 +1,8 @@
-open HolKernel Parse boolLib bossLib
-
 (* HOL synthesis for depth-bounded SmartGen enumerators: the equations are
    defined as ordinary constants, which the compute substrate then
    evaluates. *)
 structure Refute_EvalEnum :> Refute_EvalEnum = struct
+  open HolKernel Parse boolLib bossLib
   type term = Term.term
   type hol_type = Type.hol_type
   structure Util = Refute_Util

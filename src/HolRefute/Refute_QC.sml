@@ -459,7 +459,7 @@ structure Refute_QC :> Refute_QC = struct
                   arguments)
             end
         end
-        handle HOL_ERR _ => []
+        handle Feedback.HOL_ERR _ => []
 
       (* The smart-generator candidate for a premise: a positive
          enumerator for a [Prem]-shaped call, or a complement condition
@@ -554,7 +554,7 @@ structure Refute_QC :> Refute_QC = struct
                 end
             end
         end
-        handle HOL_ERR _ => NONE
+        handle Feedback.HOL_ERR _ => NONE
 
       (* Both orientations of an equation premise -- [f a1 ... an = r]
          and [r = f a1 ... an] -- are independent candidates: either side

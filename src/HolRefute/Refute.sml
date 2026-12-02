@@ -3,6 +3,7 @@ structure Refute :> Refute = struct
      Refute_Core's configuration surface, so a new option costs an edit
      in Refute_Core and one in Refute.sig, and none here. *)
   open Refute_Core
+  val op |> = Lib.|>
 
   type goal = term list * term
   type custom_gen = Refute_Gen.custom_gen

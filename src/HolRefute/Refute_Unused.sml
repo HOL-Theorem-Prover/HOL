@@ -1,6 +1,7 @@
 structure Refute_Unused :> Refute_Unused = struct
   type config = Refute_Core.config
   type thm = Thm.thm
+  val op |> = Lib.|>
 
   fun subset (left, right) = List.all (fn x => Lib.mem x right) left
 
