@@ -174,15 +174,10 @@ fun get_relation (TRAVRULES{relations,...}) rel =
     let val PREORDER(_,TRANS,refl) = find_relation rel relations
     in PREORDER (rel,TRANS,refl) end
 
-fun initial_context rewriters dprocs travrules relation =
-  let
-    val context =
-      TSTATE {contexts1=map (#initial o dest_reducer) rewriters,
-              contexts2=map (#initial o dest_reducer) dprocs,
-              context_thms=[], freevars=[]}
-  in
-    (context, get_relation travrules relation)
-  end
+fun initial_context rewriters dprocs =
+  TSTATE {contexts1=map (#initial o dest_reducer) rewriters,
+          contexts2=map (#initial o dest_reducer) dprocs,
+          context_thms=[], freevars=[]}
 
 (* ---------------------------------------------------------------------
  * add_context
@@ -606,8 +601,8 @@ fun TRAVERSE data thms =
      val {limit,dprocs,rewriters,travrules,relation} =
          plain_data data default_config
      val add_context' = add_context false rewriters dprocs
-     val (context, rel_info) =
-       initial_context rewriters dprocs travrules relation
+     val context = initial_context rewriters dprocs
+     val rel_info = get_relation travrules relation
      val context' = add_context' (context,thms)
    in
      TRAVERSE_IN_CONTEXT true plain_run limit rewriters dprocs travrules
@@ -627,12 +622,12 @@ fun GEN_TRAVERSE_WITH_CONTEXT check_abort observer policy root_only
          plain_data data config
      val collect = not (null solvers) orelse isSome subgoaler
      val add_context' = add_context collect rewriters dprocs
+     val context = initial_context rewriters dprocs
    in
      fn tm =>
        let
          val _ = case check_abort of NONE => () | SOME check => check ()
-         val (context, rel_info) =
-           initial_context rewriters dprocs travrules relation
+         val rel_info = get_relation travrules relation
          val context' =
            add_solver_context collect
              (add_context' (context,reducer_context),solver_context)

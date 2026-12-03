@@ -3383,11 +3383,12 @@ fun strategy_free ss ths =
     val s = strategy_of ss
     fun frag_free (SSFRAG_CON {loopers,unsafe_solvers,safe_solvers,...}) =
       null loopers andalso null unsafe_solvers andalso null safe_solvers
+    fun head tm = if is_comb tm then head (rator tm) else tm
     (* Req0/ReqD and successful bounded removal preserve concl; a failed
        bound falls through to that same head. Do not build proofs or run
        monitor hooks here, nor inspect payloads underneath AC or Cong. *)
     fun arg_free th =
-      if same_const markerSyntax.Split_tm (#1 (strip_comb (concl th))) then
+      if same_const markerSyntax.Split_tm (head (concl th)) then
         false
       else
         case markerLib.destFRAG th of

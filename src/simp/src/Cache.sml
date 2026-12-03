@@ -199,11 +199,13 @@ fun set_capacity (c : cache) n =
 fun set_per_key_cap (c : cache) n =
     Sref.update c (fn st =>
       let
-        val () = Termtab.fold
-                   (fn (_, N {data, ...}) => fn () =>
-                       data := take_at_most n (!data))
-                   (#store st)
-                   ()
+        val old = #per_key_cap st
+        val () =
+          if old >= 0 andalso n >= old then ()
+          else
+            Termtab.fold
+              (fn (_, N {data, ...}) => fn () => data := take_at_most n (!data))
+              (#store st) ()
       in
         {store = #store st, head = #head st, tail = #tail st,
          capacity = #capacity st, per_key_cap = n}
@@ -491,8 +493,7 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
           | NONE =>
             let
               val h = all_hyps ctxt
-              val old = !summaries
-              val kept = List.take (old, Int.min (length old, 7))
+              val kept = take_at_most 7 (!summaries)
             in
               summaries := (ctxt, h) :: kept;
               h

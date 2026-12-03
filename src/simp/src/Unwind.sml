@@ -97,7 +97,7 @@ fun find_conj pred tm =
   end
 
 (*-------------------------------------------------------------------
- * MOVE_EXISTS_RIGHT_CONV : conv
+ * MOVE_EXISTS_RIGHT_CONV : term list * term -> conv
  *
  * If we find that a quantified variable does have a value waiting for
  * it, then we need to move it rightwards as far as possible in the
@@ -106,9 +106,7 @@ fun find_conj pred tm =
  *
  *------------------------------------------------------------------------*)
 
-fun MOVE_EXISTS_RIGHT_CONV tm = let
-  val (vs, body) = strip_exists tm
-in
+fun MOVE_EXISTS_RIGHT_CONV (vs, body) tm =
   case vs of
     [] => failwith "MOVE_EXISTS_RIGHT_CONV"
   | [_] => ALL_CONV tm
@@ -131,7 +129,6 @@ in
                        (one_direction reordered_vars vs)
 
     end
-end
 
 fun MOVE_FORALL_RIGHT_CONV tm =
   if (is_forall tm) then
@@ -489,7 +486,7 @@ fun UNWIND_EXISTS_CONV tm =
         case find_conj (restricts (hd vars)) body of
             SOME c => c
           | NONE => failwith "UNWIND_EXISTS_CONV: can't eliminate"
-  in (MOVE_EXISTS_RIGHT_CONV
+  in (MOVE_EXISTS_RIGHT_CONV (vars, body)
       THENC LAST_EXISTS_CONV (ELIM_EXISTS_CONV (hd vars,conj))) tm
   end
   end;

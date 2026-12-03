@@ -370,10 +370,17 @@ val BOUNDED_t = mk_thy_const {Thy = "bool", Name = "BOUNDED",
                               Ty = bool --> bool}
 fun loops th = let
   val (l,r) = dest_eq (concl th)
+  (* Follow find_term's traversal, opening binders with body. *)
+  fun contains t =
+    aconv l t orelse
+    (if is_abs t then contains (body t)
+     else if is_comb t then
+       let val (f,x) = dest_comb t
+       in (contains f handle HOL_ERR _ => false) orelse contains x end
+     else false)
 in
   if is_var l then free_in l r
-  else
-    can (HolKernel.find_term (aconv l)) r
+  else (contains r handle Interrupt => raise Interrupt | _ => false)
 end handle HOL_ERR _ => failwith "loops"
 
 
@@ -452,9 +459,10 @@ val FT_EQ_F = PROVE_HYP (UNDISCH_ALL (NOT_ELIM (CONJUNCT2 BOOL_EQ_DISTINCT)))
 
 fun IMP_EQ_CANON (thm,bnd) = let
   val conditions = #1 (strip_imp (concl thm))
-  val hypfvs = hyp_frees thm
   val undisch_thm = List.foldl (fn (_,th) => UNDISCH th) thm conditions
   val conc = concl undisch_thm
+  fun in_hypotheses v =
+    isSome (HOLset.find (Term.var_occurs v) (hypset thm))
   fun IMP_EQ_CANONb th = IMP_EQ_CANON (th, bnd)
   val undisch_rewrites =
       if (is_eq conc) then
@@ -475,9 +483,11 @@ fun IMP_EQ_CANON (thm,bnd) = let
               let
                 fun safelhs t =
                   not (is_var t) orelse type_of t <> bool orelse
-                  t IN hypfvs orelse bnd <> BoundedRewrites.UNBOUNDED
+                  bnd <> BoundedRewrites.UNBOUNDED orelse in_hypotheses t
+                val rhs_fvs = FVL [r] empty_tmset
                 val base =
-                    if HOLset.isSubset (FVL [r] empty_tmset, FVL [l] hypfvs)
+                    if (HOLset.isEmpty rhs_fvs orelse
+                        HOLset.isSubset (rhs_fvs, FVL [l] (hyp_frees thm)))
                        andalso safelhs l
                     then undisch_thm
                     else
@@ -509,7 +519,7 @@ fun IMP_EQ_CANON (thm,bnd) = let
         in
           if is_eq n then
             [(EQF_INTRO undisch_thm, bnd), (EQF_INTRO (GSYM undisch_thm), bnd)]
-          else if is_var n andalso not (n IN hypfvs) then
+          else if is_var n andalso not (in_hypotheses n) then
             (trace(1, IGNORE ("boolean variable conclusion", thm)); [])
           else
             [(EQF_INTRO undisch_thm, bnd)]
@@ -538,7 +548,7 @@ fun IMP_EQ_CANON (thm,bnd) = let
             end
           else []
         end
-      else if is_var conc andalso not (conc IN hypfvs) then
+      else if is_var conc andalso not (in_hypotheses conc) then
         (trace(1, IGNORE ("boolean variable conclusion", thm)); [])
       else
         [(EQT_INTRO undisch_thm, bnd)]
