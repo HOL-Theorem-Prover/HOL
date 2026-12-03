@@ -61,6 +61,10 @@ M._selectors = selectors
 ---@field pretty string statement as the server laid it out, for the preview
 ---@field file? string where it was proved, when the theory recorded it
 ---@field line? integer 1-based
+---@field reference? string how to write it in the script searched from
+---@field later boolean proved further down that same script
+---@field masked_by? string the theory the bare name means there instead
+---@field also_in string[] other theories in scope binding that name
 
 ---@param h table a `$/hol/search` result
 ---@return hol4.SearchHit
@@ -70,6 +74,13 @@ local function hit(h)
     theory = h.theory,
     name = h.name,
     class = h.class,
+    -- What the server worked out about writing this one into the
+    -- script the search came from.  Absent when it was not told where
+    -- the search came from, which is what `reference' falls back for.
+    reference = h.reference,
+    later = h.later or false,
+    masked_by = h.maskedBy,
+    also_in = h.alsoIn or {},
     -- A picker row is one line, so the row's copy is flattened ...
     statement = stmt:gsub('%s*\n%s*', ' '),
     -- ... and the preview's is not.  The server runs HOL's printer
@@ -110,16 +121,23 @@ local function script_theory(buf)
     or nil
 end
 
---- How to write a hit in the script that WIN is showing:
---- `arithmeticTheory.ADD_COMM`, or the bare name for a theorem that
---- script is itself proving, where there is no `arithmeticTheory`
---- structure yet and the qualified form is the one that will not
---- compile. Qualifying is otherwise the safe direction: it wants the
---- theory on the load path, not an `open`.
+--- How to write a hit in the script that WIN is showing.
+---
+--- The server's `reference` when it sent one: only the server knows
+--- what that script's `Ancestors` line already opened, and so whether
+--- the bare name reaches this theorem rather than another ancestor's
+--- of the same name.
+---
+--- Falling back on the file name: `arithmeticTheory.ADD_COMM`, or the
+--- bare name for a theorem that script is itself proving, where there
+--- is no `arithmeticTheory` structure yet and the qualified form is
+--- the one that will not compile. Qualifying is otherwise the safe
+--- direction: it wants the theory on the load path, not an `open`.
 ---@param h hol4.SearchHit
 ---@param win? integer the window the search was started from
 ---@return string
 local function reference(h, win)
+  if h.reference then return h.reference end
   local own = win
     and vim.api.nvim_win_is_valid(win)
     and script_theory(vim.api.nvim_win_get_buf(win))
@@ -128,6 +146,56 @@ local function reference(h, win)
 end
 
 M._reference = reference
+
+--- What writing a hit into the script searched from would run into.
+--- Empty when there is nothing to say: the server sends a flag only
+--- when it holds.
+---@param h hol4.SearchHit
+---@return string[]
+local function flags(h)
+  local out = {}
+  if h.later then
+    out[#out + 1] =
+      'proved further down this file: a build has not reached it here'
+  end
+  if h.masked_by then
+    -- `foo's', not `fooTheory's': the masker is often the script
+    -- itself, where there is no such structure to name.
+    out[#out + 1] = 'bare '
+      .. h.name
+      .. ' here is '
+      .. h.masked_by
+      .. "'s, not this one"
+  elseif h.also_in and #h.also_in > 0 then
+    local thys = {}
+    for i, t in ipairs(h.also_in) do
+      thys[i] = t .. 'Theory'
+    end
+    out[#out + 1] = h.name .. ' is also in ' .. table.concat(thys, ', ')
+  end
+  return out
+end
+
+M._flags = flags
+
+--- Say that TEXT was VERBed, and what the server raised about writing
+--- it there.  The warning rides along with the confirmation rather
+--- than replacing it: the name did go in, and what is wrong with it
+--- there is what a reader has to know before typing on.
+---@param verb string
+---@param text string
+---@param h hol4.SearchHit
+local function say(verb, text, h)
+  local fs = flags(h)
+  if #fs == 0 then
+    vim.notify('hol4: ' .. verb .. ' ' .. text)
+  else
+    vim.notify(
+      'hol4: ' .. verb .. ' ' .. text .. ' -- ' .. table.concat(fs, '; '),
+      vim.log.levels.WARN
+    )
+  end
+end
 
 --- Put a hit's name where the next command can use it: the unnamed
 --- register always, and the clipboard when there is one to write to.
@@ -139,7 +207,7 @@ local function copy_name(h, win)
   -- Guarded: without a provider, writing `+` is an error rather than
   -- a no-op, and the unnamed register has already taken the name.
   if vim.fn.has('clipboard') == 1 then vim.fn.setreg('+', text) end
-  vim.notify('hol4: copied ' .. text)
+  say('copied', text, h)
 end
 
 --- Write a hit's name into the window the search was started from, at
@@ -166,11 +234,40 @@ local function insert_name(h, win)
     vim.api.nvim_put({ text }, 'c', true, true)
   end)
   vim.api.nvim_set_current_win(win)
-  vim.notify('hol4: inserted ' .. text)
+  say('inserted', text, h)
 end
 
 M._insert_name = insert_name
 M._copy_name = copy_name
+
+--- Where a search made from WIN is going, as request fields.
+---
+--- The script and the cursor the insert key would write at: the server
+--- reads that script's `Ancestors` line to work out how each name has
+--- to be written there, and its position to see which of its own
+--- theorems are still below the cursor.
+---
+--- Empty for a window that is gone or holds no file -- there is no
+--- script to write into, and a hit is then described the way it has to
+--- be when nothing about the destination is known.
+---@param win? integer
+---@return table
+local function origin_params(win)
+  if not (win and vim.api.nvim_win_is_valid(win)) then return {} end
+  local buf = vim.api.nvim_win_get_buf(win)
+  local name = vim.api.nvim_buf_get_name(buf)
+  if name == '' then return {} end
+  -- `nvim_win_get_cursor` is 1-based by line and 0-based by byte
+  -- column; an LSP position is 0-based by line, and the server reads
+  -- the column in bytes, which is what the cursor already is.
+  local row, col = unpack(vim.api.nvim_win_get_cursor(win))
+  return {
+    textDocument = { uri = vim.uri_from_fname(name) },
+    position = { line = row - 1, character = col },
+  }
+end
+
+M._origin_params = origin_params
 
 --- The keys for those two, from the options.
 ---@return { copy: hol4.Keys, insert: hol4.Keys }
@@ -221,9 +318,13 @@ end
 local function search(client, buf, prompt, q, cb)
   local sels = selectors(prompt, q.mode)
   if #sels == 0 or client:is_stopped() then return cb {} end
+  local params = { selectors = sels, limit = q.limit, width = width() }
+  for k, v in pairs(origin_params(q.origin)) do
+    params[k] = v
+  end
   local ok, id = client:request(
     '$/hol/search',
-    { selectors = sels, limit = q.limit, width = width() },
+    params,
     function(err, result) cb(vim.tbl_map(hit, (not err and result) or {})) end,
     buf
   )
@@ -267,12 +368,16 @@ local function snacks(client, buf, q)
       end
     end,
     format = function(item)
-      return {
+      local row = {
         { item.hit.theory .. '$', 'Comment' },
         { item.hit.name, 'Function' },
         { ' ' },
-        { item.hit.statement, 'Normal' },
       }
+      -- A row has no room to say what is wrong with a name, only that
+      -- something is; the key that takes it says the rest.
+      if #flags(item.hit) > 0 then row[#row + 1] = { '! ', 'WarningMsg' } end
+      row[#row + 1] = { item.hit.statement, 'Normal' }
+      return row
     end,
     preview = function(ctx)
       if ctx.item.file then return Snacks.picker.preview.file(ctx) end
@@ -321,14 +426,18 @@ local function telescope(client, buf, q)
           return rx()
         end,
         entry_maker = function(h)
-          local prefix = h.theory .. '$'
+          -- A row has no room to say what is wrong with a name, only
+          -- that something is; the key that takes it says the rest.
+          local mark = #flags(h) > 0 and '! ' or ''
+          local prefix = mark .. h.theory .. '$'
           return {
             value = h,
             ordinal = prefix .. h.name .. ' ' .. h.statement,
             display = function()
               return prefix .. h.name .. ' ' .. h.statement,
                 {
-                  { { 0, #prefix }, 'Comment' },
+                  { { 0, #mark }, 'WarningMsg' },
+                  { { #mark, #prefix }, 'Comment' },
                   { { #prefix, #prefix + #h.name }, 'Function' },
                 }
             end,

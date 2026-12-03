@@ -294,12 +294,23 @@ Bugs fixed
     HolSat proof also stops the external SAT solver and removes the
     temporary files, including MiniSat's private proof scratch file.
 
+-   An interrupt could leave the reader-writer lock that guards the shared logical context (`RWLock`) blocked for good, so that every later update of the context through the lock (`Context.restore`, `update`, `gen_update`, `Data.write` and `Data.modify`) waited forever.
+    This happened when the interrupt reached a thread waiting to write (for example in `Context.restore`) while another thread was reading, or when it arrived just as a thread took or released the lock.
+    Taking and releasing the lock now run with interrupts deferred, on `Portable.bracket`; waiting for it can still be interrupted, and a writer interrupted while it waits no longer holds back the readers behind it.
+
 New theories
 ------------
 
 -   `expMod` provides binary modular exponentiation and its accumulator
     correctness equation. AKS numeric computations and elliptic prime-field
     computations now share this implementation.
+
+-   `diagdom` (in `src/real`): a symmetric real matrix whose rows are
+    (weighted) diagonally dominant has a non-negative quadratic form,
+    and a positive one when the dominance is strict
+    (`DIAGONALLY_DOMINANT_PSD`, `DIAGONALLY_DOMINANT_PD`).  Matrices are
+    functions `num -> num -> real` and sums are `real_sigma`'s `sum`
+    over `count n`.
 
 -  `lebesgue_measure`: The equivalence of Lebesgue and Gauge integration.
    A (measurable) function is Lebesgue integrable iff it is Gauge absolutely integrable.

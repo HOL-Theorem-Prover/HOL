@@ -313,3 +313,81 @@ val _ =
                      else die "one-shot interrupt re-armed"
       | NONE => die "with_flag did not return"
   end;
+
+(* [RWLock] under interrupts.  A lock left held, or a writer left
+   counted as waiting, blocks every later reader or writer for good. *)
+
+fun completes_within secs f =
+  let
+    val finished = ref false
+    val _ = Thread.fork (fn () => (f (); finished := true), [])
+    val deadline = Time.+ (Time.now (), Time.fromReal secs)
+  in
+    wait_until (fn () => !finished orelse Time.> (Time.now (), deadline));
+    !finished
+  end;
+
+val one_shot =
+  [Thread.InterruptState Thread.InterruptAsynchOnce,
+   Thread.EnableBroadcastInterrupt false];
+
+(* The second reader queues behind the waiting writer, so it gets the
+   lock only if the interrupted writer stops counting as waiting and
+   wakes it, while the first reader still holds the lock. *)
+val _ = tprint "RWLock: a writer interrupted while waiting blocks no reader";
+val _ =
+  let
+    val lk = RWLock.new "selftest"
+    val holding = ref false
+    val go = ref false
+    val _ = Thread.fork (fn () =>
+          RWLock.read_locked lk (fn () =>
+            (holding := true; wait_until (fn () => !go))), [])
+    val _ = wait_until (fn () => !holding)
+    val outcome = ref NONE
+    val writer = Thread.fork (fn () =>
+          outcome := SOME (Exn.capture (RWLock.write_locked lk) (fn () => ())),
+          one_shot)
+    val _ = sleep 0.05
+    val got = ref false
+    val _ = Thread.fork (fn () => RWLock.read_locked lk (fn () => got := true),
+                         [])
+    val _ = sleep 0.05
+    val _ = Thread.interrupt writer
+    val _ = wait_until (fn () => not (Thread.isActive writer))
+    val deadline = Time.+ (Time.now (), Time.fromReal 2.0)
+    val _ = wait_until (fn () => !got orelse Time.> (Time.now (), deadline))
+    val _ = go := true
+  in
+    case !outcome of
+        SOME r => check_interrupt "the writer was not interrupted" r
+      | NONE => die "the writer died before recording its outcome";
+    if !got then ok () else die "the queued reader is blocked"
+  end;
+
+(* The interrupt lands at a different point of the locked calls each
+   run, the moments the lock is taken and released among them. *)
+val _ = tprint "RWLock: an interrupt in a locked call leaves the lock free";
+val _ =
+  let
+    fun run i =
+      let
+        val lk = RWLock.new "selftest"
+        val started = ref false
+        fun loop () =
+          (RWLock.read_locked lk (fn () => started := true);
+           RWLock.write_locked lk (fn () => ());
+           loop ())
+        val t = Thread.fork (fn () => loop () handle Interrupt => (),
+                             one_shot)
+        val _ = wait_until (fn () => !started)
+        val _ = sleep (real (i mod 7) * 0.0003)
+        val _ = Thread.interrupt t
+        val _ = wait_until (fn () => not (Thread.isActive t))
+      in
+        completes_within 2.0 (fn () => RWLock.write_locked lk (fn () => ()))
+      end
+    fun all i = i >= 50 orelse (run i andalso all (i + 1))
+  in
+    if all 0 then ok () else die "the lock was left held"
+  end;
