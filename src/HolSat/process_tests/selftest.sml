@@ -35,7 +35,8 @@ fun interrupted_solver base =
               val _ = Synchronized.change paths
                         (fn _ => #base (OS.Path.splitBaseExt cnf) ::
                                  cnf :: outputs)
-          in "ulimit -f 1; touch " ^ String.concatWith " " (map protect outputs)
+          in "ulimit -f 1; touch " ^
+             String.concatWith " " (map protect outputs)
              ^ " && printf '%s\\n' \"$$\" > " ^ protect pending
              ^ " && mv " ^ protect pending ^ " " ^ protect ready
              ^ " && exec sleep 120"
@@ -74,7 +75,8 @@ fun interrupted_solver base =
              orelse raise Fail "solver files survived interruption"; ()
           end
       fun cleanup () =
-          dimacsTools.clean_files (pending :: ready :: Synchronized.value paths)
+          dimacsTools.clean_files
+            (pending :: ready :: Synchronized.value paths)
     in Portable.finally cleanup check () end
 
 val _ =
