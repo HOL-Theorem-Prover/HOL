@@ -1744,6 +1744,13 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       val (argument_types, _) = boolSyntax.strip_fun original_type
       val maximum = List.foldl Int.max (~1)
         (#1 first @ #1 second)
+      fun variable index = MFN.mk_cong_var index
+        (List.nth (argument_types, index))
+      (* A term fixed on one side reaches the other through a congruence
+         variable: a definition's left side holds vacuously on an argument
+         with no value, so the term itself there would leave the two
+         specializations unrelated. *)
+      fun fixed index term = boolSyntax.mk_eq (variable index, term)
       fun step (index, (premises, first_args, second_args)) =
         case (fixed_lookup index first, fixed_lookup index second) of
             (SOME left, SOME right) =>
@@ -1753,17 +1760,14 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                 (add_aconv (boolSyntax.mk_eq (left, right)) premises,
                  first_args, second_args)
           | (SOME left, NONE) =>
-              (premises, first_args, second_args @ [left])
+              (add_aconv (fixed index left) premises, first_args,
+               second_args @ [variable index])
           | (NONE, SOME right) =>
-              (premises, first_args @ [right], second_args)
+              (add_aconv (fixed index right) premises,
+               first_args @ [variable index], second_args)
           | (NONE, NONE) =>
-              let
-                val variable = MFN.mk_cong_var index
-                  (List.nth (argument_types, index))
-              in
-                (premises, first_args @ [variable],
-                 second_args @ [variable])
-              end
+              (premises, first_args @ [variable index],
+               second_args @ [variable index])
       val (premises, first_args, second_args) = List.foldl step
         ([], [], []) (Util.index_seq 0 (maximum + 1))
       val conclusion = boolSyntax.mk_eq

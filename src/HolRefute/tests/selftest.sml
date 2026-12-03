@@ -5058,6 +5058,29 @@ val _ = mf_test "a choice of a constructed value keeps its guard" (fn () =>
      mf_num2 |> upd_timeout 10.0, mf_num3 |> upd_timeout 10.0] andalso
   genuine_certified (refute mf ``!n. ($@ (\x. x = SOME (n:num))) = SOME 0``))
 
+(* A specialization congruence put the other specialization's fixed
+   [zz_cong_partial NONE] on a definition's left side, where an argument
+   with no value makes it hold vacuously. *)
+local
+  val _ = TotalDefn.Define `zz_cong_partial (SOME (n : num)) = T`
+  val _ = TotalDefn.Define
+    `zz_cong (x : bool) (y : bool) (SOME (k : num)) = 0n`
+in
+  val _ = mf_test "a congruence relates a fixed term that has no value"
+    (fn () =>
+      List.all (never_genuine o refute mf_short)
+        [``?u : num. ?v : num. (v = 0) /\
+             zz_cong (zz_cong_partial NONE) (v = 0) NONE =
+             zz_cong (u = 0) T NONE``,
+         ``?u : num. ?v : num. (v = 0) /\
+             zz_cong (v = 0) (zz_cong_partial NONE) NONE =
+             zz_cong T (u = 0) NONE``] andalso
+      genuine (refute mf_short
+        ``!u : num. ?v : num. (v = 0) /\
+             zz_cong (zz_cong_partial NONE) (v = 0) NONE =
+             zz_cong (u = 0) T NONE``))
+end
+
 (* A definition's own pattern variable over a pair type stays unboxed: boxed,
    it ranged over the box atoms only, and with none in scope [MAP f (h::t)]
    or [EVERY P (h::t)] matched no list of flat tuples. *)
