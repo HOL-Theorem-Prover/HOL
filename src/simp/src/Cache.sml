@@ -519,8 +519,9 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
       | cached_success _ (_, NONE) = NONE
     fun find_success [] = NONE
       | find_success ((_, NONE)::rest) = find_success rest
-      | find_success candidates =
-          Lib.get_first (cached_success (summary ctxt)) candidates
+      | find_success (candidates as (prev, SOME thm)::_) =
+          if hypinfo_isEmpty prev then SOME thm
+          else Lib.get_first (cached_success (summary ctxt)) candidates
   in
     case find_success prevs of
       SOME x =>

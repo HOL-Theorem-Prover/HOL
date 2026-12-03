@@ -104,15 +104,19 @@ fun SATISFY_TAC (asms,gl) =
   CONV_TAC (SATISFY_CONV (free_varsl asms,map ASSUME asms)) (asms,gl);
 
 fun GSPEC thm = SPEC(genvar(type_of(bvar(rand(concl thm))))) thm;
-fun FACT_CANON thm =
-  if (is_conj (concl thm)) then flatten (map FACT_CANON (CONJUNCTS thm))
-  else if (is_forall (concl thm)) then FACT_CANON(GSPEC thm)
-       else [thm];;
+
+(* Visit conjuncts left to right so GSPEC draws fresh variables in order. *)
+fun collect_facts (thm, acc) =
+  let val c = concl thm in
+    if is_conj c then List.foldl collect_facts acc (CONJUNCTS thm)
+    else if is_forall c then collect_facts (GSPEC thm, acc)
+    else thm :: acc
+  end;
 
 
 fun add_facts (consts,facts) thms =
   (op_union aconv consts (op_U aconv (map (free_varsl o hyp) thms)),
-   flatten (map FACT_CANON thms)@facts);
+   List.revAppend (List.foldl collect_facts [] thms, facts));
 
 end (* struct *)
 
@@ -129,7 +133,7 @@ SIMP_QCONV tspec_ss [] (--`!c'.
 SIMP_CONV tspec_ss [] (--`
     T_SPEC(p,c,q) /\ T_SPEC(q,c',r) ==> T_SPEC(p,MK_SEQ(c,c'),r)`--);
 
-fun mk_facts tms = concat (map (FACT_CANON o ASSUME) tms);
+fun mk_facts tms = #2 (add_facts ([], []) (map ASSUME tms));
 val facts = mk_facts
 val facts = mk_facts [`!x:'a. P x (b:'a)`, `!x y:'a. Q x y`, `!z:'a. R x z`];
 fun S f =

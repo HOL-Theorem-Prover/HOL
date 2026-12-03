@@ -95,12 +95,17 @@ end handle e => WRAP_ERR("nconds_of_congrule",e)
  *
  * ---------------------------------------------------------------------*)
 
-fun strip_n_imp 0 tm = ([],tm)
-  | strip_n_imp n tm =
-      let val (x,y) = dest_imp tm
-          val (z,w) = strip_n_imp (n-1) y
-      in (x::z,w)
-      end;
+fun congrule_conditions th =
+  let
+    fun collect n reversed tm =
+      if is_congruence tm then (n,List.rev reversed,tm)
+      else
+        let val (ant, consequent) = dest_imp tm
+        in collect (n+1) (ant::reversed) consequent end
+  in
+    (* GSPEC has stripped the leading quantifiers. *)
+    collect 0 [] (concl th)
+  end handle e => WRAP_ERR("nconds_of_congrule",e)
 
 fun skip_n_imp 0 tm = tm
   | skip_n_imp n tm = skip_n_imp (n - 1) (#2 (dest_imp tm))
@@ -187,10 +192,12 @@ let
       must be passed to the depther. *)
 
    val congrule' = GSPEC (GEN_ALL congrule)
-   val nconds = nconds_of_congrule congrule'
-   val rel = rel_of_congrule congrule'
-
-   val (conditions,conc) = strip_n_imp nconds (concl congrule')
+   val (nconds,conditions,conc) = congrule_conditions congrule'
+   (* Outside unconditional equalities, relation discovery can run
+      higher-order matching with warnings and fresh variables. *)
+   val rel =
+       if nconds = 0 andalso is_eq conc then #1 (dest_binop conc)
+       else rel_of_congrule congrule'
    val normal = let val (_, l,r) = dest_binop conc
                 in
                   can (match_term l) r andalso can (match_term r) l

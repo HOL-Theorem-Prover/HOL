@@ -1854,9 +1854,9 @@ fun mk_tactic_solver (name,tac) =
          SOME n => Binaryset.member(excluded, n)
        | NONE => false
 
- fun compile_native_named event slot component named =
+ fun compile_native_named_rev event slot component named acc =
    let
-     fun compile _ [] acc = List.rev acc
+     fun compile _ [] acc = acc
        | compile conjunct (rw::rest) acc =
            let val next = conjunct + 1
            in
@@ -1871,11 +1871,12 @@ fun mk_tactic_solver (name,tac) =
                | _ => compile next rest acc
            end
    in
-     compile 1 named []
+     compile 1 named acc
    end
 
  fun compile_native event mk_rewrs slot component item =
-   compile_native_named event slot component (mk_named_rewrs mk_rewrs item)
+   List.rev (compile_native_named_rev event slot component
+     (mk_named_rewrs mk_rewrs item) [])
 
  fun compile_native_rewrite event mk_rewrs {item=(nm,th),token} =
    let
@@ -1907,9 +1908,9 @@ fun mk_tactic_solver (name,tac) =
        (fn (slot,component,rw) =>
          (slot,component,mk_named_rewrs mk_rewrs rw)) acrewrs
    in
-     flatten (map
-       (fn (slot,component,rws) =>
-         compile_native_named event slot component rws) named)
+     List.rev (List.foldl
+       (fn ((slot,component,rws),acc) =>
+         compile_native_named_rev event slot component rws acc) [] named)
    end
 
  datatype rewrite_bundle = RewriteBundle of
@@ -2217,8 +2218,9 @@ fun set_mk_rewrs mk_rewrs (SS s) =
 
 (* Ordinary replay resets declared quotas, including a quota shared by
    several compiled conjuncts. Prepared shapes need no rewrite-maker call. *)
-fun freshen_prepared_native {rules,slot_local} =
-  let
+fun freshen_prepared_native (native as {rules,slot_local}) =
+  if not (List.exists (source_is_bounded o #2) rules) then native
+  else let
     val fresh =
       if slot_local then
         (* Each slot has its own counter and its rules remain contiguous. *)

@@ -453,7 +453,7 @@ val FT_EQ_F = PROVE_HYP (UNDISCH_ALL (NOT_ELIM (CONJUNCT2 BOOL_EQ_DISTINCT)))
 fun IMP_EQ_CANON (thm,bnd) = let
   val conditions = #1 (strip_imp (concl thm))
   val hypfvs = hyp_frees thm
-  val undisch_thm = UNDISCH_ALL thm
+  val undisch_thm = List.foldl (fn (_,th) => UNDISCH th) thm conditions
   val conc = concl undisch_thm
   fun IMP_EQ_CANONb th = IMP_EQ_CANON (th, bnd)
   val undisch_rewrites =
