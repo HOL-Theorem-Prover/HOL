@@ -40,7 +40,8 @@ fun parseSat (s1,s2) ss =
  in
   List.map (valOf o Int.fromString o Substring.string) ssl
  end
- handle _ => failwith("parseSat");
+ handle Option.Option => failwith "parseSat"
+      | Overflow => failwith "parseSat";
 
 fun isSuccess s = Process.isSuccess s
 
