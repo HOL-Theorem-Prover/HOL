@@ -169,6 +169,9 @@ New features
 Bugs fixed
 ----------
 
+-   On Unix with Poly/ML, interrupting a HolSat proof now stops the
+    external SAT solver and removes the temporary files owned by HolSat.
+
 -   `hol buildheap --exe` exited with status 0 when linking the executable failed, so callers took a missing or broken executable for a built one.
     It now exits with a failure status.
 

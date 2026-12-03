@@ -50,7 +50,7 @@ fun isSuccess s = Process.isSuccess s
 ** as a string of integers) or NONE, if unsatisfiable
 *)
 
-fun sat_sysl s = Systeml.system_ps s
+fun sat_sysl s = SatProcess.system s
 
 fun invokeSat sat_solver tm vc nr svm sva infile =
  let
@@ -68,9 +68,9 @@ fun invokeSat sat_solver tm vc nr svm sva infile =
                     then () (* minisat returns non-std exit code on success *)
                     else print("Warning:\n Process.system reports failure \
                                \signal returned by\n " ^ run_cmd ^ "\n")
-   val ins        = TextIO.openIn outfile
-   val sat_res_ss = Substring.full (TextIO.inputAll ins)
-   val _          = TextIO.closeIn ins
+   val sat_res_ss = Substring.full
+     (dimacsTools.bracket_file (fn () => TextIO.openIn outfile)
+        TextIO.closeIn TextIO.inputAll)
    val result     = substringContains failure_string sat_res_ss
  in
   if result
@@ -88,7 +88,7 @@ fun invokeSat sat_solver tm vc nr svm sva infile =
         in model3 end
     end
  end
-handle Io _ => NONE
+handle e as Io _ => if dimacsTools.is_interrupt e then raise e else NONE
 
 (*
 ** satCheck [l1,...,ln] t
