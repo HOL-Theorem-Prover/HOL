@@ -432,7 +432,7 @@ them at level 1.  `refute_psimp` conjuncts for `$@`, such as
 | Attribute | Use of the conjuncts for `c` |
 |---|---|
 | `refute_simp` | Replace the equations of `c`'s definition. |
-| `refute_psimp` | Define `c` if it has no equations from its definition or `refute_simp`. |
+| `refute_psimp` | Define `c` if neither `refute_simp` nor the equations `Define` gave do, in place of a definition made with `new_definition`. |
 | `refute_unfold` | Unfold `c` during preprocessing. |
 
 ### Installing Kodkodi

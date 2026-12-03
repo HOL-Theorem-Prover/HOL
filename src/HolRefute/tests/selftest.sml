@@ -4813,8 +4813,9 @@ fun never_genuine (Counterexample cexs) = not (List.exists is_genuine cexs)
   | never_genuine _ = true
 
 (* A true goal's [never_genuine] holds vacuously if preprocessing gives up
-   or only the liberal problems are solved, so the soundness tests also need
-   a sound problem's result: a model from one, or a scope it settled. *)
+   or only the liberal problems give models, so the soundness tests also
+   need a model from a sound problem, or the solver to have finished a
+   problem and the search to have used its result. *)
 fun count_after label text =
   let val (_, rest) = Substring.position label (Substring.full text)
   in
@@ -4834,9 +4835,11 @@ fun solver_ran (Counterexample cexs) = not (List.all from_liberal cexs)
   | solver_ran NoCounterexample = true
   | solver_ran outcome =
       List.exists (fn reason =>
-        case count_after "scopes completed " reason of
-            SOME completed => completed > 0
-          | NONE => false) (reasons_of outcome)
+        String.isSubstring "phase reached: solving" reason andalso
+        (case (count_after ", finished " reason,
+               count_after "finished but unused " reason) of
+             (SOME finished, SOME unused) => finished > unused
+           | _ => false)) (reasons_of outcome)
 
 fun sound_and_solved outcome = never_genuine outcome andalso solver_ran outcome
 val mf_short = mf |> upd_timeout 10.0
@@ -4968,7 +4971,8 @@ in
             [mf |> upd_timeout 20.0, mf_num2 |> upd_timeout 20.0,
              mf_num2 |> upd_certify false |> upd_timeout 20.0]
           else []))))
-  (* Literals are patterns, so [zz_lit] and [zz_wlit] are not reported. *)
+  (* [zz_split]'s clauses are split and used; literals are patterns, so
+     [zz_lit] and [zz_wlit] are not reported either. *)
   val _ = mf_test
     "each clause a rejected set leaves out is reported once, and no other"
     (fn () => with_clauses (fn () =>
@@ -4988,6 +4992,7 @@ in
                   (String.tokens (fn c => c = #"\n") first)) = 2 andalso
         not (String.isSubstring "zz_mixed is not used" second) andalso
         String.isSubstring "refute_simp clause of zz_cnd is not used" first
+        andalso not (String.isSubstring "zz_split is not used" first)
         andalso not (String.isSubstring "zz_lit is not used" first)
         andalso length (List.filter (String.isSubstring
                   "refute_simp clause is not used: no constant to key it on")
