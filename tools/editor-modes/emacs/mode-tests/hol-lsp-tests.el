@@ -1058,6 +1058,123 @@ the one that will not compile."
                :statement "⊢ T" :line 0))
    '("\"COMM\"") origin))
 
+;; The three things the server works out about writing a hit into the
+;; script the search came from -- what to call it there, whether that
+;; script proves it further down, and whether the bare name is
+;; somebody else's.  The client's job is to use the first and show the
+;; other two; none of them can be worked out from the file name, which
+;; is all the fallback has.
+
+(ert-deftest hol-lsp-search-uses-the-reference-the-server-sent ()
+  "Only the server has read the script's `Ancestors' line, so only it
+can say that a name needs no theory in front of it.  The fallback
+looks at the file name and would have qualified this one."
+  (let ((buf (generate-new-buffer " *script*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf
+            (setq buffer-file-name "/h/fooScript.sml"))
+          (should (equal (hol-lsp--search-hit-reference
+                          (list :name "ADD_COMM" :theory "arithmetic"
+                                :reference "ADD_COMM")
+                          buf)
+                         "ADD_COMM"))
+          ;; No `reference': the file name is all there is to go on.
+          (should (equal (hol-lsp--search-hit-reference
+                          (list :name "ADD_COMM" :theory "arithmetic")
+                          buf)
+                         "arithmeticTheory.ADD_COMM")))
+      (kill-buffer buf))))
+
+(ert-deftest hol-lsp-search-flags-say-what-is-wrong-with-a-name ()
+  "A flag is sent only when it holds, so a hit with nothing wrong with
+it has none."
+  (should (null (hol-lsp--search-flags
+                 (list :name "ADD_COMM" :theory "arithmetic"))))
+  (let ((later (hol-lsp--search-flags
+                (list :name "lemma" :theory "foo" :later t))))
+    (should (= 1 (length later)))
+    (should (string-match-p "further down" (car later))))
+  ;; Masked: the bare name here is somebody else's, which is why the
+  ;; reference came back qualified.  Said without a `Theory' suffix --
+  ;; the masker is often the script itself, where there is no such
+  ;; structure to name.
+  (should (equal (hol-lsp--search-flags
+                  (list :name "ADD_COMM" :theory "arithmetic"
+                        :maskedBy "numeral" :alsoIn ["numeral"]))
+                 '("bare ADD_COMM here is numeral's, not this one")))
+  ;; In scope and winning, but not alone: worth knowing before the
+  ;; same name is typed for the other one.
+  (should (equal (hol-lsp--search-flags
+                  (list :name "ADD_COMM" :theory "arithmetic"
+                        :alsoIn ["numeral" "bar"]))
+                 '("ADD_COMM is also in numeralTheory, barTheory"))))
+
+(ert-deftest hol-lsp-search-render-shows-the-flags ()
+  "In the results, not only in the message the insert key leaves: the
+reason to look at a hit twice should be visible before it is taken."
+  (let ((buf (hol-lsp--search-render
+              (list (list :name "lemma" :theory "foo" :class "Thm"
+                          :statement "⊢ T" :reference "lemma" :later t))
+              '("\"lemma\"") nil)))
+    (unwind-protect
+        (with-current-buffer buf
+          (goto-char (point-min))
+          (should (search-forward "further down" nil t))
+          ;; Above the statement: read in the same glance as the name.
+          (should (< (save-excursion (goto-char (point-min))
+                                     (search-forward "further down"))
+                     (save-excursion (goto-char (point-min))
+                                     (search-forward "⊢ T")))))
+      (kill-buffer buf))))
+
+(ert-deftest hol-lsp-search-insert-warns-while-it-inserts ()
+  "The name goes in either way -- the user asked for it -- and the
+message says what is wrong with it there."
+  (let* ((origin (generate-new-buffer " *script*"))
+         (buf (progn (with-current-buffer origin
+                       (setq buffer-file-name "/h/fooScript.sml"))
+                     (hol-lsp--search-render
+                      (list (list :name "lemma" :theory "foo" :class "Thm"
+                                  :statement "⊢ T" :reference "lemma"
+                                  :later t))
+                      '("\"lemma\"") origin))))
+    (unwind-protect
+        (let (said)
+          (cl-letf (((symbol-function 'message)
+                     (lambda (fmt &rest args)
+                       (setq said (apply #'format fmt args)))))
+            (with-current-buffer buf
+              (goto-char (point-min))
+              (should (search-forward "⊢ T" nil t))
+              (hol-lsp-search-insert-name)))
+          (with-current-buffer origin
+            (should (equal (buffer-string) "lemma")))
+          (should (string-match-p "inserted lemma" said))
+          (should (string-match-p "further down" said)))
+      (kill-buffer buf)
+      (kill-buffer origin))))
+
+(ert-deftest hol-lsp-search-origin-params-name-the-script-and-point ()
+  "What lets the server answer any of the above: which script, and
+where in it the name would land."
+  (let ((buf (generate-new-buffer " *script*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf
+            (setq buffer-file-name "/h/fooScript.sml")
+            (insert "a\nb\nc\n")
+            (goto-char (point-min))
+            (forward-line 2))
+          (let ((params (hol-lsp--search-origin-params buf)))
+            (should (equal (plist-get (plist-get params :textDocument) :uri)
+                           "file:///h/fooScript.sml"))
+            (should (= 2 (plist-get (plist-get params :position) :line))))
+          ;; No file, no script to write into.
+          (with-current-buffer buf (setq buffer-file-name nil))
+          (should (null (hol-lsp--search-origin-params buf))))
+      (kill-buffer buf))))
+
 (ert-deftest hol-lsp-search-entries-carry-their-names ()
   "Including the one whose script was never recorded: only the
 location depends on a `uri', and a name is worth copying either way."

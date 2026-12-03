@@ -285,6 +285,10 @@ val dbSearch :
     ({selectors: string list, limit: int} -> search_result list) ref =
   ref (fn _ => [])
 
+val boundIn :
+    ({name: string, theories: string list} -> string list) ref =
+  ref (fn _ => [])
+
 val resetForCompile : (unit -> unit) ref = ref (fn () => ())
 val notifyCompileStart : (int option -> unit) ref = ref (fn _ => ())
 

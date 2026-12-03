@@ -87,6 +87,29 @@ def plain(text):
     return _ANSI.sub("", text or "")
 
 
+def _search_flags(item):
+    """What writing a `$/hol/search` hit into the searched file would
+    run into.  Empty when there is nothing to say: the server sends a
+    flag only when it holds.
+    """
+    name = item.get("name", "?")
+    masked = item.get("maskedBy")
+    also = item.get("alsoIn") or []
+    flags = []
+    if item.get("later"):
+        flags.append("this file proves it further down -- a build "
+                     "reaching this point does not have it yet")
+    if masked:
+        # `foo's', not `fooTheory's': the masker is often the script
+        # itself, where there is no such structure to name.
+        flags.append("bare %s here is %s's theorem of that name, which "
+                     "is why this one is qualified" % (name, masked))
+    elif also:
+        flags.append("%s is also in %s"
+                     % (name, ", ".join(t + "Theory" for t in also)))
+    return flags
+
+
 # ---------------------------------------------------------------- #
 # Output budgeting
 # ---------------------------------------------------------------- #
@@ -666,7 +689,7 @@ class Hol:
         # A session, not a bare process: patterns are parsed with the
         # file's own grammar, so `f (g x)` means in the search what it
         # would mean in that script.
-        session, _, _, blocked = self._ready(file, timeout)
+        session, path, _, blocked = self._ready(file, timeout)
         # Search still answers when the file is blocked -- the session
         # has base HOL loaded -- but only over what did load, so an
         # empty result is not evidence a theorem does not exist.  Say
@@ -678,8 +701,17 @@ class Hol:
                       "only the theories that did. A theorem defined in "
                       "those modules will not appear here."
                       % mods)
-        results = session.request("$/hol/search",
-                                  {"query": query, "limit": limit})
+        # Named: the server then says how each hit has to be *written*
+        # in this script -- bare for a theorem the script proves or its
+        # `Ancestors' line opened, qualified otherwise -- and what about
+        # writing it there would go wrong.  No `position': there is no
+        # cursor here, and the flag that needs one (`later') is the one
+        # tool-driven edits are least likely to hit, appending as they
+        # usually do.
+        results = session.request(
+            "$/hol/search",
+            {"query": query, "limit": limit,
+             "textDocument": {"uri": path_to_uri(path)}})
         if not results:
             return "no results for: %s%s" % (query, caveat)
         lines = []
@@ -688,6 +720,12 @@ class Hol:
             lines.append("%s%s  [%s]"
                          % (where + "$" if where else "",
                             item.get("name", "?"), item.get("class", "")))
+            # What to write, when that is not the name as printed above.
+            reference = item.get("reference")
+            if reference and reference != item.get("name"):
+                lines.append("    write: " + reference)
+            for flag in _search_flags(item):
+                lines.append("    NOTE: " + flag)
             statement = plain(item.get("statement") or "").strip()
             if statement:
                 lines.append("    " + statement.replace("\n", "\n    "))
@@ -1020,7 +1058,13 @@ def tool_schemas():
                 "a theory, and anything unquoted is a term pattern. Free "
                 "variables in a pattern are wildcards and matching is up to "
                 "instantiation, so `f (g x)` finds every nested "
-                "application. Example: \"ASSOC\" 'arithmetic'",
+                "application. Example: \"ASSOC\" 'arithmetic'. A hit is "
+                "headed `theory$name'; when writing it into `file' needs "
+                "something else -- because the file's `Ancestors' line "
+                "already opened that theory, or because the bare name "
+                "there is another theory's -- a `write:' line gives the "
+                "text to use, and a `NOTE:' line says what else about "
+                "using it there would go wrong.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

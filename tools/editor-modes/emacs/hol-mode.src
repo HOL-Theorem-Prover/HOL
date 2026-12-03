@@ -3649,29 +3649,73 @@ redundant, where failing to qualify it would be wrong."
 `arithmeticScript.sml\=', where there is no `arithmeticTheory\='
 structure yet and the qualified form is the one that does not
 compile.  Qualifying is otherwise the safe direction: it needs the
-theory on the load path, not an `open\='."
+theory on the load path, not an `open\='.
+
+The fallback for a server that sent no `reference\=': it reads the
+file name where the server reads the script's `Ancestors\=', so it
+never shortens a name the header had already brought into scope."
   (if (and theory (equal theory (hol-lsp--script-theory buffer)))
       name
     (concat (or theory "") "Theory." name)))
 
-(defun hol-lsp--search-name-at (pos)
-  "The theorem at POS as (THEORY . NAME), or nil if there is none."
-  (let ((name (get-text-property pos 'hol-lsp-name)))
-    (when name (cons (get-text-property pos 'hol-lsp-theory) name))))
+(defun hol-lsp--search-hit-reference (hit buffer)
+  "How to write HIT in BUFFER.
+The server's `reference\=' when there is one: only the server knows
+what the script's `Ancestors\=' line already opened, and so whether
+the bare name reaches this theorem rather than another ancestor's of
+the same name."
+  (or (plist-get hit :reference)
+      (hol-lsp--search-reference (plist-get hit :theory)
+                                 (plist-get hit :name) buffer)))
+
+(defun hol-lsp--search-flags (hit)
+  "What writing HIT into the script searched from would run into.
+A list of strings, empty when there is nothing to say.  Each is a
+fact the server worked out about *that* script: the flags are absent
+from a hit nothing is wrong with."
+  (let ((name (plist-get hit :name))
+        (masked (plist-get hit :maskedBy))
+        (also (append (plist-get hit :alsoIn) nil)))
+    (delq nil
+          (list
+           (when (plist-get hit :later)
+             "proved further down this file: a build has not reached it here")
+           ;; `%s's', not `%sTheory's': the masker is often the script
+           ;; itself, where there is no such structure to name.
+           (when masked
+             (format "bare %s here is %s's, not this one" name masked))
+           (when (and (null masked) also)
+             (format "%s is also in %s" name
+                     (mapconcat (lambda (thy) (concat thy "Theory"))
+                                also ", ")))))))
+
+(defun hol-lsp--search-hit-at (pos)
+  "The theorem at POS as the plist the server sent, or nil."
+  (get-text-property pos 'hol-lsp-hit))
+
+(defun hol-lsp--search-say (verb text flags)
+  "Report that TEXT was VERBed, and say what FLAGS the server raised.
+The warning rides along with the confirmation rather than replacing
+it: the name did go in, and what is wrong with it there is the thing
+a reader has to be told before they carry on typing."
+  (if (null flags)
+      (message "HOL: %s %s" verb text)
+    (message "HOL: %s %s -- %s" verb text
+             (mapconcat #'identity flags "; "))))
 
 (defun hol-lsp-search-copy-name (&optional pos)
   "Put the theorem at POS, or at point, on the kill ring.
 The name as the script searched from would have to write it --
 `arithmeticTheory.ADD_COMM\=', or the bare name for a theorem that
-script is itself proving."
+script is itself proving, or that its `Ancestors\=' line has already
+brought into scope."
   (interactive)
-  (let ((hit (hol-lsp--search-name-at (or pos (point)))))
+  (let ((hit (hol-lsp--search-hit-at (or pos (point)))))
     (if (null hit)
         (message "HOL: no theorem here")
-      (let ((text (hol-lsp--search-reference
-                   (car hit) (cdr hit) hol-lsp--search-origin)))
+      (let ((text (hol-lsp--search-hit-reference hit hol-lsp--search-origin)))
         (kill-new text)
-        (message "HOL: copied %s" text)))))
+        (hol-lsp--search-say "copied" text (hol-lsp--search-flags hit))))))
 
 (defun hol-lsp-search-insert-name (&optional pos)
   "Insert the theorem at POS, or at point, into the script searched from.
@@ -3683,19 +3727,20 @@ Through the window rather than the buffer: a buffer's point can lag
 the point of a window showing it, and the cursor the user means is
 the one they can see."
   (interactive)
-  (let ((hit (hol-lsp--search-name-at (or pos (point))))
+  (let ((hit (hol-lsp--search-hit-at (or pos (point))))
         (origin hol-lsp--search-origin))
     (cond
      ((null hit) (message "HOL: no theorem here"))
      ((not (buffer-live-p origin))
       (message "HOL: the buffer this search came from is gone"))
      (t
-      (let ((text (hol-lsp--search-reference (car hit) (cdr hit) origin))
+      (let ((text (hol-lsp--search-hit-reference hit origin))
             (win (get-buffer-window origin t)))
         (if win
             (progn (select-window win) (insert text))
           (with-current-buffer origin (insert text)))
-        (message "HOL: inserted %s" text))))))
+        (hol-lsp--search-say "inserted" text
+                             (hol-lsp--search-flags hit)))))))
 
 (defun hol-lsp-search-goto (&optional pos)
   "Visit the theorem at POS, or at point, where it was proved.
@@ -3785,10 +3830,17 @@ it and the second to know where to write."
                          'mouse-face 'highlight
                          'help-echo (format "mouse-2: visit %s"
                                             (hol-lsp--uri-to-path uri))))))
-            (insert "\n" (or stmt "") "\n\n")
+            (insert "\n")
+            ;; Before the statement rather than after it: what is
+            ;; wrong with writing this one down is read in the same
+            ;; glance as the name it is wrong about.
+            (dolist (flag (hol-lsp--search-flags h))
+              (insert (propertize (concat "! " flag "\n") 'face 'warning)))
+            (insert (or stmt "") "\n\n")
             ;; Unconditionally: a theorem whose script was never
             ;; recorded still has a name worth copying, and only the
             ;; location depends on `uri'.
+            (put-text-property start (point) 'hol-lsp-hit h)
             (put-text-property start (point) 'hol-lsp-name name)
             (put-text-property start (point) 'hol-lsp-theory theory)
             (when uri
@@ -3796,6 +3848,22 @@ it and the second to know where to write."
               (put-text-property start (point) 'hol-lsp-line line))))
         (goto-char (point-min))))
     buf))
+
+(defun hol-lsp--search-origin-params (origin)
+  "Where a search made from ORIGIN is going, as request params.
+The script and the point `i\=' would write at: the server reads that
+script's `Ancestors\=' line to work out how each name has to be
+written there, and its position to see which of its own theorems are
+still below the cursor.
+
+Nil for a buffer with no file -- there is no script to write into,
+and a hit is then described the way it has to be when nothing about
+the destination is known."
+  (when (and (buffer-live-p origin)
+             (buffer-local-value 'buffer-file-name origin))
+    (with-current-buffer origin
+      (list :textDocument (list :uri (hol-lsp--path-to-uri buffer-file-name))
+            :position (hol-lsp--pos-lc (point))))))
 
 (defun hol-lsp--search-read-selectors ()
   "Read selectors until an empty one, as `hol-db-select' does.
@@ -3830,14 +3898,17 @@ theory together ask for that theory's theorems whose names match."
             (message "HOL: nothing to search for")
           (let ((hits (append
                        (jsonrpc-request server :$/hol/search
-                                        (list :selectors (vconcat sels)
-                                              :limit hol-lsp-search-limit
-                                              ;; The server lays each
-                                              ;; statement out; a width
-                                              ;; it is not told is a
-                                              ;; layout for some other
-                                              ;; window.
-                                              :width (hol-lsp--search-width)))
+                                        (append
+                                         (list :selectors (vconcat sels)
+                                               :limit hol-lsp-search-limit
+                                               ;; The server lays each
+                                               ;; statement out; a width
+                                               ;; it is not told is a
+                                               ;; layout for some other
+                                               ;; window.
+                                               :width (hol-lsp--search-width))
+                                         (hol-lsp--search-origin-params
+                                          origin)))
                        nil)))
             (if (null hits)
                 (message "HOL: nothing matches %s"
