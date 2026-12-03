@@ -525,21 +525,26 @@ fun merge_filters s =
 (*---------------------------------------------------------------------------*)
 
 fun merge_ss (s:ssfrag list) =
-  SSFRAG_CON
+  let
+    fun collect field =
+      List.foldr (fn (frag,tail) => field (D frag) @ tail) [] s
+  in
+    SSFRAG_CON
     { name     = merge_names s,
-      convs    = flatten (map (#convs o D) s),
-      rewrs    = map (source_slot o #item) (flatten (map (#rewrs o D) s)),
+      convs    = collect #convs,
+      rewrs    = map (source_slot o #item) (collect #rewrs),
       filter   = merge_filters s,
-      ac       = map (source_slot o #item) (flatten (map (#ac o D) s)),
-      views    = flatten (map (#views o D) s),
-      dprocs   = flatten (map (#dprocs o D) s),
-      congs    = flatten (map (#congs o D) s),
-      threaded_congs = flatten (map (#threaded_congs o D) s),
-      relsimps = flatten (map (#relsimps o D) s),
-      loopers  = flatten (map (#loopers o D) s),
-      unsafe_solvers = flatten (map (#unsafe_solvers o D) s),
-      safe_solvers = flatten (map (#safe_solvers o D) s)
+      ac       = map (source_slot o #item) (collect #ac),
+      views    = collect #views,
+      dprocs   = collect #dprocs,
+      congs    = collect #congs,
+      threaded_congs = collect #threaded_congs,
+      relsimps = collect #relsimps,
+      loopers  = collect #loopers,
+      unsafe_solvers = collect #unsafe_solvers,
+      safe_solvers = collect #safe_solvers
     }
+  end
 
 fun named_rewrites name = (name_ss name) o rewrites;
 fun named_rewrites_with_names name = (name_ss name) o rewrites_with_names;
@@ -599,13 +604,12 @@ fun names_member [] = K false
     let val anonymous = Lib.mem "" names
     in fn SOME n => Lib.mem n names | NONE => anonymous end
 
+fun at_least 0 _ = true
+  | at_least _ [] = false
+  | at_least n (_::rest) = at_least (n - 1) rest
+
 fun partition_ssfrags names frags =
-  let
-    fun at_least 0 _ = true
-      | at_least _ [] = false
-      | at_least n (_::rest) = at_least (n - 1) rest
-  in
-    case names of
+  case names of
         [selected] =>
           List.partition
             (fn f => case ssfrag_name f of
@@ -626,7 +630,6 @@ fun partition_ssfrags names frags =
             List.partition
               (fn f => case ssfrag_name f of SOME name => Lib.mem name names
                                            | NONE => false) frags
-  end
 
 (*---------------------------------------------------------------------------*)
 (* Simpsets and basic operations on them. Simpsets contain enough            *)
@@ -2532,19 +2535,25 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
                     scan rest excluded convs structural (f::makers)
                 | _ => scan rest excluded convs structural makers
       in scan history [] [] [] [] end
-    (* Appending a fragment leaves the conversion entries in the shared
-       suffix alone. Only the new event contributes to the delta. *)
-    fun added_fragment ((item as ADDFRAG _)::rest) previous =
-          if Portable.pointer_eq (rest,previous) then SOME item else NONE
-      | added_fragment _ _ = NONE
-    fun viewless (ADDFRAG (SSFRAG_CON {views,...},_,_,_)) = null views
-      | viewless _ = false
+    (* Fragment and strategy additions preserve the conversion entries in
+       the shared suffix. Strategy fields are compared separately below. *)
+    fun added_event (item::rest) previous =
+          if Portable.pointer_eq (rest,previous) then
+            case item of
+                ADDFRAG (SSFRAG_CON {views,...},_,_,_) =>
+                  SOME ([item],null views)
+              | STRATEGY_EVENT _ =>
+                  SOME ([],Portable.pointer_eq
+                    (#native_sources old,#native_sources current))
+              | _ => NONE
+          else NONE
+      | added_event _ _ = NONE
     fun changed_histories (old as _::_, current as _::_) =
-          (case added_fragment current old of
-               SOME item => ([],[item],viewless item)
+          (case added_event current old of
+               SOME (events,viewless) => ([],events,viewless)
              | NONE =>
-                 case added_fragment old current of
-                     SOME item => ([item],[],viewless item)
+                 case added_event old current of
+                     SOME (events,viewless) => (events,[],viewless)
                    | NONE => (old,current,false))
       | changed_histories (old,current) = (old,current,false)
     val (old_history,new_history,viewless_delta) =
@@ -2619,8 +2628,8 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
                 (#1 (queried_source_index queries sources))
       end
     fun views_changed () =
-      (* A viewless addition introduces its own event's sources only.
-         A view in the shared history can only use an earlier source. *)
+      (* A strategy addition leaves views and their sources alone. A
+         viewless fragment introduces sources only for its own event. *)
       not (viewless_delta orelse
            (same_history andalso
             Portable.pointer_eq (#native_sources old,#native_sources current)))
@@ -2640,7 +2649,7 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
           let
             (* A short scan avoids constructing an index for small sets. *)
             val present =
-              if length others < 64 then
+              if not (at_least 64 others) then
                 fn id => List.exists (fn (other,_) => id = other) others
               else
                 let
@@ -3207,7 +3216,7 @@ fun reconcile_hyps asl th =
   let
     val hypotheses = hyp th
     val find_asm =
-      if HOLset.numItems (hypset th) < 64 orelse length asl < 128 then
+      if HOLset.numItems (hypset th) < 64 orelse not (at_least 128 asl) then
         (fn h => List.find (aconv h) asl)
       else
         let

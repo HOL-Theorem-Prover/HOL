@@ -187,7 +187,9 @@ fun initial_context rewriters dprocs =
 (* With collect_thms, the theorems are also kept for the side-condition
    provers of a configured traversal. *)
 (* The side-condition provers see a bounded rewrite without its bound *)
-fun unbounded th = #1 (BoundedRewrites.DEST_BOUNDED th) handle HOL_ERR _ => th
+fun unbounded th =
+  if HOLset.isEmpty (hypset th) then th
+  else #1 (BoundedRewrites.DEST_BOUNDED th) handle HOL_ERR _ => th
 
 fun context_freevars thms =
   HOLset.listItems
@@ -495,9 +497,24 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
           (check lim_r; first_reducer tm rewriters contexts1)
       fun low_priority tm =
           (check lim_r; first_reducer tm dprocs contexts2)
-      fun depther (thms,relation) =
-          ((if plain then () else check_abort ());
-           trav_with_rel' relation stack (add_context' (context,thms)))
+      fun descend_in_context (thms,relation) =
+        trav_with_rel' relation stack (add_context' (context,thms))
+      fun checked_depther descend args =
+        ((if plain then () else check_abort ()); descend args)
+      (* Lazy congruence setup still runs on each descent when children
+         reuse the conversion for the same relation and context. *)
+      val (depther,current_loop) =
+        if eager then (checked_depther descend_in_context,NONE)
+        else
+          let
+            val loop = ref NO_CONV
+            fun descend (args as (thms,relation)) =
+              if null thms andalso Portable.pointer_eq (relname, relation)
+              then !loop
+              else descend_in_context args
+          in
+            (checked_depther descend,SOME loop)
+          end
       val congproc_args =
           {solver=(fn tm => ctxt_solver stack tm), (* do not eta-convert! *)
            depther=depther,
@@ -553,6 +570,7 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
         ((if plain then () else check_abort ());
          trace(4,REDUCE ("Reducing",tm)); conv tm)
       end;
+      val _ = case current_loop of NONE => () | SOME r => r := loop
     in
       if select_root then high_priority ORELSEC low_priority else loop
     end

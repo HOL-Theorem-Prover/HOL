@@ -260,33 +260,40 @@ fun CACHE (spec : {capacity:int, per_key_cap:int}) (filt,conv) = let
     val _ = if (filt tm) then ()
             else failwith "CACHE_CCONV: not applicable"
     val prevs = Option.getOpt (peek cache tm, [])
-    val curr = all_hyps thms
-    fun ok (prev,SOME thm) = prev << curr
-      | ok (prev,NONE) = curr << prev
+    fun hit res =
+      (bump cache tm;
+       case res of
+           SOME x => (trace(1,PRODUCE(tm,"cache hit!",x)); x)
+         | NONE => failwith "cache hit was failure")
+    fun lookup () =
+      let
+        val curr = all_hyps thms
+        fun ok (prev,SOME _) = prev << curr
+          | ok (prev,NONE) = curr << prev
+      in
+        hit (#2 (first ok prevs))
+        handle FIRST =>
+          let
+            val thm = conv thms tm
+              handle e as HOL_ERR _ =>
+                (trace(2,REDUCE("Inserting failed ctxt",
+                    if hypinfo_isEmpty curr then tm
+                    else mk_imp(list_mk_conj (hypinfo_list curr),tm)));
+                 c_insert cache (tm,(curr,NONE)::prevs);
+                 raise e)
+          in
+            trace(2,PRODUCE(tm,"Inserting into cache:",thm));
+            c_insert cache (tm,(curr,SOME thm)::prevs);
+            thm
+          end
+      end
   in
-    let val (_, res) = first ok prevs
-        val () = bump cache tm
-    in
-      case res of
-        SOME x => (trace(1,PRODUCE(tm,"cache hit!",x)); x)
-      | NONE => failwith "cache hit was failure"
-    end
-    handle FIRST => let
-             val thm = conv thms tm
-                 handle e as (HOL_ERR _) =>
-                        (trace(2,
-                               REDUCE("Inserting failed ctxt",
-                                      if hypinfo_isEmpty curr then tm
-                                      else
-                                        mk_imp(list_mk_conj (hypinfo_list curr),
-                                               tm))) ;
-                         c_insert cache (tm, (curr,NONE)::prevs);
-                         raise e)
-           in
-             (trace(2,PRODUCE(tm, "Inserting into cache:", thm));
-              c_insert cache (tm,(curr,SOME thm)::prevs);
-              thm)
-           end
+    (* An empty success accepts every context, but an earlier failure
+       could take precedence over a later empty success. *)
+    case prevs of
+        (prev,res as SOME _)::_ =>
+          if hypinfo_isEmpty prev then hit res else lookup ()
+      | _ => lookup ()
   end
 in
   (cache_proc, cache)
