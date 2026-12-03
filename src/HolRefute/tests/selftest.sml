@@ -4868,8 +4868,9 @@ val _ = mf_test "only sent equations close a definition cycle" (fn () =>
    Boolean [COND] or a constructor in the same theorem.  A rejected
    theorem with a clause for [$@] took [Eps_psimp] with it, leaving [$@]
    free, and a rejected [refute_psimp] theorem left [zz_across 0 = 5] in
-   [refute_simp] to replace the definition.  Kernel evaluation cannot
-   refute these models. *)
+   [refute_simp] to replace the definition; so did a rejected theorem whose
+   conjunction sat under its premise, keyed under [/\] and not under
+   [zz_under].  Kernel evaluation cannot refute these models. *)
 local
   val zz_neg_premise_def = TotalDefn.Define
     `zz_neg_premise (g : num -> num) = g 1`
@@ -4910,6 +4911,7 @@ local
     `zz_wlit (w : 'a word) = if w = 1w then 5n else 7`
   val zz_eps_bad_def = side "zz_eps_bad"
   val zz_across_def = side "zz_across"
+  val zz_under_def = side "zz_under"
   val zz_spec_spec = new_specification ("zz_spec_spec", ["zz_spec"],
     prove (``?f. !n : num. n < f n``, qexists_tac `SUC` >> simp []))
   val simps =
@@ -4944,7 +4946,10 @@ local
               !n. zz_lit (SUC (SUC n)) = 7``,
             rw [zz_lit_def] >> metis_tac [DECIDE ``1 < 2n``]),
      prove (``zz_wlit (1w : 'a word) = 5``, simp [zz_wlit_def]),
-     prove (``zz_across 0 = 5``, simp [zz_across_def])]
+     prove (``zz_across 0 = 5``, simp [zz_across_def]),
+     prove (``zz_under 0 = 5``, simp [zz_under_def]),
+     prove (``!n. ~(n = 0) ==> zz_under n = 7 /\ 0 < zz_under n``,
+            rw [zz_under_def] >> metis_tac [DECIDE ``1 < 2n``])]
   val psimps =
     [prove (``!g x. ~(x = 0n) ==> zz_neg_psimp g = g 1``,
             simp [zz_neg_psimp_def]),
@@ -4997,14 +5002,18 @@ local
      ``zz_cnd_psimp 1 = 7``,
      ``(@b : bool. b) = T``,
      ``!P : num -> bool. P 1 ==> P ($@ P)``,
-     ``zz_across 1 = 7``]
+     ``zz_across 1 = 7``,
+     ``zz_under 1 = 7``]
 in
   val _ = mf_test "conditional clauses are not definitions" (fn () =>
     with_clauses (fn () =>
       List.all (fn config =>
         List.all (sound_and_solved o refute config) true_goals)
-        [mf |> upd_timeout 20.0, mf_num2 |> upd_timeout 20.0,
-         mf_num2 |> upd_certify false |> upd_timeout 20.0]))
+        ((mf |> upd_certify false |> upd_timeout 20.0) ::
+         (if selftest_level >= 2 then
+            [mf |> upd_timeout 20.0, mf_num2 |> upd_timeout 20.0,
+             mf_num2 |> upd_certify false |> upd_timeout 20.0]
+          else []))))
   (* [zz_lit]'s set is sound; [1] is [NUMERAL (BIT1 ZERO)], whose head is
      no constructor, and a literal pattern once rejected it. *)
   val _ = mf_test

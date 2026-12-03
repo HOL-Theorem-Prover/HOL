@@ -1315,20 +1315,29 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           (definitions_of theory))) (oldest_first_theories ()))
     end
 
-  (* A conjunction under a user theorem's quantifiers is split into its
-     clauses: kept whole it is keyed under [/\] and never used, and the
-     per-constant rule could not see that a constant's set has more clauses
-     than the ones left standing. *)
+  (* A user theorem is split into clauses at conjunctions, also under its
+     quantifiers and premises, and at a conditional conclusion, whose
+     condition becomes a premise: kept whole, it is keyed under [/\] or
+     [COND] and never used, and the per-constant rule could neither see
+     that a constant's set has more clauses than the ones left standing nor
+     which constants a rejected clause speaks of. *)
   fun split_clauses prop =
     let
       val (vars, body) = boolSyntax.strip_forall prop
-      fun close clause =
-        boolSyntax.list_mk_forall
-          (List.filter (fn v => Term.free_in v clause) vars, clause)
+      val (premises, conclusion) = boolSyntax.strip_imp_only body
+      fun clause extra piece =
+        let val clause = boolSyntax.list_mk_imp (premises @ extra, piece)
+        in
+          split_clauses (boolSyntax.list_mk_forall
+            (List.filter (fn v => Term.free_in v clause) vars, clause))
+        end
     in
-      if boolSyntax.is_conj body then
-        List.concat (map (map close o split_clauses)
-                         (boolSyntax.strip_conj body))
+      if boolSyntax.is_conj conclusion then
+        List.concat (map (clause []) (boolSyntax.strip_conj conclusion))
+      else if boolSyntax.is_cond conclusion then
+        let val (condition, yes, no) = boolSyntax.dest_cond conclusion
+        in clause [condition] yes @ clause [boolSyntax.mk_neg condition] no
+        end
       else [prop]
     end
 
