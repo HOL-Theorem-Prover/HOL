@@ -1384,22 +1384,27 @@ val _ = test "a backend stopping at its own deadline reports it timed out"
   end)
 
 (* A backend's clock stops while it waits for another's work and runs on
-   after it: this one waits 3 s off its 2 s clock, then runs until its
-   limit interrupts it, about 2 s later. *)
+   after it: this one waits 3 s off its 2 s clock, which moves its deadline
+   by the wait, then runs until its limit interrupts it. *)
 val _ = test "a backend's clock stops while it waits, and runs out after"
   (fn () =>
   let
     val enabled = ref false
-    val ran_after = ref NONE
+    val moved = ref false
     fun run _ _ =
       let
+        val context =
+          Refute_Core.search_context_for default_config "selftest-off-clock"
+        val deadline = #deadline context ()
+        val started = Time.now ()
         val _ = Refute_Core.off_the_clock (fn () =>
           OS.Process.sleep (Time.fromReal 3.0))
-        val resumed = Time.now ()
+        val waited = Time.- (Time.now (), started)
+        val shift = Time.- (#deadline context (), deadline)
       in
-        Portable.finally
-          (fn () => ran_after := SOME (Time.- (Time.now (), resumed)))
-          OS.Process.sleep (Time.fromReal 30.0);
+        moved := (Time.>= (shift, Time.fromReal 3.0) andalso
+                  Time.<= (shift, waited));
+        OS.Process.sleep (Time.fromReal 30.0);
         Unknown ["no interrupt within 30 s"]
       end
     val _ = register_backend (stub "selftest-off-clock" ~68 enabled run)
@@ -1408,25 +1413,25 @@ val _ = test "a backend's clock stops while it waits, and runs out after"
       unknown_with "selftest-off-clock timed out"
         (refute (default_config |> quiet |> upd_timeout 2.0
                    |> only [RegisteredBackend "selftest-off-clock"]) ``T``)
-      andalso
-      (case !ran_after of
-           SOME t => Time.>= (t, Time.fromReal 1.5) andalso
-                     Time.< (t, Time.fromReal 3.0)
-         | NONE => false))
+      andalso !moved)
   end)
 
-(* Interrupting the caller ends at once the waits off their clocks of
-   backends running in the call's pool: each wait would last 60 s, and
-   their clocks never run out while they last. *)
+(* Interrupting the caller ends the waits off their clocks of backends
+   running in the call's pool: each wait would last 60 s, and their clocks
+   never run out while they last. *)
 val _ = test "interrupting the caller reaches backends waiting off their clocks"
   (fn () =>
   let
     val enabled = ref false
-    val waiting = Synchronized.var "selftest waiting" 0
+    val waiting = Synchronized.var "selftest waiting" (0, false)
+    val interrupted = Synchronized.var "selftest interrupted" 0
     fun run _ _ =
       (Refute_Core.off_the_clock (fn () =>
-         (Synchronized.change waiting (fn n => n + 1);
-          OS.Process.sleep (Time.fromReal 60.0)));
+         (Synchronized.change waiting (fn (n, ended) => (n + 1, ended));
+          OS.Process.sleep (Time.fromReal 60.0)
+          handle Interrupt =>
+            (Synchronized.change interrupted (fn n => n + 1);
+             raise Interrupt)));
        Unknown ["the wait ended"])
     val _ = register_backend (stub "selftest-off-clock-wait" ~69 enabled run)
     val _ = register_backend (stub "selftest-off-clock-wait-2" ~72 enabled run)
@@ -1436,23 +1441,26 @@ val _ = test "interrupting the caller reaches backends waiting off their clocks"
                RegisteredBackend "selftest-off-clock-wait-2"]
     val caller_result = ref false
     fun call () =
-      caller_result := ((ignore (refute cfg ``T``); false)
-                        handle Interrupt => true)
+      Portable.finally
+        (fn () => Synchronized.change waiting (fn (n, _) => (n, true)))
+        (fn () => caller_result := ((ignore (refute cfg ``T``); false)
+                                    handle Interrupt => true)) ()
   in
     with_enabled [enabled] (fn () =>
       let
-        val start = Time.now ()
         val caller = Standard_Thread.fork
           {name = "selftest caller", stack_limit = NONE, interrupts = false}
           (fn () => Thread_Attributes.with_attributes
             Thread_Attributes.private_interrupts (fn _ => call ()))
-        val _ = Synchronized.guarded_access waiting
-          (fn n => if n >= 2 then SOME ((), n) else NONE)
-        val _ = Standard_Thread.interrupt_unsynchronized caller
+        val both = Synchronized.guarded_access waiting
+          (fn (n, ended) =>
+             if n >= 2 orelse ended then SOME (n >= 2, (n, ended)) else NONE)
+        val _ = if both then Standard_Thread.interrupt_unsynchronized caller
+                else ()
         val _ = Standard_Thread.join caller
       in
-        !caller_result andalso
-        Time.< (Time.- (Time.now (), start), Time.fromReal 10.0)
+        both andalso !caller_result andalso
+        Synchronized.value interrupted = 2
       end)
   end)
 
@@ -3353,7 +3361,8 @@ val _ = test "a backend's await of its own name returns at once"
   let
     val enabled = ref false
     fun run _ _ =
-      (Refute_Core.await_backend "selftest-self-await";
+      (Timeout.apply (Time.fromSeconds 30) Refute_Core.await_backend
+         "selftest-self-await";
        Unknown ["the await returned"])
     val _ = register_backend (stub "selftest-self-await" ~73 enabled run)
   in

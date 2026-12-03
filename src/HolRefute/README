@@ -35,10 +35,12 @@ counterexample reaching the highest certainty any selected backend
 declares reachable.  The native backends (random, exhaustive, narrowing)
 compile one at a time, and a backend's wait for another's compile is off
 its clock: its run can outlast its limit by the time the others
-compiled, which counts against their own limits.  A parallel call can so
-last up to its longest limit in preprocessing, again in admission, and
-in the run its longest limit plus the other native backends' limits,
-before cleanup.  This holds when nothing outside the call compiles
+compiled, which counts against their own limits.  Exhaustive's
+extraction also waits, off its clock, until random's extraction ends
+(or random's run, if random never extracts), which counts against
+random's limit.  A parallel call can so last up to its longest limit in
+preprocessing, again in admission, and in the run its longest limit plus
+the other native backends' limits, before cleanup.  This holds when nothing outside the call compiles
 natively at the same time: a native compile of another call in the same
 process, or a direct `Refute_QC.compile_selected`, adds its own length
 to the run.

@@ -226,7 +226,9 @@ signature Refute_Core = sig
   (* [await_backend name] waits off the running backend's clock until
      backend [name] of its call has run [settle_backend name] (as every
      backend does when it ends); it waits for nothing when [name] is the
-     running backend or doesn't run at once with it. *)
+     running backend or doesn't run at once with it.  Backends' awaits
+     must not form a cycle, or each waits for the other until the call
+     is interrupted. *)
   val settle_backend : string -> unit
   val await_backend : string -> unit
   (* The limit of the backend [name] in [config]. *)
