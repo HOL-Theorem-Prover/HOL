@@ -4806,6 +4806,15 @@ val mf_num3 = mf |> upd_card [(SOME ``:num``, [3]), (NONE, [1])]
    to it, cheap. *)
 fun never_genuine (Counterexample cexs) = not (List.exists is_genuine cexs)
   | never_genuine _ = true
+
+(* A true goal's [never_genuine] holds vacuously if preprocessing gives up,
+   so the soundness tests also need the solver to have finished a problem. *)
+fun solver_ran (Counterexample _) = true
+  | solver_ran outcome =
+      unknown_with "phase reached: solving" outcome andalso
+      not (unknown_with "finished 0," outcome)
+
+fun sound_and_solved outcome = never_genuine outcome andalso solver_ran outcome
 val mf_short = mf |> upd_timeout 10.0
 
 val _ = mf_test "circular presentations are not definitions" (fn () =>
@@ -4892,6 +4901,7 @@ local
   val zz_cnd_psimp_def = new_definition ("zz_cnd_psimp_def",
     ``zz_cnd_psimp (n : num) =
         if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8``)
+  val zz_lit_def = side "zz_lit"
   val zz_spec_spec = new_specification ("zz_spec_spec", ["zz_spec"],
     prove (``?f. !n : num. n < f n``, qexists_tac `SUC` >> simp []))
   val simps =
@@ -4921,7 +4931,10 @@ local
      prove (``zz_cnd_bool 0 = 5 /\ !b p : bool. (if b then p else p) = p``,
             simp [zz_cnd_bool_def]),
      prove (``zz_cnd_constr 0 = 5 /\ !x : num. SOME x = SOME x``,
-            simp [zz_cnd_constr_def])]
+            simp [zz_cnd_constr_def]),
+     prove (``zz_lit 0 = 5 /\ zz_lit 1 = 7 /\
+              !n. zz_lit (SUC (SUC n)) = 7``,
+            rw [zz_lit_def] >> metis_tac [DECIDE ``1 < 2n``])]
   val psimps =
     [prove (``!g x. ~(x = 0n) ==> zz_neg_psimp g = g 1``,
             simp [zz_neg_psimp_def]),
@@ -4970,9 +4983,12 @@ in
   val _ = mf_test "conditional clauses are not definitions" (fn () =>
     with_clauses (fn () =>
       List.all (fn config =>
-        List.all (never_genuine o refute config) true_goals)
+        List.all (sound_and_solved o refute config) true_goals)
         [mf |> upd_timeout 20.0, mf_num2 |> upd_timeout 20.0]))
-  val _ = mf_test "each clause a rejected set leaves out is reported once"
+  (* [zz_lit]'s set is sound; [1] is [NUMERAL (BIT1 ZERO)], whose head is
+     no constructor, and a literal pattern once rejected it. *)
+  val _ = mf_test
+    "each clause a rejected set leaves out is reported once, and no other"
     (fn () => with_clauses (fn () =>
       let
         val goal = ``zz_mixed 1 = 7``
@@ -4987,6 +5003,7 @@ in
         says first "not an unconditional" andalso
         not (String.isSubstring "zz_mixed is not used" second) andalso
         String.isSubstring "refute_simp clause of zz_cnd is not used" first
+        andalso not (String.isSubstring "zz_lit is not used" first)
       end))
   (* The clause filter above keeps premised user clauses out, so this one
      is put in the simp table straight away, under the specialization of
@@ -6038,7 +6055,7 @@ val _ = mf_test "Hilbert choice is guarded by scope" (fn () =>
    choice under a binder, and a choice whose [Eps_psimp] instance is a
    conditional definition kept whole by [pull_out_universal_constrs]. *)
 val _ = mf_test "Hilbert choice is sound on true goals" (fn () =>
-  List.all (never_genuine o refute (mf_num2 |> upd_timeout 20.0))
+  List.all (sound_and_solved o refute (mf_num2 |> upd_timeout 20.0))
     [``(?n : num. n > 5) ==> ($@ (\n : num. n > 5)) > 5``,
      ``($@ (\n : num. n < 2)) < 2``,
      ``!k : num. ($@ (\n : num. n > k)) > k``,

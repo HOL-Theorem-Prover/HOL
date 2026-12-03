@@ -270,10 +270,12 @@ when the tables are built rather than aborting harvesting.  A constant's
 acts only if every clause of every theorem contributing a clause to the
 constant is an unconditional equation whose left side applies a
 definable constant (not a built-in, constructor, `case` constant,
-inductive predicate or description) to variables and constructor
-patterns: otherwise every clause of those theorems is left out, reported
-at trace level 1, and each constant they key keeps its definition (or
-its specification).  A conditional clause is never a definition.
+inductive predicate or description) to variables, literals and
+constructor patterns.  A theorem with a clause that is not has all its
+clauses left out, and so is every clause, from any theorem, of each
+constant it keys; they are reported at trace level 1, and those
+constants keep their definitions (or their specifications).  A
+conditional clause is never a definition.
 `Eps_psimp` for `min$@` is the exception.  The clauses that do act
 replace the definition, so they must cover the constant: `f 0 = 1` alone
 leaves `f` free on every other argument, and a true goal such as

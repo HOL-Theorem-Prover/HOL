@@ -8076,38 +8076,23 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* A user clause set replaces a constant's definition only if every clause
      of the constant is an unconditional equation whose left side applies it
-     to variables and constructor patterns: definition mode omits quantifier
-     guards, which is sound for [lhs = rhs] alone, and a clause with a premise
-     says nothing outside it. One clause that is not, or one with no definable
-     constant at its head, leaves out every clause of its theorem and of each
-     constant that theorem keys: its other clauses alone would cover only part
-     of a constant. Registrations decide it, so it is made per call rather
-     than with the theory's tables. *)
-  fun is_constructor_const term =
-    Term.is_const term andalso
-    (registered_constructor term orelse
-     let val result_ty = #2 (boolSyntax.strip_fun (Term.type_of term))
-     in
-       not (is_codatatype result_ty) andalso
-       (case Refute_TypeBase.fetch result_ty of
-            SOME info => List.exists (Term.same_const term)
-                           (TypeBasePure.constructors_of info)
-          | NONE => false)
-     end)
-    handle HOL_ERR _ => false
+     to variables, literals and constructor patterns: definition mode omits
+     quantifier guards, which is sound for [lhs = rhs] alone, and a clause
+     with a premise says nothing outside it. One clause that is not, or one
+     with no definable constant at its head, leaves out every clause of its
+     theorem and of each constant that theorem keys: its other clauses alone
+     would cover only part of a constant. Registrations decide it, so it is
+     made per call rather than with the theory's tables. *)
+  fun is_pattern_leaf variables term =
+    List.exists (Term.aconv term) variables orelse is_numeral term orelse
+    is_char_literal term orelse is_word_literal term
 
-  fun is_pattern variables term =
-    List.exists (Term.aconv term) variables orelse
-    let val (head, arguments) = HolKernel.strip_comb term
-    in
-      is_constructor_const head andalso
-      List.all (is_pattern variables) arguments
-    end
+  val is_pattern = is_constructor_pattern_gen is_pattern_leaf
 
   fun is_definable_head registered_cases head =
     Term.is_const head andalso
     not (is_built_in_const head orelse is_never_unfold_const head orelse
-         is_constructor_const head orelse is_descr head orelse
+         is_nonfree_constr head orelse is_descr head orelse
          is_named_const {Thy = "pred_set", Name = "GSPEC"} head orelse
          Option.isSome (unencoded_word_op head) orelse
          List.exists (fn (key, _) => same_key key (const_key head))

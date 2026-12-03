@@ -417,8 +417,12 @@ its conditions.
 Three theorem attributes give the model finder equations that persist
 with the theory.  Each conjunct of the theorem, under its universal
 quantifiers, must be an equation `c t1 ... tn = u` for a constant
-`c`; `refute_simp` and `refute_psimp` also accept premises and the
-forms `c t1 ... tn` and `~(c t1 ... tn)`.
+`c`; `refute_simp` and `refute_psimp` also accept the forms
+`c t1 ... tn` and `~(c t1 ... tn)`.  A theorem acts only if none of
+its conjuncts has a premise and each applies its constant to
+variables, literals and constructor patterns; otherwise its
+conjuncts, and every other conjunct for the constants it names, are
+ignored, and the `"Refute"` trace reports them at level 1.
 
 | Attribute | Use of the conjuncts for `c` |
 |---|---|
