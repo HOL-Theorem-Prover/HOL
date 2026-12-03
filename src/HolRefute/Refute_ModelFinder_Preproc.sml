@@ -1945,13 +1945,22 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         end
       (* A harvested clause with a premise is never a definition: a definition
          omits its quantifiers' guards and holds vacuously on an argument with
-         no value, which is sound for [lhs = rhs] only. *)
+         no value, which is sound for [lhs = rhs] only. [Eps_psimp] is the
+         exception: [min$@] is guarded by [if ?x. P x then @P else unknown],
+         except on a Boolean domain or a provably empty predicate, where
+         [unfold_defs_in_term]'s choice branch says why no guard is needed. *)
       and add_eq_axiom depth axiom accumulator =
         let
-          val (_, body) = boolSyntax.strip_forall axiom
+          val (premises, conclusion) =
+            boolSyntax.strip_imp_only (#2 (boolSyntax.strip_forall axiom))
+          fun is_choice_clause () =
+            MFH.is_named_const {Thy = "min", Name = "@"}
+              (#1 (HolKernel.strip_comb
+                     (#1 (boolSyntax.dest_eq conclusion))))
+            handle HOL_ERR _ => false
         in
           add_axiom (is_constructor_pattern_formula axiom andalso
-                     not (boolSyntax.is_imp_only body))
+                     (null premises orelse is_choice_clause ()))
             depth axiom accumulator
         end
       (* The membership axiom [!a. P (rep a)]
