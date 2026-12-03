@@ -288,6 +288,7 @@ Bugs fixed
 
 -   In related work, a number of `handle _ => ...` occurrences (*e.g.*, in `ARITH_CONV`, `congLib`, and the dependent rewriting tactics in `dep_rewrite`) 
     were replaced with `handle HOL_ERR _ => ...`, making sure that `Interrupt` exceptions would not get caught inappropriately. 
+    HolSat's solver-output parser and the integer conditional preprocessor now also pass `Interrupt` through.
 
 New theories
 ------------
