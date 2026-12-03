@@ -26,17 +26,20 @@ fun satisfy_in_envs consts tms (tm1,envs) =
     fun unify env tm2 =
       let val new_env = simp_unify_terms_in_env consts tm1 tm2 env
       in
-        (* Unification keeps one binding per variable, so dereferencing
-           a bound variable returns its residue. *)
+        (* The unifier binds variables. A few bindings are cheaper to
+           check directly than through a free-variable set. *)
         case new_env of
             [] => []
           | [{redex,...}] => if var_occurs redex tm2 then [] else new_env
+          | [_,_] =>
+              List.filter (fn {redex,...} => not (var_occurs redex tm2))
+                new_env
           | _ =>
-              let val locals = free_vars tm2
+              let val locals = FVL [tm2] empty_varset
               in
-                if null locals then new_env
+                if HOLset.isEmpty locals then new_env
                 else List.filter (fn {redex,...} =>
-                       not (op_mem aconv redex locals)) new_env
+                       not (HOLset.member (locals, redex))) new_env
               end
       end
     fun scan env [] () = NONE

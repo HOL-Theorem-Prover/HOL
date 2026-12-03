@@ -33,8 +33,18 @@ fun occ [] v = (fn t => Term.var_occurs v t handle HOL_ERR _ => false)
 fun bind env v t = if occ env v t then failwith "occurs" else
    let
      val new_sub = v |-> subst env t;
-     val env' = map (fn {redex,residue} => (redex |-> (subst [new_sub] residue))) env
-   in  new_sub::env' end
+   in
+     (* Substitution checks the binding's type only when updating an
+        existing environment. *)
+     case env of
+         [] => [new_sub]
+       | _ =>
+           let val apply_binding = subst [new_sub]
+           in
+             new_sub :: map (fn {redex,residue} =>
+                               redex |-> apply_binding residue) env
+           end
+   end
 
 (*---------------------------------------------------------------------------
    The following code assumes things have been renamed.

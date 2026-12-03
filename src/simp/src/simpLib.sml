@@ -2357,9 +2357,13 @@ fun remove_ssfrags_with_controls _ [] _ = raise Conv.UNCHANGED
       (SS{history,limit,excluded,native_sources,...}) =
     let
       val removes = adds_named_frag names
-      (* A miss can leave the history in place. *)
-      val _ = List.exists removes history orelse raise Conv.UNCHANGED
-      val history' = List.filter (not o removes) history
+      (* Check the prefix once and copy it only if a fragment is removed. *)
+      fun remove_first _ [] = raise Conv.UNCHANGED
+        | remove_first n (item::rest) =
+            if removes item then
+              List.take (history,n) @ List.filter (not o removes) rest
+            else remove_first (n + 1) rest
+      val history' = remove_first 0 history
       val rebind = if not preserve then NONE else
         SOME (rebind_source_controls
           (fn () => source_index source_is_bounded native_sources))
@@ -3588,8 +3592,6 @@ type xsimptac_config =
      {base : simptac_config, concl_in_fixpoint : bool, imp_rebuild : bool,
       imp_premises : bool}
 
-fun same_goals (goals1,goals2) = boolSyntax.goals_eq goals1 goals2
-
 (* Apply a continuation independently to annotated goals, retaining all
    validation functions. *)
 fun map_annotated next annotated ctxt =
@@ -3865,16 +3867,15 @@ fun gen_global_simp_tac_with_bound traversal bound mode
                    val pass as (annotated,validation) =
                      counted_pass traversal base ss traversal_state
                        solver_context assumptions k goal ctxt
-                   val unchanged =
-                     same_goals (map #1 annotated,[goal])
-                   fun clear_change state =
-                     if unchanged then
-                       {last= ~1,structural=false,k= #k state,
-                        index= #index state}
-                     else state
                    val pass' =
-                     (map (fn (g,state) => (g,clear_change state)) annotated,
-                      validation)
+                     case annotated of
+                         [(g,state)] =>
+                           if (#last state <> ~1 orelse #structural state)
+                              andalso boolSyntax.goal_eq g goal then
+                             ([(g,{last= ~1,structural=false,k= #k state,
+                                    index= #index state})],validation)
+                           else pass
+                       | _ => pass
                  in
                    bind_annotated pass' after_pass ctxt
                  end
@@ -3883,9 +3884,13 @@ fun gen_global_simp_tac_with_bound traversal bound mode
                  if concl_in_fixpoint then
                    let
                      val result as (goals,_) = conclusion_tac goal ctxt
+                     val unchanged =
+                       case goals of
+                           [g] => boolSyntax.goal_eq g goal
+                         | _ => false
                      fun continue next = then_annotated result next ctxt
                    in
-                     if not (same_goals (goals,[goal])) then
+                     if not unchanged then
                        continue (fixpoint ~1)
                      else if #structural state then
                        continue (fixpoint ~1)

@@ -117,7 +117,8 @@ fun strip_ncomb 0 A tm = SOME (tm, A)
  * this function strips implications off a sub-congruence until
  * it is a relation (i.e. the rhs is a variable [is_result] accepts)
  * or it is no longer an implication (in which case the sub-congruence
- * is really a side condition.
+ * may be a side condition). The flag records an accepted bare result
+ * so the caller can avoid checking it again.
  *
  * ---------------------------------------------------------------------*)
 
@@ -125,12 +126,12 @@ fun strip_ncomb 0 A tm = SOME (tm, A)
 fun strip_imp_until_rel is_result tm =
   let val right = rand tm
   in
-    if is_var right andalso is_result right then ([],tm)
+    if is_var right andalso is_result right then ([],tm,true)
     else
       let
         val (x,y) = dest_imp tm
-        val (z,w) = strip_imp_until_rel is_result y
-      in (x::z,w) end handle HOL_ERR _ => ([],tm)
+        val (z,w,result) = strip_imp_until_rel is_result y
+      in (x::z,w,result) end handle HOL_ERR _ => ([],tm,false)
   end;
 
 (* ---------------------------------------------------------------------
@@ -155,18 +156,16 @@ fun strip_imp_until_rel is_result tm =
  * ---------------------------------------------------------------------*)
 
 fun beta_reduce_rebuilt nconds abstraction thm =
-  if not (is_abs abstraction) then thm
-  else
-    let
-      fun reduce term =
-        if aconv (rator term) abstraction then BETA_CONV term
-        else liteLib.failwith "beta_reduce_rebuilt"
-      fun rebuilt 0 = RAND_CONV (liteLib.DEPTH_CONV reduce)
-        | rebuilt n = RAND_CONV (rebuilt (n - 1))
-    in
-      CONV_RULE (rebuilt nconds) thm
-      handle HOL_ERR _ => thm | UNCHANGED => thm
-    end
+  let
+    fun reduce term =
+      if aconv (rator term) abstraction then BETA_CONV term
+      else liteLib.failwith "beta_reduce_rebuilt"
+    fun rebuilt 0 = RAND_CONV (liteLib.DEPTH_CONV reduce)
+      | rebuilt n = RAND_CONV (rebuilt (n - 1))
+  in
+    CONV_RULE (rebuilt nconds) thm
+    handle HOL_ERR _ => thm | UNCHANGED => thm
+  end
 
 (* ---------------------------------------------------------------------
  * CONGPROC : REFL -> congrule -> congproc
@@ -205,7 +204,7 @@ let
    val vars = free_vars (concl congrule')
    fun reprocess_flag assum = if is_var assum then false else true;
    val reprocess_flags =
-       map (map reprocess_flag o fst o
+       map (map reprocess_flag o #1 o
             strip_imp_until_rel (fn v => op_mem aconv v vars) o
             #2 o strip_forall)
            conditions
@@ -233,7 +232,8 @@ let
            val applied_names = applicable (rand conc) []
            val var_names = map (#1 o dest_var) vars
          in
-           fn genv =>
+           fn (genv,res) =>
+             is_abs res andalso
              let val name = #1 (dest_var genv)
              in not (mem name var_names) orelse mem name applied_names end
        end
@@ -284,7 +284,7 @@ in fn relation =>
               in the congruence (see subterms above) then it
               is a congruence condition *)
             val (ho_vars,bdy1) = strip_forall condition
-            val (assums,bdy2) = strip_imp_until_rel is_result bdy1
+            val (assums,bdy2,bare_result) = strip_imp_until_rel is_result bdy1
             fun discharge oper orig genv =
               let
                 val assum_thms = map ASSUME assums
@@ -333,7 +333,7 @@ in fn relation =>
                 val spec_match_thm = SPEC gen_abs_res (GEN genv match_thm)
                 val rebuilt_thm = MP spec_match_thm gen_abs_rewr_thm
                 val new_match_thm =
-                    if may_leave_redex genv then
+                    if may_leave_redex (genv,gen_abs_res) then
                       beta_reduce_rebuilt (n - 1) gen_abs_res rebuilt_thm
                     else rebuilt_thm
               in
@@ -352,10 +352,13 @@ in fn relation =>
         in
           case (SOME (dest_binop bdy2) handle HOL_ERR _ => NONE) of
               SOME (oper,orig,res) =>
-                let val genv = head_of res
-                in if is_result genv then discharge oper orig genv
-                   else side_condition ()
-                end
+                if bare_result then discharge oper orig res
+                else if is_comb res then
+                  let val genv = head_of res
+                  in if is_result genv then discharge oper orig genv
+                     else side_condition ()
+                  end
+                else side_condition ()
             | NONE => side_condition ()
         end
 
