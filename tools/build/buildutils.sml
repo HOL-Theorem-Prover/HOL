@@ -314,12 +314,21 @@ datatype cline_action =
        | Normal of ircd buildcline_dtype.final_options
 exception DoClean of string
 
+(* Rewrites the file only when the kernel changes: Holmakefiles depend on
+   its timestamp to regenerate kernel-specific sources. *)
 fun write_kernelid s =
   let
-    val strm = TextIO.openOut Holmake_tools.kernelid_fname
+    val fname = Holmake_tools.kernelid_fname
+    val contents = s ^ "\n"
+    val current =
+        let val strm = TextIO.openIn fname
+        in TextIO.inputAll strm before TextIO.closeIn strm end
+        handle IO.Io _ => ""
   in
-    TextIO.output(strm, s ^ "\n");
-    TextIO.closeOut strm
+    if current = contents then ()
+    else
+      let val strm = TextIO.openOut fname
+      in TextIO.output(strm, contents); TextIO.closeOut strm end
   end handle IO.Io _ => die "Couldn't write kernelid to HOLDIR"
 
 fun read_kernelid () =
