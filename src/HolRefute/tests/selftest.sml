@@ -1397,6 +1397,7 @@ val _ = test "a backend's clock stops while it waits, and runs out after"
   let
     val enabled = ref false
     val moved = ref false
+    val interrupted = ref false
     fun run _ _ =
       let
         val context =
@@ -1410,7 +1411,8 @@ val _ = test "a backend's clock stops while it waits, and runs out after"
       in
         moved := (Time.>= (shift, Time.fromReal 3.0) andalso
                   Time.<= (shift, waited));
-        OS.Process.sleep (Time.fromReal 30.0);
+        OS.Process.sleep (Time.fromReal 30.0)
+        handle Interrupt => (interrupted := true; raise Interrupt);
         Unknown ["no interrupt within 30 s"]
       end
     val _ = register_backend (stub "selftest-off-clock" ~68 enabled run)
@@ -1419,7 +1421,7 @@ val _ = test "a backend's clock stops while it waits, and runs out after"
       unknown_with "selftest-off-clock timed out"
         (refute (default_config |> quiet |> upd_timeout 2.0
                    |> only [RegisteredBackend "selftest-off-clock"]) ``T``)
-      andalso !moved)
+      andalso !moved andalso !interrupted)
   end)
 
 (* Interrupting the caller ends the waits off their clocks of backends
@@ -3328,6 +3330,7 @@ val _ = test "exhaustive's extraction starts once random's ends"
   (fn () =>
   let
     val holding = Synchronized.var "selftest compiler held" false
+    val held = Synchronized.var "selftest compiler taken" false
     val random_done = Synchronized.var "random extraction done" false
     val started = Synchronized.var "exhaustive started" (NONE : bool option)
     val _ = Thread.fork (fn () =>
@@ -3335,11 +3338,12 @@ val _ = test "exhaustive's extraction starts once random's ends"
         let val deadline = Time.+ (Time.now (), Time.fromReal 30.0)
         in
           Synchronized.change holding (K true);
+          Synchronized.change held (K true);
           ignore (Synchronized.timed_access started (K (SOME deadline))
             (fn NONE => NONE | some => SOME ((), some)));
           Synchronized.change holding (K false)
         end), [])
-    val _ = Synchronized.guarded_access holding
+    val _ = Synchronized.guarded_access held
       (fn true => SOME ((), true) | false => NONE)
     fun hold (Refute_Eval.Random _) =
           Portable.finally (fn () => Synchronized.change random_done (K true))
