@@ -58,7 +58,9 @@ local open byteTheory in end
    fourteenth is a backend's clock: its wait off the clock
    ([Refute_Core.off_the_clock]), called by the stub backends of "a
    backend's clock stops while it waits, and runs out after" and the test
-   after it, and the compiler's lock
+   after it, its wait for another backend ([Refute_Core.await_backend]),
+   called by "a backend's await of its own name returns at once", and the
+   compiler's lock
    ([Refute_EvalSML.Private.with_compiler_lock]), held by "a backend's
    wait for another's compile is off its clock" and "exhaustive's
    extraction starts once random's ends": no selftest goal has a
@@ -3306,28 +3308,32 @@ val _ = test "exhaustive's extraction waits for random's, off its clock"
   end)
 
 (* Random's extraction ending, not its backend, lets exhaustive's start:
-   the compiler is held here past both extractions, so random's backend
-   can't end before it is released. *)
+   the compiler is held here until exhaustive's extraction starts (or
+   30 s pass), so random's backend can't end before it. *)
 val _ = test "exhaustive's extraction starts once random's ends"
   (fn () =>
   let
     val holding = Synchronized.var "selftest compiler held" false
     val random_done = Synchronized.var "random extraction done" false
-    val started_held = Synchronized.var "exhaustive started, held" false
+    val started = Synchronized.var "exhaustive started" (NONE : bool option)
     val _ = Thread.fork (fn () =>
       Refute_EvalSML.Private.with_compiler_lock (fn () =>
-        (Synchronized.change holding (K true);
-         OS.Process.sleep (Time.fromReal 4.0);
-         Synchronized.change holding (K false))), [])
+        let val deadline = Time.+ (Time.now (), Time.fromReal 30.0)
+        in
+          Synchronized.change holding (K true);
+          ignore (Synchronized.timed_access started (K (SOME deadline))
+            (fn NONE => NONE | some => SOME ((), some)));
+          Synchronized.change holding (K false)
+        end), [])
     val _ = Synchronized.guarded_access holding
       (fn true => SOME ((), true) | false => NONE)
     fun hold (Refute_Eval.Random _) =
           Portable.finally (fn () => Synchronized.change random_done (K true))
             OS.Process.sleep (Time.fromReal 1.0)
       | hold Refute_Eval.Exhaustive =
-          Synchronized.change started_held (K
+          Synchronized.change started (K (SOME
             (Synchronized.value random_done andalso
-             Synchronized.value holding))
+             Synchronized.value holding)))
       | hold _ = ()
     val hook = Refute_EvalSML.Private.before_extract
     val _ = hook := hold
@@ -3337,7 +3343,24 @@ val _ = test "exhaustive's extraction starts once random's ends"
                    |> upd_substrate NativeSML |> upd_sequential false
                    |> upd_timeout 3.0)) arith
   in
-    Synchronized.value started_held andalso genuine_certified outcome
+    Synchronized.value started = SOME true andalso genuine_certified outcome
+  end)
+
+(* A backend never waits for itself: one awaiting its own name would wait
+   off its clock until it ended. *)
+val _ = test "a backend's await of its own name returns at once"
+  (fn () =>
+  let
+    val enabled = ref false
+    fun run _ _ =
+      (Refute_Core.await_backend "selftest-self-await";
+       Unknown ["the await returned"])
+    val _ = register_backend (stub "selftest-self-await" ~73 enabled run)
+  in
+    with_enabled [enabled] (fn () =>
+      unknown_with "the await returned"
+        (refute (default_config |> quiet |> upd_timeout 2.0
+                   |> only [RegisteredBackend "selftest-self-await"]) ``T``))
   end)
 
 (* Another backend's compile is off a backend's clock: random waits here

@@ -3157,6 +3157,7 @@ structure Refute_Core :> Refute_Core = struct
      own included. *)
   val active_concurrent_backends : string list Thread_Data.var =
     Thread_Data.var ()
+  val active_backend_name : string Thread_Data.var = Thread_Data.var ()
 
   (* [off_the_clock wait] runs [wait], a wait for another backend's
      work, with the running backend's clock stopped; outside a backend it
@@ -3326,7 +3327,8 @@ structure Refute_Core :> Refute_Core = struct
     Synchronized.change (settled ()) (fn names => name :: names)
 
   fun await_backend name =
-    if Lib.mem name
+    if Thread_Data.get active_backend_name <> SOME name andalso
+       Lib.mem name
          (Option.getOpt (Thread_Data.get active_concurrent_backends, []))
     then
       off_the_clock (fn () => Synchronized.guarded_access (settled ())
@@ -3363,6 +3365,7 @@ structure Refute_Core :> Refute_Core = struct
     in
     Refute_Session.bind context (fn () =>
     Thread_Data.setmp active_concurrent_backends (SOME concurrent) (fn () =>
+    Thread_Data.setmp active_backend_name (SOME (#name backend)) (fn () =>
     Thread_Data.setmp active_search_context (SOME search_context)
       (Portable.finally (fn () => settle_backend (#name backend)) (fn () =>
     let
@@ -3409,7 +3412,7 @@ structure Refute_Core :> Refute_Core = struct
       val _ = result_ref := SOME result
     in
       if decisive cfg ceiling result then SOME result else NONE
-    end)) ()) ()) ()
+    end)) ()) ()) ()) ()
     end
 
   fun unknown_results jobs =

@@ -225,8 +225,8 @@ signature Refute_Core = sig
   val off_the_clock : (unit -> 'a) -> 'a
   (* [await_backend name] waits off the running backend's clock until
      backend [name] of its call has run [settle_backend name] (as every
-     backend does when it ends); it waits for nothing when [name] doesn't
-     run at once with the running backend. *)
+     backend does when it ends); it waits for nothing when [name] is the
+     running backend or doesn't run at once with it. *)
   val settle_backend : string -> unit
   val await_backend : string -> unit
   (* The limit of the backend [name] in [config]. *)
