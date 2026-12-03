@@ -3774,6 +3774,32 @@ without moving point."
 (define-key hol-lsp-search-mode-map [mouse-2] 'hol-lsp-search-mouse-goto)
 (define-key hol-lsp-search-mode-map [follow-link] 'mouse-face)
 
+(defcustom hol-lsp-search-buttons t
+  "Whether *HOL Search* entries carry clickable `insert\=' and `copy\=' buttons.
+The keys `i\=' and `w\=' do the same thing and are unaffected; this is
+for a reader who would rather point at the action than remember it,
+as the VS Code pane's buttons are.  Nil leaves the entries as plain
+text."
+  :type 'boolean
+  :group 'hol)
+
+(defun hol-lsp--search-button (label command help)
+  "Insert a clickable LABEL that runs COMMAND on the theorem it sits in.
+COMMAND is called with the button's *own* position rather than with
+point: a click does not move point, so acting on point would act on
+whichever entry the reader last had the cursor in.
+
+`follow-link\=' makes mouse-1 do it, matching the location links,
+which are mouse-1 clickable through the mode map's `follow-link\='
+entry.  RET on the button works too -- `button-map\=' arrives as a
+text property and so takes precedence over the mode's own RET, which
+goes on visiting the source anywhere else in the entry."
+  (insert-text-button
+   (concat "[" label "]")
+   'action (lambda (b) (funcall command (button-start b)))
+   'follow-link t
+   'help-echo help))
+
 (defun hol-lsp--search-location (uri line)
   "How to show URI and LINE: the script's own name, and the line.
 The full path is what `hol-lsp-search-goto\=' needs and not what a
@@ -3805,9 +3831,15 @@ it and the second to know where to write."
                         (length hits) (if (= 1 (length hits)) "" "s")
                         (mapconcat #'identity selectors " ")))
         ;; Said once, at the top: a key nobody knows about is not an
-        ;; obvious way to get a name into a proof.
-        (insert (propertize "RET visit  w copy name  i insert name\n\n"
-                            'face 'shadow))
+        ;; obvious way to get a name into a proof.  The buttons say it
+        ;; themselves, so the line stops claiming to be the only way
+        ;; in when they are showing.
+        (insert (propertize
+                 (if hol-lsp-search-buttons
+                     "RET visit  w copy name  i insert name  \
+(or click a button)\n\n"
+                   "RET visit  w copy name  i insert name\n\n")
+                 'face 'shadow))
         (dolist (h hits)
           (let ((start (point))
                 (name (plist-get h :name))
@@ -3830,6 +3862,18 @@ it and the second to know where to write."
                          'mouse-face 'highlight
                          'help-echo (format "mouse-2: visit %s"
                                             (hol-lsp--uri-to-path uri))))))
+            ;; At the end of the heading line rather than on a row of
+            ;; their own: a hundred results would otherwise be a
+            ;; hundred extra lines to scroll past.
+            (when hol-lsp-search-buttons
+              (insert "  ")
+              (hol-lsp--search-button
+               "insert" #'hol-lsp-search-insert-name
+               "mouse-1: insert this name into the script searched from")
+              (insert " ")
+              (hol-lsp--search-button
+               "copy" #'hol-lsp-search-copy-name
+               "mouse-1: copy this name to the kill ring"))
             (insert "\n")
             ;; Before the statement rather than after it: what is
             ;; wrong with writing this one down is read in the same

@@ -1155,6 +1155,71 @@ message says what is wrong with it there."
       (kill-buffer buf)
       (kill-buffer origin))))
 
+;;; ---- the buttons -------------------------------------------------
+;; `i' and `w' stay; the buttons are for a reader who would rather
+;; point at the action than remember it, as the VS Code pane's are.
+
+(ert-deftest hol-lsp-search-entries-carry-buttons ()
+  "One pair per entry, and they really are buttons -- a `[insert]'
+that is only text would look identical and do nothing."
+  (let ((buf (hol-lsp-tests--search-fixture nil)))
+    (unwind-protect
+        (with-current-buffer buf
+          (goto-char (point-min))
+          (should (search-forward "[insert]" nil t))
+          (should (button-at (1- (point))))
+          (goto-char (point-min))
+          (should (search-forward "[copy]" nil t))
+          (should (button-at (1- (point))))
+          ;; Two entries in the fixture, so two of each.
+          (goto-char (point-min))
+          (should (= 2 (cl-loop while (search-forward "[insert]" nil t)
+                                count t))))
+      (kill-buffer buf))))
+
+(ert-deftest hol-lsp-search-button-acts-on-its-own-entry ()
+  "Clicking does not move point, so a button that acted on point
+would act on whichever entry the cursor was last left in.  Point is
+parked in the *second* entry and the *first* entry's button pushed."
+  (let* ((origin (generate-new-buffer " *script*"))
+         (buf (progn (with-current-buffer origin
+                       (setq buffer-file-name "/h/fooScript.sml"))
+                     (hol-lsp-tests--search-fixture origin))))
+    (unwind-protect
+        (with-current-buffer buf
+          ;; Park point in the second entry (the one named NOWHERE).
+          (goto-char (point-min))
+          (should (search-forward "NOWHERE" nil t))
+          (let ((parked (point))
+                (first-button (save-excursion
+                                (goto-char (point-min))
+                                (search-forward "[insert]")
+                                (1- (point)))))
+            (goto-char parked)
+            (push-button first-button)
+            (with-current-buffer origin
+              ;; ADD_COMM, from the first entry -- not NOWHERE.
+              (should (equal (buffer-string)
+                             "arithmeticTheory.ADD_COMM")))))
+      (kill-buffer buf)
+      (kill-buffer origin))))
+
+(ert-deftest hol-lsp-search-buttons-can-be-turned-off ()
+  "And then the entries are plain text again, keys unaffected."
+  (let ((hol-lsp-search-buttons nil))
+    (let ((buf (hol-lsp-tests--search-fixture nil)))
+      (unwind-protect
+          (with-current-buffer buf
+            (goto-char (point-min))
+            (should-not (search-forward "[insert]" nil t))
+            (goto-char (point-min))
+            (should-not (search-forward "click a button" nil t))
+            ;; The name is still carried, so `i' and `w' still work.
+            (goto-char (point-min))
+            (should (search-forward "m + n = n + m" nil t))
+            (should (hol-lsp--search-hit-at (point))))
+        (kill-buffer buf)))))
+
 (ert-deftest hol-lsp-search-origin-params-name-the-script-and-point ()
   "What lets the server answer any of the above: which script, and
 where in it the name would land."

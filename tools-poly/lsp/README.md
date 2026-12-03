@@ -1896,7 +1896,13 @@ has already opened, and qualified otherwise.  A hit the server flagged
 shows the flag in the results, under its name, and says it again in
 the message that confirms the insertion: see [Theorem
 search](#theorem-search-holsearch) for what `later`, `maskedBy` and
-`alsoIn` mean.  `RET` still visits where a theorem was proved.  The
+`alsoIn` mean.  Each entry also carries `[insert]` and `[copy]`
+buttons, which mouse-1 and `RET` both press — the same two actions for
+a reader who would rather point at them than remember a key, as the
+VS Code pane's buttons are.  `hol-lsp-search-buttons` to nil turns
+them off and leaves the entries as plain text; the keys are
+unaffected either way.  `RET` still visits where a theorem was proved
+anywhere else in the entry.  The
 Neovim plugin's picker has the same two on `<C-y>` and `<C-o>`
 (`search.keys` to rebind, or `false` to turn one off), marks a flagged
 row with a `!`, and spells the flag out when the key is pressed.
