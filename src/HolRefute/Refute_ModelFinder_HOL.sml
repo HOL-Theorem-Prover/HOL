@@ -1315,8 +1315,28 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           (definitions_of theory))) (oldest_first_theories ()))
     end
 
+  (* A conjunction under a user theorem's quantifiers is split into its
+     clauses: kept whole it is keyed under [/\] and never used, and the
+     per-constant rule could not see that a constant's set has more clauses
+     than the ones left standing. *)
+  fun split_clauses prop =
+    let
+      val (vars, body) = boolSyntax.strip_forall prop
+      fun close clause =
+        boolSyntax.list_mk_forall
+          (List.filter (fn v => Term.free_in v clause) vars, clause)
+    in
+      if boolSyntax.is_conj body then
+        List.concat (map (map close o split_clauses)
+                         (boolSyntax.strip_conj body))
+      else [prop]
+    end
+
+  fun theorem_clauses theorem =
+    List.concat (map split_clauses (clauses_of theorem))
+
   fun raw_theorem_set_props set =
-    rev (#getDB set ()) |> List.concat o map clauses_of
+    List.concat (map theorem_clauses (rev (#getDB set ())))
 
   (* def_table_for raises on a clause with no constant under the
      definition, and that aborts harvesting for the whole call.  A user
@@ -1327,10 +1347,16 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       (Refute_Core.Private.warn "Refute_ModelFinder_HOL" "make_tables"
          ("ignoring unkeyable " ^ label ^ " clause"); false)) props
 
+  (* Per theorem: its clauses, and whether none was dropped. *)
   fun theorem_set_props set label =
-    raw_theorem_set_props set
-    |> List.mapPartial (equationalize_term label)
-    |> keyable_props label
+    map (fn theorem =>
+      let
+        val raw = theorem_clauses theorem
+        val kept = raw |> List.mapPartial (equationalize_term label)
+                       |> keyable_props label
+      in
+        (kept, length kept = length raw)
+      end) (rev (#getDB set ()))
 
   fun user_simp_props presentations =
     standard_user_props presentations
@@ -1352,19 +1378,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           (raw_theorem_set_props Refute_Core.refute_unfold)
       val refute_simp_props =
         theorem_set_props Refute_Core.refute_simp "refute_simp"
-      val refute_simp_keys = map (#1 o pair_for_prop) refute_simp_props
-      fun is_refute_simp_key prop =
-        let val key = #1 (pair_for_prop prop)
-        in List.exists (same_key key) refute_simp_keys end
-      (* A refute_simp restatement replaces, rather than supplements, the
-         DefnBase equations for its head constant.  This is HOL4's static
-         counterpart of Isabelle's [nitpick_simp del]: retaining an old
-         SUC-pattern clause would make may_use_binary_ints reject the whole
-         definition despite the Suc-free restatement. *)
-      val simp_props =
-        List.filter (not o is_refute_simp_key)
-          (user_simp_props presentations) @ refute_simp_props
-      val psimp_props =
+      val refute_psimp_props =
         theorem_set_props Refute_Core.refute_psimp "refute_psimp"
       val choice_table = List.foldl (fn ((key, prop), table) =>
         KNametab.cons_list (key, prop) table) KNametab.empty
@@ -1372,8 +1386,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     in
       {def_tables = (def_table_for unfold_props,
                      def_table_for fallback_props),
-       simp_table = def_table_for simp_props,
-       psimp_table = def_table_for psimp_props,
+       user_simp_table = def_table_for (user_simp_props presentations),
+       refute_simp_props = refute_simp_props,
+       refute_psimp_props = refute_psimp_props,
        choice_spec_table = choice_table}
     end
 
@@ -1448,7 +1463,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   type tables =
     {def_tables : const_table * const_table,
-     simp_table : const_table, psimp_table : const_table,
+     user_simp_table : const_table,
+     refute_simp_props : (term list * bool) list,
+     refute_psimp_props : (term list * bool) list,
      choice_spec_table : term list KNametab.table}
 
   val tables_cache : (theory_stamp * tables) option Refute_Session.state =
@@ -7974,9 +7991,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* the tables and axiom list of a call, kept *)
   type context_fields =
-    {tables : {def_tables : const_table * const_table,
-               simp_table : const_table, psimp_table : const_table,
-               choice_spec_table : term list KNametab.table},
+    {tables : tables,
      nondefs : term list, nondef_table : const_table}
 
   val context_fields_key : context_fields Refute_Core.call_key =
@@ -8059,13 +8074,132 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        record_update = record_update, definition = definition}
     end
 
+  (* A user clause set replaces a constant's definition only if every clause
+     of the constant is an unconditional equation whose left side applies it
+     to variables and constructor patterns: definition mode omits quantifier
+     guards, which is sound for [lhs = rhs] alone, and a clause with a premise
+     says nothing outside it. One clause that is not, or one with no definable
+     constant at its head, leaves out every clause of its theorem and of each
+     constant that theorem keys: its other clauses alone would cover only part
+     of a constant. Registrations decide it, so it is made per call rather
+     than with the theory's tables. *)
+  fun is_constructor_const term =
+    Term.is_const term andalso
+    (registered_constructor term orelse
+     let val result_ty = #2 (boolSyntax.strip_fun (Term.type_of term))
+     in
+       not (is_codatatype result_ty) andalso
+       (case Refute_TypeBase.fetch result_ty of
+            SOME info => List.exists (Term.same_const term)
+                           (TypeBasePure.constructors_of info)
+          | NONE => false)
+     end)
+    handle HOL_ERR _ => false
+
+  fun is_pattern variables term =
+    List.exists (Term.aconv term) variables orelse
+    let val (head, arguments) = HolKernel.strip_comb term
+    in
+      is_constructor_const head andalso
+      List.all (is_pattern variables) arguments
+    end
+
+  fun is_definable_head registered_cases head =
+    Term.is_const head andalso
+    not (is_built_in_const head orelse is_never_unfold_const head orelse
+         is_constructor_const head orelse is_descr head orelse
+         is_named_const {Thy = "pred_set", Name = "GSPEC"} head orelse
+         Option.isSome (unencoded_word_op head) orelse
+         List.exists (fn (key, _) => same_key key (const_key head))
+           registered_cases)
+
+  fun is_pattern_clause registered_cases prop =
+    let val (variables, body) = boolSyntax.strip_forall prop
+    in
+      case Lib.total boolSyntax.dest_eq body of
+          SOME (left, _) =>
+            let val (head, arguments) = HolKernel.strip_comb left
+            in
+              is_definable_head registered_cases head andalso
+              List.all (is_pattern variables) arguments
+            end
+        | NONE => false
+    end
+
+  val reported_clauses : (string * term) list ref = ref []
+
+  fun report_unused label reason prop =
+    if not (Refute_Core.Private.enabled 1 andalso !Feedback.emit_MESG)
+       orelse
+       List.exists (fn (l, p) => l = label andalso Term.aconv p prop)
+         (!reported_clauses)
+    then ()
+    else
+      (Refute_Core.Private.say 1
+         (label ^ " clause of " ^
+          Parse.term_to_string (term_under_def prop) ^ " is not used: " ^
+          reason ^ ": " ^ Parse.term_to_string prop ^ "\n");
+       reported_clauses := (label, prop) :: !reported_clauses)
+
+  fun usable_user_clauses registered_cases label exempt theorems =
+    let
+      val key_of = #1 o pair_for_prop
+      fun usable prop =
+        exempt (key_of prop) orelse is_pattern_clause registered_cases prop
+      val rejected_keys =
+        List.concat (map (fn (props, complete) =>
+          if complete andalso List.all usable props then []
+          else map key_of props) theorems)
+      fun rejected prop = List.exists (same_key (key_of prop)) rejected_keys
+      val props = List.concat (map #1 theorems)
+    in
+      List.app (fn prop =>
+        if not (rejected prop) then ()
+        else report_unused label
+          (if usable prop then
+             "another clause of its theorem or of its constant is not an \
+             \unconditional pattern equation for a definable constant"
+           else "not an unconditional pattern equation for a definable \
+                \constant, so no clause of its theorem is used") prop) props;
+      List.filter (not o rejected) props
+    end
+
+  val user_tables_key : (const_table * const_table) Refute_Core.call_key =
+    Refute_Core.call_key ()
+
+  (* [min$@] has no definition to replace: its [refute_psimp] clause
+     [Eps_psimp] is conditional by nature, read only where
+     [unfold_defs_in_term] admits a description. *)
+  fun user_tables registered_cases user_simp_table refute_simp_props
+                  refute_psimp_props =
+    Refute_Core.call_memo user_tables_key (fn () =>
+      let
+        val simps = usable_user_clauses registered_cases "refute_simp"
+          (fn _ => false) refute_simp_props
+        val psimps = usable_user_clauses registered_cases "refute_psimp"
+          (same_key {Thy = "min", Name = "@"}) refute_psimp_props
+        (* A refute_simp restatement replaces, rather than supplements, the
+           DefnBase equations for its head constant: Isabelle's
+           [nitpick_simp del].  Retaining an old SUC-pattern clause would
+           make may_use_binary_ints reject the whole definition despite
+           the Suc-free restatement. *)
+        val simp_table = KNametab.fold (fn (key, clauses) =>
+          KNametab.update (key, clauses)) (def_table_for simps)
+          user_simp_table
+      in
+        (simp_table, def_table_for psimps)
+      end)
+
   fun make_context (mf : Refute_Core.mf_config) evals =
     let
-      val {tables = {def_tables, simp_table, psimp_table,
-                     choice_spec_table},
+      val {tables = {def_tables, user_simp_table, refute_simp_props,
+                     refute_psimp_props, choice_spec_table},
            nondefs, nondef_table} = empty_context_fields ()
-      val max_bisim_depth = List.foldl Int.max (~1) (#bisim_depth mf)
       val registered_cases = case_names ()
+      val (simp_table, psimp_table) =
+        user_tables registered_cases user_simp_table refute_simp_props
+          refute_psimp_props
+      val max_bisim_depth = List.foldl Int.max (~1) (#bisim_depth mf)
       val ersatz_table = current_ersatz_table ()
       val counts = {definitions = ref 0, registry_scans = ref 0,
                     equational_checks = ref 0}

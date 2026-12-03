@@ -1391,30 +1391,6 @@ Proof
   simp [zoo_simp_neg_def]
 QED
 
-(* Conditional [refute_simp] clauses, so the specialized definitions they
-   replace have premises; see "conditional definitions are not taken apart"
-   in the selftest. *)
-Definition zoo_cond_rhs_def:
-  zoo_cond_rhs (g : num -> bool) (x : num) (t : num list) =
-    if g x then x :: t else []
-End
-
-Theorem zoo_cond_rhs_clause[refute_simp]:
-  !g x t. g x ==> zoo_cond_rhs g x t = x :: t
-Proof
-  simp [zoo_cond_rhs_def]
-QED
-
-Definition zoo_cond_premise_def:
-  zoo_cond_premise (g : num -> num) (x : num) (t : num list) = g x
-End
-
-Theorem zoo_cond_premise_clause[refute_simp]:
-  !g x t. x :: t <> [] ==> zoo_cond_premise g x t = g x
-Proof
-  simp [zoo_cond_premise_def]
-QED
-
 (* [DefnBase] keys an equation by its left-hand side's head constant, so
    [zoo_hidden_pick]'s specification is registered against [zoo_hidden] and
    hides [zoo_hidden_def] -- the shape [pred_set]'s [GSPECIFICATION] gives

@@ -742,28 +742,6 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
   val is_constructor_pattern =
     MFH.is_constructor_pattern_gen is_bound_or_value_var
 
-  (* Pulled-out values are represented by free reserved variables in HOL4.
-     Count only their free occurrences: a same-named abstraction binder is
-     alpha-local and must neither be collected nor affect this count. *)
-  fun count_free_occurrences needle term =
-    let
-      val here = if Term.aconv needle term then 1 else 0
-    in
-      if Term.is_comb term then
-        let val (function, argument) = Term.dest_comb term
-        in here + count_free_occurrences needle function +
-           count_free_occurrences needle argument
-        end
-      else if Term.is_abs term then
-        let val (variable, body) = Term.dest_abs term
-        in
-          if Term.aconv needle variable then 0
-          else count_free_occurrences needle body
-        end
-      else
-        here
-    end
-
   fun destructible_constructor term =
     let
       val (head, arguments) = HolKernel.strip_comb term
@@ -854,10 +832,9 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
             boolSyntax.mk_eq
               (recurse bound false right,
                recurse bound false left)
-        else if axiom andalso is_value_var right andalso
-                not (Util.aconv_member right bound) andalso
-                count_free_occurrences right term = 1 then
-          boolSyntax.T
+        (* No equation is rewritten to [T] for its variable's sake: under a
+           negation it means no such thing.  One that is a premise is
+           dropped by [destroy_universal_equalities]. *)
         else
           case destructible_constructor right of
               SOME (constructor, arguments) =>
@@ -1951,9 +1928,26 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                 end
             end
         end
+      (* A harvested clause with a premise is never a definition: a definition
+         omits its quantifiers' guards and holds vacuously on an argument with
+         no value, which is sound for [lhs = rhs] only. [Eps_psimp] is the
+         exception: [min$@] is guarded by [if ?x. P x then @P else unknown],
+         except on a Boolean domain or a provably empty predicate, where
+         [unfold_defs_in_term]'s choice branch says why no guard is needed. *)
       and add_eq_axiom depth axiom accumulator =
-        add_axiom (is_constructor_pattern_formula axiom)
-          depth axiom accumulator
+        let
+          val (premises, conclusion) =
+            boolSyntax.strip_imp_only (#2 (boolSyntax.strip_forall axiom))
+          fun is_choice_clause () =
+            MFH.is_named_const {Thy = "min", Name = "@"}
+              (#1 (HolKernel.strip_comb
+                     (#1 (boolSyntax.dest_eq conclusion))))
+            handle HOL_ERR _ => false
+        in
+          add_axiom (is_constructor_pattern_formula axiom andalso
+                     (null premises orelse is_choice_clause ()))
+            depth axiom accumulator
+        end
       and add_maybe_def_axiom depth axiom accumulator =
         let val (_, body) = boolSyntax.strip_forall axiom
         in

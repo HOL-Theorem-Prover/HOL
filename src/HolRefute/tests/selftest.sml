@@ -4845,14 +4845,197 @@ val _ = mf_test "only sent equations close a definition cycle" (fn () =>
          not (List.exists (circular_reason "zoo_cyc_alias") cexs)
      | _ => false))
 
-(* A constructor pulled from a conditional definition's right side or
-   premises ranges over the atoms only, so [zoo_cond_rhs] was free where the
-   list it builds has no atom, and these true goals came back Genuine. *)
-val _ = mf_test "conditional definitions are not taken apart" (fn () =>
-  List.all (never_genuine o refute (mf_short |> upd_certify false))
-    [``!ps. EVERY (\(x, t). x < 5) ps ==>
-            EVERY (\(x, t). zoo_cond_rhs (\n. n < 5) x t <> []) ps``,
-     ``!ps. EVERY (\(x, t). zoo_cond_premise (\n. 0) x t = 0) ps``])
+(* A harvested clause with a premise was a
+   definition, and definitions omit guards and hold vacuously on an argument
+   with no value: [x = 0] under a negation was rewritten to [T], [x] had no
+   witness at card num = 1, [?z. 1 < z] was false at card num = 2, and
+   [zz_partial NONE] was substituted into the left side.  A user clause set
+   that is not all unconditional pattern equations also replaced the
+   constant's definition, leaving [zz_side 1] free, or [zz_mixed 1] beside
+   an unconditional clause, and clauses in a conjunction under [!n] were
+   never used, so [zz_split 0 = 1] alone replaced the definition.  So did
+   [zz_cnd 0 = 5] beside a conditional clause keyed under [COND], a
+   Boolean [COND] or a constructor in the same theorem.  Kernel evaluation
+   cannot refute these models. *)
+local
+  val zz_neg_premise_def = TotalDefn.Define
+    `zz_neg_premise (g : num -> num) = g 1`
+  val zz_partial_def = TotalDefn.Define `zz_partial (SOME (n : num)) = T`
+  val zz_unknown_lhs_def = TotalDefn.Define
+    `zz_unknown_lhs (h : num -> num) (x : bool) =
+       if x = zz_partial NONE then h 0 else 1`
+  val zz_nested_def = TotalDefn.Define
+    `zz_nested (h : num -> num) = if ?z : num. 1 < z then h 0 else 1`
+  val zz_side_def = TotalDefn.Define
+    `zz_side (n : num) = if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8`
+  val zz_raw_side_def = new_definition ("zz_raw_side_def",
+    ``zz_raw_side (n : num) =
+        if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8``)
+  val zz_neg_psimp_def = new_definition ("zz_neg_psimp_def",
+    ``zz_neg_psimp (g : num -> num) = g 1``)
+  val zz_nested_psimp_def = new_definition ("zz_nested_psimp_def",
+    ``zz_nested_psimp (h : num -> num) =
+        if ?z : num. 1 < z then h 0 else 1``)
+  fun side name = TotalDefn.Define [QUOTE (name ^
+    " (n : num) = if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8")]
+  val zz_mixed_def = side "zz_mixed"
+  val zz_disguised_def = side "zz_disguised"
+  val zz_shifted_def = side "zz_shifted"
+  val zz_raw_psimp_side_def = new_definition ("zz_raw_psimp_side_def",
+    ``zz_raw_psimp_side (n : num) =
+        if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8``)
+  val zz_split_def = TotalDefn.Define
+    `(zz_split 0 = 1n) /\ (zz_split (SUC n) = 2n)`
+  val zz_cnd_def = side "zz_cnd"
+  val zz_cnd_bool_def = side "zz_cnd_bool"
+  val zz_cnd_constr_def = side "zz_cnd_constr"
+  val zz_cnd_psimp_def = new_definition ("zz_cnd_psimp_def",
+    ``zz_cnd_psimp (n : num) =
+        if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8``)
+  val zz_spec_spec = new_specification ("zz_spec_spec", ["zz_spec"],
+    prove (``?f. !n : num. n < f n``, qexists_tac `SUC` >> simp []))
+  val simps =
+    [prove (``!g x. ~(x = 0n) ==> zz_neg_premise g = g 1``,
+            simp [zz_neg_premise_def]),
+     prove (``!h x. x = zz_partial NONE ==> zz_unknown_lhs h x = h 0``,
+            simp [zz_unknown_lhs_def]),
+     prove (``!h. (?z:num. 1 < z) ==> zz_nested h = h 0``,
+            simp [zz_nested_def]),
+     prove (``!n. n = 0 ==> zz_side n = 5``, simp [zz_side_def]),
+     prove (``!n. n = 0 ==> zz_raw_side n = 5``, simp [zz_raw_side_def]),
+     prove (``zz_mixed 0 = 5``, simp [zz_mixed_def]),
+     prove (``!n. ~(n = 0) ==> zz_mixed n = 7``,
+            rw [zz_mixed_def] >> metis_tac [DECIDE ``1 < 2n``]),
+     prove (``!n. (n = 0 ==> zz_disguised n = 5) = T``,
+            simp [zz_disguised_def]),
+     prove (``!n. zz_shifted (n + 1) = if ?z : num. 1 < z then 7 else 8``,
+            simp [zz_shifted_def]),
+     prove (``!n. n = 0 ==> (zz_spec n = 0 <=> F)``,
+            metis_tac [zz_spec_spec, DECIDE ``~(0n < 0)``]),
+     prove (``zz_split 0 = 1``, simp [zz_split_def]),
+     prove (``!n. zz_split (SUC n) = 2 /\ zz_split (SUC (SUC n)) = 2``,
+            simp [zz_split_def]),
+     prove (``zz_cnd 0 = 5 /\
+              !n. if n = 0 then zz_cnd n = 5 else zz_cnd n = 7``,
+            rw [zz_cnd_def] >> metis_tac [DECIDE ``1 < 2n``]),
+     prove (``zz_cnd_bool 0 = 5 /\ !b p : bool. (if b then p else p) = p``,
+            simp [zz_cnd_bool_def]),
+     prove (``zz_cnd_constr 0 = 5 /\ !x : num. SOME x = SOME x``,
+            simp [zz_cnd_constr_def])]
+  val psimps =
+    [prove (``!g x. ~(x = 0n) ==> zz_neg_psimp g = g 1``,
+            simp [zz_neg_psimp_def]),
+     prove (``!h. (?z:num. 1 < z) ==> zz_nested_psimp h = h 0``,
+            simp [zz_nested_psimp_def]),
+     prove (``!n. n = 0 ==> zz_raw_psimp_side n = 5``,
+            simp [zz_raw_psimp_side_def]),
+     prove (``zz_cnd_psimp 0 = 5 /\
+              !n. if n = 0 then zz_cnd_psimp n = 5 else zz_cnd_psimp n = 7``,
+            rw [zz_cnd_psimp_def] >> metis_tac [DECIDE ``1 < 2n``])]
+  fun with_clauses run =
+    let
+      val saved_simps = #getDB Refute_Core.refute_simp ()
+      val saved_psimps = #getDB Refute_Core.refute_psimp ()
+    in
+      Portable.finally
+        (fn () => (#temp_setDB Refute_Core.refute_simp saved_simps;
+                   #temp_setDB Refute_Core.refute_psimp saved_psimps))
+        (fn () =>
+           (#temp_setDB Refute_Core.refute_simp (simps @ saved_simps);
+            #temp_setDB Refute_Core.refute_psimp (psimps @ saved_psimps);
+            run ()))
+        ()
+    end
+  val true_goals =
+    [``zz_neg_premise (\n. n) = 1``,
+     ``!a. zz_neg_premise (\n. n + a) = 1 + a``,
+     ``?b. zz_unknown_lhs (\n. n) b = 0``,
+     ``zz_nested (\n. n) = 0``,
+     ``zz_side 1 = 7``,
+     ``zz_raw_side 1 = 7``,
+     ``zz_neg_psimp (\n. n) = 1``,
+     ``!a. zz_neg_psimp (\n. n + a) = 1 + a``,
+     ``zz_nested_psimp (\n. n) = 0``,
+     ``zz_mixed 1 = 7``,
+     ``zz_disguised 1 = 7``,
+     ``zz_shifted 0 = 5``,
+     ``zz_raw_psimp_side 1 = 7``,
+     ``0 < zz_spec 1``,
+     ``zz_split 1 = 2``,
+     ``zz_cnd 1 = 7``,
+     ``zz_cnd_bool 1 = 7``,
+     ``zz_cnd_constr 1 = 7``,
+     ``zz_cnd_psimp 1 = 7``]
+in
+  val _ = mf_test "conditional clauses are not definitions" (fn () =>
+    with_clauses (fn () =>
+      List.all (fn config =>
+        List.all (never_genuine o refute config) true_goals)
+        [mf |> upd_timeout 20.0, mf_num2 |> upd_timeout 20.0]))
+  val _ = mf_test "each clause a rejected set leaves out is reported once"
+    (fn () => with_clauses (fn () =>
+      let
+        val goal = ``zz_mixed 1 = 7``
+        val loud = mf |> upd_quiet false |> upd_timeout 5.0
+        val _ = refute (mf |> upd_timeout 5.0) goal
+        val (_, first) = capture 1 (fn () => refute loud goal)
+        val (_, second) = capture 1 (fn () => refute loud goal)
+        fun says text reason = String.isSubstring
+          ("refute_simp clause of zz_mixed is not used: " ^ reason) text
+      in
+        says first "another clause of its theorem" andalso
+        says first "not an unconditional" andalso
+        not (String.isSubstring "zz_mixed is not used" second) andalso
+        String.isSubstring "refute_simp clause of zz_cnd is not used" first
+      end))
+  (* The clause filter above keeps premised user clauses out, so this one
+     is put in the simp table straight away, under the specialization of
+     [zz_neg_premise] at [\n. n]. *)
+  val _ = mf_test "preprocessing keeps a premised clause as a premised axiom"
+    (fn () =>
+      let
+        val premised = ``!g x. ~(x = 0n) ==> zz_neg_premise g = g 1``
+        val result = ref (NONE : (term list * term list) option)
+        val saved = !Refute_ModelFinder_Preproc.preprocess_check
+        fun hook fresh _ negated _ =
+          if isSome (!result) then ()
+          else
+            let
+              val context = fresh ()
+              val table = #simp_table context
+              val _ = table := KNametab.update
+                (Refute_ModelFinder_HOL.const_key ``zz_neg_premise``,
+                 [premised]) (!table)
+              val (nondefs, defs, _, _, _, _) =
+                Refute_ModelFinder_Preproc.preprocess_formulas context []
+                  negated
+            in
+              result := SOME (nondefs, defs)
+            end
+        val _ = Refute_ModelFinder_Preproc.preprocess_check := hook
+        val _ = Portable.finally
+          (fn () => Refute_ModelFinder_Preproc.preprocess_check := saved)
+          (fn () => refute (mf_num2 |> upd_timeout 10.0)
+                      ``zz_neg_premise (\n. n) = 1``) ()
+        fun body term = #2 (boolSyntax.strip_forall term)
+        fun negated_premise term =
+          boolSyntax.is_imp_only (body term) andalso
+          boolSyntax.is_neg (#1 (boolSyntax.dest_imp_only (body term))) andalso
+          boolSyntax.is_eq
+            (boolSyntax.dest_neg (#1 (boolSyntax.dest_imp_only (body term))))
+      in
+        case !result of
+            SOME (nondefs, defs) =>
+              not (List.exists (boolSyntax.is_imp_only o body) defs) andalso
+              List.exists negated_premise nondefs
+          | NONE => false
+      end)
+  val _ = mf_test "false goals about conditional clauses are refuted"
+    (fn () => with_clauses (fn () =>
+      List.all (genuine o refute mf_num3)
+        [``zz_neg_premise (\n. n) = 0``, ``zz_nested (\n. n) = 1``,
+         ``zz_side 1 = 8``]))
+end
 
 (* Taking [$@ P = SOME n] apart left the constructor test with an unguarded
    [$@ P], free at a scope with no atom for [SOME n]. *)
@@ -5848,6 +6031,19 @@ val _ = mf_test "Hilbert choice is guarded by scope" (fn () =>
     not (genuine (refute (cfg |> upd_card [(NONE, [3])])
                          ``!z. ((\g. g (\x. x > z /\ x <= SUC z)) $@) <> 0``))
   end)
+
+(* [Eps_psimp] stays a definition although it
+   has a premise; only the per-occurrence guard on [min$@] keeps it sound.
+   True goals with the witnesses outside the scope, two in it, the
+   choice under a binder, and a choice whose [Eps_psimp] instance is a
+   conditional definition kept whole by [pull_out_universal_constrs]. *)
+val _ = mf_test "Hilbert choice is sound on true goals" (fn () =>
+  List.all (never_genuine o refute (mf_num2 |> upd_timeout 20.0))
+    [``(?n : num. n > 5) ==> ($@ (\n : num. n > 5)) > 5``,
+     ``($@ (\n : num. n < 2)) < 2``,
+     ``!k : num. ($@ (\n : num. n > k)) > k``,
+     ``EVERY (\k : num. ($@ (\n : num. n > k)) > k) ks``,
+     ``!f : num -> num. ($@ (\g. SOME g = SOME f)) = f``])
 
 val _ = mf_test "finite maps have models" (fn () =>
   refute mf flookup_goal |> cex_where (fn c => is_genuine c andalso
