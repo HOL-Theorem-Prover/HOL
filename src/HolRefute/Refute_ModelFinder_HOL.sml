@@ -1315,45 +1315,20 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           (definitions_of theory))) (oldest_first_theories ()))
     end
 
-  (* A [refute_simp] or [refute_psimp] theorem is split into clauses at
-     conjunctions, also under its quantifiers and premises, and at a
-     conditional conclusion, whose condition becomes a premise; quantifiers
-     after a premise move in front of it.  Kept whole, a clause is keyed
-     under [/\] or [COND] and never used, and the per-constant rule could
-     neither see that a constant's set has more clauses than the ones left
-     standing nor which constants a rejected clause speaks of. *)
+  (* A conjunction under a user theorem's quantifiers is split into its
+     clauses: kept whole it is keyed under [/\] and never used, and the
+     per-constant rule could not see that a constant's set has more clauses
+     than the ones left standing. *)
   fun split_clauses prop =
     let
       val (vars, body) = boolSyntax.strip_forall prop
-      val (premises, conclusion) = boolSyntax.strip_imp_only body
-      fun clause binders extra piece =
-        let val clause = boolSyntax.list_mk_imp (premises @ extra, piece)
-        in
-          split_clauses (boolSyntax.list_mk_forall
-            (List.filter (fn v => Term.free_in v clause) binders, clause))
-        end
+      fun close clause =
+        boolSyntax.list_mk_forall
+          (List.filter (fn v => Term.free_in v clause) vars, clause)
     in
-      if boolSyntax.is_forall conclusion andalso not (null premises) then
-        let
-          val (inner, core) = boolSyntax.strip_forall conclusion
-          val captured = Term.free_varsl premises
-          val fresh = rev (List.foldl (fn (v, taken) =>
-            (if List.exists (Term.aconv v) captured then
-               Term.variant (taken @ captured @ inner @ vars) v
-             else v) :: taken) [] inner)
-        in
-          clause (vars @ fresh) []
-            (Term.subst (ListPair.map (fn (redex, residue) =>
-               {redex = redex, residue = residue}) (inner, fresh)) core)
-        end
-      else if boolSyntax.is_conj conclusion then
-        List.concat (map (clause vars []) (boolSyntax.strip_conj conclusion))
-      else if boolSyntax.is_cond conclusion then
-        let val (condition, yes, no) = boolSyntax.dest_cond conclusion
-        in
-          clause vars [condition] yes @
-          clause vars [boolSyntax.mk_neg condition] no
-        end
+      if boolSyntax.is_conj body then
+        List.concat (map (map close o split_clauses)
+                         (boolSyntax.strip_conj body))
       else [prop]
     end
 
@@ -1372,7 +1347,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       (Refute_Core.Private.warn "Refute_ModelFinder_HOL" "make_tables"
          ("ignoring unkeyable " ^ label ^ " clause"); false)) props
 
-  (* Per theorem: its clauses, and whether none was dropped. *)
+  (* Per theorem: the clauses kept, and all its clauses. *)
   fun theorem_set_props set label =
     map (fn theorem =>
       let
@@ -1380,7 +1355,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         val kept = raw |> List.mapPartial (equationalize_term label)
                        |> keyable_props label
       in
-        (kept, length kept = length raw)
+        (kept, raw)
       end) (rev (#getDB set ()))
 
   fun user_simp_props presentations =
@@ -1489,8 +1464,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   type tables =
     {def_tables : const_table * const_table,
      user_simp_table : const_table,
-     refute_simp_props : (term list * bool) list,
-     refute_psimp_props : (term list * bool) list,
+     refute_simp_props : (term list * term list) list,
+     refute_psimp_props : (term list * term list) list,
      choice_spec_table : term list KNametab.table}
 
   val tables_cache : (theory_stamp * tables) option Refute_Session.state =
@@ -8105,9 +8080,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      quantifier guards, which is sound for [lhs = rhs] alone, and a clause
      with a premise says nothing outside it. One clause that is not, or one
      with no definable constant at its head, leaves out every clause of its
-     theorem and of each constant that theorem keys: its other clauses alone
-     would cover only part of a constant. Registrations decide it, so it is
-     made per call rather than with the theory's tables. *)
+     theorem and of each constant that theorem keys or mentions: its other
+     clauses alone would cover only part of a constant. Registrations
+     decide it, so it is made per call rather than with the theory's
+     tables. *)
   fun is_pattern_leaf variables term =
     List.exists (Term.aconv term) variables orelse is_numeral term orelse
     is_char_literal term orelse wordsSyntax.is_word_literal term
@@ -8156,10 +8132,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun is_usable registered_cases exempt prop =
     exempt (clause_key prop) orelse is_pattern_clause registered_cases prop
 
-  fun rejected_keys usable theorems =
-    List.concat (map (fn (props, complete) =>
-      if complete andalso List.all usable props then []
-      else map clause_key props) theorems)
+  (* A rejected theorem takes with it every definable constant it mentions,
+     whatever the shape of the clause that speaks of it. *)
+  fun rejected_keys registered_cases usable theorems =
+    List.concat (map (fn (kept, raw) =>
+      if length kept = length raw andalso List.all usable kept then []
+      else
+        map clause_key kept @
+        map const_key (List.concat (map (HolKernel.find_terms
+          (is_definable_head registered_cases)) raw))) theorems)
 
   fun usable_user_clauses label exempt usable rejected_keys theorems =
     let
@@ -8198,8 +8179,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
            a [refute_simp] clause left beside a rejected [refute_psimp] one
            would replace the definition on its own. *)
         val rejected =
-          rejected_keys usable_simp refute_simp_props @
-          rejected_keys usable_psimp refute_psimp_props
+          rejected_keys registered_cases usable_simp refute_simp_props @
+          rejected_keys registered_cases usable_psimp refute_psimp_props
         val simps = usable_user_clauses "refute_simp" never usable_simp
           rejected refute_simp_props
         val psimps = usable_user_clauses "refute_psimp" choice usable_psimp

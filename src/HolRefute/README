@@ -261,13 +261,12 @@ stays in the raw definition, which `raw_standard_props` skips for a
 constant that has a DefnBase presentation.  A goal whose truth depends
 on the completed value can therefore get a spurious counterexample, as
 in Nitpick.  A `refute_simp` or `refute_psimp` theorem is split into
-clauses at every conjunction, also under its quantifiers and premises,
-and at a conditional conclusion, whose condition becomes a premise; a
-`refute_unfold` theorem only at its top-level conjunctions.  Each
-clause is keyed on the head constant under its conclusion, looking
-through a negation; one with no constant head is dropped with a warning
-when the tables are built rather than aborting harvesting.  A
-constant's `refute_simp` clauses replace its DefnBase equations, and its
+clauses at every conjunction, also under its quantifiers; a
+`refute_unfold` theorem only at its top-level conjunctions.  Each clause
+is keyed on the head constant under its conclusion, looking through a
+negation; one with no constant head is dropped with a warning when the
+tables are built rather than aborting harvesting.  A constant's
+`refute_simp` clauses replace its DefnBase equations, and its
 `refute_psimp` clauses stand in for a constant with neither.  Either set
 acts only if every clause of every theorem contributing a clause to the
 constant is an unconditional equation whose left side applies a
@@ -275,9 +274,9 @@ definable constant (not a built-in, constructor, `case` constant,
 inductive predicate, description, `GSPEC` or word operation with no
 encoding) to variables, literals and constructor patterns.  A theorem
 with a clause that is not has all its clauses left out, and so is every
-clause, from any theorem, of each constant it keys; they are reported at
-trace level 1, and those constants keep their definitions (or their
-specifications).  A conditional clause is never a definition.
+clause, from any theorem, of each constant it keys or mentions; they are
+reported at trace level 1, and those constants keep their definitions
+(or their specifications).  A conditional clause is never a definition.
 `refute_psimp` clauses for `min$@`, such as `Eps_psimp`, are exempt, and
 a rejected theorem never takes them with it.  The clauses that do act
 replace the definition, so they must cover the constant: `f 0 = 1` alone
