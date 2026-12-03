@@ -84,8 +84,12 @@ signature Refute_ModelFinder_Nut = sig
     nut list * rep NameTable.table
   val choose_reps_for_all_sels :
     scope -> rep NameTable.table -> nut list * rep NameTable.table
+  (* The kind of formula a nut is: a
+     nondefinition, a definition (its quantifiers omit their guards) or a
+     typedef's membership axiom (its outer quantifier alone does). *)
+  datatype formula_mode = NonDef | Def | OuterForall
   val choose_reps_in_nut :
-    scope -> bool -> rep NameTable.table -> bool -> nut -> nut
+    scope -> bool -> rep NameTable.table -> formula_mode -> nut -> nut
   (* The same pass over a cache of canonical
      nuts: it runs on the DAG, and [share_nut] turns the result into a
      tree with let bindings that [expand_shared] undoes. *)
@@ -93,7 +97,8 @@ signature Refute_ModelFinder_Nut = sig
   val new_cache : unit -> cache
   val cache_stats : cache -> {nodes : int, calls : int, hits : int}
   val choose_reps_in_nut_shared :
-    cache -> scope -> bool -> rep NameTable.table -> bool -> nut -> nut
+    cache -> scope -> bool -> rep NameTable.table -> formula_mode -> nut ->
+    nut
   val share_nut : cache -> nut -> nut
   val expand_shared : nut -> nut
   val dag_size : cache -> nut -> int * IntInf.int

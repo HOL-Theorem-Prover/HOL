@@ -1897,39 +1897,50 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
          decide exactly what the old linear Term.aconv scans decided.  The
          lists stay for output order; the sets carry the membership tests. *)
       val no_terms = HOLset.empty Term.compare
-      fun add_axiom definitional depth axiom
-            (seen, definitions, def_set, nondefinitions, nondef_set) =
+      (* A typedef's membership axiom is a kind
+         of its own: see [add_typedef_axiom]. *)
+      datatype kind = Definition | Nondefinition | Typedef
+      (* FIXME: why ~1?  This exactly mirrors Nitpick's axiom-side
+         skolemization depth. *)
+      val skolemize = skolemize_term_with_origins [] context ~1
+      fun add_axiom definitional depth axiom accumulator =
+        add_base (if definitional then Definition else Nondefinition) depth
+          (skolemize (MFH.unfold_defs_in_term context axiom)) accumulator
+      and add_base kind depth base
+            (accumulator as (seen, definitions, def_set, nondefinitions,
+                             nondef_set, typedefs, typedef_set)) =
         let
-          (* FIXME: why ~1?  This exactly mirrors Nitpick's axiom-side
-             skolemization depth. *)
-          val base = axiom
-            |> MFH.unfold_defs_in_term context
-            |> skolemize_term_with_origins [] context ~1
-          val target = if definitional then def_set else nondef_set
+          val target =
+            case kind of
+                Definition => def_set
+              | Nondefinition => nondef_set
+              | Typedef => typedef_set
         in
           if is_trivial_equation base orelse HOLset.member (target, base) then
-            (seen, definitions, def_set, nondefinitions, nondef_set)
+            accumulator
           else
             let
               val normalized = specialize_consts_in_term context
-                definitional depth base
+                (kind = Definition) depth base
             in
               if HOLset.member (target, normalized) then
-                (seen, definitions, def_set, nondefinitions, nondef_set)
+                accumulator
               else
-                let
-                  val accumulator =
-                    if definitional then
-                      (seen, normalized :: definitions,
-                       HOLset.add (def_set, normalized),
-                       nondefinitions, nondef_set)
-                    else
-                      (seen, definitions, def_set,
-                       normalized :: nondefinitions,
-                       HOLset.add (nondef_set, normalized))
-                in
-                  add_axioms_for_term (depth + 1) [] normalized accumulator
-                end
+                add_axioms_for_term (depth + 1) [] normalized
+                  (case kind of
+                       Definition =>
+                         (seen, normalized :: definitions,
+                          HOLset.add (def_set, normalized),
+                          nondefinitions, nondef_set, typedefs, typedef_set)
+                     | Nondefinition =>
+                         (seen, definitions, def_set,
+                          normalized :: nondefinitions,
+                          HOLset.add (nondef_set, normalized),
+                          typedefs, typedef_set)
+                     | Typedef =>
+                         (seen, definitions, def_set, nondefinitions,
+                          nondef_set, normalized :: typedefs,
+                          HOLset.add (typedef_set, normalized)))
             end
         end
       (* A harvested clause with a premise is never a definition: a definition
@@ -1943,11 +1954,22 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                      not (boolSyntax.is_imp_only body))
             depth axiom accumulator
         end
-      and add_maybe_def_axiom depth axiom accumulator =
-        let val (_, body) = boolSyntax.strip_forall axiom
+      (* The membership axiom [!a. P (rep a)]
+         omits the guard of [a] alone, which ranges over the represented
+         values; a quantifier of [P] keeps its guard, and an equality of
+         [P] is not a definitional one.  Unless [a] stays bound, [P] does
+         not mention it, and the axiom is an ordinary nondefinition. *)
+      and add_typedef_axiom depth axiom accumulator =
+        let
+          fun binds term =
+            case Lib.total boolSyntax.dest_forall term of
+                SOME (variable, body) => Term.free_in variable body
+              | NONE => false
+          val unfolded = MFH.unfold_defs_in_term context axiom
+          val base = skolemize unfolded
         in
-          add_axiom (not (boolSyntax.is_imp_only body))
-            depth axiom accumulator
+          add_base (if binds unfolded andalso binds base then Typedef
+                    else Nondefinition) depth base accumulator
         end
       and add_axioms_for_type depth ty accumulator =
         let
@@ -1975,7 +1997,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           else if MFH.is_typedef ty then
             let
               val with_membership = List.foldl (fn (axiom, result) =>
-                add_maybe_def_axiom depth axiom result) with_arguments
+                add_typedef_axiom depth axiom result) with_arguments
                 (MFH.optimized_typedef_axioms ty)
             in
               case MFH.typedef_for_type ty of
@@ -1989,7 +2011,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         end
       and add_axioms_for_term depth bound term
             (accumulator as
-               (seen, definitions, def_set, nondefinitions, nondef_set)) =
+               (seen, definitions, def_set, nondefinitions, nondef_set,
+                typedefs, typedef_set)) =
         if Term.is_const term orelse is_special_var term orelse
            is_generated_const term then
           let val already = HOLset.member (seen, term)
@@ -2004,7 +2027,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
               let
                 val next =
                   (HOLset.add (seen, term), definitions, def_set,
-                   nondefinitions, nondef_set)
+                   nondefinitions, nondef_set, typedefs, typedef_set)
                 val with_axioms =
                   if MFH.is_rep_fun term then
                     let
@@ -2063,7 +2086,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                 (case lookup_def term of
                      SOME axiom => add_axiom true depth axiom
                        (HOLset.add (seen, term), definitions, def_set,
-                        nondefinitions, nondef_set)
+                        nondefinitions, nondef_set, typedefs, typedef_set)
                    | NONE => accumulator)
           in
             add_axioms_for_type depth (Term.type_of term)
@@ -2091,14 +2114,14 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           (MFN.mk_eval serial (Term.type_of term), term)
       val eval_axioms = map eval_axiom (Lib.enumerate 0 evals)
       val initial = add_axioms_for_term 1 [] negated
-        (no_terms, [], no_terms, [], no_terms)
+        (no_terms, [], no_terms, [], no_terms, [], no_terms)
       val with_assumptions = List.foldr
         (fn (axiom, result) => add_axiom false 1 axiom result)
         initial nondef_assumptions
       val with_evals = List.foldr
         (fn (axiom, result) => add_axiom true 1 axiom result)
         with_assumptions eval_axioms
-      val (final_seen, definitions, _, selected_nondefs, _) =
+      val (final_seen, definitions, _, selected_nondefs, _, typedefs, _) =
         if user_axioms = SOME true then
           List.foldl (fn (axiom, result) =>
             add_axiom false 1 axiom result) with_evals mono_nondefs
@@ -2110,7 +2133,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         user_axioms = SOME true orelse null mono_nondefs
     in
       (negated :: selected_nondefs, definitions @ congruence_axioms,
-       got_all_mono_user_axioms, null poly_nondefs)
+       typedefs, got_all_mono_user_axioms, null poly_nondefs)
     end
 
   fun uncurry_prefix_for count prefix =
@@ -2573,7 +2596,9 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
     let val result = box_fun_and_pair_core context def shared original
     in (!box_check) context def shared original result; result end
 
-  fun do_tail context def destroy_constrs term =
+  (* With [keep_outer_forall], the quantifier
+     passes run under the outer [!a] and leave it outermost. *)
+  fun do_tail context def keep_outer_forall destroy_constrs term =
     let
       val destroyed_sets = destroy_set_Collect term
       val pulled =
@@ -2583,16 +2608,20 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           |> pull_out_existential_constrs context
         else
           destroyed_sets
+      val simplified = pulled
+        |> destroy_pulled_out_constrs context def destroy_constrs
+        |> curry_assms
+        |> destroy_universal_equalities
+        |> destroy_existential_equalities
+        |> simplify_constrs_and_sels context
+      val move_quantifiers = push_quantifiers_inward o distribute_quantifiers
+      val moved =
+        if keep_outer_forall andalso boolSyntax.is_forall simplified then
+          let val (variable, body) = boolSyntax.dest_forall simplified
+          in boolSyntax.mk_forall (variable, move_quantifiers body) end
+        else move_quantifiers simplified
     in
-      pulled
-      |> destroy_pulled_out_constrs context def destroy_constrs
-      |> curry_assms
-      |> destroy_universal_equalities
-      |> destroy_existential_equalities
-      |> simplify_constrs_and_sels context
-      |> distribute_quantifiers
-      |> push_quantifiers_inward
-      |> close_form_boxed context
+      close_form_boxed context moved
     end
 
   (* A test sees each preprocessed problem: it is
@@ -2600,7 +2629,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
      context that was used, the negated goal and the result. *)
   val preprocess_check :
     ((unit -> context) -> context -> term ->
-     term list * term list * term list * bool * bool * bool -> unit) ref =
+     term list * term list * term list * term list * bool * bool * bool ->
+     unit) ref =
     ref (fn _ => fn _ => fn _ => fn _ => ())
 
   (* The passes of preprocessing report to
@@ -2641,7 +2671,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       val prepared = specialize_consts_in_term context false 0 skolemized
       (* a pass reports before it starts *)
       val _ = pass "collecting axioms"
-      val (nondefinitions, definitions, got_all_mono_user_axioms,
+      val (nondefinitions, definitions, typedefs, got_all_mono_user_axioms,
            no_poly_user_axioms) =
         axioms_for_term context assumptions prepared
       val _ = pass ("choosing binary integers over " ^
@@ -2660,13 +2690,14 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
          grows in lockstep provides.  A forced [binary_ints] still wins in
          every case; the encoder then refuses the word or char operation by
          name, and reaches the typedef only at a hand-named [card num]. *)
-      val all_axioms = nondefinitions @ definitions
+      val all_axioms = nondefinitions @ definitions @ typedefs
       val vetoes_binarization = MFH.binarization_veto_test ()
       val binarize =
         case binary_ints of
             SOME false => false
           | _ =>
-              List.all (may_use_binary_ints false) nondefinitions andalso
+              List.all (may_use_binary_ints false)
+                (nondefinitions @ typedefs) andalso
               List.all (may_use_binary_ints true) definitions andalso
               (binary_ints = SOME true orelse
                (List.exists should_use_binary_ints all_axioms andalso
@@ -2717,7 +2748,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       val shared_variables =
         if box then
           List.concat (map (Term.free_vars o before_box)
-            (nondefinitions @ needed_terms))
+            (nondefinitions @ typedefs @ needed_terms))
         else []
       fun do_middle definitional term =
         if box then
@@ -2734,19 +2765,23 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           | NONE => []
       (* the axioms and definitions are counted *)
       val nondefinitions' = map_counted "boxing the axioms" (fn term =>
-        do_tail context false destroy_constrs (do_middle false term))
+        do_tail context false false destroy_constrs (do_middle false term))
         nondefinitions
       val definitions' = map_counted "boxing the definitions" (fn term =>
-        do_tail context true destroy_constrs (do_middle true term))
+        do_tail context true false destroy_constrs (do_middle true term))
         definitions
+      val typedefs' = map_counted "boxing the typedef axioms" (fn term =>
+        do_tail context false true destroy_constrs (do_middle false term))
+        typedefs
       (* the box invariant is checked on the result *)
       val _ = pass "checking the box invariant"
       (* nothing is boxed when the configuration turns boxing off *)
       val _ = if box then MFH.check_boxed_binders
-                (nondefinitions' @ definitions' @ need_ts) else ()
+                (nondefinitions' @ definitions' @ typedefs' @ need_ts)
+              else ()
     in
-      (nondefinitions', definitions', need_ts, got_all_mono_user_axioms,
-       no_poly_user_axioms, binarize)
+      (nondefinitions', definitions', typedefs', need_ts,
+       got_all_mono_user_axioms, no_poly_user_axioms, binarize)
     end
 
   (* the unnoted form *)

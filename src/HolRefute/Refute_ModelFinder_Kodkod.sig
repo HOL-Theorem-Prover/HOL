@@ -22,6 +22,7 @@ signature Refute_ModelFinder_Kodkod = sig
      nonsel_names : nut list,
      nondef_us : nut list,
      def_us : nut list,
+     typedef_us : nut list,
      need_us : nut list}
   (* Raises Refute_ModelFinder_Util.TOO_LARGE/TOO_SMALL if assembly still cannot
      fit after the existing offset retry. *)

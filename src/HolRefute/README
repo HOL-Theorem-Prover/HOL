@@ -254,6 +254,11 @@ computed.  A carrier below its exact size never supports
 `NoCounterexample`, nor does a table entry HOL leaves unspecified
 (`word_log2 0w`).
 A typedef over `:num` or `:int` also disables smart binarization.
+A typedef's membership axiom `!a. P (rep a)` is a formula of its own:
+only the quantifier over `a` omits its guard, while `P`'s quantifiers
+keep theirs, as in any other axiom, and its equalities stay ordinary
+ones.  Read as a definition, a typedef such as `\x. x = 0 \/ !n. n < 2`
+gave true goals genuine models.
 
 Only the equations a user wrote are harvested for a function: HOL4
 completes a non-exhaustive pattern set with `ARB`, but that completion

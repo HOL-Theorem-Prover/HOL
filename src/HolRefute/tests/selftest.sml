@@ -444,11 +444,13 @@ val _ = Refute_ModelFinder_Preproc.preprocess_check :=
     in
       preprocess_compared := !preprocess_compared + 1;
       if (case expected of
-              SOME (nondefs, defs, needs, mono, poly, binarize) =>
+              SOME (nondefs, defs, typedefs, needs, mono, poly, binarize) =>
                 (case result of
-                     (nondefs', defs', needs', mono', poly', binarize') =>
+                     (nondefs', defs', typedefs', needs', mono', poly',
+                      binarize') =>
                        same_terms (nondefs, nondefs') andalso
                        same_terms (defs, defs') andalso
+                       same_terms (typedefs, typedefs') andalso
                        same_terms (needs, needs') andalso
                        mono = mono' andalso poly = poly' andalso
                        binarize = binarize')
@@ -4842,6 +4844,12 @@ fun solver_ran (Counterexample cexs) = not (List.all from_liberal cexs)
            | _ => false)) (reasons_of outcome)
 
 fun sound_and_solved outcome = never_genuine outcome andalso solver_ran outcome
+(* A search that finished with no model, Potential ones discarded: replay
+   dropping a sound model it contradicts, or a timeout, ends otherwise. *)
+fun no_sound_model config goal =
+  case refute (upd_genuine_only true config) goal of
+      NoCounterexample => true
+    | outcome => bounds_clean outcome
 val mf_short = mf |> upd_timeout 10.0
 
 val _ = mf_test "circular presentations are not definitions" (fn () =>
@@ -5017,7 +5025,7 @@ in
               val _ = table := KNametab.update
                 (Refute_ModelFinder_HOL.const_key ``zz_neg_premise``,
                  [premised]) (!table)
-              val (nondefs, defs, _, _, _, _) =
+              val (nondefs, defs, _, _, _, _, _) =
                 Refute_ModelFinder_Preproc.preprocess_formulas context []
                   negated
             in
@@ -5057,6 +5065,48 @@ val _ = mf_test "a choice of a constructed value keeps its guard" (fn () =>
     [mf_wide |> upd_timeout 10.0, mf_short |> upd_card [(NONE, [1, 2, 3, 4])],
      mf_num2 |> upd_timeout 10.0, mf_num3 |> upd_timeout 10.0] andalso
   genuine_certified (refute mf ``!n. ($@ (\x. x = SOME (n:num))) = SOME 0``))
+
+(* A typedef's membership axiom [!a. P (rep a)] omits the guard of [a]
+   alone: as a definition it omitted those of [P]'s quantifiers too, and
+   read an equality of [P] as a definitional one, and true goals came back
+   Genuine, or a false one only Potential.  Per type: its predicate, true
+   goals and false goals.  The spurious models needed two nums, and two
+   elements for [!a b. a = b]: [card2] searches that scope to the end. *)
+local
+  val membership
+        : (string * term * term quotation list * term quotation list) list =
+    [("zz_td_or", ``\x:num. x = 0 \/ !n:num. n < 2``,
+      [`!a. zz_td_or_rep a = 0`, `!a b : zz_td_or. a = b`],
+      [`!a. zz_td_or_rep a = 1`]),
+     ("zz_td_imp", ``\x:num. x = 0 ==> !n:num. n < 2``,
+      [`!a. ~(zz_td_imp_rep a = 0)`], [`!a. zz_td_imp_rep a = 1`]),
+     ("zz_td_opt", ``\x:num. (x + 1) + 0 = 1``,
+      [`!a. zz_td_opt_rep a = 0`], [`!a. zz_td_opt_rep a = 1`])]
+  val _ = List.app (fn (name, predicate, _, _) =>
+    ignore (define_new_type_bijections
+      {name = name ^ "_bij", ABS = name ^ "_abs", REP = name ^ "_rep",
+       tyax = new_type_definition (name,
+         prove (mk_exists (``x : num``, mk_comb (predicate, ``x : num``)),
+                BETA_TAC >>
+                FIRST (map (fn w => EXISTS_TAC w >> DECIDE_TAC)
+                                    [``0n``, ``1n``])))})) membership
+in
+  val _ = mf_test "a typedef's predicate keeps its quantifiers' guards"
+    (fn () =>
+      let
+        val config = mf_short
+        val card2 = mf |> upd_card [(SOME ``:num``, [2]), (NONE, [2])]
+                       |> upd_timeout 20.0
+        fun sound goal =
+          never_genuine (refute config (Term goal)) andalso
+          no_sound_model card2 (Term goal)
+      in
+        List.all (fn (_, _, true_goals, false_goals) =>
+          List.all sound true_goals andalso
+          List.all (not o never_genuine o refute config o Term)
+            false_goals) membership
+      end)
+end
 
 (* A specialization congruence put the other specialization's fixed
    [zz_cong_partial NONE] on a definition's left side, where an argument
@@ -5333,8 +5383,8 @@ in
       val _ = Refute_ModelFinder_Preproc.preprocess_check :=
         (fn fresh => fn context => fn negated => fn result =>
           ((case result of
-                (nondefs, defs, needs, _, _, _) =>
-                  captured := nondefs @ defs @ needs);
+                (nondefs, defs, typedefs, needs, _, _, _) =>
+                  captured := nondefs @ defs @ typedefs @ needs);
            saved fresh context negated result))
       val _ = MFHb.strict_binder_check := false
     in

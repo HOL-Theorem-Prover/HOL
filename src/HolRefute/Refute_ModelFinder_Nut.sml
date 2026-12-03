@@ -1777,6 +1777,9 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       visit (canon_entry cache body)
     end
 
+  (* See the signature. *)
+  datatype formula_mode = NonDef | Def | OuterForall
+
   (* With a cache the work is the cache's: every
      call of [aux] is looked up by its node, the representations of the
      node's free bound variables, the definition flag and the polarity, and
@@ -1785,7 +1788,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
      selftests compare the DAG's expansion against. *)
   fun choose_reps_with cache
         (scope as {card_assigns, data_types, ofs, ...} : scope)
-        unsound table definition nut =
+        unsound table mode nut =
     let
       val bool_atom = MFR.Atom (2, MFS.offset_of_type ofs Type.bool)
       fun bool_rep polarity optional =
@@ -1812,6 +1815,16 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
             (case cache of
                  NONE => substitute_in_nut needle replacement body
                | SOME c => substitute_in_dag c needle replacement body)
+        end
+      and quantified table definition polarity binder body =
+        let
+          val table' = List.foldl
+            (fn (variable, current) =>
+              choose_rep_for_bound_var scope variable current)
+            table (untuple (fn item => item) binder)
+        in
+          (aux table' definition polarity binder,
+           aux table' definition polarity body)
         end
       and aux table definition polarity candidate =
         case cache of
@@ -2216,12 +2229,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
             | Op2 (operator, ty, _, binder, body) =>
                 if operator = All orelse operator = Exist then
                   let
-                    val table' = List.foldl
-                      (fn (variable, current) =>
-                        choose_rep_for_bound_var scope variable current)
-                      table (untuple (fn item => item) binder)
-                    val binder' = aux table' definition polarity binder
-                    val body' = aux table' definition polarity body
+                    val (binder', body') =
+                      quantified table definition polarity binder body
                   in
                     if polarity = Util.Neut andalso
                        MFR.is_opt_rep (rep_of body') then
@@ -2344,7 +2353,18 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                 end
         end
     in
-      aux table definition Util.Pos nut
+      case (mode, nut) of
+          (Def, _) => aux table true Util.Pos nut
+        | (OuterForall, Op2 (All, ty, _, binder, body)) =>
+            let
+              val (binder', body') =
+                quantified table false Util.Pos binder body
+              val result =
+                s_op2 All ty (MFR.Formula Util.Pos) binder' body'
+            in
+              case cache of NONE => result | SOME c => canon c result
+            end
+        | _ => aux table false Util.Pos nut
     end
 
   val choose_reps_in_nut = choose_reps_with NONE
