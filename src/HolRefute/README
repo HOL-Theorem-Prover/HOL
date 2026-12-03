@@ -264,10 +264,12 @@ in Nitpick.  A `refute_simp` or `refute_psimp` theorem is split into
 clauses at every conjunction, also under its quantifiers; a
 `refute_unfold` theorem only at its top-level conjunctions.  Each clause
 is keyed on the head constant under its conclusion, looking through a
-negation; one with no constant head is dropped with a warning when the
-tables are built rather than aborting harvesting.  A constant's
+negation; one with no constant head is dropped when the tables are
+built rather than aborting harvesting, and in a `refute_simp` or
+`refute_psimp` theorem takes the whole theorem with it.  A constant's
 `refute_simp` clauses replace its DefnBase equations, and its
-`refute_psimp` clauses stand in for a constant with neither.  Either set
+`refute_psimp` clauses stand in for a constant without either, ahead of
+its raw definition.  Either set
 acts only if every clause of every theorem contributing a clause to the
 constant is an unconditional equation whose left side applies a
 definable constant (not a built-in, constructor, `case` constant,

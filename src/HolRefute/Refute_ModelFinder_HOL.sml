@@ -1316,24 +1316,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     end
 
   (* A conjunction under a user theorem's quantifiers is split into its
-     clauses: kept whole it is keyed under [/\] and never used, and the
-     per-constant rule could not see that a constant's set has more clauses
-     than the ones left standing. *)
-  fun split_clauses prop =
-    let
-      val (vars, body) = boolSyntax.strip_forall prop
-      fun close clause =
-        boolSyntax.list_mk_forall
-          (List.filter (fn v => Term.free_in v clause) vars, clause)
-    in
-      if boolSyntax.is_conj body then
-        List.concat (map (map close o split_clauses)
-                         (boolSyntax.strip_conj body))
-      else [prop]
-    end
-
+     clauses: kept whole it is keyed under [/\] and never used. *)
   fun theorem_clauses theorem =
-    List.concat (map split_clauses (clauses_of theorem))
+    map theorem_term (Drule.BODY_CONJUNCTS theorem)
 
   fun raw_theorem_set_props set =
     List.concat (map clauses_of (rev (#getDB set ())))
@@ -1347,15 +1332,21 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       (Refute_Core.Private.warn "Refute_ModelFinder_HOL" "make_tables"
          ("ignoring unkeyable " ^ label ^ " clause"); false)) props
 
-  (* Per theorem: the clauses kept, and all its clauses. *)
+  (* Per theorem: the clauses kept, and those with no constant to key on. *)
   fun theorem_set_props set label =
     map (fn theorem =>
       let
-        val raw = theorem_clauses theorem
-        val kept = raw |> List.mapPartial (equationalize_term label)
-                       |> keyable_props label
+        fun keyed clause =
+          Option.mapPartial (Option.filter (Lib.can pair_for_prop))
+            (equationalize_term label clause)
+        val (kept, dropped) =
+          List.foldr (fn (clause, (kept, dropped)) =>
+            case keyed clause of
+                SOME prop => (prop :: kept, dropped)
+              | NONE => (kept, clause :: dropped))
+            ([], []) (theorem_clauses theorem)
       in
-        (kept, raw)
+        (kept, dropped)
       end) (rev (#getDB set ()))
 
   fun user_simp_props presentations =
@@ -8122,8 +8113,11 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     then ()
     else
       (Refute_Core.Private.say 1
-         (label ^ " clause of " ^
-          Parse.term_to_string (term_under_def prop) ^ " is not used: " ^
+         (label ^ " clause" ^
+          (let val head = term_under_def prop
+           in if Term.is_const head then " of " ^ Parse.term_to_string head
+              else ""
+           end) ^ " is not used: " ^
           reason ^ ": " ^ Parse.term_to_string prop ^ "\n");
        reported_clauses := (label, prop) :: !reported_clauses)
 
@@ -8135,12 +8129,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   (* A rejected theorem takes with it every definable constant it mentions,
      whatever the shape of the clause that speaks of it. *)
   fun rejected_keys registered_cases usable theorems =
-    List.concat (map (fn (kept, raw) =>
-      if length kept = length raw andalso List.all usable kept then []
+    List.concat (map (fn (kept, dropped) =>
+      if null dropped andalso List.all usable kept then []
       else
         map clause_key kept @
         map const_key (List.concat (map (HolKernel.find_terms
-          (is_definable_head registered_cases)) raw))) theorems)
+          (is_definable_head registered_cases)) (kept @ dropped)))) theorems)
 
   fun usable_user_clauses label exempt usable rejected_keys theorems =
     let
@@ -8157,6 +8151,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
              \unconditional pattern equation for a definable constant"
            else "not an unconditional pattern equation for a definable \
                 \constant, so no clause of its theorem is used") prop) props;
+      List.app (report_unused label
+        "no constant to key it on, so no clause of its theorem is used")
+        (List.concat (map #2 theorems));
       List.filter (not o rejected) props
     end
 

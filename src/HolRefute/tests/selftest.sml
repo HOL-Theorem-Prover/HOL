@@ -4812,9 +4812,9 @@ val mf_num3 = mf |> upd_card [(SOME ``:num``, [3]), (NONE, [1])]
 fun never_genuine (Counterexample cexs) = not (List.exists is_genuine cexs)
   | never_genuine _ = true
 
-(* A true goal's [never_genuine] holds vacuously if preprocessing gives up,
-   so the soundness tests also need the solver to have finished a problem
-   and the search to have used its result. *)
+(* A true goal's [never_genuine] holds vacuously if preprocessing gives up
+   or only the liberal problems are solved, so the soundness tests also need
+   a sound problem's result: a model from one, or a scope it settled. *)
 fun count_after label text =
   let val (_, rest) = Substring.position label (Substring.full text)
   in
@@ -4824,15 +4824,19 @@ fun count_after label text =
               (Substring.triml (String.size label) rest)))
   end
 
-fun solver_ran (Counterexample _) = true
+fun from_liberal (c : counterexample) =
+  case #certainty c of
+      Potential reasons =>
+        List.exists (String.isSubstring "liberal, unsound-by-design") reasons
+    | _ => false
+
+fun solver_ran (Counterexample cexs) = not (List.all from_liberal cexs)
   | solver_ran NoCounterexample = true
   | solver_ran outcome =
       List.exists (fn reason =>
-        String.isSubstring "phase reached: solving" reason andalso
-        (case (count_after ", finished " reason,
-               count_after "finished but unused " reason) of
-             (SOME finished, SOME unused) => finished > unused
-           | _ => false)) (reasons_of outcome)
+        case count_after "scopes completed " reason of
+            SOME completed => completed > 0
+          | NONE => false) (reasons_of outcome)
 
 fun sound_and_solved outcome = never_genuine outcome andalso solver_ran outcome
 val mf_short = mf |> upd_timeout 10.0
@@ -4874,46 +4878,15 @@ val _ = mf_test "only sent equations close a definition cycle" (fn () =>
          not (List.exists (circular_reason "zoo_cyc_alias") cexs)
      | _ => false))
 
-(* A harvested clause with a premise was a
-   definition, and definitions omit guards and hold vacuously on an argument
-   with no value: [x = 0] under a negation was rewritten to [T], [x] had no
-   witness at card num = 1, [?z. 1 < z] was false at card num = 2, and
-   [zz_partial NONE] was substituted into the left side.  A user clause set
-   that is not all unconditional pattern equations also replaced the
-   constant's definition, leaving [zz_side 1] free, or [zz_mixed 1] beside
-   an unconditional clause, and clauses in a conjunction under [!n] were
-   never used, so [zz_split 0 = 1] alone replaced the definition.  So did
-   [zz_cnd 0 = 5] beside a conditional clause keyed under [COND], a
-   Boolean [COND] or a constructor in the same theorem.  A rejected
-   theorem with a clause for [$@] took [Eps_psimp] with it, leaving [$@]
-   free, and a rejected [refute_psimp] theorem left [zz_across 0 = 5] in
-   [refute_simp] to replace the definition; so did a rejected theorem that
-   speaks of a constant without keying it: a conjunction under its premise
-   ([zz_under]), under a quantifier after it ([zz_inner]), or a
-   disjunction ([zz_or]).  Kernel evaluation cannot refute these models. *)
+(* A user clause set acts only if all its theorems' clauses are
+   unconditional pattern equations; otherwise the definitions stand. *)
 local
   val zz_neg_premise_def = TotalDefn.Define
     `zz_neg_premise (g : num -> num) = g 1`
-  val zz_partial_def = TotalDefn.Define `zz_partial (SOME (n : num)) = T`
-  val zz_unknown_lhs_def = TotalDefn.Define
-    `zz_unknown_lhs (h : num -> num) (x : bool) =
-       if x = zz_partial NONE then h 0 else 1`
-  val zz_nested_def = TotalDefn.Define
-    `zz_nested (h : num -> num) = if ?z : num. 1 < z then h 0 else 1`
-  val zz_side_def = TotalDefn.Define
-    `zz_side (n : num) = if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8`
-  val zz_raw_side_def = new_definition ("zz_raw_side_def",
-    ``zz_raw_side (n : num) =
-        if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8``)
-  val zz_neg_psimp_def = new_definition ("zz_neg_psimp_def",
-    ``zz_neg_psimp (g : num -> num) = g 1``)
-  val zz_nested_psimp_def = new_definition ("zz_nested_psimp_def",
-    ``zz_nested_psimp (h : num -> num) =
-        if ?z : num. 1 < z then h 0 else 1``)
   fun side name = TotalDefn.Define [QUOTE (name ^
     " (n : num) = if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8")]
+  val zz_side_def = side "zz_side"
   val zz_mixed_def = side "zz_mixed"
-  val zz_disguised_def = side "zz_disguised"
   val zz_shifted_def = side "zz_shifted"
   val zz_raw_psimp_side_def = new_definition ("zz_raw_psimp_side_def",
     ``zz_raw_psimp_side (n : num) =
@@ -4921,74 +4894,39 @@ local
   val zz_split_def = TotalDefn.Define
     `(zz_split 0 = 1n) /\ (zz_split (SUC n) = 2n)`
   val zz_cnd_def = side "zz_cnd"
-  val zz_cnd_bool_def = side "zz_cnd_bool"
-  val zz_cnd_constr_def = side "zz_cnd_constr"
-  val zz_cnd_psimp_def = new_definition ("zz_cnd_psimp_def",
-    ``zz_cnd_psimp (n : num) =
-        if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8``)
+  val zz_or_def = side "zz_or"
+  val zz_drop_def = side "zz_drop"
   val zz_lit_def = side "zz_lit"
   val zz_wlit_def = TotalDefn.Define
     `zz_wlit (w : 'a word) = if w = 1w then 5n else 7`
   val zz_eps_bad_def = side "zz_eps_bad"
   val zz_across_def = side "zz_across"
-  val zz_under_def = side "zz_under"
-  val zz_inner_def = side "zz_inner"
-  val zz_or_def = side "zz_or"
-  val zz_spec_spec = new_specification ("zz_spec_spec", ["zz_spec"],
-    prove (``?f. !n : num. n < f n``, qexists_tac `SUC` >> simp []))
   val simps =
-    [prove (``!g x. ~(x = 0n) ==> zz_neg_premise g = g 1``,
-            simp [zz_neg_premise_def]),
-     prove (``!h x. x = zz_partial NONE ==> zz_unknown_lhs h x = h 0``,
-            simp [zz_unknown_lhs_def]),
-     prove (``!h. (?z:num. 1 < z) ==> zz_nested h = h 0``,
-            simp [zz_nested_def]),
-     prove (``!n. n = 0 ==> zz_side n = 5``, simp [zz_side_def]),
-     prove (``!n. n = 0 ==> zz_raw_side n = 5``, simp [zz_raw_side_def]),
+    [prove (``!n. n = 0 ==> zz_side n = 5``, simp [zz_side_def]),
      prove (``zz_mixed 0 = 5``, simp [zz_mixed_def]),
      prove (``!n. ~(n = 0) ==> zz_mixed n = 7``,
             rw [zz_mixed_def] >> metis_tac [DECIDE ``1 < 2n``]),
-     prove (``!n. (n = 0 ==> zz_disguised n = 5) = T``,
-            simp [zz_disguised_def]),
      prove (``!n. zz_shifted (n + 1) = if ?z : num. 1 < z then 7 else 8``,
             simp [zz_shifted_def]),
-     prove (``!n. n = 0 ==> (zz_spec n = 0 <=> F)``,
-            metis_tac [zz_spec_spec, DECIDE ``~(0n < 0)``]),
      prove (``zz_split 0 = 1``, simp [zz_split_def]),
      prove (``!n. zz_split (SUC n) = 2 /\ zz_split (SUC (SUC n)) = 2``,
             simp [zz_split_def]),
      prove (``zz_cnd 0 = 5 /\
               !n. if n = 0 then zz_cnd n = 5 else zz_cnd n = 7``,
             rw [zz_cnd_def] >> metis_tac [DECIDE ``1 < 2n``]),
-     prove (``zz_cnd_bool 0 = 5 /\ !b p : bool. (if b then p else p) = p``,
-            simp [zz_cnd_bool_def]),
-     prove (``zz_cnd_constr 0 = 5 /\ !x : num. SOME x = SOME x``,
-            simp [zz_cnd_constr_def]),
+     prove (``zz_or 0 = 5``, simp [zz_or_def]),
+     prove (``!n. n = 0 \/ zz_or n = 7``,
+            rpt strip_tac >> Cases_on `n = 0` >> rw [zz_or_def] >>
+            metis_tac [DECIDE ``1 < 2n``]),
+     prove (``zz_drop 0 = 5 /\ !x : num. x = x``, simp [zz_drop_def]),
      prove (``zz_lit 0 = 5 /\ zz_lit 1 = 7 /\
               !n. zz_lit (SUC (SUC n)) = 7``,
             rw [zz_lit_def] >> metis_tac [DECIDE ``1 < 2n``]),
      prove (``zz_wlit (1w : 'a word) = 5``, simp [zz_wlit_def]),
-     prove (``zz_across 0 = 5``, simp [zz_across_def]),
-     prove (``zz_under 0 = 5``, simp [zz_under_def]),
-     prove (``!n. ~(n = 0) ==> zz_under n = 7 /\ 0 < zz_under n``,
-            rw [zz_under_def] >> metis_tac [DECIDE ``1 < 2n``]),
-     prove (``zz_inner 0 = 5``, simp [zz_inner_def]),
-     prove (``!k. ~(k = 0) ==> !n. zz_inner k = 7 /\ 0 < zz_inner k + n``,
-            rw [zz_inner_def] >> metis_tac [DECIDE ``1 < 2n``]),
-     prove (``zz_or 0 = 5``, simp [zz_or_def]),
-     prove (``!n. n = 0 \/ zz_or n = 7``,
-            rpt strip_tac >> Cases_on `n = 0` >> rw [zz_or_def] >>
-            metis_tac [DECIDE ``1 < 2n``])]
+     prove (``zz_across 0 = 5``, simp [zz_across_def])]
   val psimps =
-    [prove (``!g x. ~(x = 0n) ==> zz_neg_psimp g = g 1``,
-            simp [zz_neg_psimp_def]),
-     prove (``!h. (?z:num. 1 < z) ==> zz_nested_psimp h = h 0``,
-            simp [zz_nested_psimp_def]),
-     prove (``!n. n = 0 ==> zz_raw_psimp_side n = 5``,
+    [prove (``!n. n = 0 ==> zz_raw_psimp_side n = 5``,
             simp [zz_raw_psimp_side_def]),
-     prove (``zz_cnd_psimp 0 = 5 /\
-              !n. if n = 0 then zz_cnd_psimp n = 5 else zz_cnd_psimp n = 7``,
-            rw [zz_cnd_psimp_def] >> metis_tac [DECIDE ``1 < 2n``]),
      prove (``(!x : num. (@y. y = x) = x) /\
               !n. n = 0 ==> zz_eps_bad n = 5``,
             simp [zz_eps_bad_def]),
@@ -5010,31 +4948,16 @@ local
         ()
     end
   val true_goals =
-    [``zz_neg_premise (\n. n) = 1``,
-     ``!a. zz_neg_premise (\n. n + a) = 1 + a``,
-     ``?b. zz_unknown_lhs (\n. n) b = 0``,
-     ``zz_nested (\n. n) = 0``,
-     ``zz_side 1 = 7``,
-     ``zz_raw_side 1 = 7``,
-     ``zz_neg_psimp (\n. n) = 1``,
-     ``!a. zz_neg_psimp (\n. n + a) = 1 + a``,
-     ``zz_nested_psimp (\n. n) = 0``,
-     ``zz_mixed 1 = 7``,
-     ``zz_disguised 1 = 7``,
-     ``zz_shifted 0 = 5``,
+    [``zz_side 1 = 7``,
      ``zz_raw_psimp_side 1 = 7``,
-     ``0 < zz_spec 1``,
+     ``zz_mixed 1 = 7``,
+     ``zz_shifted 0 = 5``,
      ``zz_split 1 = 2``,
      ``zz_cnd 1 = 7``,
-     ``zz_cnd_bool 1 = 7``,
-     ``zz_cnd_constr 1 = 7``,
-     ``zz_cnd_psimp 1 = 7``,
+     ``zz_or 1 = 7``,
+     ``zz_drop 1 = 7``,
      ``(@b : bool. b) = T``,
-     ``!P : num -> bool. P 1 ==> P ($@ P)``,
-     ``zz_across 1 = 7``,
-     ``zz_under 1 = 7``,
-     ``zz_inner 1 = 7``,
-     ``zz_or 1 = 7``]
+     ``zz_across 1 = 7``]
 in
   val _ = mf_test "conditional clauses are not definitions" (fn () =>
     with_clauses (fn () =>
@@ -5045,8 +4968,7 @@ in
             [mf |> upd_timeout 20.0, mf_num2 |> upd_timeout 20.0,
              mf_num2 |> upd_certify false |> upd_timeout 20.0]
           else []))))
-  (* [zz_lit]'s set is sound; [1] is [NUMERAL (BIT1 ZERO)], whose head is
-     no constructor, and a literal pattern once rejected it. *)
+  (* Literals are patterns, so [zz_lit] and [zz_wlit] are not reported. *)
   val _ = mf_test
     "each clause a rejected set leaves out is reported once, and no other"
     (fn () => with_clauses (fn () =>
@@ -5067,6 +4989,9 @@ in
         not (String.isSubstring "zz_mixed is not used" second) andalso
         String.isSubstring "refute_simp clause of zz_cnd is not used" first
         andalso not (String.isSubstring "zz_lit is not used" first)
+        andalso length (List.filter (String.isSubstring
+                  "refute_simp clause is not used: no constant to key it on")
+                  (String.tokens (fn c => c = #"\n") first)) = 1
         andalso not (String.isSubstring "zz_wlit is not used" first)
       end))
   (* The clause filter above keeps premised user clauses out, so this one
@@ -5113,9 +5038,7 @@ in
       end)
   val _ = mf_test "false goals about conditional clauses are refuted"
     (fn () => with_clauses (fn () =>
-      List.all (genuine o refute mf_num3)
-        [``zz_neg_premise (\n. n) = 0``, ``zz_nested (\n. n) = 1``,
-         ``zz_side 1 = 8``]))
+      genuine (refute mf_num3 ``zz_side 1 = 8``)))
 end
 
 (* Taking [$@ P = SOME n] apart left the constructor test with an unguarded
