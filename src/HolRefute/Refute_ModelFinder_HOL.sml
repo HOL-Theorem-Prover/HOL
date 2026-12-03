@@ -8085,7 +8085,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      made per call rather than with the theory's tables. *)
   fun is_pattern_leaf variables term =
     List.exists (Term.aconv term) variables orelse is_numeral term orelse
-    is_char_literal term orelse is_word_literal term
+    is_char_literal term orelse
+    (case Lib.total wordsSyntax.dest_n2w term of
+         SOME (value, _) => is_numeral value
+       | NONE => false)
 
   val is_pattern = is_constructor_pattern_gen is_pattern_leaf
 
@@ -8134,7 +8137,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       val rejected_keys =
         List.concat (map (fn (props, complete) =>
           if complete andalso List.all usable props then []
-          else map key_of props) theorems)
+          else List.filter (not o exempt) (map key_of props)) theorems)
       fun rejected prop = List.exists (same_key (key_of prop)) rejected_keys
       val props = List.concat (map #1 theorems)
     in
@@ -8154,7 +8157,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* [min$@] has no definition to replace: its [refute_psimp] clause
      [Eps_psimp] is conditional by nature, read only where
-     [unfold_defs_in_term] admits a description. *)
+     [unfold_defs_in_term] admits a description.  Its clauses are never
+     rejected, not even beside a rejected clause of the same theorem. *)
   fun user_tables registered_cases user_simp_table refute_simp_props
                   refute_psimp_props =
     Refute_Core.call_memo user_tables_key (fn () =>

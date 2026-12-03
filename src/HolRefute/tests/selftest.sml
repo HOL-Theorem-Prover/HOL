@@ -4810,6 +4810,7 @@ fun never_genuine (Counterexample cexs) = not (List.exists is_genuine cexs)
 (* A true goal's [never_genuine] holds vacuously if preprocessing gives up,
    so the soundness tests also need the solver to have finished a problem. *)
 fun solver_ran (Counterexample _) = true
+  | solver_ran NoCounterexample = true
   | solver_ran outcome =
       unknown_with "phase reached: solving" outcome andalso
       not (unknown_with "finished 0," outcome)
@@ -4864,8 +4865,9 @@ val _ = mf_test "only sent equations close a definition cycle" (fn () =>
    an unconditional clause, and clauses in a conjunction under [!n] were
    never used, so [zz_split 0 = 1] alone replaced the definition.  So did
    [zz_cnd 0 = 5] beside a conditional clause keyed under [COND], a
-   Boolean [COND] or a constructor in the same theorem.  Kernel evaluation
-   cannot refute these models. *)
+   Boolean [COND] or a constructor in the same theorem.  A rejected
+   theorem with a clause for [$@] took [Eps_psimp] with it, leaving [$@]
+   free.  Kernel evaluation cannot refute these models. *)
 local
   val zz_neg_premise_def = TotalDefn.Define
     `zz_neg_premise (g : num -> num) = g 1`
@@ -4902,6 +4904,9 @@ local
     ``zz_cnd_psimp (n : num) =
         if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8``)
   val zz_lit_def = side "zz_lit"
+  val zz_wlit_def = TotalDefn.Define
+    `zz_wlit (w : 'a word) = if w = 1w then 5n else 7`
+  val zz_eps_bad_def = side "zz_eps_bad"
   val zz_spec_spec = new_specification ("zz_spec_spec", ["zz_spec"],
     prove (``?f. !n : num. n < f n``, qexists_tac `SUC` >> simp []))
   val simps =
@@ -4934,7 +4939,8 @@ local
             simp [zz_cnd_constr_def]),
      prove (``zz_lit 0 = 5 /\ zz_lit 1 = 7 /\
               !n. zz_lit (SUC (SUC n)) = 7``,
-            rw [zz_lit_def] >> metis_tac [DECIDE ``1 < 2n``])]
+            rw [zz_lit_def] >> metis_tac [DECIDE ``1 < 2n``]),
+     prove (``zz_wlit (1w : 'a word) = 5``, simp [zz_wlit_def])]
   val psimps =
     [prove (``!g x. ~(x = 0n) ==> zz_neg_psimp g = g 1``,
             simp [zz_neg_psimp_def]),
@@ -4944,7 +4950,10 @@ local
             simp [zz_raw_psimp_side_def]),
      prove (``zz_cnd_psimp 0 = 5 /\
               !n. if n = 0 then zz_cnd_psimp n = 5 else zz_cnd_psimp n = 7``,
-            rw [zz_cnd_psimp_def] >> metis_tac [DECIDE ``1 < 2n``])]
+            rw [zz_cnd_psimp_def] >> metis_tac [DECIDE ``1 < 2n``]),
+     prove (``(!x : num. (@y. y = x) = x) /\
+              !n. n = 0 ==> zz_eps_bad n = 5``,
+            simp [zz_eps_bad_def])]
   fun with_clauses run =
     let
       val saved_simps = #getDB Refute_Core.refute_simp ()
@@ -4978,7 +4987,9 @@ local
      ``zz_cnd 1 = 7``,
      ``zz_cnd_bool 1 = 7``,
      ``zz_cnd_constr 1 = 7``,
-     ``zz_cnd_psimp 1 = 7``]
+     ``zz_cnd_psimp 1 = 7``,
+     ``(@b : bool. b) = T``,
+     ``!P : num -> bool. P 1 ==> P ($@ P)``]
 in
   val _ = mf_test "conditional clauses are not definitions" (fn () =>
     with_clauses (fn () =>
@@ -5004,6 +5015,7 @@ in
         not (String.isSubstring "zz_mixed is not used" second) andalso
         String.isSubstring "refute_simp clause of zz_cnd is not used" first
         andalso not (String.isSubstring "zz_lit is not used" first)
+        andalso not (String.isSubstring "zz_wlit is not used" first)
       end))
   (* The clause filter above keeps premised user clauses out, so this one
      is put in the simp table straight away, under the specialization of

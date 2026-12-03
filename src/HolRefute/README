@@ -275,12 +275,13 @@ constructor patterns.  A theorem with a clause that is not has all its
 clauses left out, and so is every clause, from any theorem, of each
 constant it keys; they are reported at trace level 1, and those
 constants keep their definitions (or their specifications).  A
-conditional clause is never a definition.
-`Eps_psimp` for `min$@` is the exception.  The clauses that do act
-replace the definition, so they must cover the constant: `f 0 = 1` alone
-leaves `f` free on every other argument, and a true goal such as
-`f 1 = 5` then gets models that only the kernel check rejects, or an
-uncertified `Genuine` when that check runs out of time.
+conditional clause is never a definition.  Clauses for `min$@`, such as
+`Eps_psimp`, are exempt, and a rejected theorem never takes them with
+it.  The clauses that do act replace the definition, so they must
+cover the constant: `f 0 = 1` alone leaves `f` free on every other
+argument, and a true goal such as `f 1 = 5` then gets models that only
+the kernel check rejects, or an uncertified `Genuine` when that check
+runs out of time.
 
 The `register_*` entry points and `abstract_generator` change Refute's
 state in the HOL context, which is not stored with the theory; the
