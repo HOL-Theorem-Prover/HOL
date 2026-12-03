@@ -4867,7 +4867,9 @@ val _ = mf_test "only sent equations close a definition cycle" (fn () =>
    [zz_cnd 0 = 5] beside a conditional clause keyed under [COND], a
    Boolean [COND] or a constructor in the same theorem.  A rejected
    theorem with a clause for [$@] took [Eps_psimp] with it, leaving [$@]
-   free.  Kernel evaluation cannot refute these models. *)
+   free, and a rejected [refute_psimp] theorem left [zz_across 0 = 5] in
+   [refute_simp] to replace the definition.  Kernel evaluation cannot
+   refute these models. *)
 local
   val zz_neg_premise_def = TotalDefn.Define
     `zz_neg_premise (g : num -> num) = g 1`
@@ -4907,6 +4909,7 @@ local
   val zz_wlit_def = TotalDefn.Define
     `zz_wlit (w : 'a word) = if w = 1w then 5n else 7`
   val zz_eps_bad_def = side "zz_eps_bad"
+  val zz_across_def = side "zz_across"
   val zz_spec_spec = new_specification ("zz_spec_spec", ["zz_spec"],
     prove (``?f. !n : num. n < f n``, qexists_tac `SUC` >> simp []))
   val simps =
@@ -4940,7 +4943,8 @@ local
      prove (``zz_lit 0 = 5 /\ zz_lit 1 = 7 /\
               !n. zz_lit (SUC (SUC n)) = 7``,
             rw [zz_lit_def] >> metis_tac [DECIDE ``1 < 2n``]),
-     prove (``zz_wlit (1w : 'a word) = 5``, simp [zz_wlit_def])]
+     prove (``zz_wlit (1w : 'a word) = 5``, simp [zz_wlit_def]),
+     prove (``zz_across 0 = 5``, simp [zz_across_def])]
   val psimps =
     [prove (``!g x. ~(x = 0n) ==> zz_neg_psimp g = g 1``,
             simp [zz_neg_psimp_def]),
@@ -4953,7 +4957,10 @@ local
             rw [zz_cnd_psimp_def] >> metis_tac [DECIDE ``1 < 2n``]),
      prove (``(!x : num. (@y. y = x) = x) /\
               !n. n = 0 ==> zz_eps_bad n = 5``,
-            simp [zz_eps_bad_def])]
+            simp [zz_eps_bad_def]),
+     prove (``!n. ~(n = 0) ==>
+                  zz_across n = if ?z : num. 1 < z then 7 else 8``,
+            simp [zz_across_def])]
   fun with_clauses run =
     let
       val saved_simps = #getDB Refute_Core.refute_simp ()
@@ -4989,13 +4996,15 @@ local
      ``zz_cnd_constr 1 = 7``,
      ``zz_cnd_psimp 1 = 7``,
      ``(@b : bool. b) = T``,
-     ``!P : num -> bool. P 1 ==> P ($@ P)``]
+     ``!P : num -> bool. P 1 ==> P ($@ P)``,
+     ``zz_across 1 = 7``]
 in
   val _ = mf_test "conditional clauses are not definitions" (fn () =>
     with_clauses (fn () =>
       List.all (fn config =>
         List.all (sound_and_solved o refute config) true_goals)
-        [mf |> upd_timeout 20.0, mf_num2 |> upd_timeout 20.0]))
+        [mf |> upd_timeout 20.0, mf_num2 |> upd_timeout 20.0,
+         mf_num2 |> upd_certify false |> upd_timeout 20.0]))
   (* [zz_lit]'s set is sound; [1] is [NUMERAL (BIT1 ZERO)], whose head is
      no constructor, and a literal pattern once rejected it. *)
   val _ = mf_test
@@ -5012,6 +5021,9 @@ in
       in
         says first "another clause of its theorem" andalso
         says first "not an unconditional" andalso
+        length (List.filter (String.isSubstring
+                  "refute_simp clause of zz_mixed is not used")
+                  (String.tokens (fn c => c = #"\n") first)) = 2 andalso
         not (String.isSubstring "zz_mixed is not used" second) andalso
         String.isSubstring "refute_simp clause of zz_cnd is not used" first
         andalso not (String.isSubstring "zz_lit is not used" first)

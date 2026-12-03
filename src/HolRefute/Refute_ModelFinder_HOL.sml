@@ -8085,10 +8085,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      made per call rather than with the theory's tables. *)
   fun is_pattern_leaf variables term =
     List.exists (Term.aconv term) variables orelse is_numeral term orelse
-    is_char_literal term orelse
-    (case Lib.total wordsSyntax.dest_n2w term of
-         SOME (value, _) => is_numeral value
-       | NONE => false)
+    is_char_literal term orelse wordsSyntax.is_word_literal term
 
   val is_pattern = is_constructor_pattern_gen is_pattern_leaf
 
@@ -8129,16 +8126,21 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           reason ^ ": " ^ Parse.term_to_string prop ^ "\n");
        reported_clauses := (label, prop) :: !reported_clauses)
 
-  fun usable_user_clauses registered_cases label exempt theorems =
+  fun clause_key prop = #1 (pair_for_prop prop)
+
+  fun is_usable registered_cases exempt prop =
+    exempt (clause_key prop) orelse is_pattern_clause registered_cases prop
+
+  fun rejected_keys usable theorems =
+    List.concat (map (fn (props, complete) =>
+      if complete andalso List.all usable props then []
+      else map clause_key props) theorems)
+
+  fun usable_user_clauses label exempt usable rejected_keys theorems =
     let
-      val key_of = #1 o pair_for_prop
-      fun usable prop =
-        exempt (key_of prop) orelse is_pattern_clause registered_cases prop
-      val rejected_keys =
-        List.concat (map (fn (props, complete) =>
-          if complete andalso List.all usable props then []
-          else List.filter (not o exempt) (map key_of props)) theorems)
-      fun rejected prop = List.exists (same_key (key_of prop)) rejected_keys
+      fun rejected prop =
+        not (exempt (clause_key prop)) andalso
+        List.exists (same_key (clause_key prop)) rejected_keys
       val props = List.concat (map #1 theorems)
     in
       List.app (fn prop =>
@@ -8163,10 +8165,20 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                   refute_psimp_props =
     Refute_Core.call_memo user_tables_key (fn () =>
       let
-        val simps = usable_user_clauses registered_cases "refute_simp"
-          (fn _ => false) refute_simp_props
-        val psimps = usable_user_clauses registered_cases "refute_psimp"
-          (same_key {Thy = "min", Name = "@"}) refute_psimp_props
+        fun never _ = false
+        val choice = same_key {Thy = "min", Name = "@"}
+        val usable_simp = is_usable registered_cases never
+        val usable_psimp = is_usable registered_cases choice
+        (* A constant's clauses go together whichever attribute holds them:
+           a [refute_simp] clause left beside a rejected [refute_psimp] one
+           would replace the definition on its own. *)
+        val rejected =
+          rejected_keys usable_simp refute_simp_props @
+          rejected_keys usable_psimp refute_psimp_props
+        val simps = usable_user_clauses "refute_simp" never usable_simp
+          rejected refute_simp_props
+        val psimps = usable_user_clauses "refute_psimp" choice usable_psimp
+          rejected refute_psimp_props
         (* A refute_simp restatement replaces, rather than supplements, the
            DefnBase equations for its head constant: Isabelle's
            [nitpick_simp del].  Retaining an old SUC-pattern clause would
