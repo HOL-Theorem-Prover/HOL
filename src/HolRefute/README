@@ -40,10 +40,10 @@ extraction also waits, off its clock, until random's extraction ends
 (or random's run, if random never extracts), which counts against
 random's limit.  A parallel call can so last up to its longest limit in
 preprocessing, again in admission, and in the run its longest limit plus
-the other native backends' limits, before cleanup.  This holds when nothing outside the call compiles
-natively at the same time: a native compile of another call in the same
-process, or a direct `Refute_QC.compile_selected`, adds its own length
-to the run.
+the other native backends' limits, before cleanup.  This holds when
+nothing outside the call compiles natively at the same time: a native
+compile of another call in the same process, or a direct
+`Refute_QC.compile_selected`, adds its own length to the run.
 
 QC `size` and model-finder `card` deepen iteratively from an initial window
 of 10.  `upd_size` / `upd_card` pin fixed bounds; `upd_iterative_size` /

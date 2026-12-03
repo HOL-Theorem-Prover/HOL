@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Fifteen deliberate reaches outside the [Refute] signature.  One is a
+(* Sixteen deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -56,7 +56,8 @@ local open byteTheory in end
    its counters): that equal results are one node and that the shared form
    expands to the tree pass's output cannot be seen in a verdict.  The
    fourteenth is a backend's clock: its wait off the clock
-   ([Refute_Core.off_the_clock]), called by the stub backends of "a
+   ([Refute_Core.off_the_clock]) and the deadline it moves
+   ([Refute_Core.search_context_for]), called by the stub backends of "a
    backend's clock stops while it waits, and runs out after" and the test
    after it, its wait for another backend ([Refute_Core.await_backend]),
    called by "a backend's await of its own name returns at once", and the
@@ -68,7 +69,12 @@ local open byteTheory in end
    is [Refute_EvalSML.Private.before_extract], called by "exhaustive's
    extraction waits for random's, off its clock" and "exhaustive's
    extraction starts once random's ends": no selftest goal has an
-   extraction slow enough to show the order through [Refute]. *)
+   extraction slow enough to show the order through [Refute].  The
+   sixteenth is the model finder's request to Kodkodi
+   ([Refute_Forl.with_backend]) and [Refute_ModelFinder_Kodkod.ground_size],
+   called by "a problem's conjuncts are sent cheapest first" and "ground
+   size counts each node once per grounding": the order of a problem's
+   conjuncts cannot be seen in a verdict. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -1428,10 +1434,10 @@ val _ = test "interrupting the caller reaches backends waiting off their clocks"
     fun run _ _ =
       (Refute_Core.off_the_clock (fn () =>
          (Synchronized.change waiting (fn (n, ended) => (n + 1, ended));
-          OS.Process.sleep (Time.fromReal 60.0)
-          handle Interrupt =>
-            (Synchronized.change interrupted (fn n => n + 1);
-             raise Interrupt)));
+          OS.Process.sleep (Time.fromReal 60.0))
+         handle Interrupt =>
+           (Synchronized.change interrupted (fn n => n + 1);
+            raise Interrupt));
        Unknown ["the wait ended"])
     val _ = register_backend (stub "selftest-off-clock-wait" ~69 enabled run)
     val _ = register_backend (stub "selftest-off-clock-wait-2" ~72 enabled run)
@@ -7018,7 +7024,7 @@ val _ = mf_group "Core_Nits"
   ("FINITE premise", ``FINITE (s : num set) ==> 0 IN s``, I,
    V ExpectGenuine, CSome),
   ("FINITE premise true", ``FINITE (s : num set) ==> FINITE (s DELETE 0)``,
-   upd_max_potential 1, GenuineOrPotential, CAny),
+   upd_max_potential 1, V ExpectUnknown, CAny),
   ("FINITE beside folded disjuncts",
    ``((FINITE (s : num set) \/ SUC n < 1) \/ SUC m < 1) =
      ((~FINITE s /\ SUC n < 1) /\ SUC m < 1)``, I, V ExpectGenuine, CSome),
