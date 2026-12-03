@@ -112,6 +112,8 @@ signature Refute_ModelFinder_HOL = sig
         circular *)
      definition_successors : (term, term list) Redblackmap.dict ref,
      underdetermined : term list ref,
+     (* the user clauses in use from theorems refuteTheory does not ship *)
+     foreign_clauses : term list,
      choice_guard_inserted : bool ref,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,

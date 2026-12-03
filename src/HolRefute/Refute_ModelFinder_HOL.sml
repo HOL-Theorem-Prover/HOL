@@ -320,6 +320,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         circular *)
      definition_successors : (term, term list) Redblackmap.dict ref,
      underdetermined : term list ref,
+     (* the user clauses in use from theorems refuteTheory does not ship *)
+     foreign_clauses : term list,
      choice_guard_inserted : bool ref,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
@@ -1332,8 +1334,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       (Refute_Core.Private.warn "Refute_ModelFinder_HOL" "make_tables"
          ("ignoring unkeyable " ^ label ^ " clause"); false)) props
 
-  (* Per theorem: the clauses kept, and those with no constant to key on. *)
+  (* Per theorem: the clauses kept, those with no constant to key on, and
+     whether refuteTheory ships it. *)
   fun theorem_set_props set label =
+    let val shipped = getOpt (#DB set {thyname = "refute"}, []) in
     map (fn theorem =>
       let
         fun keyed clause =
@@ -1346,8 +1350,11 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
               | NONE => (kept, clause :: dropped))
             ([], []) (theorem_clauses theorem)
       in
-        (kept, dropped)
+        (kept, dropped,
+         List.exists (fn s => Term.aconv (Thm.concl s) (Thm.concl theorem))
+           shipped)
       end) (rev (#getDB set ()))
+    end
 
   fun user_simp_props presentations =
     standard_user_props presentations
@@ -1455,8 +1462,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   type tables =
     {def_tables : const_table * const_table,
      user_simp_table : const_table,
-     refute_simp_props : (term list * term list) list,
-     refute_psimp_props : (term list * term list) list,
+     refute_simp_props : (term list * term list * bool) list,
+     refute_psimp_props : (term list * term list * bool) list,
      choice_spec_table : term list KNametab.table}
 
   val tables_cache : (theory_stamp * tables) option Refute_Session.state =
@@ -2339,7 +2346,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      [real_lte] is defined as [~(y < x)], so the two equations hold of any
      relation and leave [<] unconstrained.  A constant whose equations all
      have distinct variables as arguments, that has no registered
-     induction theorem (a recursive Define has one) and that lies on a
+     induction theorem (a recursive Define has one) or takes a user clause
+     from a theorem refuteTheory does not ship, and that lies on a
      cycle of the definitions the back end sends, is recorded in
      [underdetermined]; a model that depends on it is only Potential.  The
      equations are still sent: they are theorems. *)
@@ -2419,11 +2427,16 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     handle HOL_ERR _ => false
 
   fun note_circular_definition
-        (context as {underdetermined, ...} : mf_context) constant equations =
+        (context as {underdetermined, foreign_clauses, ...} : mf_context)
+        constant equations =
     if not (Term.is_const constant) orelse null equations orelse
        List.exists (Term.same_const constant) (!underdetermined) orelse
        not (List.all is_variable_equation equations) orelse
-       Option.isSome (DefnBase.lookup_indn constant) orelse
+       (Option.isSome (DefnBase.lookup_indn constant) andalso
+        not (List.exists (fn equation =>
+               List.exists (fn clause =>
+                 Lib.can (Term.match_term clause) equation) foreign_clauses)
+             equations)) orelse
        not (on_definition_cycle context constant)
     then equations
     else (underdetermined := constant :: !underdetermined; equations)
@@ -8129,7 +8142,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   (* A rejected theorem takes with it every definable constant it mentions,
      whatever the shape of the clause that speaks of it. *)
   fun rejected_keys registered_cases usable theorems =
-    List.concat (map (fn (kept, dropped) =>
+    List.concat (map (fn (kept, dropped, _) =>
       if null dropped andalso List.all usable kept then []
       else
         map clause_key kept @
@@ -8148,16 +8161,20 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         else report_unused label
           (if usable prop then
              "another clause of its theorem or of its constant is not an \
-             \unconditional pattern equation for a definable constant"
+             \unconditional pattern equation for a definable constant, or \
+             \a rejected theorem mentions its constant"
            else "not an unconditional pattern equation for a definable \
                 \constant, so no clause of its theorem is used") prop) props;
       List.app (report_unused label
         "no constant to key it on, so no clause of its theorem is used")
         (List.concat (map #2 theorems));
-      List.filter (not o rejected) props
+      (List.filter (not o rejected) props,
+       List.filter (not o rejected)
+         (List.concat (map #1 (List.filter (not o #3) theorems))))
     end
 
-  val user_tables_key : (const_table * const_table) Refute_Core.call_key =
+  val user_tables_key :
+      (const_table * const_table * term list) Refute_Core.call_key =
     Refute_Core.call_key ()
 
   (* [min$@] has no definition to replace: its [refute_psimp] clause
@@ -8178,10 +8195,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         val rejected =
           rejected_keys registered_cases usable_simp refute_simp_props @
           rejected_keys registered_cases usable_psimp refute_psimp_props
-        val simps = usable_user_clauses "refute_simp" never usable_simp
-          rejected refute_simp_props
-        val psimps = usable_user_clauses "refute_psimp" choice usable_psimp
-          rejected refute_psimp_props
+        val (simps, foreign_simps) =
+          usable_user_clauses "refute_simp" never usable_simp rejected
+            refute_simp_props
+        val (psimps, foreign_psimps) =
+          usable_user_clauses "refute_psimp" choice usable_psimp rejected
+            refute_psimp_props
         (* A refute_simp restatement replaces, rather than supplements, the
            DefnBase equations for its head constant: Isabelle's
            [nitpick_simp del].  Retaining an old SUC-pattern clause would
@@ -8191,7 +8210,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           KNametab.update (key, clauses)) (def_table_for simps)
           user_simp_table
       in
-        (simp_table, def_table_for psimps)
+        (simp_table, def_table_for psimps, foreign_simps @ foreign_psimps)
       end)
 
   fun make_context (mf : Refute_Core.mf_config) evals =
@@ -8200,7 +8219,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                      refute_psimp_props, choice_spec_table},
            nondefs, nondef_table} = empty_context_fields ()
       val registered_cases = case_names ()
-      val (simp_table, psimp_table) =
+      val (simp_table, psimp_table, foreign_clauses) =
         user_tables registered_cases user_simp_table refute_simp_props
           refute_psimp_props
       val max_bisim_depth = List.foldl Int.max (~1) (#bisim_depth mf)
@@ -8240,6 +8259,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        fixpoint_checks = ref [],
        definition_successors = ref (Redblackmap.mkDict Term.compare),
        underdetermined = ref [],
+       foreign_clauses = foreign_clauses,
        choice_guard_inserted = ref false,
        choice_empty_cache = ref (Redblackmap.mkDict Term.compare),
        choice_predicate_attempts = ref 0,

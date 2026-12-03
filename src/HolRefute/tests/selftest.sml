@@ -4889,6 +4889,52 @@ val _ = mf_test "only sent equations close a definition cycle" (fn () =>
          not (List.exists (circular_reason "zoo_cyc_alias") cexs)
      | _ => false))
 
+(* A registered induction theorem exempts a constant's own circular
+   equations, and those refuteTheory ships, but not a circular user clause
+   such as [zz_circ_f n = zz_circ_f (n - 1)]: it leaves [zz_circ_f] free.
+   The true goals go through an [fset], so no replay can drop a model. *)
+local
+  val zz_circ_f_def = TotalDefn.Define
+    `zz_circ_f (n : num) = if n = 0 then 0n else zz_circ_f (n - 1)`
+  val zz_circ_g_def = TotalDefn.Define
+    `zz_circ_g 0 = 0n /\ zz_circ_g (SUC 0) = zz_circ_g 0 /\
+     zz_circ_g (SUC (SUC n)) = zz_circ_g n`
+  val zz_circ_k_def = TotalDefn.Define
+    `zz_circ_k 0 = 1n /\ zz_circ_k (SUC n) = SUC (zz_circ_k n)`
+  val zz_circ_f_zero = prove (``!n. zz_circ_f n = 0``,
+    Induct >> ONCE_REWRITE_TAC [zz_circ_f_def] >> simp [])
+  val simps =
+    [prove (``!n. zz_circ_f n = zz_circ_f (n - 1)``, simp [zz_circ_f_zero]),
+     prove (``!n. zz_circ_g n = zz_circ_g 0``,
+            recInduct (#1 (valOf (DefnBase.lookup_indn ``zz_circ_g``))) >>
+            rw [zz_circ_g_def]),
+     prove (``!n. zz_circ_k n = n + 1``,
+            Induct >> simp [zz_circ_k_def])]
+  fun with_simps run =
+    let val saved = #getDB Refute_Core.refute_simp ()
+    in
+      Portable.finally
+        (fn () => #temp_setDB Refute_Core.refute_simp saved)
+        (fn () => (#temp_setDB Refute_Core.refute_simp (simps @ saved);
+                   run ()))
+        ()
+    end
+  val unreplayed = mf |> upd_timeout 20.0 |> upd_certify false
+  fun genuine goal = cex_where is_genuine (refute unreplayed goal)
+in
+  val _ = mf_test "a circular user clause is no definition" (fn () =>
+    genuine ``zz_circ_f 0 = 1`` andalso
+    with_simps (fn () =>
+      List.all (fn goal =>
+        let val outcome = refute unreplayed goal
+        in never_genuine outcome andalso solver_ran outcome end)
+        [``!s : num fset. zz_circ_f (fCARD s) = 0``,
+         ``!s : num fset. zz_circ_g (fCARD s) = 0``] andalso
+      List.all genuine
+        [``zz_circ_k 1 = 3``, ``LENGTH [1n; 2] = 3``,
+         ``TAKE 1 [1n; 2] = []``, ``DROP 1 [1n; 2] = []``]))
+end
+
 (* A user clause set acts only if all its theorems' clauses are
    unconditional pattern equations; otherwise the definitions stand. *)
 local

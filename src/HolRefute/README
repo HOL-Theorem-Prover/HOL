@@ -285,7 +285,11 @@ clause, from any theorem, of each constant it keys or mentions; they are
 reported at trace level 1, and those constants keep their definitions
 (or their specifications).  A conditional clause is never a definition.
 `refute_psimp` clauses for `min$@`, such as `Eps_psimp`, are exempt, and
-a rejected theorem never takes them with it.  The clauses that do act
+a rejected theorem never takes them with it.  A circular clause whose
+left side takes only variables, such as `f n = f (n - 1)`, leaves its
+constant free (models are only Potential), unless the constant has a
+registered induction theorem and the clause is one of its own equations
+or one `refuteTheory` ships.  The clauses that do act
 replace the definition, so they must cover the constant: `f 0 = 1` alone
 leaves `f` free on every other argument, and a true goal such as
 `f 1 = 5` then gets models that only the kernel check rejects, or an
