@@ -880,7 +880,13 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                         (discriminator :: map selector_equation indexed)
                     end
                 in
-                  share_value bound (length arguments + 1) left constraints
+                  (* The discriminator's copy of the value is taken apart
+                     too, as the selector equations' are: an equation left
+                     in it, such as the [$@] guard's [?x. x = SOME n], would
+                     become T in [destroy_existential_equalities] even at a
+                     scope with no atom for [SOME n]. *)
+                  share_value bound (length arguments + 1)
+                    (recurse bound false left) constraints
                 end
             | NONE =>
                 if first then

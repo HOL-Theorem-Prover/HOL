@@ -4835,6 +4835,18 @@ val _ = mf_test "conditional definitions are not taken apart" (fn () =>
             EVERY (\(x, t). zoo_cond_rhs (\n. n < 5) x t <> []) ps``,
      ``!ps. EVERY (\(x, t). zoo_cond_premise (\n. 0) x t = 0) ps``])
 
+(* Taking [$@ P = SOME n] apart left the constructor test with an unguarded
+   [$@ P], free at a scope with no atom for [SOME n]. *)
+val _ = mf_test "a choice of a constructed value keeps its guard" (fn () =>
+  List.all (fn cfg => List.all (never_genuine o refute cfg)
+    [``!n. ($@ (\x. x = SOME (n:num))) = SOME n``,
+     ``!n:num. ($@ (\l. l = [n; n])) = [n; n]``,
+     ``!n t. ($@ (\l. l = (n:num) :: t)) = n :: t``,
+     ``($@ (\l. l = [1n; 2])) = [1; 2]``])
+    [mf_wide |> upd_timeout 10.0, mf_short |> upd_card [(NONE, [1, 2, 3, 4])],
+     mf_num2 |> upd_timeout 10.0, mf_num3 |> upd_timeout 10.0] andalso
+  genuine_certified (refute mf ``!n. ($@ (\x. x = SOME (n:num))) = SOME 0``))
+
 (* A definition's own pattern variable over a pair type stays unboxed: boxed,
    it ranged over the box atoms only, and with none in scope [MAP f (h::t)]
    or [EVERY P (h::t)] matched no list of flat tuples. *)
