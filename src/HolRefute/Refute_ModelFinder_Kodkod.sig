@@ -51,4 +51,8 @@ signature Refute_ModelFinder_Kodkod = sig
   val check_expression_arities :
     (Refute_Forl.n_ary_index * string) list -> int ->
     Refute_Forl.formula -> unit
+  (* [ground_size universe_card formula] is the size of [formula] once
+     Kodkod grounds its binders; an assembled problem's top-level conjuncts
+     are in increasing ground size. *)
+  val ground_size : int -> Refute_Forl.formula -> IntInf.int
 end

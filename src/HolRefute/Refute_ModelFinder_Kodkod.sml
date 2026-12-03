@@ -3319,6 +3319,129 @@ fun count_register_uses formula =
      rel_expr_func = fn _ => fn n => n, int_expr_func = fn _ => fn n => n}
     formula 0
 
+(* The size of [formula] once Kodkod grounds it: each node counts the
+   product of the cards of the binders around it, a binder over an atom
+   sequence its length, any other the universe's. *)
+fun ground_size universe formula =
+  let
+    fun decl_range (DeclNo (_, range)) = range
+      | decl_range (DeclLone (_, range)) = range
+      | decl_range (DeclOne (_, range)) = range
+      | decl_range (DeclSome (_, range)) = range
+      | decl_range (DeclSet (_, range)) = range
+    fun card (AtomSeq (count, _)) = IntInf.fromInt count
+      | card _ = IntInf.fromInt universe
+    fun binders m decls =
+      List.foldl (fn (decl, (size, inner)) =>
+        (size + rel inner (decl_range decl), inner * card (decl_range decl)))
+        (m, m) decls
+    and assign m (AssignFormulaReg (_, formula)) = form m formula
+      | assign m (AssignRelReg (_, expr)) = rel m expr
+      | assign m (AssignIntReg (_, expr)) = integer m expr
+    and assigns m list = List.foldl (fn (a, size) => size + assign m a) 0 list
+    and form m formula =
+      case formula of
+          All (decls, body) =>
+            let val (size, inner) = binders m decls
+            in size + form inner body end
+        | Exist (decls, body) =>
+            let val (size, inner) = binders m decls
+            in size + form inner body end
+        | FormulaLet (list, body) => m + assigns m list + form m body
+        | FormulaIf (test, yes, no) =>
+            m + form m test + form m yes + form m no
+        | Or (left, right) => m + form m left + form m right
+        | Iff (left, right) => m + form m left + form m right
+        | Implies (left, right) => m + form m left + form m right
+        | And (left, right) => m + form m left + form m right
+        | Not body => m + form m body
+        | Function (_, domain, range) => m + rel m domain + rel m range
+        | Functional (_, domain, range) => m + rel m domain + rel m range
+        | TotalOrdering (_, set, first, last) =>
+            m + rel m set + rel m first + rel m last
+        | Subset (left, right) => m + rel m left + rel m right
+        | RelEq (left, right) => m + rel m left + rel m right
+        | IntEq (left, right) => m + integer m left + integer m right
+        | LT (left, right) => m + integer m left + integer m right
+        | LE (left, right) => m + integer m left + integer m right
+        | No expr => m + rel m expr
+        | Lone expr => m + rel m expr
+        | One expr => m + rel m expr
+        | Some expr => m + rel m expr
+        | _ => m
+    and rel m expr =
+      case expr of
+          RelLet (list, body) => m + assigns m list + rel m body
+        | RelIf (test, yes, no) => m + form m test + rel m yes + rel m no
+        | Union (left, right) => m + rel m left + rel m right
+        | Difference (left, right) => m + rel m left + rel m right
+        | Override (left, right) => m + rel m left + rel m right
+        | Intersect (left, right) => m + rel m left + rel m right
+        | Product (left, right) => m + rel m left + rel m right
+        | IfNo (left, right) => m + rel m left + rel m right
+        | Join (left, right) => m + rel m left + rel m right
+        | Project (body, columns) =>
+            List.foldl (fn (column, size) => size + integer m column)
+              (m + rel m body) columns
+        | Closure body => m + rel m body
+        | ReflexiveClosure body => m + rel m body
+        | Transpose body => m + rel m body
+        | Comprehension (decls, body) =>
+            let val (size, inner) = binders m decls
+            in size + form inner body end
+        | Bits body => m + integer m body
+        | Int body => m + integer m body
+        | _ => m
+    and integer m expr =
+      case expr of
+          Sum (decls, body) =>
+            let val (size, inner) = binders m decls
+            in size + integer inner body end
+        | IntLet (list, body) => m + assigns m list + integer m body
+        | IntIf (test, yes, no) =>
+            m + form m test + integer m yes + integer m no
+        | SHL (left, right) => m + integer m left + integer m right
+        | SHA (left, right) => m + integer m left + integer m right
+        | SHR (left, right) => m + integer m left + integer m right
+        | Add (left, right) => m + integer m left + integer m right
+        | Sub (left, right) => m + integer m left + integer m right
+        | Mult (left, right) => m + integer m left + integer m right
+        | KK.Div (left, right) => m + integer m left + integer m right
+        | KK.Mod (left, right) => m + integer m left + integer m right
+        | BitOr (left, right) => m + integer m left + integer m right
+        | BitXor (left, right) => m + integer m left + integer m right
+        | BitAnd (left, right) => m + integer m left + integer m right
+        | Cardinality body => m + rel m body
+        | SetSum body => m + rel m body
+        | BitNot body => m + integer m body
+        | Neg body => m + integer m body
+        | Absolute body => m + integer m body
+        | Signum body => m + integer m body
+        | _ => m
+  in
+    form 1 formula : IntInf.int
+  end
+
+(* Kodkod translates a conjunction's children in order and stops only
+   after one is false, so the cheapest go first. *)
+fun cheapest_first universe formula =
+  let
+    fun conjuncts (And (left, right)) rest =
+          conjuncts left (conjuncts right rest)
+      | conjuncts other rest = other :: rest
+    fun keyed (index, conjunct) =
+      ((ground_size universe conjunct, index), conjunct)
+    val ordered = Listsort.sort (fn ((left, _), (right, _)) =>
+      pair_compare (IntInf.compare, Int.compare) (left, right))
+      (map keyed (enumerate 0 (conjuncts formula [])))
+  in
+    case List.rev (map #2 ordered) of
+        [] => formula
+      | last :: earlier =>
+          List.foldl (fn (conjunct, result) => And (conjunct, result))
+            last earlier
+  end
+
 fun assemble_variant_in
       ({debug, kodkod_sym_break, comment, solver, unsound_delay, nondef_us,
         def_us, need_us, ...} : assembly_params)
@@ -3422,6 +3545,7 @@ fun assemble_variant_in
         Int.max (arity, maximum)) result declarations) 0 bounds
     val formula = List.foldr (fn (axiom, result) =>
       MFP.s_and axiom result) formula axioms
+    val formula = cheapest_first universe_card formula
     val _ = if bits = 0 then () else check_bits bits formula
     val _ =
       if formula = KK.False then ()

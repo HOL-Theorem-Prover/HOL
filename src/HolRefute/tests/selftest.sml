@@ -5176,6 +5176,43 @@ in
 
 end
 
+(* Kodkod translates a conjunction in the order sent and stops only after a
+   false conjunct, so a cheap false one sent after an expensive definition
+   still pays for the definition's whole circuit. *)
+local
+  structure MFK = Refute_ModelFinder_Kodkod
+  structure F = Refute_Forl
+  fun conjuncts (F.And (left, right)) = conjuncts left @ conjuncts right
+    | conjuncts formula = [formula]
+  fun increasing (first :: (rest as second :: _)) =
+        IntInf.<= (first, second) andalso increasing rest
+    | increasing _ = true
+in
+  val _ = mf_test "a problem's conjuncts are sent cheapest first"
+    (fn () =>
+      let
+        val sent = ref []
+        fun capture (request : F.request) =
+          (sent := !sent @ #problems request; F.kodkodi_session request)
+        val _ = F.with_backend capture (fn () =>
+          refute (mf |> upd_card [(NONE, [4])] |> upd_timeout 60.0)
+            ``!(xs : (num # num) list) (a : num). MEM (a, a) xs``)
+        val sizes = map (fn ({univ_card, formula, ...} : F.problem) =>
+          map (MFK.ground_size univ_card) (conjuncts formula)) (!sent)
+      in
+        not (null sizes) andalso List.all increasing sizes
+      end)
+  val _ = test "ground size counts each node once per grounding" (fn () =>
+    map (MFK.ground_size 4)
+      [F.All ([F.DeclOne ((1, 0), F.AtomSeq (1, 0))],
+              F.RelEq (F.Rel (1, 0), F.Rel (1, 1))),
+       F.All ([F.DeclOne ((1, 0), F.AtomSeq (3, 0)),
+               F.DeclOne ((1, 1), F.Rel (1, 2))],
+              F.Subset (F.Var (1, 0), F.Var (1, 1))),
+       F.FormulaLet ([F.AssignFormulaReg (0, F.Not F.True)], F.FormulaReg 0)]
+    = map IntInf.fromInt [5, 41, 4])
+end
+
 (* The work of assembly that does not depend on the
    scope is done once per instance, what the sound and the liberal problem of
    a scope share once per scope, and only the choice of representations and
