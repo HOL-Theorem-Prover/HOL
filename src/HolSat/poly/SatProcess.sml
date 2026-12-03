@@ -1,7 +1,10 @@
 (* Own an external SAT command, including its ordinary shell descendants.
    No signal handlers or process-global cleanup hooks are installed. *)
 structure SatProcess :>
-  sig val system : string -> OS.Process.status end =
+  sig
+    val system : string -> OS.Process.status
+    val minisat : string -> OS.Process.status
+  end =
 struct
 
 (* Protect the brief inheritable-FD window, including pipe creation.
@@ -468,5 +471,42 @@ fun system command =
     NONE => fork_system command
   | SOME flags => spawn_system flags (setsid_launcher ()) command
       handle FastUnavailable => fork_system command
+
+local
+  fun remove_file path = OS.FileSys.remove path handle OS.SysErr _ => ()
+
+  fun make_solver_tmp () =
+      let val base = OS.FileSys.tmpName ()
+          val dir = base ^ ".d"
+      in (Posix.FileSys.mkdir (dir,Posix.FileSys.S.irwxu); (base,dir))
+         handle e => (remove_file base; Exn.reraise e)
+      end
+
+  fun remove_solver_tmp (base,dir) =
+      let
+        fun drain retries =
+          (List.app (fn file => remove_file (OS.Path.concat (dir,file)))
+                    (Portable.listDir dir);
+           OS.FileSys.rmDir dir
+           handle e as OS.SysErr (_,SOME code) =>
+             (* A create already in progress when the group was killed can
+                complete after the directory was read. *)
+             if code = Posix.Error.notempty andalso retries > 0
+             then drain (retries-1) else raise e)
+      in Portable.finally (fn () => remove_file base) drain 2 end
+in
+  fun minisat command =
+      if not Systeml.isUnix then system command
+      else
+        let
+          fun quote s = "'" ^ String.translate
+            (fn #"'" => "'\\''" | c => str c) s ^ "'"
+          val cleaned = ref (Exn.Res ())
+          val status = Portable.bracket make_solver_tmp
+            (fn tmp => cleaned := Exn.capture remove_solver_tmp tmp)
+            (fn (_,dir) =>
+              system ("export TMPDIR=" ^ quote dir ^ "; " ^ command))
+        in Exn.release (!cleaned); status end
+end
 
 end

@@ -29,15 +29,21 @@ fun interrupted_solver base =
       val paths = Synchronized.var "solver paths" ([] : string list)
       val result = Synchronized.var "SAT result" (NONE : thm Exn.result option)
       val exists = fn path => OS.FileSys.access (path,[])
-      val protect = Systeml.protect
+      fun protect s = "'" ^ String.translate
+        (fn #"'" => "'\\''" | c => str c) s ^ "'"
+      val fallback = base ^ ".scratch"
+      val inherited = protect (getOpt (OS.Process.getEnv "TMPDIR",""))
       fun command _ (cnf,outfile) =
           let val outputs = [outfile,outfile ^ ".proof",outfile ^ ".stats"]
               val _ = Synchronized.change paths
                         (fn _ => #base (OS.Path.splitBaseExt cnf) ::
                                  cnf :: outputs)
-          in "ulimit -f 1; touch " ^
-             String.concatWith " " (map protect outputs)
-             ^ " && printf '%s\\n' \"$$\" > " ^ protect pending
+          in "ulimit -f 1; if [ \"${TMPDIR-}\" = " ^ inherited
+             ^ " ]; then scratch=" ^ protect fallback
+             ^ "; else scratch=\"$TMPDIR/proof\"; fi\n"
+             ^ "touch \"$scratch\" "
+             ^ String.concatWith " " (map protect outputs)
+             ^ " && printf '%s\\n' \"$$\" \"$scratch\" > " ^ protect pending
              ^ " && mv " ^ protect pending ^ " " ^ protect ready
              ^ " && exec sleep 120"
           end
@@ -58,10 +64,12 @@ fun interrupted_solver base =
                [Thread.InterruptState Thread.InterruptAsynchOnce])
             val _ = poll (fn () =>
               exists ready orelse isSome (Synchronized.value result))
-            val pid = case Int.fromString (read_file ready) of
-                          SOME pid => Int.toString pid
-                        | NONE => raise Fail "invalid solver PID"
-            val _ = alive pid andalso
+            val (pid,scratch) =
+                case String.fields (fn c => c = #"\n") (read_file ready) of
+                    [pid,path,""] =>
+                      (Int.toString (valOf (Int.fromString pid)),path)
+                  | _ => raise Fail "invalid solver startup record"
+            val _ = alive pid andalso exists scratch andalso
                     List.all exists (Synchronized.value paths)
                     orelse raise Fail "solver did not start with its files"
             val _ = Thread.interrupt worker
@@ -71,12 +79,15 @@ fun interrupted_solver base =
                       | _ => raise Fail "SAT call did not return Interrupt"
             val _ = poll (fn () => not (alive pid))
                     orelse raise Fail "solver survived interruption"
-          in List.all (not o exists) (Synchronized.value paths)
-             orelse raise Fail "solver files survived interruption"; ()
+          in
+            List.all (not o exists) (Synchronized.value paths)
+              orelse raise Fail "solver files survived interruption";
+            scratch <> fallback andalso not (exists (OS.Path.dir scratch))
+              orelse raise Fail "solver scratch directory was not removed"; ()
           end
       fun cleanup () =
           dimacsTools.clean_files
-            (pending :: ready :: Synchronized.value paths)
+            (pending :: ready :: fallback :: Synchronized.value paths)
     in Portable.finally cleanup check () end
 
 val _ =

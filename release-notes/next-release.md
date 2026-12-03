@@ -291,8 +291,8 @@ Bugs fixed
 
 -   HolSat's solver-output parser and the integer conditional preprocessor
     now pass `Interrupt` through. On Unix with Poly/ML, interrupting a
-    HolSat proof also stops the external SAT solver and removes HolSat's
-    temporary files.
+    HolSat proof also stops the external SAT solver and removes the
+    temporary files, including MiniSat's private proof scratch file.
 
 New theories
 ------------
