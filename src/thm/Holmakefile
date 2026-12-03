@@ -27,12 +27,20 @@ NET_UOD = $(dprot $(SIGOBJ)/Net.uo)
 .PHONY: all
 all: $(patsubst %.sml,%.uo,$(wildcard *.sml)) Thm.uo
 
+# ProofLink.sml differs between otknl and trknl, so it also depends on the
+# kernel id bin/build records, to be regenerated when the kernel changes.
 ifeq ($(KERNELID),otknl)
 Thm.sml: otknl-thm.ML
 	$(CP) $< $@
 
 Thm-sig.sml: otknl-thmsig.ML
 	$(CP) $< $@
+
+ProofLink.sml: otknl-prooflink.ML $(dprot $(HOLDIR)/.kernelidstr)
+	$(CP) $< $@
+
+all: ProofLink.uo
+Thm.uo: ProofLink.uo
 
 else ifeq ($(KERNELID),trknl)
 
@@ -41,6 +49,12 @@ Thm.sml: otknl-thm.ML
 
 Thm-sig.sml: otknl-thmsig.ML
 	$(CP) $< $@
+
+ProofLink.sml: trknl-prooflink.ML $(dprot $(HOLDIR)/.kernelidstr)
+	$(CP) $< $@
+
+all: ProofLink.uo
+Thm.uo: ProofLink.uo
 
 else
 Thm.sml: std-thm.ML
@@ -62,4 +76,4 @@ Overlay.uo: Overlay.sml $(TYPE_UID) $(NET_UOD) $(TERM_UOD) $(FTAG_UID) Thm.uo Th
 
 
 
-EXTRA_CLEANS = Thm.sml Thm-sig.sml
+EXTRA_CLEANS = Thm.sml Thm-sig.sml ProofLink.sml
