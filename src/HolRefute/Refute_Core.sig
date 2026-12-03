@@ -223,6 +223,12 @@ signature Refute_Core = sig
      with the running backend's clock stopped; outside a backend it just
      runs it. *)
   val off_the_clock : (unit -> 'a) -> 'a
+  (* [await_backend name] waits off the running backend's clock until
+     backend [name] of its call has run [settle_backend name] (as every
+     backend does when it ends); it waits for nothing when [name] doesn't
+     run at once with the running backend. *)
+  val settle_backend : string -> unit
+  val await_backend : string -> unit
   (* The limit of the backend [name] in [config]. *)
   val backend_timeout : config -> string -> real
   val add_reason : ''a * ''a list -> ''a list

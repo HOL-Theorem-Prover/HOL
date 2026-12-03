@@ -3153,6 +3153,10 @@ structure Refute_Core :> Refute_Core = struct
   val active_backend_diagnostics :
       ((unit -> string list) * (outcome -> outcome)) ref Thread_Data.var =
     Thread_Data.var ()
+  (* In a backend's run, the backends its call runs at once with it, its
+     own included. *)
+  val active_concurrent_backends : string list Thread_Data.var =
+    Thread_Data.var ()
 
   (* [off_the_clock wait] runs [wait], a wait for another backend's
      work, with the running backend's clock stopped; outside a backend it
@@ -3298,6 +3302,38 @@ structure Refute_Core :> Refute_Core = struct
                   end
           end
 
+  (* The backends of the call that let the others waiting on them go;
+     made in one step, so an interrupt can't leave it half made for a
+     later [settle_backend] to wait on. *)
+  val settled_key : string list Synchronized.var Universal.tag =
+    Universal.tag ()
+
+  fun settled () =
+    let fun make () = Synchronized.var "settled backends" []
+    in
+      case Thread_Data.get active_search_context of
+          NONE => make ()
+        | SOME {memo, ...} => Synchronized.change_result memo (fn entries =>
+            case List.find (Universal.tagIs settled_key) entries of
+                SOME entry => (Universal.tagProject settled_key entry, entries)
+              | NONE =>
+                  let val names = make ()
+                  in (names, Universal.tagInject settled_key names :: entries)
+                  end)
+    end
+
+  fun settle_backend name =
+    Synchronized.change (settled ()) (fn names => name :: names)
+
+  fun await_backend name =
+    if Lib.mem name
+         (Option.getOpt (Thread_Data.get active_concurrent_backends, []))
+    then
+      off_the_clock (fn () => Synchronized.guarded_access (settled ())
+        (fn names =>
+           if Lib.mem name names then SOME ((), names) else NONE))
+    else ()
+
   (* An eligible backend carries its certainty ceiling, computed in its
      admission. *)
   datatype admission =
@@ -3317,14 +3353,18 @@ structure Refute_Core :> Refute_Core = struct
   (* Each backend's run has its own clock, started when it starts,
      whatever the others or the work before it took; it shares only the
      call's memo. *)
-  fun run_backend context memo (cfg : config) ceiling forms
+  fun run_backend context memo (cfg : config) ceiling forms selected
         (backend, result_ref) =
     let
       val search_context =
         make_search_context_with memo (backend_timeout cfg (#name backend))
+      val concurrent =
+        if #sequential cfg then [#name backend] else selected
     in
     Refute_Session.bind context (fn () =>
-    Thread_Data.setmp active_search_context (SOME search_context) (fn () =>
+    Thread_Data.setmp active_concurrent_backends (SOME concurrent) (fn () =>
+    Thread_Data.setmp active_search_context (SOME search_context)
+      (Portable.finally (fn () => settle_backend (#name backend)) (fn () =>
     let
       val name = #name backend
       val instances = instances_for_form (#input backend) forms
@@ -3369,7 +3409,7 @@ structure Refute_Core :> Refute_Core = struct
       val _ = result_ref := SOME result
     in
       if decisive cfg ceiling result then SOME result else NONE
-    end) ()) ()
+    end)) ()) ()) ()
     end
 
   fun unknown_results jobs =
@@ -3608,7 +3648,7 @@ structure Refute_Core :> Refute_Core = struct
                             else Unknown reasons
                           end
               val run = run_backend (Refute_Session.current ()) memo cfg
-                ceiling forms
+                ceiling forms (map #name selected)
               val winner =
                 if #sequential cfg then ParList.get_first run jobs
                 else ParList.get_some_with_workers (length jobs) run jobs

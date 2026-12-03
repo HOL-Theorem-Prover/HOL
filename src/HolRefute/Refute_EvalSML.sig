@@ -70,7 +70,10 @@ signature Refute_EvalSML = sig
        Refute_Core.config -> Refute_Eval.strategy -> Refute_Eval.plan list ->
        term list -> string list} ->
     unit
+  (* For the selftests: [before_extract] runs before each native
+     extraction, given its strategy; by default it does nothing. *)
   structure Private : sig
+    val before_extract : (Refute_Eval.strategy -> unit) ref
     (* [with_compiler_lock action] runs [action] holding the lock the
        native compiles take. *)
     val with_compiler_lock : (unit -> 'a) -> 'a

@@ -392,11 +392,24 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
       else raise Deadline
     end
 
+  val before_extract = ref (fn (_ : Refute_Eval.strategy) => ())
+
   (* Extraction needs no lock: it builds its state per call and reads
-     only synchronized or unchanging shared state. *)
+     only synchronized or unchanging shared state.  Exhaustive's
+     extraction waits, off its clock, for random's, so the two don't
+     share the cores random needs to check its counterexample in time. *)
   fun compile_problem extract (config : Refute_Core.config) strategy problem =
     let
-      val extracted = extract config strategy problem
+      fun extraction () = (!before_extract strategy;
+                           extract config strategy problem)
+      val extracted =
+        case strategy of
+            Refute_Eval.Random _ =>
+              Portable.finally (fn () => Refute_Core.settle_backend "random")
+                extraction ()
+          | Refute_Eval.Exhaustive =>
+              (Refute_Core.await_backend "random"; extraction ())
+          | Refute_Eval.Narrowing => extraction ()
     in
       case extracted of
           ExtractionFailed reasons => Refute_Eval.Inapplicable reasons
@@ -496,6 +509,7 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
     Refute_Eval.register_substrate (native_substrate dependencies)
 
   structure Private = struct
+    val before_extract = before_extract
     fun with_compiler_lock action =
       (Mutex.lock compiler_mutex;
        Portable.finally (fn () => Mutex.unlock compiler_mutex) action ())

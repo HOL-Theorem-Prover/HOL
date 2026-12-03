@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Fourteen deliberate reaches outside the [Refute] signature.  One is a
+(* Fifteen deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -60,8 +60,13 @@ local open byteTheory in end
    backend's clock stops while it waits, and runs out after" and the test
    after it, and the compiler's lock
    ([Refute_EvalSML.Private.with_compiler_lock]), held by "a backend's
-   wait for another's compile is off its clock": no selftest goal has a
-   compile slow enough to show a wait through [Refute]. *)
+   wait for another's compile is off its clock" and "exhaustive's
+   extraction starts once random's ends": no selftest goal has a
+   compile slow enough to show a wait through [Refute].  The fifteenth
+   is [Refute_EvalSML.Private.before_extract], called by "exhaustive's
+   extraction waits for random's, off its clock" and "exhaustive's
+   extraction starts once random's ends": no selftest goal has an
+   extraction slow enough to show the order through [Refute]. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -3270,6 +3275,70 @@ fun both_strategies cfg goal P =
 
 fun native_genuine (c : counterexample) =
   #substrate c = "native" andalso is_genuine c
+
+(* Exhaustive's extraction starts only once random's has ended, and the
+   wait is off its clock: random's extraction here outlasts random's 2 s
+   limit and exhaustive's 1.5 s, and exhaustive still finds the
+   counterexample. *)
+val _ = test "exhaustive's extraction waits for random's, off its clock"
+  (fn () =>
+  let
+    val random_done = Synchronized.var "random extraction done" false
+    val waited = Synchronized.var "exhaustive waited" false
+    fun hold (Refute_Eval.Random _) =
+          Portable.finally (fn () => Synchronized.change random_done (K true))
+            OS.Process.sleep (Time.fromReal 4.0)
+      | hold Refute_Eval.Exhaustive =
+          Synchronized.change waited (K (Synchronized.value random_done))
+      | hold _ = ()
+    val hook = Refute_EvalSML.Private.before_extract
+    val _ = hook := hold
+    val outcome =
+      Portable.finally (fn () => hook := (fn _ => ()))
+        (refute (default_config |> only [Exhaustive, Random] |> quiet
+                   |> upd_substrate NativeSML |> upd_sequential false
+                   |> upd_backend_timeout "random" 2.0
+                   |> upd_backend_timeout "exhaustive" 1.5)) arith
+  in
+    Synchronized.value waited andalso
+    cex_where (fn c => #backend c = "exhaustive" andalso native_genuine c
+                       andalso certifies arith c) outcome
+  end)
+
+(* Random's extraction ending, not its backend, lets exhaustive's start:
+   the compiler is held here past both extractions, so random's backend
+   can't end before it is released. *)
+val _ = test "exhaustive's extraction starts once random's ends"
+  (fn () =>
+  let
+    val holding = Synchronized.var "selftest compiler held" false
+    val random_done = Synchronized.var "random extraction done" false
+    val started_held = Synchronized.var "exhaustive started, held" false
+    val _ = Thread.fork (fn () =>
+      Refute_EvalSML.Private.with_compiler_lock (fn () =>
+        (Synchronized.change holding (K true);
+         OS.Process.sleep (Time.fromReal 4.0);
+         Synchronized.change holding (K false))), [])
+    val _ = Synchronized.guarded_access holding
+      (fn true => SOME ((), true) | false => NONE)
+    fun hold (Refute_Eval.Random _) =
+          Portable.finally (fn () => Synchronized.change random_done (K true))
+            OS.Process.sleep (Time.fromReal 1.0)
+      | hold Refute_Eval.Exhaustive =
+          Synchronized.change started_held (K
+            (Synchronized.value random_done andalso
+             Synchronized.value holding))
+      | hold _ = ()
+    val hook = Refute_EvalSML.Private.before_extract
+    val _ = hook := hold
+    val outcome =
+      Portable.finally (fn () => hook := (fn _ => ()))
+        (refute (default_config |> only [Exhaustive, Random] |> quiet
+                   |> upd_substrate NativeSML |> upd_sequential false
+                   |> upd_timeout 3.0)) arith
+  in
+    Synchronized.value started_held andalso genuine_certified outcome
+  end)
 
 (* Another backend's compile is off a backend's clock: random waits here
    5 s for the compiler, past its 3 s limit, and still finds the
