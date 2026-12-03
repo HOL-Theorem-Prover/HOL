@@ -260,12 +260,13 @@ completes a non-exhaustive pattern set with `ARB`, but that completion
 stays in the raw definition, which `raw_standard_props` skips for a
 constant that has a DefnBase presentation.  A goal whose truth depends
 on the completed value can therefore get a spurious counterexample, as
-in Nitpick.  A `refute_simp`/`refute_psimp`/`refute_unfold` theorem is
-split into clauses at every conjunction, also under its quantifiers and
-premises, and at a conditional conclusion, whose condition becomes a
-premise; each clause is keyed on the head constant under its conclusion,
-looking through a negation; one with no constant head is dropped with a
-warning when the tables are built rather than aborting harvesting.  A
+in Nitpick.  A `refute_simp` or `refute_psimp` theorem is split into
+clauses at every conjunction, also under its quantifiers and premises,
+and at a conditional conclusion, whose condition becomes a premise; a
+`refute_unfold` theorem only at its top-level conjunctions.  Each
+clause is keyed on the head constant under its conclusion, looking
+through a negation; one with no constant head is dropped with a warning
+when the tables are built rather than aborting harvesting.  A
 constant's `refute_simp` clauses replace its DefnBase equations, and its
 `refute_psimp` clauses stand in for a constant with neither.  Either set
 acts only if every clause of every theorem contributing a clause to the

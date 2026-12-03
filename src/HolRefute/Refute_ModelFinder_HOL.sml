@@ -1315,28 +1315,44 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           (definitions_of theory))) (oldest_first_theories ()))
     end
 
-  (* A user theorem is split into clauses at conjunctions, also under its
-     quantifiers and premises, and at a conditional conclusion, whose
-     condition becomes a premise: kept whole, it is keyed under [/\] or
-     [COND] and never used, and the per-constant rule could neither see
-     that a constant's set has more clauses than the ones left standing nor
-     which constants a rejected clause speaks of. *)
+  (* A [refute_simp] or [refute_psimp] theorem is split into clauses at
+     conjunctions, also under its quantifiers and premises, and at a
+     conditional conclusion, whose condition becomes a premise; quantifiers
+     after a premise move in front of it.  Kept whole, a clause is keyed
+     under [/\] or [COND] and never used, and the per-constant rule could
+     neither see that a constant's set has more clauses than the ones left
+     standing nor which constants a rejected clause speaks of. *)
   fun split_clauses prop =
     let
       val (vars, body) = boolSyntax.strip_forall prop
       val (premises, conclusion) = boolSyntax.strip_imp_only body
-      fun clause extra piece =
+      fun clause binders extra piece =
         let val clause = boolSyntax.list_mk_imp (premises @ extra, piece)
         in
           split_clauses (boolSyntax.list_mk_forall
-            (List.filter (fn v => Term.free_in v clause) vars, clause))
+            (List.filter (fn v => Term.free_in v clause) binders, clause))
         end
     in
-      if boolSyntax.is_conj conclusion then
-        List.concat (map (clause []) (boolSyntax.strip_conj conclusion))
+      if boolSyntax.is_forall conclusion andalso not (null premises) then
+        let
+          val (inner, core) = boolSyntax.strip_forall conclusion
+          val captured = Term.free_varsl premises
+          val fresh = rev (List.foldl (fn (v, taken) =>
+            (if List.exists (Term.aconv v) captured then
+               Term.variant (taken @ captured @ inner @ vars) v
+             else v) :: taken) [] inner)
+        in
+          clause (vars @ fresh) []
+            (Term.subst (ListPair.map (fn (redex, residue) =>
+               {redex = redex, residue = residue}) (inner, fresh)) core)
+        end
+      else if boolSyntax.is_conj conclusion then
+        List.concat (map (clause vars []) (boolSyntax.strip_conj conclusion))
       else if boolSyntax.is_cond conclusion then
         let val (condition, yes, no) = boolSyntax.dest_cond conclusion
-        in clause [condition] yes @ clause [boolSyntax.mk_neg condition] no
+        in
+          clause vars [condition] yes @
+          clause vars [boolSyntax.mk_neg condition] no
         end
       else [prop]
     end
@@ -1345,7 +1361,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     List.concat (map split_clauses (clauses_of theorem))
 
   fun raw_theorem_set_props set =
-    List.concat (map theorem_clauses (rev (#getDB set ())))
+    List.concat (map clauses_of (rev (#getDB set ())))
 
   (* def_table_for raises on a clause with no constant under the
      definition, and that aborts harvesting for the whole call.  A user

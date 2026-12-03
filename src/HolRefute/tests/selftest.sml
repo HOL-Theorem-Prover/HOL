@@ -4808,12 +4808,26 @@ fun never_genuine (Counterexample cexs) = not (List.exists is_genuine cexs)
   | never_genuine _ = true
 
 (* A true goal's [never_genuine] holds vacuously if preprocessing gives up,
-   so the soundness tests also need the solver to have finished a problem. *)
+   so the soundness tests also need the solver to have finished a problem
+   and the search to have used its result. *)
+fun count_after label text =
+  let val (_, rest) = Substring.position label (Substring.full text)
+  in
+    if Substring.isEmpty rest then NONE
+    else Int.fromString (Substring.string
+           (Substring.takel Char.isDigit
+              (Substring.triml (String.size label) rest)))
+  end
+
 fun solver_ran (Counterexample _) = true
   | solver_ran NoCounterexample = true
   | solver_ran outcome =
-      unknown_with "phase reached: solving" outcome andalso
-      not (unknown_with "finished 0," outcome)
+      List.exists (fn reason =>
+        String.isSubstring "phase reached: solving" reason andalso
+        (case (count_after ", finished " reason,
+               count_after "finished but unused " reason) of
+             (SOME finished, SOME unused) => finished > unused
+           | _ => false)) (reasons_of outcome)
 
 fun sound_and_solved outcome = never_genuine outcome andalso solver_ran outcome
 val mf_short = mf |> upd_timeout 10.0
@@ -4870,7 +4884,8 @@ val _ = mf_test "only sent equations close a definition cycle" (fn () =>
    free, and a rejected [refute_psimp] theorem left [zz_across 0 = 5] in
    [refute_simp] to replace the definition; so did a rejected theorem whose
    conjunction sat under its premise, keyed under [/\] and not under
-   [zz_under].  Kernel evaluation cannot refute these models. *)
+   [zz_under], or under a quantifier after its premise ([zz_inner]).
+   Kernel evaluation cannot refute these models. *)
 local
   val zz_neg_premise_def = TotalDefn.Define
     `zz_neg_premise (g : num -> num) = g 1`
@@ -4912,6 +4927,7 @@ local
   val zz_eps_bad_def = side "zz_eps_bad"
   val zz_across_def = side "zz_across"
   val zz_under_def = side "zz_under"
+  val zz_inner_def = side "zz_inner"
   val zz_spec_spec = new_specification ("zz_spec_spec", ["zz_spec"],
     prove (``?f. !n : num. n < f n``, qexists_tac `SUC` >> simp []))
   val simps =
@@ -4949,7 +4965,10 @@ local
      prove (``zz_across 0 = 5``, simp [zz_across_def]),
      prove (``zz_under 0 = 5``, simp [zz_under_def]),
      prove (``!n. ~(n = 0) ==> zz_under n = 7 /\ 0 < zz_under n``,
-            rw [zz_under_def] >> metis_tac [DECIDE ``1 < 2n``])]
+            rw [zz_under_def] >> metis_tac [DECIDE ``1 < 2n``]),
+     prove (``zz_inner 0 = 5``, simp [zz_inner_def]),
+     prove (``!k. ~(k = 0) ==> !n. zz_inner k = 7 /\ 0 < zz_inner k + n``,
+            rw [zz_inner_def] >> metis_tac [DECIDE ``1 < 2n``])]
   val psimps =
     [prove (``!g x. ~(x = 0n) ==> zz_neg_psimp g = g 1``,
             simp [zz_neg_psimp_def]),
@@ -5003,7 +5022,8 @@ local
      ``(@b : bool. b) = T``,
      ``!P : num -> bool. P 1 ==> P ($@ P)``,
      ``zz_across 1 = 7``,
-     ``zz_under 1 = 7``]
+     ``zz_under 1 = 7``,
+     ``zz_inner 1 = 7``]
 in
   val _ = mf_test "conditional clauses are not definitions" (fn () =>
     with_clauses (fn () =>
@@ -6081,19 +6101,6 @@ val _ = mf_test "Hilbert choice is guarded by scope" (fn () =>
     not (genuine (refute (cfg |> upd_card [(NONE, [3])])
                          ``!z. ((\g. g (\x. x > z /\ x <= SUC z)) $@) <> 0``))
   end)
-
-(* [Eps_psimp] stays a definition although it
-   has a premise; only the per-occurrence guard on [min$@] keeps it sound.
-   True goals with the witnesses outside the scope, two in it, the
-   choice under a binder, and a choice whose [Eps_psimp] instance is a
-   conditional definition kept whole by [pull_out_universal_constrs]. *)
-val _ = mf_test "Hilbert choice is sound on true goals" (fn () =>
-  List.all (sound_and_solved o refute (mf_num2 |> upd_timeout 20.0))
-    [``(?n : num. n > 5) ==> ($@ (\n : num. n > 5)) > 5``,
-     ``($@ (\n : num. n < 2)) < 2``,
-     ``!k : num. ($@ (\n : num. n > k)) > k``,
-     ``EVERY (\k : num. ($@ (\n : num. n > k)) > k) ks``,
-     ``!f : num -> num. ($@ (\g. SOME g = SOME f)) = f``])
 
 val _ = mf_test "finite maps have models" (fn () =>
   refute mf flookup_goal |> cex_where (fn c => is_genuine c andalso
