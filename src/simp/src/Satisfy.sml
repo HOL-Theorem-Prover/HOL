@@ -42,13 +42,18 @@ fun satisfy_in_envs consts tms (tm1,envs) =
                        not (HOLset.member (locals, redex))) new_env
               end
       end
-    fun scan env [] () = NONE
-      | scan env (tm2 :: rest) () =
-          SOME (unify env tm2, mk_seq (scan env rest))
-          handle Interrupt => raise Interrupt
-               | _ => scan env rest ()
+    fun next_env remaining_envs () =
+      case seq_pull remaining_envs of
+          NONE => NONE
+        | SOME (env, rest_envs) => scan env tms rest_envs ()
+    and scan _ [] rest_envs () = next_env rest_envs ()
+      | scan env (tm2 :: rest) rest_envs () =
+          case (SOME (unify env tm2)
+                handle Interrupt => raise Interrupt | _ => NONE) of
+              NONE => scan env rest rest_envs ()
+            | SOME env' => SOME (env', mk_seq (scan env rest rest_envs))
   in
-    seq_flat (seq_map (fn env => mk_seq (scan env tms)) envs)
+    mk_seq (next_env envs)
   end;
 
 fun satisfyl_in_envs consts tms1 tms2 envs =

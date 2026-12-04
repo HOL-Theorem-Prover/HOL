@@ -239,7 +239,7 @@ val empty_congset = CS {cong_reducer=cong_reducer,
         weakenprocs=[]};
     in
       CS {cong_reducer=cong_reducer,
-          relations=relations@relationsFrag,
+          relations=newRelations,
           dprocs=dprocs@dprocsFrag,
           travrules=travrules@[congsTravrule],
           limit = limit}

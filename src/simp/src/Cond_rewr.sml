@@ -209,17 +209,16 @@ fun ac_term_ord(tm1,tm2) =
 
    (* Construction validates a chain of implications ending in an
       equality. Instantiation preserves the operators on that chain. *)
-   fun rewrite_lhs tm =
-     let val (f,r) = dest_comb tm
-         val (c,l) = dest_comb f
-     in if same_const c boolSyntax.equality then l else rewrite_lhs r end
+   fun rewrite_lhs 0 tm = rand (rator tm)
+     | rewrite_lhs n tm = rewrite_lhs (n - 1) (rand tm)
 
-   fun rewrite_parts tm =
-     let val (f,r) = dest_comb tm
-         val (c,l) = dest_comb f
+   fun rewrite_parts n tm =
+     let
+       val (f,r) = dest_comb tm
+       val l = rand f
      in
-       if same_const c boolSyntax.equality then ([],(l,r))
-       else let val (conditions,eqn) = rewrite_parts r
+       if n = 0 then ([],(l,r))
+       else let val (conditions,eqn) = rewrite_parts (n - 1) r
             in (l::conditions,eqn) end
      end
 
@@ -242,7 +241,7 @@ fun ac_term_ord(tm1,tm2) =
    fun prepare th =
       let val (nconds,eqn) = checked_equation 0 (concl th)
           val isperm = is_var_perm eqn
-          val instth = HO_PART_MATCH rewrite_lhs th
+          val instth = HO_PART_MATCH (rewrite_lhs nconds) th
                        handle HOL_ERR _ => ERR("COND_REWR_CONV",
                          "bad theorem argument (not a conditional equation)")
       in (nconds,isperm,instth) end
@@ -269,7 +268,8 @@ fun ac_term_ord(tm1,tm2) =
    fun apply (nm,th,bounded,nconds,isperm,instth)
          depth term_ord solver stack tm =
        (let val conditional_eqn = instth tm
-            val (conditions,(l,r)) = rewrite_parts (concl conditional_eqn)
+            val (conditions,(l,r)) =
+                rewrite_parts nconds (concl conditional_eqn)
             val _ = if not (null stack) andalso
                        exists (C (op_mem aconv) stack) conditions
                         then (trace(1, TEXT "looping - cut");
@@ -312,7 +312,8 @@ fun ac_term_ord(tm1,tm2) =
       in
       fn solver => fn stack => fn tm =>
        (let val conditional_eqn = instth tm
-            val (conditions,(l,r)) = rewrite_parts (concl conditional_eqn)
+            val (conditions,(l,r)) =
+                rewrite_parts nconds (concl conditional_eqn)
             val _ = if not (null stack) andalso
                        exists (C (op_mem aconv) stack) conditions
                         then (trace(1, TEXT "looping - cut");

@@ -342,33 +342,6 @@ end
 
    ---------------------------------------------------------------------- *)
 
-fun ccs G vs = let
-  (* G is a Termtab from terms to term sets, with the set representing
-     the adjacent nodes in the graph.  The graph is undirected so
-     there will be two entries for each link.
-     vs is a list of all the terms in G. *)
-  fun recurse acc visited v = let
-    (* v is already in acc and visited *)
-    val neighbours = Option.getOpt (Termtab.lookup G v, empty_tmset)
-    fun visit_neighbour(n, (acc, visited)) =
-        if HOLset.member(visited, n) then (acc, visited)
-        else recurse (n::acc) (HOLset.add(visited, n)) n
-  in
-    HOLset.foldl visit_neighbour (acc, visited) neighbours
-  end
-  fun find_component visited v = (* v is not in visited *)
-    recurse [v] (HOLset.add(visited, v)) v
-  fun find_component_acc(v, (acc,visited)) =
-      if HOLset.member (visited, v) then (acc,visited)
-      else let
-          val (vcomp, visited') = find_component visited v
-        in
-          (vcomp::acc, visited')
-        end
-in
-  List.foldl find_component_acc ([], empty_tmset) vs
-end
-
 fun make_links fvs_of (t, G) = let
   val fvs = fvs_of t
   fun mk_link1 t1 t2 =
@@ -405,18 +378,31 @@ fun build_graph fvs_of tmlist =
 
 type context = hypinfo * thm list
 
-(* All the variables of a component share its context and visited flag. *)
-val build_var_to_group_map = let
-  fun foldthis (tlist, acc) = let
-    val group = {context = ref ((empty_hypinfo, []) : context),
-                 seen = ref false}
+(* The group map doubles as the visited set during graph traversal.
+   All variables in a component share its context and seen flag. *)
+fun build_var_to_group_map graph =
+  let
+    fun visit group (v, neighbours) groups =
+      HOLset.foldl
+        (fn (next, acc) =>
+          if Termtab.defined acc next then acc
+          else
+            visit group
+              (next, Option.getOpt (Termtab.lookup graph next, empty_tmset))
+              acc)
+        (Termtab.update (v, group) groups) neighbours
+    fun start (v, neighbours) groups =
+      if Termtab.defined groups v then groups
+      else
+        let
+          val group = {context = ref ((empty_hypinfo, []) : context),
+                       seen = ref false}
+        in
+          visit group (v, neighbours) groups
+        end
   in
-    List.foldl (fn (t, acc) => Termtab.update (t, group) acc) acc tlist
+    Termtab.fold_rev start graph Termtab.empty
   end
-in
-  List.foldl foldthis Termtab.empty
-end
-
 
 fun thmlistrefcmp(r1, r2) =
     if r1 = r2 then EQUAL
@@ -547,9 +533,7 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
             end
         val (ctxt_ts, ground_ctxt_ths) = List.foldl split ([], []) ctxt
         val G = build_graph dpfvs (t::ctxt_ts)
-        val vs = Termtab.fold (fn (k,_) => fn acc => k::acc) G []
-        val (comps, _) = ccs G vs
-        val group_map = build_var_to_group_map comps
+        val group_map = build_var_to_group_map G
         val _ = app (build_up_ctxt group_map) ctxt
 
         (* Mark the goal-relevant component so the contradiction pass

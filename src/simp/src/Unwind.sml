@@ -178,6 +178,24 @@ fun split_at f [] = raise failwith"split_at"
  * profile CONJ_TO_FRONT_CONV (--`(Q:num->bool) x`--,--`(x = 3)/\P x/\Q x`--);
  *------------------------------------------------------------------------*)
 
+(* Index the conjunct theorems while keeping the first representative
+   of each alpha-equivalence class, as CONJ_ACI does. *)
+fun indexed_conj_aci (left,right) =
+  let
+    fun collect (th, tab) =
+      case Lib.total dest_conj (concl th) of
+          NONE => Termtab.default (concl th, th) tab
+        | SOME _ => collect (CONJUNCT2 th, collect (CONJUNCT1 th, tab))
+    fun prove tab tm =
+      case Lib.total dest_conj tm of
+          SOME (l,r) => CONJ (prove tab l) (prove tab r)
+        | NONE => valOf (Termtab.lookup tab tm)
+    fun implication from to =
+      DISCH_ALL (prove (collect (ASSUME from, Termtab.empty)) to)
+  in
+    IMP_ANTISYM_RULE (implication left right) (implication right left)
+  end
+
 fun CONJ_TO_FRONT_CONV conj term =
     let val conjs = strip_conj term
         val (front,e,back) = split_at (term_eq conj) conjs
@@ -185,11 +203,7 @@ fun CONJ_TO_FRONT_CONV conj term =
         val rhs = list_mk_conj (e::(front @ back))
         val n = length conjs
     in
-      (* CONJ_ACI uses the first representative of an alpha-equivalent
-         leaf, while CONJUNCTS_AC uses the last. *)
-      if n >= 96 andalso
-         HOLset.numItems (HOLset.addList (empty_tmset,conjs)) = n
-      then CONJUNCTS_AC (term,rhs)
+      if n >= 96 then indexed_conj_aci (term,rhs)
       else CONJ_ACI (mk_eq(term,rhs))
     end;
 

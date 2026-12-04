@@ -12,7 +12,7 @@ fun require true _ = ()
   | require false msg = malformed msg
 
 type split_rule =
-  {thm : thm,
+  {specialize : unit -> thm * term * term,
    head : term,
    pattern : term,
    arity : int,
@@ -53,11 +53,33 @@ fun rule_parts th =
      asm=is_neg right}
   end
 
+fun prepare_rule th (pattern,head,args,asm) : split_rule =
+  let
+    fun specialize () =
+      let
+        val sth = SPEC_ALL th
+        val (left, _) = dest_eq (concl sth)
+        val (pred, pattern) = dest_comb left
+      in
+        (sth, pred, pattern)
+      end
+    (* The tracing kernel can discard or mutate a theorem's proof.
+       Specialize afresh there, including across tracing mode changes. *)
+    val parts =
+      if Thm.kernelid = "otknl" then specialize
+      else
+        let val cached = Susp.delay specialize
+        in fn () => Susp.force cached end
+  in
+    {specialize=parts, head=head, pattern=pattern,
+     arity=length args, asm=asm}
+  end
+
 fun analyse_rule th =
   let
     val {pattern,head,args,asm,...} = rule_parts th
   in
-    {thm=th, head=head, pattern=pattern, arity=length args, asm=asm}
+    prepare_rule th (pattern,head,args,asm)
   end
 
 fun is_asm_split th = #asm (rule_parts th)
@@ -154,8 +176,7 @@ fun mk_asm_split split = mk_asm_split_of (#pred (rule_parts split)) split
 fun split_forms th =
   let
     val {pred, pattern, head, args, asm} = rule_parts th
-    val rule =
-      {thm=th, head=head, pattern=pattern, arity=length args, asm=asm}
+    val rule = prepare_rule th (pattern,head,args,asm)
   in
     if asm then [rule]
     else [rule, analyse_rule (mk_asm_split_of pred th)]
@@ -520,21 +541,12 @@ fun scan best_only candidates tm =
     in (!best,packs,!pruned) end
   end
 
-fun fresh_parts th =
-  let
-    val sth = SPEC_ALL th
-    val (left, _) = dest_eq (concl sth)
-    val (pred, pattern) = dest_comb left
-  in
-    (sth, pred, pattern)
-  end
-
 val split_beta =
   LAND_CONV BETA_CONV THENC RAND_CONV (TOP_DEPTH_CONV BETA_CONV)
 
 fun instantiate (rule : split_rule) target body =
   let
-    val (sth, pred, pattern) = fresh_parts (#thm rule)
+    val (sth, pred, pattern) = #specialize rule ()
     val (terminst, typeinst) = match_term pattern target
     val pred' = Term.inst typeinst pred
     val hole = genvar (type_of target)
