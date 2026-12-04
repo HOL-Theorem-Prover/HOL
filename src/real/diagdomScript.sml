@@ -45,7 +45,7 @@ fun GEN_SUMS_TAC (g as (_, w)) =
 val SUM_ARITH_TAC = GEN_SUMS_TAC >> REAL_ARITH_TAC;
 
 (* ------------------------------------------------------------------------- *)
-(* Double sums over count n                                                  *)
+(* Three-term differences under a sum and under a double sum                 *)
 (* ------------------------------------------------------------------------- *)
 
 Theorem sum_sub3[local]:
@@ -56,30 +56,6 @@ Proof
   rpt gen_tac >> simp_tac (srw_ss()) [SUM_SUB', FINITE_COUNT]
 QED
 
-Theorem dsum_le[local]:
-  !n (f:num -> num -> real) g.
-    (!i j. i < n /\ j < n ==> f i j <= g i j) ==>
-    sum (count n) (\i. sum (count n) (\j. f i j)) <=
-    sum (count n) (\i. sum (count n) (\j. g i j))
-Proof
-  rpt strip_tac >>
-  irule SUM_LE' >> simp_tac (srw_ss()) [FINITE_COUNT] >> rpt strip_tac >>
-  irule SUM_LE' >> simp_tac (srw_ss()) [FINITE_COUNT] >> rpt strip_tac >>
-  first_x_assum irule >> asm_rewrite_tac[]
-QED
-
-Theorem dsum_eq[local]:
-  !n (f:num -> num -> real) g.
-    (!i j. i < n /\ j < n ==> f i j = g i j) ==>
-    sum (count n) (\i. sum (count n) (\j. f i j)) =
-    sum (count n) (\i. sum (count n) (\j. g i j))
-Proof
-  rpt strip_tac >>
-  irule SUM_EQ' >> simp_tac (srw_ss()) [] >> rpt strip_tac >>
-  irule SUM_EQ' >> simp_tac (srw_ss()) [] >> rpt strip_tac >>
-  first_x_assum irule >> asm_rewrite_tac[]
-QED
-
 Theorem dsum_sub3[local]:
   !n (a:num -> num -> real) b c.
     sum (count n) (\i. sum (count n) (\j. a i j - b i j - c i j)) =
@@ -88,33 +64,6 @@ Theorem dsum_sub3[local]:
     sum (count n) (\i. sum (count n) (\j. c i j))
 Proof
   rpt gen_tac >> simp_tac (srw_ss()) [SUM_SUB', FINITE_COUNT]
-QED
-
-Theorem dsum_swap[local]:
-  !n (f:num -> num -> real).
-    sum (count n) (\i. sum (count n) (\j. f j i)) =
-    sum (count n) (\i. sum (count n) (\j. f i j))
-Proof
-  rpt gen_tac >>
-  qspecl_then [`\i j. f j i`, `n`, `n`] mp_tac SUM_SWAP_COUNT >> BETA_TAC >>
-  disch_then ACCEPT_TAC
-QED
-
-Theorem dsum_delta[local]:
-  !n (c:num -> real).
-    sum (count n) (\i. sum (count n) (\j. if j = i then c i else 0)) =
-    sum (count n) c
-Proof
-  rpt gen_tac >> irule SUM_EQ' >> rpt strip_tac >> BETA_TAC >>
-  rewrite_tac[SUM_DELTA] >> asm_rewrite_tac[]
-QED
-
-Theorem dsum_rmul_row[local]:
-  !n (f:num -> num -> real) (c:num -> real).
-    sum (count n) (\i. sum (count n) (\j. f i j * c i)) =
-    sum (count n) (\i. sum (count n) (\j. f i j) * c i)
-Proof
-  rpt gen_tac >> simp_tac (srw_ss()) [SUM_RMUL]
 QED
 
 (* ------------------------------------------------------------------------- *)
@@ -166,7 +115,8 @@ Proof
        (if j = i then 2 * H i i * (z i * z i) else 0) -
        abs (H i j) * (z i * z i / 2) - abs (H i j) * (z j * z j / 2))) <=
    sum (count n) (\i. sum (count n) (\j. z i * H i j * z j))`
-     by (HO_MATCH_MP_TAC dsum_le >> rpt strip_tac >> BETA_TAC >>
+     by (HO_MATCH_MP_TAC SUM_SUM_LE >> rewrite_tac[FINITE_COUNT, IN_COUNT] >>
+         rpt strip_tac >> BETA_TAC >>
          Cases_on `j = i`
          >- (pop_assum SUBST_ALL_TAC >> rewrite_tac[pw_diag])
          >> qpat_x_assum `~(j = i)` (fn th => rewrite_tac[th, pw_off])) >>
@@ -174,15 +124,17 @@ Proof
                `\i j. abs (H i j) * (z i * z i / 2)`,
                `\i j. abs (H i j) * (z j * z j / 2)`]
               (assume_tac o BETA_RULE) dsum_sub3 >>
-  qspecl_then [`n`, `\i. 2 * H i i * (z i * z i)`]
-              (assume_tac o BETA_RULE) dsum_delta >>
-  qspecl_then [`n`, `\i j. abs (H i j)`, `\i. z i * z i / 2`]
-              (assume_tac o BETA_RULE) dsum_rmul_row >>
+  Q.ISPECL_THEN [`\i. 2 * H i i * (z i * z i)`, `count n`]
+                (assume_tac o BETA_RULE) SUM_SUM_DELTA >>
+  `sum (count n) (\i. sum (count n) (\j. abs (H i j) * (z i * z i / 2))) =
+   sum (count n) (\i. sum (count n) (\j. abs (H i j)) * (z i * z i / 2))`
+     by simp_tac bool_ss [SUM_RMUL] >>
   `sum (count n) (\i. sum (count n) (\j. abs (H i j) * (z j * z j / 2))) =
    sum (count n) (\i. sum (count n) (\j. abs (H i j) * (z i * z i / 2)))`
-     by (qspecl_then [`n`, `\i j. abs (H i j) * (z j * z j / 2)`]
-                     (SUBST1_TAC o SYM o BETA_RULE) dsum_swap >>
-         HO_MATCH_MP_TAC dsum_eq >> rpt strip_tac >> BETA_TAC >>
+     by (qspecl_then [`\i j. abs (H i j) * (z j * z j / 2)`, `n`, `n`]
+                     (SUBST1_TAC o BETA_RULE) SUM_SWAP_COUNT >>
+         HO_MATCH_MP_TAC SUM_SUM_EQ >> rewrite_tac[IN_COUNT] >>
+         rpt strip_tac >> BETA_TAC >>
          `H j i = H i j`
             by (qpat_x_assum `!i j. i < n /\ j < n ==> H i j = H j i` irule >>
                 asm_rewrite_tac[]) >>
@@ -296,7 +248,8 @@ Theorem weighted_form[local]:
       (\j. x i / d i * (d i * G i j * d j) * (x j / d j))) =
     sum (count n) (\i. sum (count n) (\j. x i * G i j * x j))
 Proof
-  rpt strip_tac >> HO_MATCH_MP_TAC dsum_eq >> rpt strip_tac >> BETA_TAC >>
+  rpt strip_tac >> HO_MATCH_MP_TAC SUM_SUM_EQ >> rewrite_tac[IN_COUNT] >>
+  rpt strip_tac >> BETA_TAC >>
   irule div_cancel >> conj_tac >> irule REAL_POS_NZ >>
   qpat_x_assum `!i. i < n ==> 0 < d i` irule >> first_assum ACCEPT_TAC
 QED
