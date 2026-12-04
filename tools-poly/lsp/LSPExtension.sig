@@ -375,6 +375,25 @@ type search_result = {
 val dbSearch:
   ({selectors: string list, limit: int} -> search_result list) ref
 
+(* Which of `theories' bind a theorem called `name', in the order they
+   were given.  `open fooTheory' binds exactly the theorems theory
+   `foo' stores -- which is what `DB' knows -- so this answers both
+   halves of the question an `Ancestors' line raises about a name: can
+   it be written bare here, and does some other ancestor's theorem of
+   that name get there first.
+
+   An `[unlisted]' theorem is saved in the theory but gets no `val' of
+   its own (`TheoryPP.pr_bind'), so it is not a binding and is not
+   reported.  A `[local]' one is the opposite: never in any theory, and
+   a real binding under its bare name in the segment being compiled, so
+   the current theory reports it.
+
+   A name in no theory at all, and a module that is not a theory, come
+   back as the empty list: the caller strips the `Theory' suffix off
+   what the header opened and cannot tell a theory from a library by
+   its name alone. *)
+val boundIn: ({name: string, theories: string list} -> string list) ref
+
 (* Called at the start of each LSP compile pass.  Intended to restore
    the HOL Context to a snapshot taken at LSP startup, so recompiles
    run against a clean state (no accumulated theorems / retired
