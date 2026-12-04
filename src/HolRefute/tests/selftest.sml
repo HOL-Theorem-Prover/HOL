@@ -5534,12 +5534,16 @@ in
     (fn () =>
       sound_and_solved (refute unreplayed (capture ``0n``)) andalso
       genuine (refute unreplayed (capture ``1n``)) andalso
-      (case refute unreplayed
-              ``zz_cap_it2 (\n m. if EVERY (\h. h (\a b. 0) (n - 1) = 0)
-                  [zz_cap_it2] then 0 else 1) 2 = 0`` of
-           Unknown reasons => not (List.exists
-             (String.isSubstring "filter_out_indices") reasons)
-         | outcome => never_genuine outcome))
+      let
+        val outcome = refute unreplayed
+          ``zz_cap_it2 (\n m. if EVERY (\h. h (\a b. 0) (n - 1) = 0)
+              [zz_cap_it2] then 0 else 1) 2 = 0``
+      in
+        if is_unknown outcome then
+          unknown_with "phase reached: " outcome andalso
+          not (unknown_with "phase reached: preprocessing" outcome)
+        else never_genuine outcome
+      end)
 end
 
 (* A definition's own pattern variable over a pair type stays unboxed: boxed,
