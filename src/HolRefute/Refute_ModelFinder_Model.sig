@@ -14,6 +14,7 @@ signature Refute_ModelFinder_Model = sig
     | DisplayIrrelevant
     | DisplayUnrepresented
     | DisplayFunctionFallback
+    | DisplayAtom of term
 
   datatype replay_hole_origin =
       AnyRepresentation
@@ -23,6 +24,7 @@ signature Refute_ModelFinder_Model = sig
     | PartialSetMembership
     | UnrepresentedSetElement
     | FunctionDefault
+    | AbstractAtom
 
   type replay_hole =
     {id : int,

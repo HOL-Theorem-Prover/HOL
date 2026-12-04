@@ -1099,10 +1099,12 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
       (outcome, budget_diagnostics policy budget (!reported_failure))
     end
 
-  (* Every completion attempt shares the run's [budget] and the absolute
-     deadline, so neither resource can reset between candidates.  Each
-     attempt's diagnostics are therefore the run's totals to that point,
-     including the fuel the portfolio itself spends below. *)
+  (* Every completion attempt shares the run's fuel, the completions' search
+     caps and the absolute deadline, so no resource can reset between
+     candidates.  A completion's diagnostics give fuel, attempt counts and
+     the candidate trace as run totals to that point, including the fuel
+     the portfolio itself spends below, and the search counts as the
+     completions' own. *)
   fun certify_portfolio_detailed_rich
         {original, env, hints, holes, policy, deadline} =
     let
@@ -1110,14 +1112,27 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
       val remaining = #remaining budget
       val completion_attempts = #completion_attempts budget
 
-      fun run env hints =
+      fun run budget env hints =
         certify_detailed_rich
           {original = original, env = env, hints = hints,
            policy = policy, budget = budget, deadline = deadline}
 
       (* The schematic attempt is made once, ahead of any completion. *)
       val _ = #schematic_attempts budget := 1
-      val (schematic_result, schematic_stats) = run env hints
+      val (schematic_result, schematic_stats) = run budget env hints
+      (* The completions get search caps of their own: the schematic
+         attempt alone can spend the shared ones, and then every completion
+         tries no witness.  Fuel stays shared. *)
+      val completion_budget =
+        {remaining = remaining,
+         generated_candidates = ref 0,
+         function_states = ref 0,
+         attempted_candidates = ref 0,
+         case_branches = ref 0,
+         induction_attempts = ref 0,
+         schematic_attempts = #schematic_attempts budget,
+         completion_attempts = completion_attempts,
+         candidate_trace = #candidate_trace budget} : budget
       (* [null holes] below means "every env value is closed", not just "no
          hole was declared" - callers (e.g. [certification_env_with_holes])
          must drop, never authorize, a binding with a stray free variable
@@ -1222,16 +1237,16 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
           (env, hints)
         end
 
-      (* Diagnostics always come from the shared budget, so [search] need
+      (* Diagnostics always come from [completion_budget], so [search] need
          only carry the failure the last attempt reported. *)
       fun search [] issue =
             (NoCertificate
                "model replay exhausted bounded hole completions",
-             budget_diagnostics policy budget issue)
+             budget_diagnostics policy completion_budget issue)
         | search (vector :: rest) issue =
             if !remaining <= 0 then
               (NoCertificate "model replay fuel exhausted",
-               budget_diagnostics policy budget issue)
+               budget_diagnostics policy completion_budget issue)
             else
               let
                 val _ = remaining := !remaining - 1
@@ -1239,7 +1254,7 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
                 val (completed_env, completed_hints) =
                   completed_inputs vector
                 val (raw_result, attempt_stats) =
-                  run completed_env completed_hints
+                  run completion_budget completed_env completed_hints
                 val result = attempt_outcome ChosenCompletion raw_result
               in
                 case result of

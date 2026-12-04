@@ -33,6 +33,7 @@ datatype replay_hole_display =
   | DisplayIrrelevant
   | DisplayUnrepresented
   | DisplayFunctionFallback
+  | DisplayAtom of term
 
 datatype replay_hole_origin =
     AnyRepresentation
@@ -42,6 +43,7 @@ datatype replay_hole_origin =
   | PartialSetMembership
   | UnrepresentedSetElement
   | FunctionDefault
+  | AbstractAtom
 
 type replay_hole =
   {id : int,
@@ -247,9 +249,6 @@ fun register_frac_replay recover =
 
 fun recover_frac_binding binding = Refute_Session.read frac_replay binding
 
-fun qualifying_frac_binding binding =
-  Option.isSome (recover_frac_binding binding)
-
 (* Shared by every Frac-carrier registration.  Only the classification can
    fail, and it changes nothing when it does; the display registration
    cannot fail, and masking interrupts across both means neither lands
@@ -311,7 +310,7 @@ fun set_replay_hole_origin ({replay_holes, ...} : context) variable origin =
     val {next, holes} = !replay_holes
     fun update (hole as
           {id, variable = candidate, display, origin = old} : replay_hole) =
-      if Term.aconv candidate variable then
+      if Term.aconv candidate variable andalso old <> AbstractAtom then
         {id = id, variable = candidate, display = display, origin = origin}
       else
         hole
@@ -360,7 +359,7 @@ fun atom_number (pool : atom_pool) ty atom =
           end
   end
 
-fun atom_term ({atoms, atom_avoids, pool, ...} : context) ty atom =
+fun atom_term (context as {atoms, atom_avoids, pool, ...} : context) ty atom =
   let
     val number = atom_number pool ty atom
     val {terms, used, ...} = !pool
@@ -387,26 +386,47 @@ fun atom_term ({atoms, atom_avoids, pool, ...} : context) ty atom =
             val avoids = Term.mk_var ("?", ty) :: atom_avoids @
               Option.getOpt (Redblackmap.peek (used, ty), [])
             val assigned = Term.variant avoids requested
+            (* An atom of a type the scope left abstract is an unspecified
+               part of the model, so replay keeps the values that mention
+               it.  Type variables' atoms become [rf_k] constructors in
+               [certification_copy] instead.  The hole has the
+               reconstructed type, like the other holes. *)
+            val value =
+              if Type.is_vartype ty then assigned
+              else
+                let val shown_ty = MFH.uniterize_unarize_unbox_etc_type ty
+                in
+                  fresh_replay_hole context
+                    (DisplayAtom (Term.mk_var
+                       (#1 (Term.dest_var assigned), shown_ty)))
+                    AbstractAtom shown_ty
+                end
             val _ = pool :=
               {counts = #counts (!pool), numbers = #numbers (!pool),
-               terms = Redblackmap.insert (terms, key, assigned),
+               terms = Redblackmap.insert (terms, key, value),
                used = Redblackmap.insert
                  (used, ty, assigned :: Option.getOpt
                    (Redblackmap.peek (used, ty), []))}
           in
-            assigned
+            value
           end
   end
 
 (* Schwartzian transform: one pretty-printer call per element instead of
    two per comparison.  Listsort.sort is not stable, so the original
    position is carried along as a tie-break; that reproduces exactly the
-   order of the insertion sort this replaces. *)
-fun sort_terms pairs =
+   order of the insertion sort this replaces.  Atom holes sort by the
+   atom names they display. *)
+fun sort_terms ({replay_holes, ...} : context) pairs =
   let
+    val shown = Term.subst (List.mapPartial
+      (fn ({variable, display = DisplayAtom atom, ...} : replay_hole) =>
+            SOME {redex = variable, residue = atom}
+        | _ => NONE) (#holes (!replay_holes)))
     fun tag _ [] = []
       | tag index ((pair as (term, _)) :: rest) =
-          (Parse.term_to_string term, index, pair) :: tag (index + 1) rest
+          (Parse.term_to_string (shown term), index, pair) ::
+            tag (index + 1) rest
     fun compare ((left_key, left_index, _), (right_key, right_index, _)) =
       case String.compare (left_key, right_key) of
           EQUAL => Int.compare (left_index, right_index)
@@ -435,7 +455,7 @@ fun make_fun (context as {scope, ...} : context) actual_domain_ty
   in
     List.foldl (fn ((point, value), result) =>
       Util.update_term point value result)
-      base (sort_terms pairs)
+      base (sort_terms context pairs)
   end
 
 fun make_set (context as {scope, ...} : context) maybe_opt actual_element_ty
@@ -1682,6 +1702,7 @@ fun render_replay_holes holes term =
       | marker DisplayIrrelevant ty = MFN.irrelevant_marker ty
       | marker DisplayUnrepresented ty =
           MFN.unrepresented_marker_ascii ty
+      | marker (DisplayAtom atom) _ = atom
       | marker DisplayFunctionFallback _ =
           raise err "render_replay_holes" "function hole used as scalar"
 
@@ -2033,11 +2054,10 @@ fun valid_replay_sidecar ({holes} : replay_sidecar) =
     distinct (fn left => fn right => Term.aconv left right) variables
   end
 
-(* A qualifying Frac binding is dropped, not authorized: replay does not
-   need it in [env], since [closure_of] still quantifies the variable and
-   [certification_copy] separately offers the recovered literal as a
-   hint.  This keeps "every free variable of an env value is a declared
-   hole" true of the returned list without widening it. *)
+(* A binding with a free variable that is not a declared hole is dropped,
+   not authorized: replay does not need it in [env], since [closure_of]
+   still quantifies the variable, and a recovered Frac binding's literal is
+   offered as a hint by [certification_copy]. *)
 (* Every free variable of [value] is one of the declared holes.  Both
    the raw bindings and the type-substituted copies below are gated on
    exactly this, so it is stated once. *)
@@ -2046,18 +2066,9 @@ fun bound_by declared value =
     (Term.free_vars_lr value)
 
 fun certification_env_with_holes (sidecar as {holes}) bindings =
-  let
-    val declared = map #variable holes
-    val authorized = bound_by declared
-    fun keep [] = SOME []
-      | keep (binding :: rest) =
-          if authorized (#2 binding) then
-            Option.map (fn kept => binding :: kept) (keep rest)
-          else if qualifying_frac_binding binding then keep rest
-          else NONE
-  in
-    if valid_replay_sidecar sidecar then keep bindings else NONE
-  end
+  if valid_replay_sidecar sidecar then
+    SOME (List.filter (bound_by (map #variable holes) o #2) bindings)
+  else NONE
 
 fun rf_constructor card serial =
   Term.prim_mk_const
@@ -2065,7 +2076,7 @@ fun rf_constructor card serial =
        Int.toString serial}
 
 (* [frac_terms] derives the untrusted real-literal candidates
-   [qualifying_frac_binding] recovers from [bindings]; folded into the same
+   [recover_frac_binding] recovers from [bindings]; folded into the same
    [replay_candidate_limit] budget as [replay_hints]/[type_values], so it
    must be computed before that budget is split. *)
 fun frac_terms bindings =
@@ -2121,7 +2132,7 @@ fun certification_copy scope types original eval_terms bindings replay_hints
            | NONE => NONE)) values
     fun copy_provenance copy_type provenance =
       Option.map (Refute_Skolem.map_types copy_type) provenance
-    (* [frac_hints] terms are already closed ([qualifying_frac_binding]
+    (* [frac_hints] terms are already closed ([recover_frac_binding]
        requires no free variables) and already budget-capped by
        [certification_hint_inputs], so unlike [copied_hints]/[copied_types]
        they need neither a [copy]/[declared] check nor [copy_type]. *)
@@ -2147,6 +2158,10 @@ fun certification_copy scope types original eval_terms bindings replay_hints
           {term = value,
            source = Refute_Cert_Model.TypeValue,
            provenance = NONE}) (optional_values copy declared type_values)
+        val dropped =
+          length bindings - length env +
+          length replay_hints - length copied_hints +
+          length type_values - length copied_types
         fun already_seen term accumulated =
           Util.aconv_member term initial orelse
           List.exists (fn
@@ -2162,7 +2177,7 @@ fun certification_copy scope types original eval_terms bindings replay_hints
       in
         SOME
           {original = copied_original, eval_terms = copied_evals,
-           env = env, hints = hints, holes = declared}
+           env = env, hints = hints, holes = declared, dropped = dropped}
       end
     fun control_has_hole tm = List.exists (fn ({variable, ...} : replay_hole) =>
       Term.free_in variable tm) holes
@@ -2300,7 +2315,7 @@ fun certify {executable, original, eval_terms,
          else NONE of
         NONE => Keep base
       | SOME {original = cert_original, eval_terms = cert_evals,
-              env, hints, holes} =>
+              env, hints, holes, dropped} =>
           let
             val (replay, replay_diagnostics) =
               Refute_Cert_Model.certify_portfolio_detailed_rich
@@ -2330,9 +2345,10 @@ fun certify {executable, original, eval_terms,
                    ("function-point", UnknownFunctionPoint),
                    ("set-membership", PartialSetMembership),
                    ("set-unrepresented", UnrepresentedSetElement),
-                   ("function-default", FunctionDefault)]
-                (* One pass over the holes for all seven origins: the list
-                   is walked once and each hole bumps its own tally. *)
+                   ("function-default", FunctionDefault),
+                   ("abstract-atom", AbstractAtom)]
+                (* One pass over the holes for all origins: the list is
+                   walked once and each hole bumps its own tally. *)
                 val tallies = map (fn (label, origin) =>
                   (label, origin, ref 0)) origins
                 val _ = List.app (fn ({origin, ...} : replay_hole) =>
@@ -2349,7 +2365,8 @@ fun certify {executable, original, eval_terms,
                    ", completions=" ^
                    Int.toString (#completion_attempts replay_diagnostics) ^
                    ", holes={" ^
-                   String.concatWith ", " (map row tallies) ^ "}")
+                   String.concatWith ", " (map row tallies) ^ "}" ^
+                   ", dropped=" ^ Int.toString dropped)
               end
             val _ = if Refute_Core.Private.enabled 2 then trace_attempts ()
               else ()

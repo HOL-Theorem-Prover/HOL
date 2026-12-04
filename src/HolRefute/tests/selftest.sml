@@ -23,9 +23,10 @@ local open byteTheory in end
    conversion stops at the step limit": the bound is on one replay step, and
    the only public observer of a looping step is the backend's time
    limit.  The fifth is [Refute_Cert_Model.certify_portfolio_detailed_rich],
-   called by "a failed case split goes on to the next candidate": the
-   order in which the model replay tries its candidates is not visible
-   through [Refute].  The sixth is [Refute_Core.normal_conv], called by
+   called by "a failed case split goes on to the next candidate" and "hole
+   completions get search caps of their own": the order in which the model
+   replay tries its candidates, and the caps each attempt gets, are not
+   visible through [Refute].  The sixth is [Refute_Core.normal_conv], called by
    "a constructor equation beside a binder equation is unwound": the
    shape a goal is normalised to before the backends see it is not
    visible through [Refute].  The seventh is
@@ -4858,6 +4859,59 @@ fun no_sound_model config goal =
     | outcome => bounds_clean outcome
 val mf_short = mf |> upd_timeout 10.0
 
+(* A model value holding an atom of a type the scope left abstract reaches
+   replay with the atom free: the witnesses below are [[[a1]]] and
+   [(2, [a1])], deeper than replay's blind search finds. *)
+val _ = mf_test "witnesses holding abstract atoms are certified" (fn () =>
+  List.all (fn goal => refute mf goal |> cex_where (certifies goal))
+    [``!(l:string list list list). ~(l <> [] /\ HD l <> [] /\
+                                      HD (HD l) <> [])``,
+     ``!(p:(num # string list) list).
+         ~(p <> [] /\ FST (HD p) = 2 /\ SND (HD p) <> [])``] andalso
+  List.all (sound_and_solved o refute mf_short)
+    [``!(l:string list list list). l <> [] /\ HD l <> [] /\
+         HD (HD l) <> [] ==> ?s. MEM s (HD (HD l))``,
+     ``!(p:(num # string list) list).
+         p <> [] /\ FST (HD p) = 2 /\ SND (HD p) <> [] ==>
+         0 < LENGTH (SND (HD p))``])
+
+(* Two abstract atoms that must differ: free, they don't refute the goal,
+   so the model stays Genuine without a certificate. *)
+val _ = mf_test "abstract atoms that must differ stay uncertified" (fn () =>
+  refute mf ``!(s:string) t. s = t`` |> cex_where model_genuine andalso
+  sound_and_solved (refute mf_short ``!(s:string) t. s = t ==> t = s``))
+
+(* The schematic attempt, with [h] free, spends all four candidates on
+   witnesses it can't decide; the completion [h := T] still gets four of
+   its own and refutes at [x = 1]. *)
+val _ = test "hole completions get search caps of their own" (fn () =>
+  let
+    val p = Refute_Cert_Model.default_policy 10000
+    val policy =
+      {total_fuel = #total_fuel p, max_generated_candidates = 4,
+       max_attempted_candidates = 4,
+       max_completion_candidates = #max_completion_candidates p,
+       max_completion_vectors = #max_completion_vectors p,
+       max_function_states = #max_function_states p,
+       max_constructor_depth = #max_constructor_depth p,
+       max_constructor_width = #max_constructor_width p,
+       max_constructor_size = #max_constructor_size p,
+       max_split_depth = #max_split_depth p,
+       max_case_branches = #max_case_branches p,
+       max_inductions = #max_inductions p,
+       max_leaf_rounds = #max_leaf_rounds p}
+    val goal = ``!f:num -> bool. !x. ~f x``
+  in
+    case #1 (Refute_Cert_Model.certify_portfolio_detailed_rich
+               {original = goal,
+                env = [(``f:num -> bool``, ``\n:num. n = 1 /\ h``)],
+                hints = [], holes = [``h:bool``], policy = policy,
+                deadline = SOME (Time.+ (Time.now (), Time.fromSeconds 60))})
+    of
+        Refute_Cert_Model.Certified th => aconv (concl th) (mk_neg goal)
+      | _ => false
+  end)
+
 val _ = mf_test "circular presentations are not definitions" (fn () =>
   refute mf_short
     ``!x y z. zoo_circ_lt x y /\ zoo_circ_lt y z ==> zoo_circ_lt x z``
@@ -8021,9 +8075,9 @@ val _ = mf_group "Refute_Nits" (cards [1, 2, 3, 4, 5, 6] o upd_max_potential 0)
     CSome),
    ("nested U", ``(x : 'a zoo_ref_u) = y``, I, V ExpectGenuine, CNone),
    ("point record", ``(x : ('a, 'b) zoo_ref_point) = y``, I, V ExpectGenuine,
-    CNone),
+    CSome),
    ("extended record", ``(x : ('a, 'b, 'c) zoo_ref_extpoint) = y``, I,
-    V ExpectGenuine, CNone),
+    V ExpectGenuine, CSome),
    ("undefined inductive set", ``zoo_ref_undefined_set (x : 'a)``, I,
     V ExpectGenuine, CNone),
    ("even-card inductive set", ``zoo_ref_even_card (ss : 'a set)``, I,
@@ -8092,7 +8146,7 @@ val _ = mf_group "Manual_Nits" (cards ten) [
   ("quotient add", ``zoo_manual_add x y = zoo_manual_add x x``,
    upd_show_types true, V ExpectGenuine, CNone),
   ("record selector", ``zoo_xc2 (p : zoo_point2d) = zoo_xc2 q``,
-   upd_show_types true, V ExpectGenuine, CNone),
+   upd_show_types true, V ExpectGenuine, CSome),
   ("existential even", ``?n. zoo_manual_even n /\ zoo_manual_even (SUC n)``,
    manual_num 50 o unary, V ExpectPotential, CAny),
   ("bounded even",
