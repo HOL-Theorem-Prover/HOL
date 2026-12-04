@@ -105,10 +105,17 @@ fun SATISFY_TAC (asms,gl) =
 
 fun GSPEC thm = SPEC(genvar(type_of(bvar(rand(concl thm))))) thm;
 
+fun is_fact_conj tm =
+  is_comb tm andalso
+  let val f = rator tm
+  in is_comb f andalso same_const conjunction (rator f) end
+
 (* Visit conjuncts left to right so GSPEC draws fresh variables in order. *)
 fun collect_facts (thm, acc) =
   let val c = concl thm in
-    if is_conj c then List.foldl collect_facts acc (CONJUNCTS thm)
+    if is_fact_conj c then
+      let val acc' = collect_facts (CONJUNCT1 thm, acc)
+      in collect_facts (CONJUNCT2 thm, acc') end
     else if is_forall c then collect_facts (GSPEC thm, acc)
     else thm :: acc
   end;

@@ -442,11 +442,26 @@ val CONJ_DISCH =
    * IMP_EQ_CANON [mk_thm([],`foo (s1,s2) ==> P s2`];
    * IMP_EQ_CANON (mk_thm([],`foo (s1,s2) ==> (v1 = v2)`));
    * ----------------------------------------------------------------------*)
-(* new version of this due to is_imp/negation problem in hol90 *)
+(* Only explicit implications contribute rewrite conditions. *)
+fun explicit_imp tm =
+  if is_comb tm then
+    let val (f,r) = dest_comb tm in
+      if is_comb f then
+        let val (c,l) = dest_comb f
+        in if aconv c boolSyntax.implication then SOME (l,r) else NONE end
+      else NONE
+    end
+  else NONE
 
 fun UNDISCH_ALL th =
-  if is_imp (concl th) then UNDISCH_ALL (UNDISCH th)
-  else th;;
+  case explicit_imp (concl th) of
+    SOME _ => UNDISCH_ALL (UNDISCH th)
+  | NONE => th
+
+fun undisch_conditions th conditions =
+  case explicit_imp (concl th) of
+    SOME (ant,_) => undisch_conditions (UNDISCH th) (ant :: conditions)
+  | NONE => (List.rev conditions,th)
 
 val truth_tm = boolSyntax.T
 val false_tm = boolSyntax.F
@@ -458,8 +473,7 @@ val FT_EQ_F = PROVE_HYP (UNDISCH_ALL (NOT_ELIM (CONJUNCT2 BOOL_EQ_DISTINCT)))
                         (UNDISCH_ALL x_eq_false)
 
 fun IMP_EQ_CANON (thm,bnd) = let
-  val conditions = #1 (strip_imp (concl thm))
-  val undisch_thm = List.foldl (fn (_,th) => UNDISCH th) thm conditions
+  val (conditions, undisch_thm) = undisch_conditions thm []
   val conc = concl undisch_thm
   fun in_hypotheses v =
     isSome (HOLset.find (Term.var_occurs v) (hypset thm))
@@ -558,9 +572,9 @@ end handle e => WRAP_ERR("IMP_EQ_CANON",e);
 
 
 fun QUANTIFY_CONDITIONS (thm, bnd) =
-    if is_imp (concl thm) then
+    (case explicit_imp (concl thm) of
+      SOME (condition, consequent) =>
       let
-        val (condition, consequent) = dest_imp (concl thm)
         val condition_fvs = FVL [condition] empty_tmset
         val candidates =
             if HOLset.isEmpty condition_fvs then condition_fvs
@@ -575,7 +589,7 @@ fun QUANTIFY_CONDITIONS (thm, bnd) =
       in
         [(quan_thm, bnd)]
       end
-    else [(thm, bnd)]
+    | NONE => [(thm, bnd)])
  handle e => WRAP_ERR("QUANTIFY_CONDITIONS",e)
 
 fun imp_canon_munge acc antthlist =
@@ -595,9 +609,9 @@ fun IMP_CANON acc thl =
           in
             IMP_CANON acc ((ants, th1, bnd) :: (ants, th2, bnd) :: ths)
           end
-        else if is_imp w then let
-            val (ant,c) = dest_imp w
-          in
+        else
+          case explicit_imp w of
+            SOME (ant,c) =>
             if is_conj ant then let
                 val (conj1,conj2) = dest_conj ant
                 val newth =
@@ -633,16 +647,16 @@ fun IMP_CANON acc thl =
                  Instead, convert to |- ~P *)
             else
               IMP_CANON acc ((ant::ants, UNDISCH th, bnd)::ths)
-          end
-        else if is_forall w then
-          IMP_CANON acc ((ants, SPEC_ALL th, bnd) :: ths)
-        else if is_res_forall w then let
-            val newth = CONV_RULE (REWR_CONV RES_FORALL_THM THENC
-                                   QUANT_CONV (RAND_CONV BETA_CONV)) th
-          in
-            IMP_CANON acc ((ants, newth, bnd) :: ths)
-          end
-        else IMP_CANON ((ants, th, bnd)::acc) ths
+          | NONE =>
+              if is_forall w then
+                IMP_CANON acc ((ants, SPEC_ALL th, bnd) :: ths)
+              else if is_res_forall w then let
+                  val newth = CONV_RULE (REWR_CONV RES_FORALL_THM THENC
+                                         QUANT_CONV (RAND_CONV BETA_CONV)) th
+                in
+                  IMP_CANON acc ((ants, newth, bnd) :: ths)
+                end
+              else IMP_CANON ((ants, th, bnd)::acc) ths
       end
 
 val IMP_CANON = (fn (th,bnd) => IMP_CANON [] [([], th, bnd)])

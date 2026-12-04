@@ -1673,68 +1673,47 @@ fun mk_tactic_solver (name,tac) =
    (f,x,y)
  end
 
- datatype munge_action = TH of thm | POP
  type relational_rewrite = control * thm * conv Susp.susp
 
- fun munge base subsets asms (thlistlist, n) = let
-   val munge = munge base subsets
-   val isbase = can (match_term base)
- in
-   case thlistlist of
-     [] => n
-   | [] :: rest => munge asms (rest, n)
-   | (TH th :: ths) :: rest => let
-     in
-       case CONJUNCTS (SPEC_ALL th) of
-         [] => raise Fail "munge: Can't happen"
-       | [th] => let
-           open Net
-         in
-           if is_imp (concl th) then
-             munge (#1 (dest_imp (concl th)) :: asms)
-                   ((TH (UNDISCH th)::POP::ths)::rest, n)
-           else
-             case total dest_binop (concl th) of
-               SOME (R,from,to) => let
-                 fun foldthis (t,th) = DISCH t th
-                 fun insert (t,th0) n = let
-                   val (th,bound) = dest_tagged_rewrite th0
+ fun munge base subsets =
+   let
+     val isbase = Opening.samerel base
+     fun add asms (th,n) =
+       let
+         val th = SPEC_ALL th
+         val conclusion = concl th
+       in
+         case total dest_binop conclusion of
+             NONE => n
+           | SOME (r,from,to) =>
+               if same_const r boolSyntax.conjunction then
+                 List.foldl (add asms) n (CONJUNCTS th)
+               else if aconv r boolSyntax.implication then
+                 add (from::asms) (UNDISCH th,n)
+               else if isbase r then
+                 let
+                   val (th,bound) = dest_tagged_rewrite th
                    val looksloopy = aconv from to orelse
-                                    (Cond_rewr.is_var_perm (from,to) andalso
-                                     case bound of UNBOUNDED => true
-                                                 | _ => false)
+                     (Cond_rewr.is_var_perm (from,to) andalso
+                      case bound of UNBOUNDED => true | _ => false)
                  in
                    if looksloopy then n
                    else
                      let
-                       val th = List.foldl foldthis th asms
+                       val th = List.foldl (fn (t,th) => DISCH t th) th asms
                        (* Preparation failures remain candidate failures. *)
-                       val matcher =
-                         Susp.delay (fn () =>
-                           PART_MATCH (rator o #2 o strip_imp) th)
+                       val matcher = Susp.delay (fn () =>
+                         PART_MATCH (rator o #2 o strip_imp) th)
                      in
-                       Net.insert (t, (bound,th,matcher)) n
+                       Net.insert (rator conclusion, (bound,th,matcher)) n
                      end
                  end
-
-               in
-                 if isbase R then
-                   munge asms (ths :: rest, insert (mk_comb(R,from),th) n)
-                 else
-                   case List.find (fn (t,_) => aconv R t) subsets of
-                     NONE => munge asms (ths :: rest, n)
-                   | SOME (_, sub_th) => let
-                       val new_th = MATCH_MP sub_th th
-                     in
-                       munge asms ((TH new_th :: ths) :: rest, n)
-                     end
-               end
-             | NONE => munge asms (ths :: rest, n)
-         end
-       | thlist => munge asms (map TH thlist :: ths :: rest, n)
-     end
-   | (POP :: ths) :: rest => munge (tl asms) (ths::rest, n)
- end
+               else
+                 case List.find (fn (t,_) => aconv r t) subsets of
+                     NONE => n
+                   | SOME (_,sub_th) => add asms (MATCH_MP sub_th th,n)
+       end
+   in add [] end
 
  fun mk_reducer rel_t subsets initial_rewrites = let
    exception redExn of relational_rewrite Net.net
@@ -1745,12 +1724,12 @@ fun mk_tactic_solver (name,tac) =
    in
      (f, th)
    end
-   val subsets = map munge_subset_th subsets
+   val add_rule = munge rel_t (map munge_subset_th subsets)
    fun addcontext (ctxt, thms) = let
      val n = case ctxt of redExn n => n
                         | _ => raise ERR ("mk_reducer.addcontext",
                                           "Wrong sort of ctxt")
-     val n' = munge rel_t subsets [] ([map TH thms], n)
+     val n' = List.foldl add_rule n thms
    in
      redExn n'
    end
@@ -1769,29 +1748,23 @@ fun mk_tactic_solver (name,tac) =
                  | UNBOUNDED => ()
      val matched = Susp.force matcher t
      fun do_sideconds th =
-         if is_imp (concl th) then let
-           val (h,c) = dest_imp (concl th)
-           val _ = trace(3,Trace.SIDECOND_ATTEMPT h)
-           val scond = solver h
-           val _ = trace(2,Trace.SIDECOND_SOLVED scond)
-         in
-           do_sideconds (MP th scond)
-         end
-       else (dec(); trace(2,Trace.REWRITING("?",t,th)); th)
+       case total liteLib.dest_imp (concl th) of
+           NONE => (dec(); trace(2,Trace.REWRITING("?",t,th)); th)
+         | SOME (h,_) =>
+             let
+               val _ = trace(3,Trace.SIDECOND_ATTEMPT h)
+               val scond = solver h
+               val _ = trace(2,Trace.SIDECOND_SOLVED scond)
+             in
+               do_sideconds (MP th scond)
+             end
    in
      do_sideconds matched
    end
 
-   fun mk_icomb(f, x) = let
-     val (f_domty, _) = Type.dom_rng (type_of f)
-     val xty = type_of x
-     val theta = Type.match_type f_domty xty
-   in
-     mk_comb(Term.inst theta f, x)
-   end
-
+   val matches_relation = Opening.samerel rel_t
    fun apply {solver,conv,context,stack,relation = (relation,_)} t = let
-     val _ = can (match_term rel_t) relation orelse
+     val _ = matches_relation relation orelse
              raise ERR ("mk_reducer.apply", "Wrong relation")
      val n = case context of redExn n => n
                            | _ => raise ERR ("apply", "Wrong sort of ctxt")

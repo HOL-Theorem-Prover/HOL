@@ -112,21 +112,25 @@ fun evict_to_fit (st : state) : state =
     if Termtab.size (#store st) <= #capacity st then st
     else evict_to_fit (evict_tail st)
 
+fun lookup_node (st : state) k =
+    case #head st of
+      head as SOME (N {key, ...}) =>
+        if fast_term_eq key k then head else Termtab.lookup (#store st) k
+    | NONE => NONE
+
 (* Read without bumping: callers that immediately follow with c_insert
    on the same key let the c_insert do the bump.  Lock-free
    (Sref.value): the snapshot is internally consistent and node.data
    is a stable ref the caller may dereference safely. *)
 fun peek (c : cache) k : data option =
-    case Termtab.lookup (#store (Sref.value c)) k of
+    case lookup_node (Sref.value c) k of
       NONE                  => NONE
     | SOME (N {data, ...})  => SOME (!data)
 
-(* Bump k to most-recently-used without changing its data.  Used at
-   terminal cache-hit sites where no insert follows.  Short-circuits if
-   k is already at head: avoids the Sref lock + store altogether when
-   no DLL movement is needed. *)
+(* Bump k to most-recently-used without changing its data. Repeated hits
+   on the same term can skip the index lookup as well as the Sref lock. *)
 fun bump (c : cache) k : unit =
-    case Termtab.lookup (#store (Sref.value c)) k of
+    case lookup_node (Sref.value c) k of
       NONE => ()
     | SOME (N {prev, ...}) =>
         (case !prev of
