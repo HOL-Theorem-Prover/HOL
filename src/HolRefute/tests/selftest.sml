@@ -5808,11 +5808,12 @@ val _ = mf_test "MAP over functions no box atom represents" (fn () =>
     val small = mf |> upd_certify false
       |> upd_card [(SOME ``:num``, [2]), (NONE, [2])]
   in
-    sound_and_solved
-      (refute small ``!(f : (num -> bool) -> num) g. MAP f [g] <> []``)
-    andalso
-    genuine
-      (refute small ``!(f : (num -> bool) -> num) g. MAP f [g] <> [f g]``)
+    List.all (sound_and_solved o refute small)
+      [``!(f : (num -> bool) -> num) g. MAP f [g] <> []``,
+       ``!(f : (num -> bool) -> num) g. MAP f [g] = [f g]``] andalso
+    List.all (genuine o refute small)
+      [``!(f : (num -> bool) -> num) g. MAP f [g] <> [f g]``,
+       ``!(f : (num -> bool) -> num) g. MAP f [g] = []``]
   end)
 
 val _ = mf_test "unregistered typedefs are reported before solving" (fn () =>
@@ -6086,6 +6087,26 @@ in
          ``WFREC (\a b : bool. F)
              (\k x. if (!h. WFREC (\a b. F) h x = 0n) then 0n else 1) T
            <> 0``])
+
+  (* Over a function-typed domain the goal's own variables reach the
+     definitions, through specialization and an equation's eval terms, and
+     the coercion of a closed variable composes through a nested box. *)
+  val _ = level2_test
+    "goal variables in definitions and nested coercions leave no unboxed\
+    \ binder"
+    (fn () =>
+      List.all (fn goal =>
+        let val terms = preprocessed goal
+        in not (null terms) andalso null (unboxed_in terms) end)
+        [``WFREC (r : (num -> bool) -> (num -> bool) -> bool) h (\n. T)
+           = 1n``,
+         ``!r h. WFREC (r : (num -> bool) -> (num -> bool) -> bool) h
+                   (\n. T) = 1n``,
+         ``?r h. WFREC (r : (num -> bool) -> (num -> bool) -> bool) h
+                   (\n. T) = 1n``,
+         ``WFREC (\(a : num -> bool) b. F)
+             (\k x. if (!h. WFREC (\a b. F) h x = 0n) then 0n else 1)
+             (\n. T) <> 0``])
 
   (* A constructor or built-in taking a function, with no argument: the
      encoder would expand it over a binder of the signature's own, unboxed

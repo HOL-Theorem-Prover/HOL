@@ -112,6 +112,25 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
 
   fun close_form term = close_form_with boolSyntax.list_mk_forall term
 
+  (* Substituting an abstraction for a parameter of a coercion makes a
+     redex of each application of it in the coercion's body; the
+     abstraction itself is left as it is. *)
+  fun contract_applications_of arguments term =
+    let
+      fun recurse candidate =
+        if List.exists (Term.aconv candidate) arguments then candidate
+        else
+          let val (head, operands) = HolKernel.strip_comb candidate
+          in
+            if not (null operands) andalso Term.is_abs head andalso
+               List.exists (Term.aconv head) arguments
+            then MFH.s_betapplys (head, map recurse operands)
+            else map_subterms recurse candidate
+          end
+    in
+      recurse term
+    end
+
   (* Replacing a variable by its coercion from the box, an abstraction over
      unboxed arguments, makes each application of it a redex; reducing it
      removes the binders of the arguments it is applied to. *)
@@ -129,7 +148,11 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                   val result =
                     if not (null arguments) andalso
                        Term.aconv head replacement then
-                      MFH.s_betapplys (replacement, map recurse arguments)
+                      let val arguments' = map recurse arguments
+                      in
+                        contract_applications_of arguments'
+                          (MFH.s_betapplys (replacement, arguments'))
+                      end
                     else map_subterms recurse candidate
                 in
                   memo := Redblackmap.insert (!memo, candidate, result);
@@ -155,7 +178,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                 val (name, _) = Term.dest_var variable
                 val variable' = Term.variant (Term.free_vars body)
                   (Term.mk_var (name, box_ty))
-                val replacement = MFH.coerce_term context ty box_ty variable'
+                val replacement = Refute_Util.beta_normalize
+                  (MFH.coerce_term context ty box_ty variable')
               in
                 boolSyntax.mk_forall (variable',
                   reduce_applications_of replacement
@@ -2564,20 +2588,23 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                       definition constraining nothing. *)
                    let val (name, ty) = Term.dest_var candidate
                    in
-                     (* [deviation from upstream] A variable of a definition
-                        that no nondefinition shares is the equation's own
-                        universally quantified variable, and a definition's
-                        quantifiers carry no guard.  Boxed, it would range
-                        only over the box atoms of the scope: the left-hand
-                        side [MAP f (h :: t)] of a list of flat triples
-                        whose [h] needs a [(num, num) pairbox] the scope
-                        lacks then matches no [h], and [MAP f] goes
+                     (* [deviation from upstream] A generated variable of a
+                        definition that no nondefinition shares is the
+                        equation's own universally quantified variable, and
+                        a definition's quantifiers carry no guard.  Boxed,
+                        it would range only over the box atoms of the scope:
+                        the left-hand side [MAP f (h :: t)] of a list of flat
+                        triples whose [h] needs a [(num, num) pairbox] the
+                        scope lacks then matches no [h], and [MAP f] goes
                         unconstrained on that list.  Unboxed, it ranges over
                         every value of its type, and where the body needs a
                         box the coercion builds it, unknown when it is not
-                        in the scope. *)
+                        in the scope.  A user-named one is the goal's own,
+                        brought in by specialization or an eval term, and no
+                        definition quantifies it. *)
                      if def andalso
                         not (List.exists (Term.aconv candidate) shared)
+                        andalso not (is_user_free candidate)
                      then candidate
                      else
                        Term.mk_var (name, MFH.box_type context MFH.InExpr ty)

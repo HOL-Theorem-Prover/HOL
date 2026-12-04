@@ -351,6 +351,7 @@ struct
                    in
                      if def andalso
                         not (List.exists (Term.aconv candidate) shared)
+                        andalso MFN.is_reserved_name name
                      then candidate
                      else
                        Term.mk_var (name, MFH.box_type context MFH.InExpr ty)
