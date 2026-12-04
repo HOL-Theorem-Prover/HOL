@@ -6261,6 +6261,32 @@ val _ = mf_test "a cases theorem hiding recursion behind a definition"
   (fn () => List.all (fn tm => not (refute mf_num3 tm |> cex_where is_genuine))
               [``zoo_hid 0``, ``zoo_hid2 0``, ``~zoo_hidnw 0``])
 
+(* A user clause sent as a definition hides the recursion of a predicate
+   whose rule names the clause's constant: the predicate is declined where
+   the clause unrolls it, as everywhere else. *)
+local
+  val zz_ufp_f_def = TotalDefn.Define `zz_ufp_f (n : num) = F`
+  val (_, _, zz_ufp_p_cases) =
+    IndDefLib.Hol_reln `!n. zz_ufp_f n ==> zz_ufp_p (n : num)`
+  val clause = prove (``!n. zz_ufp_f n = zz_ufp_p n``,
+                      simp [zz_ufp_p_cases, zz_ufp_f_def])
+  fun declined goal =
+    let
+      val saved = #getDB Refute_Core.refute_simp ()
+      val outcome = Portable.finally
+        (fn () => #temp_setDB Refute_Core.refute_simp saved)
+        (fn () =>
+           (#temp_setDB Refute_Core.refute_simp (clause :: saved);
+            refute mf_unreplayed goal)) ()
+    in
+      unknown_with "zz_ufp_p has no usable registered" outcome andalso
+      not (unknown_with "Exception raised" outcome)
+    end
+in
+  val _ = mf_test "a user clause hiding recursion declines the predicate"
+    (fn () => declined ``~zz_ufp_f 0`` andalso declined ``zz_ufp_f 0``)
+end
+
 val _ = mf_test "an unrolling of non-monotone cases is not Genuine"
   (fn () =>
     refute mf_num3 ``~zoo_rb_nm 1``

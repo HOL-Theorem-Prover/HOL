@@ -430,6 +430,9 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                 not (MFH.is_well_founded_inductive_pred context candidate)
                 then
           let
+            val _ = case MFH.fixpoint_refusal_reason context candidate of
+                SOME reason => raise Util.NOT_SUPPORTED reason
+              | NONE => ()
             val gfp = MFH.fixpoint_kind_of_const context candidate = MFH.Gfp
             fun positive () =
               recurse dependencies skolemizable polarity
