@@ -278,8 +278,9 @@ fun GEN_IFCQC  (PREORDER(_,TRANS,_)) (conv1,conv2) tm =
 
 fun GEN_REPEATQC rel =
    let val op THENCQC = GEN_THENCQC rel
-       fun REPEATQC conv tm =
-           (conv THENCQC (REPEATQC conv)) tm
+       fun REPEATQC conv =
+           let fun repeat tm = (conv THENCQC repeat) tm
+           in repeat end
    in REPEATQC
    end;
 
@@ -544,25 +545,31 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
       fun make_conversion loop =
         case policy of
             ParentFirst =>
-              REPEATQC high_priority THENQC
-              (descend IFCQC
-                (fn change =>
-                  ((if change then high_priority else NO_CONV) ORELSEC
-                   low_priority ORELSEC weaken) THENCQC loop))
+              let
+                val after_change =
+                  (high_priority ORELSEC low_priority ORELSEC weaken)
+                  THENCQC loop
+                val after_no_change =
+                  (low_priority ORELSEC weaken) THENCQC loop
+              in
+                REPEATQC high_priority THENQC
+                (descend IFCQC
+                  (fn change => if change then after_change
+                                else after_no_change))
+              end
           | ChildFirst child_policy =>
               let
                 val after_children =
-                  descend IFCQC
-                    (fn _ =>
-                      (high_priority ORELSEC low_priority ORELSEC weaken)
-                      THENCQC loop)
+                  (high_priority ORELSEC low_priority ORELSEC weaken)
+                  THENCQC loop
+                val descend_first = descend IFCQC (fn _ => after_children)
                 fun preserve_head t =
                   (charge t; eta_argument child_policy t)
                 val in_application =
-                  (preserve_head THENCQC loop) ORELSEC after_children
+                  (preserve_head THENCQC loop) ORELSEC descend_first
               in
                 fn tm =>
-                  if is_comb tm then in_application tm else after_children tm
+                  if is_comb tm then in_application tm else descend_first tm
               end
       fun visit tm =
         ((if plain then () else check_abort ());

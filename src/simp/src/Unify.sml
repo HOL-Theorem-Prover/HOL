@@ -10,9 +10,11 @@ infix 5 |->;
 
 fun lookup x = Lib.subst_assoc (fn redex => aconv redex x);
 
-fun deref_tmenv env tm =
-  if is_var tm then Option.getOpt (lookup tm env, tm) handle HOL_ERR _ => tm
-               else tm;
+fun deref_tmenv [] tm = tm
+  | deref_tmenv env tm =
+      if is_var tm then
+        Option.getOpt (lookup tm env, tm) handle HOL_ERR _ => tm
+      else tm;
 
 fun restrict_tmenv P E =
  mapfilter (fn {redex,residue} =>

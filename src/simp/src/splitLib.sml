@@ -18,18 +18,20 @@ type split_rule =
    arity : int,
    asm : bool}
 
-(* Bucketed by the head constant's name.  [same_const] identifies only
-   constants of the same name, so the name is a prefilter that never
-   hides a key: the keys sharing one name are still told apart by
-   [same_key] below.  Bucketing is what keeps a lookup from running
-   [Type.match_type] against every rule in the set, which the splitter
-   would otherwise pay for at every node of every term it scans. *)
-type cmap = (term * split_rule list) list Symtab.table
+structure Consttab = Table(
+  type key = KernelSig.kernelid
+  val ord = KernelSig.id_compare
+  val pp = HOLPP.add_string o KernelSig.id_toString
+)
+
+(* A bucket shares a constant identity, including its declaration epoch.
+   The entries in a bucket distinguish the different type shapes. *)
+type cmap = (term * split_rule list) list Consttab.table
 
 fun rule_parts th =
   let
     val (qvars, body) = strip_forall (concl th)
-    val _ = require (null (hyp th)) "the theorem has hypotheses"
+    val _ = require (HOLset.isEmpty (hypset th)) "the theorem has hypotheses"
     val (left, right) =
       dest_eq body
       handle HOL_ERR _ => malformed "the conclusion is not an equality"
@@ -49,7 +51,7 @@ fun rule_parts th =
     val (head, args) = strip_comb pattern
     val _ = require (is_const head) "the split redex is not Const-headed"
   in
-    {pred=pred, pattern=pattern, head=head, args=args,
+    {qvars=qvars, pred=pred, pattern=pattern, head=head, args=args,
      asm=is_neg right}
   end
 
@@ -140,9 +142,8 @@ fun split_thms () = map #2 (named_split_thms ())
    rule here, so that a caller who has already analysed the rule --
    split_forms below -- does not pay a second walk over it for the one
    part of the analysis this needs. *)
-fun mk_asm_split_of pred split =
+fun mk_asm_split_of (qvars, pred) split =
   let
-    val (qvars, _) = strip_forall (concl split)
     val (domain, _) = dom_rng (type_of pred)
     val arg =
       variant (qvars @ free_vars (concl split)) (mk_var ("x", domain))
@@ -160,7 +161,9 @@ fun mk_asm_split_of pred split =
       |> GENL qvars
   end
 
-fun mk_asm_split split = mk_asm_split_of (#pred (rule_parts split)) split
+fun mk_asm_split split =
+  let val {qvars,pred,...} = rule_parts split
+  in mk_asm_split_of (qvars,pred) split end
 
 (* The forms of one rule the splitter applies: an assumption rule
    stands alone, a conclusion rule is accompanied by the assumption
@@ -175,11 +178,11 @@ fun mk_asm_split split = mk_asm_split_of (#pred (rule_parts split)) split
    and not about the one it came from. *)
 fun split_forms th =
   let
-    val {pred, pattern, head, args, asm} = rule_parts th
+    val {qvars, pred, pattern, head, args, asm} = rule_parts th
     val rule = prepare_rule th (pattern,head,args,asm)
   in
     if asm then [rule]
-    else [rule, analyse_rule (mk_asm_split_of pred th)]
+    else [rule, analyse_rule (mk_asm_split_of (qvars,pred) th)]
   end
 
 (* [rules] is the derived form the splitter actually applies; it is cached
@@ -336,24 +339,24 @@ fun same_type_shape (ty1, ty2) =
   ty1 = ty2 orelse
   (can (Type.match_type ty1) ty2 andalso can (Type.match_type ty2) ty1)
 
-fun same_key (h1,h2) =
-  same_const h1 h2 andalso same_type_shape (type_of h1, type_of h2)
+val const_id = #Name o dest_thy_constid
 
 fun insert_rule (rule : split_rule, cmap : cmap) =
   let
     val head = #head rule
     fun insert [] = [(head, [rule])]
       | insert ((key, rules) :: rest) =
-          if same_key (head, key) then (key, rule :: rules) :: rest
+          if same_type_shape (type_of head, type_of key)
+          then (key, rule :: rules) :: rest
           else (key, rules) :: insert rest
   in
-    Symtab.map_default (const_key head, []) insert cmap
+    Consttab.map_default (const_id head, []) insert cmap
   end
 
 fun index_rules asm =
   foldl (fn (rule : split_rule, cmap) =>
            if #asm rule = asm then insert_rule (rule,cmap) else cmap)
-        Symtab.empty
+        Consttab.empty
 
 fun index_theorems asm thms = index_rules asm (map analyse_rule thms)
 
@@ -376,10 +379,10 @@ type split_pack =
 
 fun candidate_entries cmap =
   let
-    fun indexed head = Symtab.lookup_list cmap (const_key head)
-    (* A single head needs no allocated name key, even on a miss. *)
+    fun indexed head = Consttab.lookup_list cmap (const_id head)
+    (* A single head avoids looking up its constant identity. *)
     val only_bucket =
-      if Symtab.size cmap = 1 then Symtab.min cmap else NONE
+      if Consttab.size cmap = 1 then Consttab.min cmap else NONE
   in
     case only_bucket of
         SOME (_,entries as [(key_head,_)]) =>
@@ -394,15 +397,13 @@ fun fold_candidates candidates head collect packs =
         let
           val head_type = type_of head
           fun add ((key_head, rules), packs) =
-            if same_const key_head head then
-              let val key_type = type_of key_head
-              in
-                if key_type = head_type orelse
-                   can (Type.match_type key_type) head_type
-                then foldl collect packs rules
-                else packs
-              end
-            else packs
+            let val key_type = type_of key_head
+            in
+              if key_type = head_type orelse
+                 can (Type.match_type key_type) head_type
+              then foldl collect packs rules
+              else packs
+            end
         in
           foldl add packs entries
         end
@@ -588,7 +589,7 @@ fun split_conv cmap =
        when instantiation fails avoids one rejected rule shadowing an
        otherwise applicable rule, while retaining one split per call. *)
   in
-    if Symtab.is_empty cmap then first_success []
+    if Consttab.is_empty cmap then first_success []
     else split_first candidates
   end
 
@@ -619,13 +620,11 @@ fun asm_eq candidates asm =
 fun split_asm_tac cmap =
   let
     val candidates = candidate_entries cmap
-    val heads = Symtab.fold
+    val heads = Consttab.fold
       (fn (_,entries) => fn acc => foldl (fn ((head,_),acc) => head::acc)
                                        acc entries) cmap []
-    fun indexed_head head =
-      List.exists (fn (key_head,_) => same_const key_head head)
-        (Symtab.lookup_list cmap (const_key head))
-    (* A short list avoids constructing a key string at each constant. *)
+    fun indexed_head head = Consttab.defined cmap (const_id head)
+    (* A short list avoids a table lookup at each constant. *)
     val has_head =
       if length heads <= 8 then
         fn head => List.exists (fn key_head => same_const key_head head) heads
@@ -675,9 +674,9 @@ fun SPLIT_RULE_TAC rules =
     fun prepare (rule : split_rule, (concls,asms)) =
       if #asm rule then (concls,rule::asms)
       else (insert_rule (rule,concls),asms)
-    val (concls,asms) = foldl prepare (Symtab.empty,[]) rules
+    val (concls,asms) = foldl prepare (Consttab.empty,[]) rules
     val asm_tac = Susp.delay
-      (fn () => split_asm_tac (List.foldr insert_rule Symtab.empty asms))
+      (fn () => split_asm_tac (List.foldr insert_rule Consttab.empty asms))
   in
     CHANGED_TAC (CONV_TAC (split_conv concls)) ORELSE
     CHANGED_TAC (fn g => Susp.force asm_tac g)
