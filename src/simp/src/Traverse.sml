@@ -541,38 +541,44 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
              ((if plain then () else charge tm);
               FIRST_CONV (mapfilter apply_congproc weakenprocs') tm))
 
-      fun loop tm = let
-        val conv =
-          case policy of
-              ParentFirst =>
-                REPEATQC high_priority THENQC
-                (descend IFCQC
-                  (fn change =>
-                    ((if change then high_priority else NO_CONV) ORELSEC
-                     low_priority ORELSEC weaken) THENCQC loop))
-               (* THENCQC above causes the loop to happen only if
-                  the stuff before it hasn't raised an exception *)
-            | ChildFirst child_policy =>
-                let
-                  val after_children =
-                    descend IFCQC
-                      (fn _ =>
-                        (high_priority ORELSEC low_priority ORELSEC weaken)
-                        THENCQC loop)
-                  fun preserve_head t =
-                    (charge t; eta_argument child_policy t)
-                in
-                  if is_comb tm then
-                    (preserve_head THENCQC loop) ORELSEC after_children
-                  else after_children
-                end
-      in
+      fun make_conversion loop =
+        case policy of
+            ParentFirst =>
+              REPEATQC high_priority THENQC
+              (descend IFCQC
+                (fn change =>
+                  ((if change then high_priority else NO_CONV) ORELSEC
+                   low_priority ORELSEC weaken) THENCQC loop))
+          | ChildFirst child_policy =>
+              let
+                val after_children =
+                  descend IFCQC
+                    (fn _ =>
+                      (high_priority ORELSEC low_priority ORELSEC weaken)
+                      THENCQC loop)
+                fun preserve_head t =
+                  (charge t; eta_argument child_policy t)
+                val in_application =
+                  (preserve_head THENCQC loop) ORELSEC after_children
+              in
+                fn tm =>
+                  if is_comb tm then in_application tm else after_children tm
+              end
+      fun visit tm =
         ((if plain then () else check_abort ());
-         trace(4,REDUCE ("Reducing",tm)); conv tm)
-      end;
-      val _ = case current_loop of NONE => () | SOME r => r := loop
+         trace(4,REDUCE ("Reducing",tm)))
+      fun eager_loop tm = (visit tm; make_conversion eager_loop tm)
     in
-      if select_root then high_priority ORELSEC low_priority else loop
+      if select_root then high_priority ORELSEC low_priority
+      else case current_loop of
+               NONE => eager_loop
+             | SOME r =>
+                 let
+                   (* Share the conversion with recursive rewrites as well
+                      as same-context descents. *)
+                   val conversion = make_conversion (fn tm => !r tm)
+                   fun loop tm = (visit tm; conversion tm)
+                 in r := loop; loop end
     end
   in
     trav_entry select_root stack context

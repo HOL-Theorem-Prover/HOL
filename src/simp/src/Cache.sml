@@ -218,14 +218,30 @@ fun hypinfo_addth (th, {hyps, thms, bloom} : hypinfo) : hypinfo =
     let
       val newhyps = hypset th
       val c       = concl th
-      val newbits =
-          HOLset.foldl
-            (fn (h, acc) =>
-              if Portable.pointer_eq (h,c) then acc
-              else BloomApprox.union (acc, BloomApprox.from_term h))
-            (BloomApprox.from_term c) newhyps
+      val cbits = BloomApprox.from_term c
+      fun add_bit (h, acc) =
+        if Portable.pointer_eq (h,c) then acc
+        else BloomApprox.union (acc, BloomApprox.from_term h)
+      val (union_hyps, newbits) =
+        case HOLset.numItems newhyps of
+          0 => (hyps, cbits)
+        | 1 =>
+            (* Union always inserts the new singleton into the old set
+               when the old set is nonempty. Fold the singleton once. *)
+            HOLset.foldl
+              (fn (h, _) =>
+                let val bits = add_bit (h, cbits)
+                in
+                  (if HOLset.isEmpty hyps then newhyps
+                   else HOLset.add (hyps,h),
+                   bits)
+                end)
+              (hyps, cbits) newhyps
+        | _ =>
+            let val bits = HOLset.foldl add_bit cbits newhyps
+            in (HOLset.union (hyps, newhyps), bits) end
     in
-      {hyps  = HOLset.union (hyps, newhyps),
+      {hyps  = union_hyps,
        thms  = HOLset.add (thms, c),
        bloom = BloomApprox.union (bloom, newbits)}
     end

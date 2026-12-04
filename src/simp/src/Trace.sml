@@ -25,7 +25,14 @@ val say = Lib.say
            | MORE_CONTEXT of Thm.thm;
 
    val trace_hook : (int * action) Listener.t = Listener.new_listener()
-   fun trace x = ignore (Listener.call_listener trace_hook x)
+   fun trace x =
+       case Listener.listeners trace_hook of
+           [] => ()
+         | [(_, f)] =>
+             (* An interrupt can be raised immediately with one listener. *)
+             (f x
+              handle Portable.Interrupt => raise Portable.Interrupt | _ => ())
+         | _ => ignore (Listener.call_listener trace_hook x)
 
 val {get = trace_level, ...} = HOLFlags.create_trace(
       {group = "simplifier", name = "trace"},

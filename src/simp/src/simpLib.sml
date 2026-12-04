@@ -3296,12 +3296,16 @@ fun gen_simp_tac_with_rounds rounds traversal
           val (base,rules) = prepare_rewrite_arguments ss supplied
           (* A supplied allowance belongs to the invocation, not to each
              looper branch or solver recursion. Solver facts are untagged. *)
-          val bundle = prepare_rewrite_bundle base rules
-          (* The bundle's events are fresh, so it is not yet in [base]. *)
-          val invocation = if null rules then base
-            else add_rewrite_bundle bundle [] base
-          val RewriteBundle {context,...} = bundle
-          val solver_context = context @ solver_context
+          val (invocation,solver_context) =
+            case rules of
+                [] => (base,solver_context)
+              | _ =>
+                  let
+                    val bundle as RewriteBundle {context,...} =
+                      prepare_rewrite_bundle base rules
+                    (* The new bundle's event is fresh. *)
+                    val invocation = add_rewrite_bundle bundle [] base
+                  in (invocation,context @ solver_context) end
           fun main tagged_thms =
             let
               val (invocation_ss,context_thms) =
