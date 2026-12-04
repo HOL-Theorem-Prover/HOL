@@ -2,6 +2,8 @@ open HolKernel Parse boolLib bossLib;
 open realSyntax realTheory RealArith RealField SOSLib;
 open testutils;
 
+val _ = new_theory "scratch"
+
 val errc = ref 0
 val _ = diemode := Remember errc
 
