@@ -6106,7 +6106,10 @@ in
                    (\n. T) = 1n``,
          ``WFREC (\(a : num -> bool) b. F)
              (\k x. if (!h. WFREC (\a b. F) h x = 0n) then 0n else 1)
-             (\n. T) <> 0``])
+             (\n. T) <> 0``,
+         ``?r h. WFREC (r : ((bool -> bool) -> bool) ->
+                          ((bool -> bool) -> bool) -> bool) h (\f. T)
+                 = 1n``])
 
   (* A constructor or built-in taking a function, with no argument: the
      encoder would expand it over a binder of the signature's own, unboxed

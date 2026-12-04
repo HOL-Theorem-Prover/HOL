@@ -124,7 +124,12 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           in
             if not (null operands) andalso Term.is_abs head andalso
                List.exists (Term.aconv head) arguments
-            then MFH.s_betapplys (head, map recurse operands)
+            then
+              let val operands' = map recurse operands
+              in
+                contract_applications_of operands'
+                  (MFH.s_betapplys (head, operands'))
+              end
             else map_subterms recurse candidate
           end
     in
