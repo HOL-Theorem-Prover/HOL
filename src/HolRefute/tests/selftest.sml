@@ -8980,6 +8980,20 @@ fun spied log (req : KK.request) : KK.session =
      close = fn () => (note "close"; close ())}
   end
 
+(* A real solver's session that keeps its first model event in [captured]. *)
+fun capturing captured (req : KK.request) : KK.session =
+  let
+    val {next, cancel, close} = KK.kodkodi_session req
+    fun next' () =
+      let val event = next ()
+      in
+        (case (event, !captured) of
+             (KK.Sat _, NONE) => captured := SOME event
+           | _ => ());
+        event
+      end
+  in {next = next', cancel = cancel, close = close} end
+
 val _ = mf_test "a model event stops the search and cancels the session"
   (fn () =>
     let
@@ -9221,13 +9235,19 @@ val _ = mf_test "a goal ended in a preprocessing pass names the pass and counts"
    past the certification deadline, then raises the interrupt.  A probe
    held up past the call's deadline is ended by the call's timer instead,
    which keeps the model, so the verdict accepts a kept model only when the
-   call returns at or after its deadline; no clock decides a failure. *)
+   call returns at or after its deadline; no clock decides a failure.  The
+   model is one a real solver found before, handed over by a session that
+   answers at once, so the certification starts when the call does, however
+   long the solver would take to start and answer. *)
 val _ = mf_test "an outside interrupt in a late certification is passed on"
   (fn () =>
     let
       val _ = new_constant ("zz_int_probe", ``:num -> num``)
       val config = mf |> upd_timeout 10.0
                       |> upd_evals [``zz_int_probe (n : num)``]
+      val captured = ref NONE
+      val _ = KK.with_backend (capturing captured) (fn () =>
+        refute (config |> upd_timeout 120.0) model_goal)
       val call_deadline = ref NONE
       val raised = ref false
       fun conv _ =
@@ -9247,7 +9267,14 @@ val _ = mf_test "an outside interrupt in a late certification is passed on"
            (computeLib.copy saved))
     in
       Portable.finally (fn () => computeLib.put_compset saved) (fn () =>
-        (ignore (refute config ``(n : num) <> 2``);
+        case !captured of
+            NONE => false
+          | SOME event =>
+        (ignore (KK.with_backend
+           (scripted (ref []) (fn _ => [event])
+              (fn _ => KK.Ended {ending = KK.Finished, message = "",
+                                 errors = []}))
+           (fn () => refute config model_goal));
          case !call_deadline of
              SOME deadline => Time.>= (Time.now (), deadline)
            | NONE => false)
