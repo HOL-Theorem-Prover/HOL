@@ -9169,11 +9169,13 @@ def test_search_finds_theorems_by_name_theory_and_pattern():
                         "compileCompleted")
             rid = [1600]
 
-            def search(selectors, limit=50):
+            def search(selectors, limit=50, width=None):
                 rid[0] += 1
                 params = ({"query": selectors, "limit": limit}
                           if isinstance(selectors, str)
                           else {"selectors": selectors, "limit": limit})
+                if width is not None:
+                    params["width"] = width
                 c.send({"jsonrpc": "2.0", "id": rid[0],
                         "method": "$/hol/search", "params": params})
 
@@ -9237,6 +9239,441 @@ def test_search_finds_theorems_by_name_theory_and_pattern():
             assert_true(mixed and all(h["theory"] == "arithmetic"
                                       for h in mixed),
                         f"quoted and bare together narrow ({mixed!r})")
+
+            # The statements are laid out here, by HOL's printer, at a
+            # width the client may send: a pane the user has dragged
+            # can be fitted only by asking again, the breaks being the
+            # server's to choose.
+            def widest(res):
+                return max((max((len(l) for l in h["statement"].split("\n")),
+                                default=0)
+                            for h in res), default=0)
+
+            def breaks(res):
+                return sum(h["statement"].count("\n") for h in res)
+
+            thy = ["'arithmetic'"]
+            default = search(thy, limit=50)
+            # Precondition: without something longer than the narrow
+            # width asked for below, every comparison here would hold
+            # of a server that ignored `width' entirely.
+            assert_true(widest(default) > 40,
+                        f"something is wider than 40 to begin with "
+                        f"({widest(default)})")
+            narrow = search(thy, limit=50, width=40)
+            assert_true(widest(narrow) <= 40,
+                        f"a width is honoured ({widest(narrow)} > 40)")
+            assert_true(breaks(narrow) > breaks(default),
+                        f"which means more lines, not fewer characters "
+                        f"({breaks(narrow)} vs {breaks(default)})")
+            # The same question, same answers: only the layout moved.
+            assert_eq(names(narrow), names(default),
+                      "the width changes the layout and nothing else")
+
+            # A client asking for three columns has a bug, and one
+            # character per line is not a kinder answer than the
+            # default; same bounds `$/setConfig' puts on `hoverWidth'.
+            silly = search(thy, limit=50, width=3)
+            assert_eq(widest(silly), widest(default),
+                      "a nonsense width falls back rather than being used")
+        finally:
+            c.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_search_says_how_each_hit_has_to_be_written_here():
+    """A search is nearly always asked in order to write a name into
+    the proof underway, and three things about writing it there cannot
+    be worked out from the hit alone.
+
+    Whether it needs its theory in front of it: `Ancestors arithmetic'
+    has already brought `arithmetic''s theorems in bare.  Whether the
+    bare name reaches *this* theorem: another ancestor, or the script
+    itself, may have got there first, and then the bare name is
+    somebody else's.  And whether the script proves it further down,
+    where it is a name SML will take and a build will not have yet.
+
+    All three are the server's to answer -- it has read the header and
+    `DB' knows what an ancestor exports -- so a client only renders
+    them.  The scope is the one the user named: a `Libs' entry is
+    arbitrary SML and is not read."""
+    d = tempfile.mkdtemp(prefix="lsp_searchref_")
+    try:
+        # `ADD_COMM' twice: the script's own masks `arithmetic''s, which
+        # is the shape the warning exists for.  `late' is below the
+        # point the search is made from.
+        src = ("Theory searchref\n"
+               "Ancestors arithmetic\n"
+               "\n"
+               "Theorem early:\n"
+               "  1 + 1 = 2\n"
+               "Proof\n"
+               "  DECIDE_TAC\n"
+               "QED\n"
+               "\n"
+               "Theorem ADD_COMM:\n"
+               "  !m n:num. m + n = n + m\n"
+               "Proof\n"
+               "  simp[arithmeticTheory.ADD_COMM]\n"
+               "QED\n"
+               "\n"
+               "Theorem late:\n"
+               "  2 + 2 = 4\n"
+               "Proof\n"
+               "  DECIDE_TAC\n"
+               "QED\n")
+        early_line = 3           # the `Theorem early:', 0-based
+        c = Client(d)
+        try:
+            _init(c, d, timeout=30)
+            uri = f"file://{d}/searchrefScript.sml"
+            _did_open(c, uri, src)
+            assert_true(c.wait_for_method("$/compileCompleted", 60),
+                        "compileCompleted")
+            rid = [1700]
+
+            def search(selectors, here=True, line=early_line):
+                rid[0] += 1
+                params = {"selectors": selectors, "limit": 50}
+                if here:
+                    params["textDocument"] = {"uri": uri}
+                    params["position"] = {"line": line, "character": 0}
+                c.send({"jsonrpc": "2.0", "id": rid[0],
+                        "method": "$/hol/search", "params": params})
+
+                def got(cl):
+                    with cl.msgs_lock:
+                        for m in cl.msgs:
+                            if m.get("id") == rid[0]: return m
+                    return None
+                r = c.wait_until(got, 30)
+                assert_true(r is not None and "error" not in r,
+                            f"search {selectors!r} answered ({r!r})")
+                return r["result"]
+
+            def one(res, theory, name):
+                hits = [h for h in res
+                        if h["theory"] == theory and h["name"] == name]
+                assert_eq(len(hits), 1,
+                          f"exactly one {theory}${name} ({res!r})")
+                return hits[0]
+
+            # An ancestor the header opened, with nothing else of that
+            # name in scope: the bare name is the one to write.
+            assoc = one(search(['"ADD_ASSOC"', "'arithmetic'"]),
+                        "arithmetic", "ADD_ASSOC")
+            assert_eq(assoc["reference"], "ADD_ASSOC",
+                      f"an opened ancestor's name goes in bare ({assoc!r})")
+            assert_true("maskedBy" not in assoc and "later" not in assoc,
+                        f"and nothing is wrong with it ({assoc!r})")
+
+            # A theory the header did not name.  Qualifying wants the
+            # theory on the load path rather than an `open', which is
+            # the safe direction and the only one available here.
+            cons = one(search(['"CONS_11"', "'list'"]), "list", "CONS_11")
+            assert_eq(cons["reference"], "listTheory.CONS_11",
+                      f"a theory not opened keeps its name ({cons!r})")
+
+            # `bool' is not in the `Ancestors' line and is in scope all
+            # the same: a non-`bare' header opens `boolLib', which is
+            # an unconstrained structure that opens `boolTheory'.
+            eqsym = one(search(['"EQ_SYM_EQ"', "'bool'"]), "bool", "EQ_SYM_EQ")
+            assert_eq(eqsym["reference"], "EQ_SYM_EQ",
+                      f"the implicit opens count too ({eqsym!r})")
+
+            # Masking, both ways round.  The script's own `ADD_COMM'
+            # is what the bare name means from here on, so
+            # `arithmetic''s needs its theory -- and the script's own,
+            # which does not, is still worth saying twice about.
+            both = search(['"ADD_COMM"'])
+            mine = one(both, "searchref", "ADD_COMM")
+            theirs = one(both, "arithmetic", "ADD_COMM")
+            assert_eq(theirs["reference"], "arithmeticTheory.ADD_COMM",
+                      f"a masked hit is qualified ({theirs!r})")
+            assert_eq(theirs.get("maskedBy"), "searchref",
+                      f"and says whose the bare name is ({theirs!r})")
+            assert_eq(mine["reference"], "ADD_COMM",
+                      f"the winner goes in bare ({mine!r})")
+            assert_true("maskedBy" not in mine,
+                        f"with nothing masking it ({mine!r})")
+            assert_true("arithmetic" in (mine.get("alsoIn") or []),
+                        f"but the name is not its own ({mine!r})")
+
+            # Use before definition: `late' is below the cursor, and a
+            # build reaching this point has not proved it yet.  `early'
+            # is on the cursor's own line -- the declaration being
+            # written, not one below it.
+            mine_too = search(['"late"', "'searchref'"])
+            late = one(mine_too, "searchref", "late")
+            assert_eq(late.get("later"), True,
+                      f"a theorem further down is flagged ({late!r})")
+            assert_eq(late["reference"], "late",
+                      f"and is still written bare ({late!r})")
+            early = one(search(['"early"', "'searchref'"]),
+                        "searchref", "early")
+            assert_true("later" not in early,
+                        f"one at the cursor is not ({early!r})")
+            # From the bottom of the file nothing is below the cursor.
+            from_end = one(search(['"late"', "'searchref'"], line=99),
+                           "searchref", "late")
+            assert_true("later" not in from_end,
+                        f"nor is anything, from the end ({from_end!r})")
+
+            # No origin, no advice: the qualified form every client
+            # wrote for itself before this, and no flags.
+            blind = one(search(['"ADD_COMM"'], here=False),
+                        "arithmetic", "ADD_COMM")
+            assert_eq(blind["reference"], "arithmeticTheory.ADD_COMM",
+                      f"a search from nowhere qualifies ({blind!r})")
+            assert_true("maskedBy" not in blind and "alsoIn" not in blind,
+                        f"and says nothing more ({blind!r})")
+            blind_own = one(search(['"late"', "'searchref'"], here=False),
+                            "searchref", "late")
+            assert_true("later" not in blind_own,
+                        f"not even about its own theory ({blind_own!r})")
+        finally:
+            c.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_search_flags_two_ancestors_binding_one_name():
+    """The masking case an `Ancestors` line raises by itself: two of
+    its entries bind a theorem of the same name, and the bare name
+    reaches whichever was opened *last*.  The other one is then not
+    reachable by its bare name at all, which is what `maskedBy` says.
+
+    The order is the whole content of the claim, so the test states it
+    twice with the `Ancestors` line reversed and nothing else changed.
+    One run alone would be satisfied by a server that always blamed
+    the same theory.
+
+    `preds_csuc_lemma` is in `ordinalBasic` and in `bnfInitial`, both
+    of which this tree builds.  Should that stop being true, the
+    precondition below says so rather than letting the real assertions
+    pass vacuously."""
+    name = "preds_csuc_lemma"
+
+    def verdicts(order):
+        d = tempfile.mkdtemp(prefix="lsp_ancmask_")
+        try:
+            c = Client(d)
+            try:
+                _init(c, d, timeout=30)
+                uri = f"file://{d}/ancmaskScript.sml"
+                _did_open(c, uri,
+                          "Theory ancmask\n"
+                          "Ancestors %s\n" % " ".join(order))
+                assert_true(c.wait_for_method("$/compileCompleted", 90),
+                            f"compileCompleted for {order!r}")
+                c.send({"jsonrpc": "2.0", "id": 1770,
+                        "method": "$/hol/search",
+                        "params": {"selectors": [f'"{name}"'], "limit": 20,
+                                   "textDocument": {"uri": uri}}})
+
+                def got(cl):
+                    with cl.msgs_lock:
+                        for m in cl.msgs:
+                            if m.get("id") == 1770: return m
+                    return None
+                r = c.wait_until(got, 30)
+                assert_true(r is not None and "error" not in r,
+                            f"the search answered ({r!r})")
+                return {h["theory"]: h for h in r["result"]
+                        if h["name"] == name}
+            finally:
+                c.close()
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    first = verdicts(["ordinalBasic", "bnfInitial"])
+    # Precondition: without the name in both, everything below holds
+    # of a server that does no masking analysis at all.
+    assert_eq(sorted(first), ["bnfInitial", "ordinalBasic"],
+              f"{name} is in both theories to begin with ({sorted(first)!r})")
+
+    # Opened last, so the bare name is this one's.
+    assert_eq(first["bnfInitial"]["reference"], name,
+              f"the last `open' wins the bare name ({first!r})")
+    assert_true("maskedBy" not in first["bnfInitial"],
+                f"and is masked by nothing ({first['bnfInitial']!r})")
+    assert_eq(first["ordinalBasic"].get("maskedBy"), "bnfInitial",
+              f"the earlier one says who got there first ({first!r})")
+    assert_eq(first["ordinalBasic"]["reference"],
+              "ordinalBasicTheory." + name,
+              f"so it needs its theory ({first['ordinalBasic']!r})")
+    # Each says the name is not its own, whichever won.
+    assert_eq(first["bnfInitial"].get("alsoIn"), ["ordinalBasic"],
+              f"the winner names the other ({first['bnfInitial']!r})")
+
+    # Same two theories, reversed: every verdict flips.
+    second = verdicts(["bnfInitial", "ordinalBasic"])
+    assert_eq(second["ordinalBasic"]["reference"], name,
+              f"reversing the header reverses the winner ({second!r})")
+    assert_eq(second["bnfInitial"].get("maskedBy"), "ordinalBasic",
+              f"and the masker with it ({second!r})")
+    assert_eq(second["bnfInitial"]["reference"], "bnfInitialTheory." + name,
+              f"so now that one needs its theory ({second['bnfInitial']!r})")
+
+
+def test_search_finds_the_scripts_own_local_theorems():
+    """`Theorem foo[local]` is never saved in a theory, so it exists
+    only in the session that proved it -- and there it is a real SML
+    binding, under its bare name and no other.
+
+    Both halves matter to a search.  It has to be *found*: it is a
+    theorem of the script being written, and the one a reader is most
+    likely to be reaching for.  And it has to count as a binding: a
+    bare name in that script reaches it ahead of any ancestor's
+    theorem of the same name, which makes it a masker, and makes the
+    qualified form -- there being no theory to qualify with -- the one
+    answer that cannot compile.
+
+    `[unlisted]` is the opposite and must not be confused with it: it
+    is saved in the theory, and `TheoryPP.pr_bind` writes no `val` for
+    it, so it masks nothing and is deliberately not listed."""
+    d = tempfile.mkdtemp(prefix="lsp_searchlocal_")
+    try:
+        # `ADD_COMM` local, over the top of `arithmetic`'s; `below` is
+        # further down than the point the search is made from.
+        src = ("Theory searchlocal\n"
+               "Ancestors arithmetic\n"
+               "\n"
+               "Theorem ADD_COMM[local]:\n"
+               "  !m n:num. m + n = n + m\n"
+               "Proof\n"
+               "  simp[arithmeticTheory.ADD_COMM]\n"
+               "QED\n"
+               "\n"
+               "Theorem below[local]:\n"
+               "  1 + 1 = 2\n"
+               "Proof\n"
+               "  DECIDE_TAC\n"
+               "QED\n"
+               "\n"
+               "Theorem quiet[unlisted]:\n"
+               "  2 + 2 = 4\n"
+               "Proof\n"
+               "  DECIDE_TAC\n"
+               "QED\n")
+        here = 3                 # the `Theorem ADD_COMM[local]:`, 0-based
+        c = Client(d)
+        try:
+            _init(c, d, timeout=30)
+            uri = f"file://{d}/searchlocalScript.sml"
+            _did_open(c, uri, src)
+            assert_true(c.wait_for_method("$/compileCompleted", 60),
+                        "compileCompleted")
+            rid = [1760]
+
+            def search(selectors):
+                rid[0] += 1
+                c.send({"jsonrpc": "2.0", "id": rid[0],
+                        "method": "$/hol/search",
+                        "params": {"selectors": selectors, "limit": 50,
+                                   "textDocument": {"uri": uri},
+                                   "position": {"line": here,
+                                                "character": 0}}})
+
+                def got(cl):
+                    with cl.msgs_lock:
+                        for m in cl.msgs:
+                            if m.get("id") == rid[0]: return m
+                    return None
+                r = c.wait_until(got, 30)
+                assert_true(r is not None and "error" not in r,
+                            f"search {selectors!r} answered ({r!r})")
+                return r["result"]
+
+            def one(res, theory, name):
+                hits = [h for h in res
+                        if h["theory"] == theory and h["name"] == name]
+                assert_eq(len(hits), 1,
+                          f"exactly one {theory}${name} ({res!r})")
+                return hits[0]
+
+            # Found at all -- which a search folding only the name map
+            # could not do.
+            mine = search(["'searchlocal'"])
+            assert_eq(sorted(h["name"] for h in mine), ["ADD_COMM", "below"],
+                      f"the local theorems are there, and only those "
+                      f"({mine!r})")
+
+            # Bare, there being no `searchlocalTheory.ADD_COMM' to
+            # write: a local theorem is never exported.
+            local_add = one(mine, "searchlocal", "ADD_COMM")
+            assert_eq(local_add["reference"], "ADD_COMM",
+                      f"a local theorem is written bare ({local_add!r})")
+            assert_true("maskedBy" not in local_add,
+                        f"and is what the bare name means ({local_add!r})")
+
+            # ... which is exactly what masks `arithmetic`'s.
+            theirs = one(search(['"ADD_COMM"', "'arithmetic'"]),
+                         "arithmetic", "ADD_COMM")
+            assert_eq(theirs.get("maskedBy"), "searchlocal",
+                      f"a local theorem masks an ancestor's ({theirs!r})")
+            assert_eq(theirs["reference"], "arithmeticTheory.ADD_COMM",
+                      f"so that one needs its theory ({theirs!r})")
+
+            # A local theorem below the cursor is use-before-definition
+            # like any other.
+            below = one(mine, "searchlocal", "below")
+            assert_eq(below.get("later"), True,
+                      f"a local theorem further down is flagged "
+                      f"({below!r})")
+
+            # `[unlisted]` is saved and gets no binding: not listed,
+            # and not a masker.
+            assert_eq(search(['"quiet"', "'searchlocal'"]), [],
+                      "an unlisted theorem stays unlisted")
+        finally:
+            c.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_search_reads_boolLib_as_bool_wherever_it_is_opened():
+    """`boolLib` is an unconstrained structure that opens `boolTheory`
+    (`src/1/boolLib.sml`), so opening it binds every `bool` theorem
+    bare.  A non-`[bare]` header gets it implicitly, which the test
+    above covers; this is the same rule applied to a `boolLib` the
+    script opened for itself.
+
+    A `[bare]` header is how to ask for that in a sentence: it
+    suppresses the implicit opens, so the `Libs` line here is the only
+    reason `EQ_SYM_EQ` can be written without `boolTheory.` in front
+    of it.  Which is the case that matters for old-style scripts,
+    whose `open` line is the only place `boolLib` is ever named."""
+    d = tempfile.mkdtemp(prefix="lsp_searchbool_")
+    try:
+        src = ("Theory searchbool[bare]\n"
+               "Libs HolKernel Parse boolLib\n")
+        c = Client(d)
+        try:
+            _init(c, d, timeout=30)
+            uri = f"file://{d}/searchboolScript.sml"
+            _did_open(c, uri, src)
+            assert_true(c.wait_for_method("$/compileCompleted", 60),
+                        "compileCompleted")
+            c.send({"jsonrpc": "2.0", "id": 1750, "method": "$/hol/search",
+                    "params": {"selectors": ['"EQ_SYM_EQ"', "'bool'"],
+                               "limit": 50,
+                               "textDocument": {"uri": uri}}})
+
+            def got(cl):
+                with cl.msgs_lock:
+                    for m in cl.msgs:
+                        if m.get("id") == 1750: return m
+                return None
+            r = c.wait_until(got, 30)
+            assert_true(r is not None and "error" not in r,
+                        f"the search answered ({r!r})")
+            hits = [h for h in r["result"]
+                    if h["theory"] == "bool" and h["name"] == "EQ_SYM_EQ"]
+            assert_eq(len(hits), 1, f"found bool$EQ_SYM_EQ ({r['result']!r})")
+            assert_eq(hits[0]["reference"], "EQ_SYM_EQ",
+                      f"an explicitly opened boolLib counts ({hits[0]!r})")
         finally:
             c.close()
     finally:
@@ -14280,6 +14717,14 @@ TESTS = [
      test_proof_diagnostic_clears_when_the_proof_is_fixed),
     ("search_finds_theorems_by_name_theory_and_pattern",
      test_search_finds_theorems_by_name_theory_and_pattern),
+    ("search_says_how_each_hit_has_to_be_written_here",
+     test_search_says_how_each_hit_has_to_be_written_here),
+    ("search_reads_boolLib_as_bool_wherever_it_is_opened",
+     test_search_reads_boolLib_as_bool_wherever_it_is_opened),
+    ("search_finds_the_scripts_own_local_theorems",
+     test_search_finds_the_scripts_own_local_theorems),
+    ("search_flags_two_ancestors_binding_one_name",
+     test_search_flags_two_ancestors_binding_one_name),
     ("a_failed_proof_is_reported_at_the_step_that_fails",
      test_a_failed_proof_is_reported_at_the_step_that_fails),
     ("goalState_reports_where_a_failure_is",

@@ -36,7 +36,14 @@ local own_hol = vim.fs.joinpath(holdir, 'bin', 'hol')
 ---@field goals? hol4.GoalsOpts
 --- The eval float
 ---@field eval? hol4.EvalOpts
----@field search? { limit?: integer } most results to ask for (default: 200)
+--- Theorem search: `limit` is the most results to ask for (default: 200),
+--- `width` the column width the server lays each statement out at (default:
+--- about half the editor, which is roughly what a picker's preview gets).
+--- The picker's own keys: `copy` puts the selected theorem's name in the
+--- unnamed register and the clipboard, `insert` writes it into the window
+--- the search was started from
+---@field search? { limit?: integer, width?: integer,
+---                keys?: { copy?: hol4.Keys, insert?: hol4.Keys } }
 --- Width hovers are laid out to, in columns (default: the server's, 100)
 ---@field hover_width? integer
 
@@ -95,7 +102,10 @@ local defaults = {
     enter = true,
     keys = { close = { 'q', '<Esc>' } },
   },
-  search = { limit = 200 },
+  search = {
+    limit = 200,
+    keys = { copy = '<C-y>', insert = '<C-o>' },
+  },
   hol = vim.fn.executable(own_hol) == 1 and own_hol or 'hol',
   check_proofs = false,
   goals_follow = true,
@@ -292,7 +302,7 @@ function M.setup(opts)
   end
   M.opts = vim.tbl_deep_extend('force', defaults, opts or {})
   -- A list of keys replaces the default's rather than merging into it
-  for _, pane in ipairs { 'goals', 'eval' } do
+  for _, pane in ipairs { 'goals', 'eval', 'search' } do
     for name, keys in pairs(opts and opts[pane] and opts[pane].keys or {}) do
       M.opts[pane].keys[name] = keys
     end

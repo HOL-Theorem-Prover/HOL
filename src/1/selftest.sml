@@ -1827,3 +1827,34 @@ in
   else die ("FAILED: " ^ (if interrupted then "parses as a variable"
                           else "the Interrupt was lost"))
 end
+
+(* `Theorem foo[local]' stores through `DB.store_local', which writes
+   the local map; the name-based searches used to fold the name map
+   alone and so could not see a lemma proved ten lines up, while
+   `DB.match' -- folding `allnamemap' -- could.  A name search and a
+   term-pattern search now answer about the same theorems. *)
+val _ = tprint "selectDB finds the segment's own local theorems"
+val _ = let
+  val nm = "selftest_local_lemma"
+  val () = DB.store_local {private = false, loc = DB.Unknown,
+                           class = DB_dtype.Thm} nm TRUTH
+  val found = DB.selectDB [DB.SelNM nm]
+in
+  case found of
+    [((thy, n), _)] =>
+      if n = nm andalso thy = current_theory() then OK()
+      else die ("FAILED: found " ^ thy ^ "$" ^ n)
+  | _ => die ("FAILED: " ^ Int.toString (length found) ^ " results")
+end
+
+(* `[local,unlisted]' is both, and `local_thm' already declines to
+   return it; a search must not list it either. *)
+val _ = tprint "selectDB leaves a private local theorem alone"
+val _ = let
+  val nm = "selftest_private_local_lemma"
+  val () = DB.store_local {private = true, loc = DB.Unknown,
+                           class = DB_dtype.Thm} nm TRUTH
+in
+  if null (DB.selectDB [DB.SelNM nm]) then OK()
+  else die "FAILED: a private local theorem was listed"
+end

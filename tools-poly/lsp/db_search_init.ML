@@ -62,4 +62,36 @@ val () = LSPExtension.dbSearch := (fn {selectors, limit} => let
      let the user retype it. *)
   handle _ => [])
 
+(* Which of these theories bind this name.  `DB.lookup' is a dictionary
+   probe per theory rather than a search, so asking it of the half-dozen
+   theories a script's header opens costs nothing worth saving.  The
+   order the caller gave is kept, because which of several theories
+   wins is decided by which `open' ran last.
+
+   Two kinds of theorem the database knows are not bindings, and they
+   are not the same kind:
+
+     - `[unlisted]' is what `private' records.  Such a theorem is
+       saved in the theory, so `DB' has it after a load, but
+       `TheoryPP.pr_bind' writes no `val' for it, so `open fooTheory'
+       does not bring it into scope and it cannot mask anything.
+
+     - `[local]' theorems never reach a theory at all, and so never
+       reach `DB.lookup', which reads the name map.  In the segment
+       being compiled they are exactly the opposite of unlisted: real
+       SML bindings, under the bare name and no other, able to mask an
+       ancestor's theorem of that name.  `DB.local_thm' is where they
+       live, and it already answers NONE for a private one.  Only the
+       current theory can have any: a local theorem is never exported,
+       so it exists only in the session that proved it. *)
+val () = LSPExtension.boundIn := (fn {name, theories} => let
+  val current = Theory.current_theory ()
+  fun bound thy =
+      (thy = current andalso isSome (DB.local_thm name)) orelse
+      (case DB.lookup {Thy = thy, Name = name} of
+         SOME (_, {private, ...}) => not private
+       | NONE => false)
+  in List.filter bound theories end
+  handle _ => [])
+
 end

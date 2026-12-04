@@ -619,6 +619,24 @@ eglot, hovers land in the frame-wide echo area, so
 `hol-lsp-hover-width` is nil (leave it at 100) unless you set a number
 or the symbol `frame`.
 
+`hoverWidth` is also the width a **theorem search**'s statements are
+laid out at: `$/hol/search` prints them here for the same reason
+hovers are printed here, and the client wanted a string.  A client
+showing them in a pane rather than a tooltip can say so per request --
+`$/hol/search` takes an optional `width`, bounded as above, falling
+back to `hoverWidth` when it is absent or out of range.  A pane the
+user can drag needs that: the line breaks are chosen here, so a
+resized pane can only be fitted by asking the question again.
+`$/hol/goalState` and `$/hol/declResults` take a `width` of their own
+for the same reason.  What else `$/hol/search` takes and answers is
+under [Theorem search](#theorem-search-holsearch).  All three shipped
+clients send one: the VS Code
+extension's search pane measures itself and re-asks when it is
+dragged, hol-mode's `*HOL Search*` buffer sends that window's width,
+and the Neovim plugin sends what a picker's preview gets (`search.
+width` to override).  `hoverWidth` is the fallback for a client that
+sends none.
+
 ## The heap a directory asks for
 
 `bin/hol lsp` picks its heap the way the REPL does: the `HOLHEAP` of
@@ -1580,6 +1598,110 @@ for both and render whichever answers:
 `hol-lsp--render-decls` puts the result in `*HOL Goals*` with the
 torn-selection warning on the header line.
 
+## Theorem search (`$/hol/search`)
+
+What `M-h M` asks: a selector is a theory name in single quotes, a
+fragment of a theorem's name in double quotes, or anything else, which
+is a term pattern whose free variables are wildcards.  Several
+selectors *narrow* rather than widen — `"ASSOC"` and `'arithmetic'`
+together ask for `arithmetic`'s theorems whose names mention ASSOC.
+The quoting is read by the server so that the same thing typed into
+two clients asks the same question; a client with one input box rather
+than a prompt per selector sends the lot as `query` and the split
+happens here.
+
+```jsonc
+{"selectors": ["\"ASSOC\"", "'arithmetic'"],  // or "query": "..."
+ "limit": 100,
+ "width": 72,                                  // see "Width" above
+ "textDocument": {"uri": "file:///…/fooScript.sml"},
+ "position": {"line": 41, "character": 2}}
+```
+
+`textDocument` and `position` say **where the answers are going**: the
+script the search was made from, and the point a name would be written
+at.  Both are optional, and a client that sends neither gets the
+qualified form of every name and no flags — the safe answer, and the
+one each client used to work out for itself.
+
+### What a hit carries
+
+```jsonc
+{"name": "ADD_COMM", "theory": "arithmetic", "class": "Thm",
+ "statement": "⊢ ∀m n. m + n = n + m",   // laid out at `width`
+ "uri": "file:///…/arithmeticScript.sml", // absent if unrecorded
+ "line": 310,                             // 1-based, 0 if unrecorded
+ "reference": "arithmeticTheory.ADD_COMM",
+ "later": true,                           // only when true
+ "maskedBy": "numeral",                   // only when masked
+ "alsoIn": ["numeral"]}                   // only when non-empty
+```
+
+`reference` is **the text to insert**, and the only field a client
+needs in order to write a name down.  Three things decide it, none of
+them readable from the hit alone:
+
+- A theorem the script is itself proving goes in bare.  There is no
+  `fooTheory` structure yet inside `fooScript.sml`, so the qualified
+  form is the one that will not compile.
+- A theorem of a theory the header already opened goes in bare too.
+  `Ancestors arithmetic` *is* `open arithmeticTheory`, and writing
+  `arithmeticTheory.ADD_COMM` under it is noise.
+- Anything else is qualified, which wants the theory on the load path
+  rather than an `open`, and is the safe direction.
+
+The flags are the ways writing it down can still go wrong, and are
+omitted rather than sent false:
+
+- **`later`** — this script proves it, *below* the point the name
+  would go.  SML takes the name and the build does not have it yet, so
+  it reads as an unbound identifier in a file that looked fine in the
+  editor.
+- **`maskedBy`** — the bare name here means *that* theory's theorem.
+  Two ancestors with a theorem of one name is the ordinary cause, and
+  the later `open` wins; the script's own theorem beats both, the
+  whole header running ahead of everything it declares.  `reference`
+  is qualified whenever this is set, so the inserted text is right
+  either way — the flag is there because the hazard outlives this one
+  insertion.
+- **`alsoIn`** — the other theories in scope binding that name, whether
+  or not one of them won.  On an unmasked hit it says the bare name is
+  not this theorem's alone.
+
+### What the scope is, and what it is not
+
+The theories in scope are read off the script's own header by
+`headerModules`, in the order their `open`s run: the implicit opens of
+a non-`[bare]` `Theory` line, then each `Ancestors` entry, then any
+old-style top-level `open` ahead of the first declaration, then the
+script's own theory last.  An `Ancestors[qualified]` entry expands to
+`local open X in end` and contributes nothing, which is already what
+`headerModules` reports in `opens`.  `DB` then says which of those
+theories actually bind the name.
+
+Two kinds of theorem `DB` knows about are not bindings, and they are
+opposites.  An `[unlisted]` theorem is saved in its theory but gets no
+`val` of its own (`TheoryPP.pr_bind`), so `open fooTheory` does not
+bring it into scope and it masks nothing.  A `[local]` theorem is
+never saved in any theory, and is a real binding — under its bare name
+and no other — in the script that proves it; so it counts for the
+current theory, it is what a bare name there reaches, and it masks an
+ancestor's theorem of that name.  Searching finds it too: `selectDB`
+folds the local map alongside the name map, as matching by term
+pattern already did.
+
+`bool` is in scope without being in any `Ancestors` line: the implicit
+opens include `boolLib`, which is an unconstrained structure that
+opens `boolTheory` (`src/1/boolLib.sml`), so every `bool` theorem is
+bound bare in a script that did not ask for `[bare]`.
+
+A **`Libs` entry is not read**.  What an arbitrary SML module binds is
+not a question `DB` can answer, so a name masked by one of those goes
+unreported — the only known gap in `maskedBy`, and the reason the
+flags are warnings rather than a guarantee.  `reference` is unaffected:
+a `Libs` module can only add a binding, never take the qualified form
+away.
+
 ## Trying a tactic (`$/hol/tryTactic`)
 
 What a candidate tactic would do at a point in a proof, committing
@@ -1763,6 +1885,27 @@ where none is:
 | `M-h p` | `hol-lsp-show-goal-state` | `hol-print-goal` |
 | `M-h g` | `hol-lsp-show-goal-state` | `hol-do-goal` |
 | `M-h i` | hover, via `eldoc-doc-buffer` | `hol-type-info` |
+
+In the `*HOL Search*` buffer the two keys worth knowing are `w`, which
+puts a theorem's name on the kill ring, and `i`, which inserts it into
+the script the search was made from, at that buffer's own point, and
+selects its window so the proof can be carried on with.  Both write
+the name *that* script needs — the server's `reference`, which is bare
+for a theorem the script is itself proving or one its `Ancestors` line
+has already opened, and qualified otherwise.  A hit the server flagged
+shows the flag in the results, under its name, and says it again in
+the message that confirms the insertion: see [Theorem
+search](#theorem-search-holsearch) for what `later`, `maskedBy` and
+`alsoIn` mean.  Each entry also carries `[insert]` and `[copy]`
+buttons, which mouse-1 and `RET` both press — the same two actions for
+a reader who would rather point at them than remember a key, as the
+VS Code pane's buttons are.  `hol-lsp-search-buttons` to nil turns
+them off and leaves the entries as plain text; the keys are
+unaffected either way.  `RET` still visits where a theorem was proved
+anywhere else in the entry.  The
+Neovim plugin's picker has the same two on `<C-y>` and `<C-o>`
+(`search.keys` to rebind, or `false` to turn one off), marks a flagged
+row with a `!`, and spells the flag out when the key is pressed.
 
 `M-h M-C` (`hol-lsp-retry-compile`) is LSP-only — it has no
 `*HOL*`-process counterpart.  `M-h M-m` is `holmake` in both: a server
