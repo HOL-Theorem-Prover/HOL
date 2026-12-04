@@ -2806,9 +2806,9 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
      val {mk_rewrs,initial_net,...} = data
      fun addcontext (context,thms) = let
        val net = context_net context
+       val batches = map (convdata mk_rewrs) thms
      in
-       CONVNET
-         (net_add_convs net (List.concat (map (convdata mk_rewrs) thms)))
+       CONVNET (itlist (C net_add_convs) batches net)
      end
    in
      {rewriters=[legacy_rewriter
@@ -3486,6 +3486,7 @@ fun simp_rule_reusing rws ss l =
       fun convdata mk_rewrs th =
           let
             val t = concl th
+            val hyps = hypset th
             fun unbounded (_, UNBOUNDED) = true
               | unbounded _ = false
             fun derive () =
@@ -3499,16 +3500,14 @@ fun simp_rule_reusing rws ss l =
                   cds
                 end
           in
-            case (hyp th, Tag.isEmpty (Thm.tag th)) of
-                ([h], true) =>
-                if not (Portable.pointer_eq (h, t)) then
-                  compile (mk_rewrs (dest_tagged_rewrite th))
-                else
-                  (case Redblackmap.peek (!rws, t) of
-                       SOME (t', cds) =>
-                       if Portable.pointer_eq (t', t) then cds else derive ()
-                     | NONE => derive ())
-              | _ => compile (mk_rewrs (dest_tagged_rewrite th))
+            if HOLset.numItems hyps = 1 andalso Tag.isEmpty (Thm.tag th)
+               andalso HOLset.foldl
+                 (fn (h,_) => Portable.pointer_eq (h,t)) false hyps then
+              case Redblackmap.peek (!rws, t) of
+                  SOME (t', cds) =>
+                  if Portable.pointer_eq (t', t) then cds else derive ()
+                | NONE => derive ()
+            else compile (mk_rewrs (dest_tagged_rewrite th))
           end
       fun conv tm =
           let

@@ -75,19 +75,18 @@ fun move_to_head (st : state, n as N {prev, next, ...} : node) : state =
       with_state {store = #store st, head = SOME n, tail = tail'} st
     end
 
-(* Splice a *detached* node into the list at head (MRU).  Used only by
-   c_insert when inserting a fresh node. *)
-fun link_fresh_at_head (st : state, n as N {prev, next, ...} : node) : state =
+(* Splice a fresh node (prev = NONE) into the list at head (MRU).
+   The store already contains the new node. *)
+fun link_fresh_at_head (st : state, store, n as N {next, ...}) =
     let
       val old_head = #head st
-      val () = prev := NONE
       val () = next := old_head
       val () = case old_head of NONE   => ()
                               | SOME (N {prev = hp, ...}) => hp := SOME n
       val tail' = case #tail st of NONE => SOME n   (* list was empty *)
                                  | t    => t
     in
-      with_state {store = #store st, head = SOME n, tail = tail'} st
+      with_state {store = store, head = SOME n, tail = tail'} st
     end
 
 (* Drop the LRU tail node, returning the new state. *)
@@ -165,7 +164,7 @@ fun c_insert (c : cache) (k, v) : unit =
       let
         val v' = take_at_most (#per_key_cap st) v
       in
-        case Termtab.lookup (#store st) k of
+        case lookup_node st k of
           SOME (n as N {data, prev, ...}) =>
             (data := v';
              case !prev of
@@ -176,10 +175,7 @@ fun c_insert (c : cache) (k, v) : unit =
               val n = N {key  = k,         data = ref v',
                          prev = ref NONE,  next = ref NONE}
               val store' = Termtab.update (k, n) (#store st)
-              val st1 = link_fresh_at_head
-                          (with_state {store = store', head = #head st,
-                                       tail = #tail st} st,
-                           n)
+              val st1 = link_fresh_at_head (st, store', n)
             in
               evict_to_fit st1
             end

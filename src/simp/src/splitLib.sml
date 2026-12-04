@@ -429,6 +429,9 @@ fun scan best_only candidates tm =
         | SOME {binders,depth=best_depth,...} =>
             binders = 0 andalso best_depth <= depth
 
+    fun prefix 0 node = node
+      | prefix extra node = prefix (extra - 1) (rator node)
+
     (* Keep the path to the innermost binder referenced by the redex.
        Encode it only when trying to apply a rule. *)
     fun mk_pack depth (previous : split_pack list) binders node head args
@@ -439,8 +442,13 @@ fun scan best_only candidates tm =
         if arity < n then NONE
         else
           let
+            val extra = arity - n
+            (* Reuse the spine when reaching the prefix is no more work
+               than rebuilding it. *)
             val redex =
-              if arity = n then node
+              if extra = 0 then node
+              else if n = 0 then head
+              else if extra <= n then prefix extra node
               else list_mk_comb (head, List.take (args, n))
             fun matched binder_depth body_path =
               let

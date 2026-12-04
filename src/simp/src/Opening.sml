@@ -193,22 +193,21 @@ let
 
    val congrule' = GSPEC (GEN_ALL congrule)
    val (nconds,conditions,conc) = congrule_conditions congrule'
+   val (rel_head,left,right) = dest_binop conc
    (* Outside unconditional equalities, relation discovery can run
       higher-order matching with warnings and fresh variables. *)
    val rel =
-       if nconds = 0 andalso is_eq conc then #1 (dest_binop conc)
+       if nconds = 0 andalso is_eq conc then rel_head
        else rel_of_congrule congrule'
-   val normal = let val (_, l,r) = dest_binop conc
-                in
-                  can (match_term l) r andalso can (match_term r) l
-                end
+   val normal =
+       can (match_term left) right andalso can (match_term right) left
    val matcher =
       HO_PART_MATCH (rator o skip_n_imp nconds) congrule'
 
  (* work out whether context assumptions need to be reprocessed *)
  (* e.g "~g" in the "else" branch of COND_CONG needs to be.     *)
 
-   val vars = free_vars (concl congrule')
+   val vars = if nconds = 0 then [] else free_vars (concl congrule')
    fun reprocess_flag assum = if is_var assum then false else true;
    val reprocess_flags =
        map (map reprocess_flag o #1 o
@@ -223,7 +222,7 @@ let
       variable and is always reduced.  Only threaded construction
       reduces. *)
    val may_leave_redex =
-       if not threaded then K false
+       if not threaded orelse nconds = 0 then K false
        else
        let
            fun applicable tm acc =
@@ -236,7 +235,7 @@ let
                      end
                  | LAMB (_,b) => applicable b acc
                  | _ => acc
-           val applied_names = applicable (rand conc) []
+           val applied_names = applicable right []
            val var_names = map (#1 o dest_var) vars
          in
            fn (genv,res) =>
@@ -245,16 +244,7 @@ let
              in not (mem name var_names) orelse mem name applied_names end
        end
 
-in fn relation =>
-  if not (same_const rel relation) andalso not (samerel rel relation) then
-    liteLib.failwith "not applicable"
-  else
-    fn {solver,depther,freevars} => fn tm =>
-  let
-    val theta = match_type (#1 (dom_rng (type_of relation))) (type_of tm)
-    val relation' = Term.inst theta relation
-    val match_thm = matcher (mk_comb(relation',tm))
-    val _ = trace(3,OPENING(tm,match_thm))
+   fun discharge_conditions solver depther match_thm = let
     val conc = skip_n_imp nconds (concl match_thm)
     (* The results the traversal has to supply.  Ordinarily these are the
        genvars of the right-hand side.  Threaded: every rule variable the
@@ -369,16 +359,32 @@ in fn relation =>
             | NONE => side_condition ()
         end
 
-    val (final_thm,allunch) =
-        process_subgoals (nconds,match_thm,reprocess_flags,normal)
+   in
+    process_subgoals (nconds,match_thm,reprocess_flags,normal)
+   end
 
-  in
-    if allunch then
-      (* note critical link between this exception and traversal code in
-         Traverse.FIRSTCQC_CONV *)
-      raise UNCHANGED
-    else (trace(3,PRODUCE(tm,"congruence rule",final_thm)); final_thm)
-  end
+in fn relation =>
+  if not (same_const rel relation) andalso not (samerel rel relation) then
+    liteLib.failwith "not applicable"
+  else
+    fn {solver,depther,freevars=_} => fn tm =>
+      let
+        val from_type = #1 (dom_rng (type_of relation))
+        val to_type = type_of tm
+        val relation' =
+            if from_type = to_type then relation
+            else Term.inst (match_type from_type to_type) relation
+        val match_thm = matcher (mk_comb (relation',tm))
+        val _ = trace(3,OPENING(tm,match_thm))
+        val (final_thm,allunch) =
+            if nconds = 0 then (match_thm,normal)
+            else discharge_conditions solver depther match_thm
+      in
+        if allunch then
+          (* Traverse.FIRSTCQC_CONV stops on this exception. *)
+          raise UNCHANGED
+        else (trace(3,PRODUCE(tm,"congruence rule",final_thm)); final_thm)
+      end
 end;
 
 val CONGPROC = GEN_CONGPROC false
