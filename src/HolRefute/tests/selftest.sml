@@ -4007,8 +4007,11 @@ val _ = test "trace 2 reports selection and the race" (fn () =>
     val (_, selection) = capture 2 (fn () =>
       refute (exhaustive |> upd_size 2 |> upd_quiet false)
              ``(r : rg_record) = s``)
+    (* Slow forks: a back end is still unforked when the winner answers. *)
+    val slow_fork = SOME (fn () => OS.Process.sleep (Time.fromMilliseconds 20))
     val (outcome, race) = capture 2 (fn () =>
-      refute (default_config |> upd_size 0 |> upd_timeout 10.0) ``T``)
+      Lib.with_flag (ParList_Test.fork_hook, slow_fork)
+        (refute (default_config |> upd_size 0 |> upd_timeout 10.0)) ``T``)
   in
     List.all (fn needle => String.isSubstring needle selection)
       ["native is inapplicable: custom generator registered",

@@ -3371,9 +3371,6 @@ structure Refute_Core :> Refute_Core = struct
     let
       val name = #name backend
       val instances = instances_for_form (#input backend) forms
-      val _ = Private.say 2
-        ("Refute backend started (weight " ^ Int.toString (#weight backend) ^
-         "): " ^ name ^ "\n")
       fun timed_run () = within search_context (#run backend cfg) instances
       val backend_diagnostics = ref ((fn () => [] : string list), Lib.I)
       val raw_result = Thread_Data.setmp active_backend_diagnostics
@@ -3650,11 +3647,21 @@ structure Refute_Core :> Refute_Core = struct
                                 ["all selected backends returned no result"]
                             else Unknown reasons
                           end
+              fun announce (backend : backend) = Private.say 2
+                ("Refute backend started (weight " ^
+                 Int.toString (#weight backend) ^ "): " ^ #name backend ^
+                 "\n")
+              (* Announced before forking: a worker that announced itself
+                 could be interrupted by a faster winner before its line. *)
               val run = run_backend (Refute_Session.current ()) memo cfg
                 ceiling forms (map #name selected)
               val winner =
-                if #sequential cfg then ParList.get_first run jobs
-                else ParList.get_some_with_workers (length jobs) run jobs
+                if #sequential cfg then
+                  ParList.get_first (fn job => (announce (#1 job); run job))
+                    jobs
+                else
+                  (List.app announce selected;
+                   ParList.get_some_with_workers (length jobs) run jobs)
             in
               case winner of
                   SOME result => result
