@@ -322,6 +322,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      underdetermined : term list ref,
      (* the user clauses in use from theorems refuteTheory does not ship *)
      foreign_clauses : term list,
+     (* the constants sent with no definition, specification or axiom
+        (Refute_ModelFinder_Preproc) *)
+     unsent_constants : term list ref,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
@@ -8230,6 +8233,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        definition_successors = ref (Redblackmap.mkDict Term.compare),
        underdetermined = ref [],
        foreign_clauses = foreign_clauses,
+       unsent_constants = ref [],
        choice_empty_cache = ref (Redblackmap.mkDict Term.compare),
        choice_predicate_attempts = ref 0,
        prefix_origins = ref [],

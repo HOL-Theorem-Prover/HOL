@@ -1,6 +1,6 @@
 Theory refute
 Ancestors
-  sorting words frac finite_map finite_set listRange
+  sorting words frac finite_map finite_set listRange llist path
 Libs
   EnumType
 
@@ -238,6 +238,16 @@ Theorem list_drop_simp[refute_simp]:
 Proof
   Cases_on `n` >> Cases_on `xs` >> simp []
 QED
+
+(* These destructors and LUNFOLD are defined through their codatatype's
+   representation, which the codatatype encoding does not send; their
+   constructor clauses are what the model finder reads. *)
+Theorem llist_hd_simp[refute_simp] = llistTheory.LHD_THM
+Theorem llist_tl_simp[refute_simp] = llistTheory.LTL_THM
+Theorem llist_tl_hd_simp[refute_simp] =
+  CONJ llistTheory.LTL_HD_LNIL llistTheory.LTL_HD_LCONS
+Theorem llist_unfold_simp[refute_simp] = llistTheory.LUNFOLD
+Theorem path_first_simp[refute_simp] = pathTheory.first_thm
 
 (* Part 3: ordinary datatypes used by the boxing and binary-integer
    preprocessors.  Keeping these declarations static makes their TypeBase

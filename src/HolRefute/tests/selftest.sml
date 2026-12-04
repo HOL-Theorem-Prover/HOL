@@ -706,7 +706,7 @@ val _ = mf_test "a tactic captured before export keeps the earlier context"
       fun holds expectation ctxt =
         accepted (fn () => ignore
           (REFUTE_CONFIG_TAC (cfg |> upd_expect expectation) goal ctxt))
-      val captured = holds ExpectGenuine earlier
+      val captured = holds ExpectPotential earlier
       val current = holds ExpectUnknown (Context.snapshot ()) orelse
         holds ExpectNone (Context.snapshot ())
       (* The live lookup prepared a replay cache; restore must remove it
@@ -714,7 +714,7 @@ val _ = mf_test "a tactic captured before export keeps the earlier context"
       val _ = Context.restore earlier
     in
       captured andalso current andalso
-      holds ExpectGenuine (Context.snapshot ())
+      holds ExpectPotential (Context.snapshot ())
     end))
 
 val _ = mf_test "re-exporting an earlier description replaces a later one"
@@ -795,11 +795,14 @@ val same_string_set : string list -> string list -> bool = Lib.set_eq
    declared but is not a computed parent -- [finite_map] already ancestors
    it, so HOL4's minimal-parent computation folds it in there.  [listRange]
    is one because the offset-interval rewrites are stated over
-   [listRangeLHI]/[listRangeINC], and [finite_set] because the finite-set
-   chain theorems are stated over it. *)
+   [listRangeLHI]/[listRangeINC], [finite_set] because the finite-set
+   chain theorems are stated over it, and [path] because the
+   model-finder clauses for [first] and the lazy-list destructors restate
+   its theorems and [llist]'s ([llist], like [sorting], is folded into a
+   parent's ancestry). *)
 fun refute_ancestry_is_exact () =
   same_string_set (Theory.parents "refute")
-    ["words", "frac", "finite_map", "finite_set", "listRange"]
+    ["words", "frac", "finite_map", "finite_set", "listRange", "path"]
 
 val _ = test_msg "refuteTheory has exactly its declared parents"
   refute_ancestry_is_exact (fn () =>
@@ -4996,6 +4999,80 @@ in
          ``TAKE 1 [1n; 2] = []``, ``DROP 1 [1n; 2] = []``]))
 end
 
+(* A constant sent with no definition, specification or axiom is free, yet
+   HOL may constrain it: a typedef's bijections, and the codatatype
+   destructors defined through them, made these true goals Genuine.  A bare
+   [new_constant] is capped too; a constant whose axiom is sent is not
+   reported unsent. *)
+local
+  val unreplayed = mf |> upd_timeout 20.0 |> upd_certify false
+  fun unsent name (c : counterexample) =
+    case #certainty c of
+        Potential reasons => List.exists (String.isSubstring
+          ("no definition or specification of " ^ name ^ " is sent"))
+          reasons
+      | _ => false
+  fun clean goal = sound_and_solved (refute unreplayed goal)
+  fun genuine goal = cex_where is_genuine (refute unreplayed goal)
+  fun at_level2 goals = if selftest_level >= 2 then goals else []
+in
+  val _ = mf_test "a constant sent with nothing is not Genuine" (fn () =>
+    List.all clean
+      [``!l : num llist. llist_abs (llist_rep l) = l``,
+       ``!t : num lbtree. lbtree_abs (lbtree_rep t) = t``,
+       ``!s : num + bool. ABS_sum (REP_sum s) = s``,
+       ``!n. ABS_num (REP_num n) = n``,
+       ``!f : num |-> bool. fmap_ABS (fmap_REP f) = f``] andalso
+    cex_where (unsent "REP_num")
+      (refute unreplayed ``!n. ABS_num (REP_num n) = n``) andalso
+    let
+      val _ = Theory.new_constant ("zz_unsent_bare", ``:num``)
+      val _ = Theory.new_constant ("zz_unsent_ax", ``:num``)
+      fun constant name =
+        prim_mk_const {Thy = current_theory (), Name = name}
+      val bare = constant "zz_unsent_bare"
+      val ax = constant "zz_unsent_ax"
+      val zero = numSyntax.zero_tm
+      fun take_out () = Theory.delete_binding "zz_unsent_axiom"
+      val _ = Theory.new_axiom ("zz_unsent_axiom",
+                numSyntax.mk_less (ax, numSyntax.term_of_int 2))
+      val with_axiom =
+        refute (unreplayed |> upd_user_axioms (SOME true)) (mk_eq (ax, zero))
+        handle e => (take_out (); raise e)
+      val _ = take_out ()
+    in
+      cex_where (unsent "zz_unsent_bare")
+        (refute unreplayed (mk_eq (bare, zero))) andalso
+      is_cex with_axiom andalso
+      not (cex_where (unsent "zz_unsent_ax") with_axiom)
+    end)
+
+  val _ = mf_test "codatatype destructors are read through constructors"
+    (fn () =>
+      List.all clean
+        [``!l : num llist. l <> LNIL ==> LHD l <> NONE``,
+         ``!l : num llist.
+             l <> LNIL ==> LCONS (THE (LHD l)) (THE (LTL l)) = l``,
+         ``!l : bool llist.
+             l <> LNIL ==> LCONS (THE (LHD l)) (THE (LTL l)) = l``,
+         ``!l : (num -> bool) llist.
+             l <> LNIL ==> LCONS (THE (LHD l)) (THE (LTL l)) = l``,
+         ``!l : (bool -> bool) llist.
+             l <> LNIL ==> LCONS (THE (LHD l)) (THE (LTL l)) = l``,
+         ``!h : num t. LTL_HD (LCONS h t) = SOME (t, h)``,
+         ``!x : num r : bool p. first (pcons x r p) = x``] andalso
+      List.all clean (at_level2
+        [``!l : ((num -> bool) # bool) llist.
+             l <> LNIL ==> LCONS (THE (LHD l)) (THE (LTL l)) = l``]) andalso
+      List.all genuine
+        [``!l : num llist. LHD l <> NONE``,
+         ``!l : num llist. l <> LNIL ==> LHD l = SOME 0``,
+         ``!l : num llist. l <> LNIL ==> LTL l = SOME LNIL``,
+         ``!l : num llist. LTL_HD l <> NONE``,
+         ``!l : bool llist. l <> LNIL ==> LCONS (THE (LHD l)) LNIL = l``,
+         ``!p : (num, bool) path. first p = 0``])
+end
+
 (* A user clause set acts only if all its theorems' clauses are
    unconditional pattern equations; otherwise the definitions stand. *)
 local
@@ -8190,9 +8267,11 @@ val _ = mf_group "Manual_Nits" (cards ten) [
    manual_num 4, V ExpectGenuine, CNone),
   ("llist cyclic", ``(xs : num llist) <> llist$LCONS a xs``, I,
    V ExpectGenuine, CNone),
+  (* True: both sides are the constant stream of [a].  LUNFOLD's
+     corecursive equation is not a definition, so the model is Potential. *)
   ("llist iterates",
    ``(xs = llist$LCONS (a : num) xs /\ ys = zoo_manual_iterates (\b. a) b) ==>
-     xs = ys``, I, V ExpectGenuine, CNone),
+     xs = ys``, I, V ExpectPotential, CNone),
   ("bisim disabled", bisim_goal, upd_bisim_depth [~1] o upd_show_types true,
    V ExpectQuasiGenuine, CAny),
   ("bisim checked", bisim_goal, cards [1, 2, 3, 4, 5], V ExpectUnknown, CAny),

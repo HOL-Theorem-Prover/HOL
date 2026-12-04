@@ -2115,10 +2115,29 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                            add_eq_axiom depth axiom result) next
                            (MFH.equational_fun_axioms context term)
                        | NONE =>
-                           if user_axioms = SOME false then next
-                           else List.foldl (fn (axiom, result) =>
-                             add_axiom false depth axiom result) next
-                             (MFH.nondef_props_for_const nondef_table term))
+                           (* HOL keeps no record of which constants are
+                              unspecified: a typedef's bijections or a
+                              specification it does not store reach here
+                              too, so a constant with nothing sent leaves
+                              the model Potential.  refuteTheory's own
+                              constants (bisimulation, markers) are the
+                              encodings' to pin. *)
+                           let
+                             val axioms =
+                               if user_axioms = SOME false then []
+                               else MFH.nondef_props_for_const nondef_table
+                                      term
+                             val unsent = #unsent_constants context
+                           in
+                             if null axioms andalso Term.is_const term andalso
+                                #Thy (Term.dest_thy_const term) <> "refute"
+                             then
+                               unsent := term :: !unsent
+                             else ();
+                             List.foldl (fn (axiom, result) =>
+                               add_axiom false depth axiom result) next
+                               axioms
+                           end)
               in
                 add_axioms_for_type depth (Term.type_of term) with_axioms
               end

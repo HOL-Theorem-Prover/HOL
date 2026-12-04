@@ -212,11 +212,16 @@ fun unproved_conditions (context : MFH.mf_context) =
     (rev (!(#fixpoint_checks context)))
 
 (* [deviation from upstream] The reasons a model is only Potential because
-   a constant's equations are circular (MFH.note_circular_definition). *)
+   a constant's equations are circular (MFH.note_circular_definition), or
+   because a constant was sent with nothing to constrain it
+   (Refute_ModelFinder_Preproc). *)
 fun underdetermined_reasons (context : MFH.mf_context) =
   map (fn constant => "equations of " ^ Parse.term_to_string constant ^
                       " are circular, not a definition")
-    (rev (!(#underdetermined context)))
+    (rev (!(#underdetermined context))) @
+  map (fn constant => "no definition or specification of " ^
+                      Parse.term_to_string constant ^ " is sent")
+    (rev (!(#unsent_constants context)))
 
 fun none_true assignments =
   List.all (fn (_, value) => value <> SOME true) assignments
@@ -1261,7 +1266,8 @@ fun run_instance deadline started (config : Refute_Core.config)
                        certification got stuck), so it is always reported,
                        never discarded for want of potential budget.  The
                        exception is a problem where a constant's equations
-                       are circular: that constant is free, so its
+                       are circular, or a constant is sent with nothing to
+                       constrain it: that constant is free, so its
                        uncertified models may be spurious and each spends
                        a [max_potential] slot, or is dropped when none is
                        left.  Only a genuine model spends a [max_genuine]
@@ -1274,7 +1280,7 @@ fun run_instance deadline started (config : Refute_Core.config)
                        raises [discarded_sound_model] on each of its own
                        rejection paths. *)
                     val _ = check_deadline deadline
-                    val circular = not (null (!(#underdetermined context)))
+                    val circular = not (null (underdetermined_reasons context))
                     val (results, spent_potential) =
                       case reconstruct problem bounds of
                           NONE => ([], 0)

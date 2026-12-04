@@ -76,11 +76,18 @@ Verdicts and trust
 * SETTLED, do not revisit without the owner: Refute trusts Kodkodi exactly
   as Nitpick trusts Kodkod and is never stricter.  A model-finder verdict is
   decided by the encoding (`Refute_ModelFinder_Model.fallback_certainty`),
-  never by whether a certificate was built.  The one exception is a
-  problem where a constant's equations are circular (that constant is left
-  free): its models are Potential, and only a replay that certifies one
-  makes it Genuine.  `max_potential` bounds models of the unsound liberal
-  problem and those uncertified circular-constant models.  Of the other
+  never by whether a certificate was built.  One exception is a problem
+  where a constant's equations are circular (that constant is left free):
+  its models are Potential, and only a replay that certifies one makes it
+  Genuine.  So are the models of a problem that sends nothing for a
+  constant: no definition, specification or axiom.  HOL records no
+  constant as unspecified, and a typedef's bijections (`llist_rep`,
+  `REP_num`) or a specification a theory does not store look the same, so
+  a bare `new_constant` is capped too; refuteTheory's own constants are
+  not.  A constant some sent axiom mentions is taken to be constrained by
+  its axioms alone: one that also has a specification HOL did not store
+  would get through.  `max_potential` bounds models of the unsound liberal
+  problem and the uncertified models of these two kinds.  Of the other
   models of a sound problem, a Genuine one spends a `max_genuine` slot and
   a QuasiGenuine one is reported without spending either budget.
   3948a7bed, 2db19131b and 92c24de7e required a certificate and were
