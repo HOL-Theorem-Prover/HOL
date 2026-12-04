@@ -116,10 +116,9 @@ Proof
        abs (H i j) * (z i * z i / 2) - abs (H i j) * (z j * z j / 2))) <=
    sum (count n) (\i. sum (count n) (\j. z i * H i j * z j))`
      by (HO_MATCH_MP_TAC SUM_SUM_LE >> rewrite_tac[FINITE_COUNT, IN_COUNT] >>
-         rpt strip_tac >> BETA_TAC >>
-         Cases_on `j = i`
+         rpt strip_tac >> BETA_TAC >> COND_CASES_TAC
          >- (pop_assum SUBST_ALL_TAC >> rewrite_tac[pw_diag])
-         >> qpat_x_assum `~(j = i)` (fn th => rewrite_tac[th, pw_off])) >>
+         >> rewrite_tac[pw_off]) >>
   qspecl_then [`n`, `\i j. if j = i then 2 * H i i * (z i * z i) else 0`,
                `\i j. abs (H i j) * (z i * z i / 2)`,
                `\i j. abs (H i j) * (z j * z j / 2)`]
@@ -135,10 +134,8 @@ Proof
                      (SUBST1_TAC o BETA_RULE) SUM_SWAP_COUNT >>
          HO_MATCH_MP_TAC SUM_SUM_EQ >> rewrite_tac[IN_COUNT] >>
          rpt strip_tac >> BETA_TAC >>
-         `H j i = H i j`
-            by (qpat_x_assum `!i j. i < n /\ j < n ==> H i j = H j i` irule >>
-                asm_rewrite_tac[]) >>
-         pop_assum SUBST1_TAC >> REFL_TAC) >>
+         AP_THM_TAC >> AP_TERM_TAC >> AP_TERM_TAC >>
+         first_assum irule >> asm_rewrite_tac[]) >>
   qspecl_then [`n`, `\i. 2 * H i i * (z i * z i)`,
                `\i. sum (count n) (\j. abs (H i j)) * (z i * z i / 2)`,
                `\i. sum (count n) (\j. abs (H i j)) * (z i * z i / 2)`]
