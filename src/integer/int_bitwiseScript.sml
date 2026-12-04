@@ -134,6 +134,11 @@ Definition int_shift_right_def:
       int_of_bits (DROP n bs,r)
 End
 
+Definition int_shift_def:
+  int_shift (i:int) (n:int) =
+    if 0 ≤ n then i * 2 ** Num n else i / 2 ** Num n
+End
+
 Theorem int_not_lemma[local]:
     !n. int_not (& n) < 0
 Proof
@@ -329,4 +334,62 @@ Proof
   \\ fs [LET_DEF,int_bit_int_of_bits]
   \\ srw_tac [] [rich_listTheory.EL_DROP]
   \\ fs [NOT_LESS] \\ ‘F’ by decide_tac
+QED
+
+Theorem int_cases_bit[local]:
+  ∀i. (∃m. i = &m) ∨ (∃m. i = -&m - 1)
+Proof
+  intLib.COOPER_TAC
+QED
+
+Theorem int_bit_num[local]:
+  int_bit b (&m) = BIT b m ∧ int_bit b (-&m - 1) = ¬BIT b m
+Proof
+  have ‘-&m − 1 < 0 ∧ int_not (-&m − 1) = &m’
+  >- (simp [int_not_def] \\ intLib.COOPER_TAC)
+  \\ simp [int_bit_def]
+QED
+
+Theorem int_bit_double[local]:
+  ¬int_bit 0 (2 * i) ∧ (int_bit (SUC b) (2 * i) ⇔ int_bit b i)
+Proof
+  have ‘∀m. 2 * (-&m − 1) = -&(2 * m + 1) − 1’ >- intLib.COOPER_TAC
+  \\ Cases_on ‘i’ using int_cases_bit
+  \\ simp [int_bit_num,INT_MUL,BIT0_ODD, GSYM BIT_DIV2, ODD_ADD,ODD_MULT]
+QED
+
+Theorem int_bit_mul_exp[local]:
+  ∀n b i. int_bit b (i * &(2 ** n)) ⇔ n ≤ b ∧ int_bit (b − n) i
+Proof
+  Induct >- simp []
+  \\ rpt gen_tac
+  \\ have ‘i * &(2 ** SUC n) = 2 * (i * &(2 ** n))’
+  >- (rewrite_tac [EXP,GSYM INT_MUL] \\ intLib.ARITH_TAC)
+  \\ Cases_on ‘b’ \\ simp [int_bit_double]
+QED
+
+Theorem int_bit_div_exp[local]:
+  ∀n b i. int_bit b (i / &(2 ** n)) ⇔ int_bit (b + n) i
+Proof
+  rpt gen_tac \\ Cases_on ‘i’ using int_cases_bit
+  >- simp [INT_DIV, int_bit_num, BIT_SHIFT_THM4]
+  \\ suff ‘(-&m − 1) / &(2 ** n) = -&(m DIV 2 ** n) − 1’
+  >- simp [int_bit_num, BIT_SHIFT_THM4]
+  \\ irule INT_DIV_UNIQUE
+  \\ have ‘0n < 2 ** n’ >- simp []
+  \\ drule_then (qspec_then ‘m’ strip_assume_tac) DIVISION
+  \\ qabbrev_tac ‘k = 2n ** n’ \\ qabbrev_tac ‘q = m DIV k’
+  \\ qabbrev_tac ‘r = m MOD k’
+  \\ qexists ‘&k − 1 − &r’
+  \\ have ‘&m = &q * &k + &r:int’ >- simp [INT_MUL, INT_ADD]
+  \\ simp [INT_SUB_RDISTRIB, INT_MUL_LNEG]
+  \\ intLib.COOPER_TAC
+QED
+
+Theorem int_shift_thm:
+  int_shift i (&n) = int_shift_left n i ∧
+  int_shift i (-&n) = int_shift_right n i
+Proof
+  rw [int_shift_def] \\ once_rewrite_tac [int_bit_equiv]
+  \\ simp [int_bit_mul_exp,int_bit_div_exp,int_bit_shift_left,int_bit_shift_right]
 QED
