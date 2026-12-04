@@ -258,9 +258,9 @@ A typedef over `:num` or `:int` also disables smart binarization.
 Encodings.  A model is Genuine only if each atom of an encoded type can
 stand for a value of that type, distinct atoms for distinct values.  The
 axioms that make this so are sent as ordinary formulas, read in the
-sound polarity; only their leading `!` ranges over the atoms without a
-guard.  Its binders are atom variables (reserved names
-`refute$atom<k>$`): a marked binder ranges over the atoms under `!` and
+sound polarity; only a quantifier over atom variables (reserved names
+`refute$atom<k>$`), at any depth, ranges over the atoms without a
+guard.  A marked binder ranges over the atoms under `!` and
 `?` alike, since a pass may rewrite `!x. ~φ` to `~?x. φ`.  The mark
 matters only for `!` at positive and `?` at negative polarity; the guard
 does not weaken the other two.  A quantifier node drops its guard only

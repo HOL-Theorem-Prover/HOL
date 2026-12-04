@@ -2400,8 +2400,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   (* Whether [constant] reaches itself through the constants of the
      definitions the back end sends, by way of other constants or by an
      equation naming its own constant on the right-hand side.  Its other
-     occurrences, on the left or in a premise (Hilbert choice's
-     [P x ==> ~P y ==> $@ P = y ==> $@ P = x]), make no cycle.  A
+     occurrences, on the left or in a premise, make no cycle.  A
      constant's successors are those of what Refute_ModelFinder_Preproc
      sends or unfolds for it: an inductive predicate's cases theorem, an
      equational constant's simps (or psimps), a choice specification, or
@@ -6986,11 +6985,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
             boolSyntax.mk_eq (n, normal_x), boolSyntax.mk_eq (m, normal_y),
             relates x y],
            boolSyntax.mk_eq (n, m)))
-      val representative = boolSyntax.mk_forall (x,
+      val representative = boolSyntax.list_mk_forall ([x, n],
         boolSyntax.list_mk_imp
           ([boolSyntax.mk_neg (unknown normal_x),
-            boolSyntax.mk_neg (boolSyntax.mk_eq (normal_x, x))],
-           relates x normal_x))
+            boolSyntax.mk_eq (n, normal_x),
+            boolSyntax.mk_neg (boolSyntax.mk_eq (n, x))],
+           relates x n))
       val domain = boolSyntax.mk_forall (a, relates sel_a sel_a)
     in
       [fixed, respects, representative] @ (if partial then [domain] else [])

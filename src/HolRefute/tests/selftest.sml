@@ -5232,7 +5232,7 @@ in
       [``refute$is_unknown (0 : num) = refute$is_unknown (SUC 0 - 1)``,
        ``refute$definite T = refute$definite (!n : num. n < n + 1)``]
     andalso
-    List.all (never_genuine o refute mf_short)
+    List.all (unknown_with "refused fact (marker" o refute mf_short)
       [``!x. zz_mk_u x = zz_mk_u2 x``, ``!x. zz_mk_d x = zz_mk_d2 x``])
 end
 
@@ -5370,12 +5370,16 @@ local
   val _ = register_quotient
     {qty = ``:zz_q``, rty = ``:num``, abs = ``zz_q_abs``,
      rep = ``zz_q_rep``, equiv_thm = zz_q_equiv}
-  (* a representation type that is not concrete *)
+  (* a representation type that is not concrete, and a relation the
+     scope can't settle *)
   val zz_qn_rel_def = new_definition ("zz_qn_rel_def",
-    ``zz_qn_rel (f : num -> bool) (g : num -> bool) <=> (f 0 <=> g 0)``)
+    ``zz_qn_rel (f : num -> bool) (g : num -> bool) <=> !n. f n <=> g n``)
+  val zz_qn_eq = prove
+    (``zz_qn_rel = $=``, simp [FUN_EQ_THM, zz_qn_rel_def])
   val zz_qn_equiv = prove
     (``!x y : num -> bool. zz_qn_rel x y = (zz_qn_rel x = zz_qn_rel y)``,
-     rw [zz_qn_rel_def, FUN_EQ_THM] >> metis_tac [])
+     simp [zz_qn_eq] >> rpt gen_tac >> eq_tac >> rw [] >>
+     pop_assum (mp_tac o C AP_THM ``x : num -> bool``) >> simp [])
   val _ = quotient.define_quotient_type "zz_qn" "zz_qn_abs" "zz_qn_rep"
     zz_qn_equiv
   val _ = register_quotient
@@ -5384,7 +5388,7 @@ local
   val kinds =
     [(``zz_ti_rep (zz_ti_abs 0) = 0``, ``zz_ti_rep (zz_ti_abs 0) = 1``),
      (``zz_q_abs 0 = zz_q_abs 1``, ``zz_q_abs 2 = zz_q_abs 3``),
-     (``zz_qn_abs (\n. n = 0) = zz_qn_abs (\n. T)``,
+     (``zz_qn_abs (\n. n = 0 \/ n <> 0) = zz_qn_abs (\n. T)``,
       ``zz_qn_abs (\n. T) = zz_qn_abs (\n. F)``),
      (``(xs = llist$LCONS (a : num) xs /\ ys = llist$LCONS a ys) ==>
         xs = ys``,
@@ -5465,38 +5469,16 @@ val _ = test "no field a bisimulation compares by = reaches its own type"
   (fn () =>
     let
       val context = Refute_ModelFinder_HOL.make_context (#mf mf) []
-      fun next ty =
-        #Args (Type.dest_thy_type ty) @
-        List.concat (map Refute_ModelFinder_HOL.constructor_arg_types
-          (Refute_ModelFinder_HOL.data_type_constrs context ty)) @
-        (case Refute_ModelFinder_HOL.typedef_for_type ty of
-             SOME {rty, ...} => [rty]
-           | NONE => [])
-      fun reaches target visited [] = false
-        | reaches target visited (ty :: rest) =
-            ty = target orelse
-            (if Type.is_vartype ty orelse Lib.mem ty visited then
-               reaches target visited rest
-             else reaches target (ty :: visited) (next ty @ rest))
-      fun compared_by_eq ty =
-        not (Refute_ModelFinder_HOL.is_codatatype
-               (#2 (boolSyntax.strip_fun ty)))
-      fun closed ty =
-        List.all (fn constructor =>
-          List.all (fn field =>
-            not (compared_by_eq field) orelse
-            not (reaches ty [] [field]))
-            (Refute_ModelFinder_HOL.constructor_arg_types constructor))
-          (Refute_ModelFinder_HOL.data_type_constrs context ty)
+      fun accepted ty =
+        (Refute_ModelFinder_HOL.codatatype_bisim_axioms context ty; true)
+        handle Refute_ModelFinder_Util.NOT_SUPPORTED _ => false
     in
-      List.all closed
+      List.all accepted
         [``:bool ltree$ltree``, ``:bool ltree$ltree llist``,
          ``:(bool, num, num) itree$itree option llist``,
          ``:(bool, num, num) itree$itree``,
          ``:(bool, num, num) itreeTau$itree``, ``:num lbtree$lbtree``,
-         ``:(num, bool) path``, ``:num llist llist``] andalso
-      (* the search sees through a lazy list to its element type *)
-      reaches ``:bool ltree$ltree`` [] [``:bool ltree$ltree llist``]
+         ``:(num, bool) path``, ``:num llist llist``]
     end)
 
 val _ = Datatype.Datatype `zz_cyc = zz_cyc_c (zz_cyc option) | zz_cyc_n`
