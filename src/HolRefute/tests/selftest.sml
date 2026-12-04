@@ -419,8 +419,9 @@ val _ = Refute_ModelFinder_Preproc.box_check :=
          beta redex of a coerced lambda binder (a function-typed [LET]
          variable, say) that the shared pass reduces, and one simplification
          pass does not reach a projection of the reduced term. *)
-      val simplified = Refute_ModelFinder_Preproc.after_boxing context o
-                       Refute_ModelFinder_Preproc.after_boxing context
+      fun simplified term =
+        let val term' = Refute_ModelFinder_Preproc.after_boxing context term
+        in if Term.aconv term' term then term else simplified term' end
     in
       box_compared := !box_compared + 1;
       if (case expected of
