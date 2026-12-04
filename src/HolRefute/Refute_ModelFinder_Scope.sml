@@ -891,30 +891,49 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
       val num_non_self_recs = length self_recs - num_self_recs
       val self_rec = num_self_recs > 0
       fun is_complete facto = exact_card facto ty
-      fun binder_types argument_ty =
-        case Lib.total Type.dom_rng argument_ty of
-            SOME (domain, range) => domain :: binder_types range
-          | NONE =>
-              if MFH.is_funbox_type argument_ty then
-                let val args = MFH.boxed_type_args argument_ty
-                in List.nth (args, 0) :: binder_types (List.nth (args, 1)) end
-              else []
       (* Concreteness asks whether each atom of the encoding denotes one
          definite value, not whether the encoding covers the whole type --
-         that is [is_complete].  Only a function-typed constructor field can
-         merge two different values into one atom, and only when its domain
-         is inexactly represented, so a first-order field imposes no
-         condition.  Demanding an exact cardinality of every field instead
-         makes every recursive data type over an infinite type inconcrete,
-         and [choose_reps_in_nut] then translates every positive equality on
-         it to False: with [:num] capped, ``xs = [0]`` becomes unsatisfiable
-         and its counterexample is lost. *)
-      fun is_concrete facto =
-        MFH.is_bitword_type ty orelse
-        List.all (exact_card facto)
-          (List.concat (map binder_types
-            (List.concat
-              (map MFH.constructor_arg_types constructors))))
+         that is [is_complete].  A function merges values that agree on
+         the scope when its domain is inexactly represented, and so does a
+         type holding such a function anywhere in its fields, through
+         pairs and nested data types.  A data type already being checked
+         is assumed concrete (a greatest fixed point), so first-order
+         recursion imposes no condition.  Demanding an exact cardinality
+         of every field instead makes every recursive data type over an
+         infinite type inconcrete, and [choose_reps_in_nut] then
+         translates every positive equality on it to False: with [:num]
+         capped, ``xs = [0]`` becomes unsatisfiable and its counterexample
+         is lost. *)
+      fun concrete_field facto assumed field_ty =
+        case Lib.total Type.dom_rng field_ty of
+            SOME (domain, range) =>
+              exact_card facto domain andalso
+              concrete_field facto assumed range
+          | NONE =>
+              if MFH.is_funbox_type field_ty then
+                let val args = MFH.boxed_type_args field_ty
+                in
+                  exact_card facto (List.nth (args, 0)) andalso
+                  concrete_field facto assumed (List.nth (args, 1))
+                end
+              else if MFH.is_pairbox_type field_ty then
+                List.all (concrete_field facto assumed)
+                  (MFH.boxed_type_args field_ty)
+              else if MFH.is_pair_type field_ty then
+                let val (left, right) = pairSyntax.dest_prod field_ty
+                in
+                  concrete_field facto assumed left andalso
+                  concrete_field facto assumed right
+                end
+              else if MFH.is_bitword_type field_ty orelse
+                      not (MFH.is_data_type field_ty) orelse
+                      Util.member_type field_ty assumed then true
+              else
+                List.all (concrete_field facto (field_ty :: assumed))
+                  (List.concat (map MFH.constructor_arg_types
+                    (MFH.binarized_and_boxed_data_type_constrs context
+                       binarize field_ty)))
+      fun is_concrete facto = concrete_field facto [] ty
       val complete = Util.pair_from_fun is_complete
       val concrete = Util.pair_from_fun is_concrete
       fun sum_dom_cards maximum =

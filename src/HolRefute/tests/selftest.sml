@@ -5494,6 +5494,72 @@ in
     end)
 end
 
+(* Two values whose functions over [num] agree on the scope's numbers but
+   not beyond are different, however deeply the function sits in the
+   value: their disequality has only Potential models, at the default
+   scopes and at card 2.  Over [bool -> bool] the same shape is concrete,
+   and its equation has a Genuine model. *)
+local
+  val _ = Datatype.Datatype `zz_ncd = ZzNcD (('a -> bool) option) | ZzNcE`
+  val _ = Datatype.Datatype `zz_ncp = ZzNcP ((('a -> bool) # num) option)`
+  val _ = Datatype.Datatype `zz_ncr = ZzNcR (bool -> ('a -> bool) option)`
+  val _ = define_new_type_bijections
+    {name = "zz_nct_bij", ABS = "zz_nct_abs", REP = "zz_nct_rep",
+     tyax = new_type_definition ("zz_nct",
+       prove (``?x : ('a -> bool) option. (\x. T) x``, simp []))}
+  val zz_ncq_rel = new_definition ("zz_ncq_rel_def",
+    ``zz_ncq_rel (x : ('a -> bool) option) y <=> (x = y)``)
+  val zz_ncq_equiv =
+    prove (``!x y. zz_ncq_rel x y = (zz_ncq_rel x = zz_ncq_rel y)``,
+           rw [FUN_EQ_THM, zz_ncq_rel] >> eq_tac >> rw [])
+  val _ = quotient.define_quotient_type "zz_ncq" "zz_ncq_abs" "zz_ncq_rep"
+    zz_ncq_equiv
+  val _ = register_quotient
+    {qty = ``:'a zz_ncq``, rty = ``:('a -> bool) option``,
+     abs = ``zz_ncq_abs``, rep = ``zz_ncq_rep``, equiv_thm = zz_ncq_equiv}
+  (* [name 0 <> name 1], with [name 0 = mk lo] and [name 1 = mk hi]. *)
+  fun differ name mk (lo, hi) =
+    let
+      val c = mk_var (name, numSyntax.num --> type_of (mk lo))
+      val th = Define `(^c 0 = ^(mk lo)) /\ (^c (SUC n) = ^(mk hi))`
+      val k = rator (lhs (hd (strip_conj (concl th))))
+    in
+      mk_neg (mk_eq (mk_comb (k, numSyntax.zero_tm),
+                     mk_comb (k, numSyntax.term_of_int 1)))
+    end
+  fun bool_ret t =
+    Term.inst (map (fn v => v |-> bool) (type_vars_in_term t)) t
+  fun one_value (name, mk) =
+    let
+      val true_goal = differ ("zz_ncn_" ^ name) mk
+        (``\a:num. a < 9``, ``\a:num. T``)
+      val same = dest_neg (differ ("zz_ncb_" ^ name) mk
+        (``\a:bool. a \/ ~a``, ``\a:bool. T``))
+    in
+      List.all (fn config =>
+        let val outcome = refute config true_goal
+        in never_genuine outcome andalso potential outcome end)
+        [mf_short, mf_short |> upd_card [(NONE, [2])]] andalso
+      (case refute (mf |> upd_falsify false) same of
+           Model (c :: _) => is_genuine c
+         | _ => false)
+    end
+  val shapes =
+    [("datatype", fn f => ``ZzNcD (SOME ^f)``),
+     ("llist", fn f => ``LCONS (SOME (SOME ^f)) LNIL``)] @
+    (if selftest_level >= 2 then
+       [("pair", fn f => ``ZzNcP (SOME (^f, 0))``),
+        ("field_range", fn f => ``ZzNcR (\b. SOME ^f)``),
+        ("list", fn f => ``[SOME (SOME ^f)]``),
+        ("itree", fn f => bool_ret ``itreeTau$Ret (SOME (SOME ^f))``),
+        ("typedef", fn f => ``zz_nct_abs (SOME ^f)``),
+        ("quotient", fn f => ``zz_ncq_abs (SOME ^f)``)]
+     else [])
+in
+  val _ = mf_test "one atom never stands for two nested functions" (fn () =>
+    List.all one_value shapes)
+end
+
 (* [abs] is a typedef's constructor and [rep] its selector, so the
    membership axiom alone makes each atom a value of the type; the inverse
    axioms are not sent (README, "Encodings").  Over an exact and an inexact
