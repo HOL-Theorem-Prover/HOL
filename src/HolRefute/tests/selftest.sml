@@ -5522,7 +5522,7 @@ end
 (* A specialized copy took every call of its constant in its clause for
    its own, also one that came in through the fixed argument with another
    argument there, and a bare one short of the fixed position stopped
-   the specialization. *)
+   preprocessing. *)
 local
   val _ = TotalDefn.Define
     `zz_cap_it2 f (n : num) =
@@ -5530,13 +5530,12 @@ local
   val unreplayed = mf |> upd_certify false |> upd_binary_ints (SOME false)
     |> upd_card [(NONE, [1, 2, 3, 4])] |> upd_timeout 30.0
   fun capture value =
-    ``MAP (\x : num. if (?g : num -> num. MAP g [x] = [0]) then 0n else 1)
-        [1] = [^value]``
+    ``WFREC (\a b : bool. F)
+        (\k x. if (!r h. WFREC r h x = 0n) then 0n else 1) T <> ^value``
 in
   val _ = mf_test "a specialized copy keeps calls with other fixed arguments"
     (fn () =>
-      let val outcome = refute unreplayed (capture ``0n``)
-      in never_genuine outcome andalso not (is_unknown outcome) end andalso
+      sound_and_solved (refute unreplayed (capture ``0n``)) andalso
       genuine (refute unreplayed (capture ``1n``)) andalso
       let
         val outcome = refute unreplayed
@@ -5545,8 +5544,7 @@ in
       in
         if is_unknown outcome then
           unknown_with "phase reached: " outcome andalso
-          not (unknown_with "phase reached: preprocessing (specializing"
-                 outcome)
+          not (unknown_with "phase reached: preprocessing" outcome)
         else never_genuine outcome
       end)
 end
@@ -5591,6 +5589,21 @@ val _ = mf_test "pair patterns in definitions cover unboxed tuples" (fn () =>
           LENGTH l = 1 ==> MAP (\(a, b, n). n) l = [0]``,
      ``EVERY (\kv : 'a # num # num. 1 <= SND (SND kv)) l ==>
        1 <= FST (case ALOOKUP l k of NONE => (1, 1) | SOME p => p)``])
+
+(* MAP's clause reads a list element of function type, which the scope may
+   represent by no box atom, through the coercion to the box: unknown there,
+   never a clause that constrains nothing. *)
+val _ = mf_test "MAP over functions no box atom represents" (fn () =>
+  let
+    val small = mf |> upd_certify false
+      |> upd_card [(SOME ``:num``, [2]), (NONE, [2])]
+  in
+    sound_and_solved
+      (refute small ``!(f : (num -> bool) -> num) g. MAP f [g] <> []``)
+    andalso
+    genuine
+      (refute small ``!(f : (num -> bool) -> num) g. MAP f [g] <> [f g]``)
+  end)
 
 val _ = mf_test "unregistered typedefs are reported before solving" (fn () =>
   List.all (fn goal =>
@@ -5849,6 +5862,20 @@ in
         null (MFHb.unboxed_binders boxed) andalso
         (MFHb.check_boxed_binders [boxed]; true)
       end)
+
+  (* [WFREC]'s clause closes over a variable of function type whose
+     coercion from the box is an abstraction over the unboxed domain; each
+     full application of it is reduced. *)
+  val _ = level2_test
+    "a closed function variable applied in full leaves no unboxed binder"
+    (fn () =>
+      List.all (fn goal =>
+        let val terms = preprocessed goal
+        in not (null terms) andalso null (unboxed_in terms) end)
+        [``?r h. WFREC (r : bool -> bool -> bool) h T = 1n``,
+         ``WFREC (\a b : bool. F)
+             (\k x. if (!h. WFREC (\a b. F) h x = 0n) then 0n else 1) T
+           <> 0``])
 
   (* A constructor or built-in taking a function, with no argument: the
      encoder would expand it over a binder of the signature's own, unboxed

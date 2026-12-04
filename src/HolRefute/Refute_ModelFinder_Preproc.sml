@@ -112,6 +112,33 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
 
   fun close_form term = close_form_with boolSyntax.list_mk_forall term
 
+  (* Replacing a variable by its coercion from the box, an abstraction over
+     unboxed arguments, makes each application of it a redex; reducing it
+     removes the binders of the arguments it is applied to. *)
+  fun reduce_applications_of replacement term =
+    if not (Term.is_abs replacement) then term
+    else
+      let
+        val memo = ref (Redblackmap.mkDict Term.compare)
+        fun recurse candidate =
+          case Redblackmap.peek (!memo, candidate) of
+              SOME result => result
+            | NONE =>
+                let
+                  val (head, arguments) = HolKernel.strip_comb candidate
+                  val result =
+                    if not (null arguments) andalso
+                       Term.aconv head replacement then
+                      MFH.s_betapplys (replacement, map recurse arguments)
+                    else map_subterms recurse candidate
+                in
+                  memo := Redblackmap.insert (!memo, candidate, result);
+                  result
+                end
+      in
+        recurse term
+      end
+
   (* The quantifier [close_form] puts on a
      schematic variable of function type is over the box type of the
      variable, and the body reads the variable through the coercion from the
@@ -131,7 +158,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                 val replacement = MFH.coerce_term context ty box_ty variable'
               in
                 boolSyntax.mk_forall (variable',
-                  substitute variable replacement body)
+                  reduce_applications_of replacement
+                    (substitute variable replacement body))
               end
             else boolSyntax.mk_forall (variable, body)
           end) body variables
