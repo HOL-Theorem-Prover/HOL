@@ -276,14 +276,18 @@ binding one is refused.
   representation definitely a member of `P`, so the atom is
   `abs (rep a)`.  The bijection laws are not sent: they pin nothing the
   constructor does not.  `abs r` with no atom for its value is unknown.
-  The type's exact cardinality is its representation type's, so it is
-  complete only when `P` holds everywhere.
+  The encoder bounds the type by its representation type's cardinality,
+  so a scope treats it as complete only when its atoms are every value
+  of the representation type, and then membership makes `P` hold
+  everywhere.
 - Quotients are datatypes over normal forms.  Each atom's representation
   is its own normal form, and the relation between two representations
   with known normal forms forces those to be equal.  So two atoms'
   representations are never related, and they are different classes.
   The `is_unknown` premises only weaken this where a normal form has no
-  value, which never holds at an atom's own representation.
+  value, which never holds at an atom's own representation.  Normal
+  forms are compared as atom variables, so these equations are exact
+  even where the representation type is not concrete.
 - Codatatypes: two atoms bisimilar to the iterator's depth are one atom.
   A step compares a field whose type is a codatatype, or a function
   into one, by the previous depth's bisimulation, a function pointwise

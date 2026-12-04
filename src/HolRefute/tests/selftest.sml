@@ -5316,16 +5316,15 @@ in
                        |> upd_timeout 20.0
         fun refusal reason =
           String.isSubstring "refused fact (marker" reason
-        fun marker_refused (Counterexample cs) =
-              List.all (fn (c : counterexample) =>
+        fun marker_refused (Unknown reasons) = List.exists refusal reasons
+          | marker_refused _ = false
+        fun mentions_refusal (Counterexample cs) =
+              List.exists (fn (c : counterexample) =>
                 case #certainty c of
                     Potential reasons => List.exists refusal reasons
                   | _ => false) cs
-          | marker_refused (Unknown reasons) = List.exists refusal reasons
-          | marker_refused _ = false
-        fun refused config goal =
-          let val outcome = refute config goal
-          in never_genuine outcome andalso marker_refused outcome end
+          | mentions_refusal outcome = marker_refused outcome
+        fun refused config goal = marker_refused (refute config goal)
         fun sound goal = refused mf_short goal andalso refused card2 goal
         val specialized =
           refute mf_short ``?l. EVERY (\x. x < (n : num)) l /\ LENGTH l > 1``
@@ -5343,13 +5342,13 @@ in
         (* the finder's own names in an equation it specialized; only the
            liberal problem has a model of this goal *)
         cex_where (K true) specialized andalso
-        not (marker_refused specialized)
+        not (mentions_refusal specialized)
       end)
 end
 
-(* The inverse, quotient and bisimulation axioms quantify over atoms only
-   (README, "Encodings"); a quantifier or an equality of the predicate or
-   relation they mention keeps its ordinary reading.  Per kind, a true goal
+(* The typedef membership, quotient and bisimulation axioms quantify over
+   atoms only (README, "Encodings"); a quantifier or an equality of the
+   predicate or relation they mention keeps its ordinary reading.  Per kind, a true goal
    and a false one, whose genuine model may follow a liberal one. *)
 local
   val _ = define_new_type_bijections
@@ -5371,9 +5370,22 @@ local
   val _ = register_quotient
     {qty = ``:zz_q``, rty = ``:num``, abs = ``zz_q_abs``,
      rep = ``zz_q_rep``, equiv_thm = zz_q_equiv}
+  (* a representation type that is not concrete *)
+  val zz_qn_rel_def = new_definition ("zz_qn_rel_def",
+    ``zz_qn_rel (f : num -> bool) (g : num -> bool) <=> (f 0 <=> g 0)``)
+  val zz_qn_equiv = prove
+    (``!x y : num -> bool. zz_qn_rel x y = (zz_qn_rel x = zz_qn_rel y)``,
+     rw [zz_qn_rel_def, FUN_EQ_THM] >> metis_tac [])
+  val _ = quotient.define_quotient_type "zz_qn" "zz_qn_abs" "zz_qn_rep"
+    zz_qn_equiv
+  val _ = register_quotient
+    {qty = ``:zz_qn``, rty = ``:num -> bool``, abs = ``zz_qn_abs``,
+     rep = ``zz_qn_rep``, equiv_thm = zz_qn_equiv}
   val kinds =
     [(``zz_ti_rep (zz_ti_abs 0) = 0``, ``zz_ti_rep (zz_ti_abs 0) = 1``),
      (``zz_q_abs 0 = zz_q_abs 1``, ``zz_q_abs 2 = zz_q_abs 3``),
+     (``zz_qn_abs (\n. n = 0) = zz_qn_abs (\n. T)``,
+      ``zz_qn_abs (\n. T) = zz_qn_abs (\n. F)``),
      (``(xs = llist$LCONS (a : num) xs /\ ys = llist$LCONS a ys) ==>
         xs = ys``,
       ``(xs = llist$LCONS (0 : num) xs /\ ys = llist$LCONS 1 ys) ==>
@@ -5486,6 +5498,18 @@ val _ = test "no field a bisimulation compares by = reaches its own type"
       (* the search sees through a lazy list to its element type *)
       reaches ``:bool ltree$ltree`` [] [``:bool ltree$ltree llist``]
     end)
+
+val _ = Datatype.Datatype `zz_cyc = zz_cyc_c (zz_cyc option) | zz_cyc_n`
+val _ = mf_test "a field compared by = that reaches its own type declines"
+  (fn () => registration_context (fn () =>
+    (register_codatatype
+       {tyop = {Thy = current_theory (), Tyop = "zz_cyc"},
+        case_const = ``zz_cyc_CASE``,
+        constructors = [``zz_cyc_c``, ``zz_cyc_n``], witness = NONE};
+     case refute mf_short ``!x : zz_cyc. x = zz_cyc_n`` of
+         Unknown reasons => List.exists (String.isSubstring
+           "reaches it other than as a codatatype") reasons
+       | _ => false)))
 
 (* A specialization congruence put the other specialization's fixed
    [zz_cong_partial NONE] on a definition's left side, where an argument

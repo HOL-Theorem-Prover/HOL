@@ -6962,8 +6962,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       val a = Refute_ModelFinder_Names.mk_atom_var 0 qty
       val x = Refute_ModelFinder_Names.mk_atom_var 1 rty
       val y = Refute_ModelFinder_Names.mk_atom_var 2 rty
+      val n = Refute_ModelFinder_Names.mk_atom_var 3 rty
+      val m = Refute_ModelFinder_Names.mk_atom_var 4 rty
       val sel_a = select_nth_constr_arg context constructor a 0 rty
-      val normal_sel = Term.mk_comb (normal, sel_a)
       val normal_x = Term.mk_comb (normal, x)
       val normal_y = Term.mk_comb (normal, y)
       val is_unknown = Term.mk_thy_const
@@ -6971,13 +6972,20 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
          Ty = Type.-->(rty, Type.bool)}
       fun unknown value = Term.mk_comb (is_unknown, value)
       fun relates left right = Term.list_mk_comb (relation, [left, right])
-      val fixed = boolSyntax.mk_forall
-        (a, boolSyntax.mk_eq (normal_sel, sel_a))
-      val respects = boolSyntax.list_mk_forall ([x, y],
+      (* normal forms are compared as atom variables, so the equations
+         stay exact where [rty] is not concrete *)
+      val fixed = boolSyntax.list_mk_forall ([a, x],
+        boolSyntax.mk_imp (boolSyntax.mk_eq (x, sel_a),
+          boolSyntax.mk_conj (boolSyntax.mk_neg (unknown normal_x),
+            boolSyntax.mk_forall (n, boolSyntax.mk_imp
+              (boolSyntax.mk_eq (n, normal_x), boolSyntax.mk_eq (n, x))))))
+      val respects = boolSyntax.list_mk_forall ([x, y, n, m],
         boolSyntax.list_mk_imp
           ([boolSyntax.mk_neg (unknown normal_x),
-            boolSyntax.mk_neg (unknown normal_y), relates x y],
-           boolSyntax.mk_eq (normal_x, normal_y)))
+            boolSyntax.mk_neg (unknown normal_y),
+            boolSyntax.mk_eq (n, normal_x), boolSyntax.mk_eq (m, normal_y),
+            relates x y],
+           boolSyntax.mk_eq (n, m)))
       val representative = boolSyntax.mk_forall (x,
         boolSyntax.list_mk_imp
           ([boolSyntax.mk_neg (unknown normal_x),
