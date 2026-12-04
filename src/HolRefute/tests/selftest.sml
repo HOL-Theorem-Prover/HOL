@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Sixteen deliberate reaches outside the [Refute] signature.  One is a
+(* Seventeen deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -79,7 +79,12 @@ local open byteTheory in end
    ([Refute_Forl.with_backend]) and [Refute_ModelFinder_Kodkod.ground_size],
    called by "a problem's conjuncts are sent cheapest first" and "ground
    size counts each node once per grounding": the order of a problem's
-   conjuncts cannot be seen in a verdict. *)
+   conjuncts cannot be seen in a verdict.  The seventeenth is the box
+   invariant check ([Refute_ModelFinder_HOL]'s [strict_binder_check],
+   [unboxed_binders] and [check_boxed_binders]), on for every problem the
+   selftest preprocesses and read by the box invariant's tests: that no
+   bound variable is left with an unboxed function type cannot be seen in a
+   verdict. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -5445,32 +5450,36 @@ local
       (not (is_unknown outcome) orelse
        unknown_with "finished but unused 0;" outcome)
     end
+  fun at_level2 goals = if selftest_level >= 2 then goals else []
 in
   val _ = mf_test "a quotient over functions keeps its classes apart" (fn () =>
     List.all (genuine o refute mf)
-      [``!a b : zz_qf0. a = b``,
-       ``zz_qf0_rep (zz_qf0_abs (\n. T)) 0 <=> F``,
-       ``!a b : zz_qn. a = b``] andalso
+      (``!a b : zz_qf0. a = b`` ::
+       at_level2
+         [``zz_qf0_rep (zz_qf0_abs (\n. T)) 0 <=> F``,
+          ``!a b : zz_qn. a = b``]) andalso
     List.all never_wrong
-      [``!f g. (f 0 <=> g 0) ==> zz_qf0_abs f = zz_qf0_abs g``,
-       ``!f g. zz_qf0_abs f = zz_qf0_abs g ==> (f 0 <=> g 0)``,
-       ``!a b c : zz_qf0. a = b \/ b = c \/ a = c``,
-       ``!a b : zz_qn. (!n. zz_qn_rep a n <=> zz_qn_rep b n) ==> a = b``])
+      (``!a b c : zz_qf0. a = b \/ b = c \/ a = c`` ::
+       at_level2
+         [``!f g. (f 0 <=> g 0) ==> zz_qf0_abs f = zz_qf0_abs g``,
+          ``!f g. zz_qf0_abs f = zz_qf0_abs g ==> (f 0 <=> g 0)``,
+          ``!a b : zz_qn. (!n. zz_qn_rep a n <=> zz_qn_rep b n) ==> a = b``]))
   val _ = mf_test "a constructor of an atom's selectors is that atom" (fn () =>
     List.all (fn (true_goal, false_goal) =>
       never_wrong true_goal andalso genuine (refute mf false_goal))
-      [(``!t. ZzRtN (zz_rtn_sel t) = t``,
-        ``!t. ZzRtN (zz_rtn_sel t) = ZzRtN (\n. T)``),
-       (``!r. <| zz_rrn_f := r.zz_rrn_f; zz_rrn_b := r.zz_rrn_b |> = r``,
-        ``!r. <| zz_rrn_f := r.zz_rrn_f; zz_rrn_b := T |> = r``),
-       (``!a. zz_rtdn_abs (zz_rtdn_rep a) = a``,
-        ``!a. zz_rtdn_abs (zz_rtdn_rep a) = zz_rtdn_abs (\n. T)``),
-       (``!a. zz_qf0_abs (zz_qf0_rep a) = a``,
-        ``!a. zz_qf0_abs (zz_qf0_rep a) = zz_qf0_abs (\n. T)``),
-       (``!a. zz_qn_abs (zz_qn_rep a) = a``,
-        ``!a. zz_qn_abs (zz_qn_rep a) = zz_qn_abs (\n. T)``),
-       (``!a. zz_qev_abs (zz_qev_rep a) = a``,
-        ``!a. zz_qev_abs (zz_qev_rep a) = zz_qev_abs 0``)])
+      ((``!t. ZzRtN (zz_rtn_sel t) = t``,
+        ``!t. ZzRtN (zz_rtn_sel t) = ZzRtN (\n. T)``) ::
+       at_level2
+         [(``!r. <| zz_rrn_f := r.zz_rrn_f; zz_rrn_b := r.zz_rrn_b |> = r``,
+           ``!r. <| zz_rrn_f := r.zz_rrn_f; zz_rrn_b := T |> = r``),
+          (``!a. zz_rtdn_abs (zz_rtdn_rep a) = a``,
+           ``!a. zz_rtdn_abs (zz_rtdn_rep a) = zz_rtdn_abs (\n. T)``),
+          (``!a. zz_qf0_abs (zz_qf0_rep a) = a``,
+           ``!a. zz_qf0_abs (zz_qf0_rep a) = zz_qf0_abs (\n. T)``),
+          (``!a. zz_qn_abs (zz_qn_rep a) = a``,
+           ``!a. zz_qn_abs (zz_qn_rep a) = zz_qn_abs (\n. T)``),
+          (``!a. zz_qev_abs (zz_qev_rep a) = a``,
+           ``!a. zz_qev_abs (zz_qev_rep a) = zz_qev_abs 0``)]))
   val _ = mf_test "a function field the goal doesn't read is no model hole"
     (fn () => genuine_certified (refute mf ``!r. r.zz_rrn_b``))
   val _ = mf_test "with boxing off, constructor fields are not boxed" (fn () =>
