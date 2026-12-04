@@ -53,7 +53,6 @@ sig
   type runners =
     {legacy : (term list -> term -> thm) -> term list -> conv,
      configured : config -> conv}
-  val COND_REWR_CONVS : string * thm -> bool -> runners
   (* A rewrite prepared with a use count, which it uses as given rather
      than resetting it.  Each successful application decrements the
      count.  runners gives the conversions without preparing them again.

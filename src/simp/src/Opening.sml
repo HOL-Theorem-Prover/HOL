@@ -105,7 +105,7 @@ fun congrule_conditions th =
   in
     (* GSPEC has stripped the leading quantifiers. *)
     collect 0 [] (concl th)
-  end handle e => WRAP_ERR("nconds_of_congrule",e)
+  end handle e => WRAP_ERR("congrule_conditions",e)
 
 fun skip_n_imp 0 tm = tm
   | skip_n_imp n tm = skip_n_imp (n - 1) (#2 (dest_imp tm))

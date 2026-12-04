@@ -50,42 +50,24 @@ type reducer_context_data =
             term_ord : term * term -> order,
             relation : term * (term -> thm)} -> conv}
 
+(* The form the traversal loop applies.  plain_reducer_data gives the
+   other forms this form, closed over the traversal's side-condition
+   depth and term order. *)
+type plain_reducer =
+  {name : string option, initial : context,
+   addcontext : context * thm list -> context,
+   apply : {solver : term list -> term -> thm,
+            conv : term list -> term -> thm, context : context,
+            stack : term list, relation : term * (term -> thm)} -> conv}
+
 datatype reducer =
-  REDUCER of {name : string option,
-              initial: context,
-              addcontext : context * Thm.thm list -> context,
-              apply: {solver:term list -> term -> thm,
-                      conv: term list -> term -> thm,
-                      context: context,
-                      stack: term list, relation : term * (term -> thm)} -> conv
-              }
+    REDUCER of plain_reducer
   | CONTEXT_REDUCER of reducer_context_data
   | CONFIG_REDUCER of reducer_config_data
 
-fun reducer_config_data (CONFIG_REDUCER r) = r
-  | reducer_config_data (REDUCER {name,initial,addcontext,apply}) =
-      {name=name, initial=initial, addcontext=addcontext,
-       apply=fn {solver,conv,context,stack,relation,...} =>
-         apply {solver=solver,conv=conv,context=context,stack=stack,
-                relation=relation}}
-  | reducer_config_data
-      (CONTEXT_REDUCER {name,initial,addcontext,apply}) =
-      {name=name, initial=initial, addcontext=addcontext,
-       apply=fn {solver,conv,context,stack,relation,cond_depth,term_ord} =>
-         apply {solver=solver,conv=conv,context=context,stack=stack,
-                relation=relation,term_ord=term_ord,
-                cond_depth=case cond_depth of NONE => !Cond_rewr.stack_limit
-                                           | SOME n => n}}
-
-fun reducer_data r =
-  let val {name,initial,addcontext,apply} = reducer_config_data r
-  in
-    {name=name, initial=initial, addcontext=addcontext,
-     apply=fn {solver,conv,context,stack,relation,cond_depth,term_ord} =>
-       apply {solver=solver,conv=conv,context=context,stack=stack,
-              relation=relation,term_ord=term_ord,
-              cond_depth=SOME cond_depth}}
-  end
+fun reducer_name (REDUCER {name,...}) = name
+  | reducer_name (CONTEXT_REDUCER {name,...}) = name
+  | reducer_name (CONFIG_REDUCER {name,...}) = name
 
 fun addctxt ths (REDUCER {name,initial,addcontext,apply}) =
     REDUCER{name = name, initial = addcontext(initial,ths), apply = apply,
@@ -97,11 +79,9 @@ fun addctxt ths (REDUCER {name,initial,addcontext,apply}) =
     CONFIG_REDUCER {name=name, initial=addcontext (initial,ths),
                     addcontext=addcontext, apply=apply}
 
-(* The traversal loop sees every reducer as a REDUCER, closed over the
-   traversal's side-condition depth and term order.  An unset depth
-   reaches a CONFIG_REDUCER as NONE: rewrites read Cond_rewr.stack_limit
-   themselves, at each application. *)
-fun plain_reducer_data _ _ (REDUCER x) = x
+(* An unset depth reaches a CONFIG_REDUCER as NONE: rewrites read
+   Cond_rewr.stack_limit themselves, at each application. *)
+fun plain_reducer_data _ _ (REDUCER x) : plain_reducer = x
   | plain_reducer_data cond_depth term_ord
       (CONTEXT_REDUCER {name,initial,addcontext,apply}) =
       {name=name, initial=initial, addcontext=addcontext,
@@ -118,10 +98,6 @@ fun plain_reducer_data _ _ (REDUCER x) = x
          apply {solver=solver, conv=conv, context=context, stack=stack,
                 cond_depth=cond_depth, term_ord=term_ord,
                 relation=relation}}
-
-fun plain_reducer cond_depth term_ord (r as REDUCER _) = r
-  | plain_reducer cond_depth term_ord r =
-      REDUCER (plain_reducer_data cond_depth term_ord r)
 
 fun dest_reducer r = plain_reducer_data NONE Cond_rewr.ac_term_ord r
 
@@ -174,9 +150,10 @@ fun get_relation (TRAVRULES{relations,...}) rel =
     let val PREORDER(_,TRANS,refl) = find_relation rel relations
     in PREORDER (rel,TRANS,refl) end
 
-fun initial_context rewriters dprocs =
-  TSTATE {contexts1=map (#initial o dest_reducer) rewriters,
-          contexts2=map (#initial o dest_reducer) dprocs,
+fun initial_context (rewriters : plain_reducer list)
+                    (dprocs : plain_reducer list) =
+  TSTATE {contexts1=map #initial rewriters,
+          contexts2=map #initial dprocs,
           context_thms=[], freevars=[]}
 
 (* ---------------------------------------------------------------------
@@ -184,8 +161,6 @@ fun initial_context rewriters dprocs =
  *
  * ---------------------------------------------------------------------*)
 
-(* With collect_thms, the theorems are also kept for the side-condition
-   provers of a configured traversal. *)
 (* The side-condition provers see a bounded rewrite without its bound *)
 fun unbounded th =
   if HOLset.isEmpty (hypset th) then th
@@ -197,9 +172,12 @@ fun context_freevars thms =
 
 fun trace_context thms = List.app (fn thm => trace(2,MORE_CONTEXT thm)) thms
 
-fun add_context collect_thms rewriters dprocs = let
-  val rewrite_collectors' = map (#addcontext o dest_reducer) rewriters
-  val dproc_collectors' = map (#addcontext o dest_reducer) dprocs
+(* With collect_thms, the theorems are also kept for the side-condition
+   provers of a configured traversal. *)
+fun add_context collect_thms (rewriters : plain_reducer list)
+                (dprocs : plain_reducer list) = let
+  val rewrite_collectors' = map #addcontext rewriters
+  val dproc_collectors' = map #addcontext dprocs
   fun doit (context, thms) = let
     val TSTATE {contexts1,contexts2,context_thms,freevars} = context
   in
@@ -346,6 +324,46 @@ fun eta_argument (policy : child_first_policy) tm =
   end
 
 (* ---------------------------------------------------------------------
+ * Callback aborts
+ *
+ * Conditional rewriting and conversion combinators can turn a callback's
+ * exception into HOL_ERR, which reads as a failed attempt.  A protected
+ * callback records its first exception in a cell, and raises it again
+ * on every later call; with_callbacks raises it at the end.
+ * ---------------------------------------------------------------------*)
+
+fun protect_callback failure callback argument =
+  case !failure of
+      SOME e => raise e
+    | NONE => callback argument
+        handle e => (failure := SOME e; raise e)
+
+fun check_callback_abort failure () =
+  case !failure of NONE => () | SOME e => raise e
+
+(* The cell is empty while operation runs, and holds its previous value
+   again afterwards, so that a reentrant use of a shared cell restores
+   the enclosing failure. *)
+fun with_callbacks failure operation argument =
+  let
+    val previous = !failure
+    fun run argument =
+      let
+        val _ = failure := NONE
+        val result = operation argument
+      in case !failure of NONE => result | SOME e => raise e end
+      handle e =>
+        (case !failure of NONE => raise e | SOME original => raise original)
+  in
+    Portable.finally (fn () => failure := previous) run argument
+  end
+
+fun protect_policy failure
+                   ({charge,keep_abstraction} : child_first_policy) =
+  {charge=protect_callback failure charge,
+   keep_abstraction=protect_callback failure keep_abstraction}
+
+(* ---------------------------------------------------------------------
  * TRAVERSE_IN_CONTEXT
  *
  * NOTES
@@ -356,13 +374,13 @@ fun eta_argument (policy : child_first_policy) tm =
  *   - The depther should only fail with UNCHANGED.
  *   - A plain traversal (parent-first, no abort check, no observer)
  *     cannot abort, and skips the abort bookkeeping on its hot paths.
- *   - With eager, the congruence procedures are built once per context;
- *     otherwise each time a descent is attempted, after the policy's
- *     charge.
+ *   - In a plain traversal the congruence procedures are built once per
+ *     context; otherwise each time a descent is attempted, after the
+ *     policy's charge.
  * ---------------------------------------------------------------------*)
 
-fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
-                        dprocs travrules add_context' root_rel ctxt tm = let
+fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
+                        travrules add_context' root_rel ctxt tm = let
   open Uref
   val {policy,subgoaler,solvers,root_only,check_abort=check_external_abort,
        observer} = config
@@ -374,25 +392,20 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
       case (check_external_abort,observer,policy) of
           (NONE,NONE,ParentFirst) => true
         | _ => false
-  (* Conditional rewriting can turn a callback's exception into HOL_ERR,
-     which reducer dispatch reads as a failed attempt.  Keep the first
-     callback exception and raise it at the end. *)
+  (* Callback aborts must survive reducer dispatch, which reads HOL_ERR
+     as a failed attempt *)
   val aborted = ref (NONE : exn option)
-  fun protected callback argument =
-    case !aborted of
-        SOME e => raise e
-      | NONE => callback argument
-          handle e => (aborted := SOME e; raise e)
   fun check_abort () =
     case check_external_abort of
-        NONE => (case !aborted of NONE => () | SOME e => raise e)
-      | SOME check => protected check ()
+        NONE => check_callback_abort aborted ()
+      | SOME check => protect_callback aborted check ()
   val policy =
     case policy of
         ParentFirst => ParentFirst
       | ChildFirst {charge,keep_abstraction} =>
-          ChildFirst {charge=charge,
-                      keep_abstraction=protected keep_abstraction}
+          ChildFirst
+            {charge=charge,
+             keep_abstraction=protect_callback aborted keep_abstraction}
   fun check r = case !r of NONE => ()
     | SOME n => if n <= 0 then
                                (trace(2,TEXT "Limit exhausted");
@@ -405,13 +418,13 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
     (check_abort ();
      case observer of
         NONE => ()
-      | SOME visit => protected visit tm)
+      | SOME visit => protect_callback aborted visit tm)
   fun charge tm =
     (check_abort ();
      case policy of
         ParentFirst => ()
       | ChildFirst {charge,...} =>
-          (observe tm; protected charge ()))
+          (observe tm; protect_callback aborted charge ()))
   (* The root_only entry applies the reducers at the root only; every
      recursive context, side conditions included, uses the full loop. *)
   fun trav_with_rel select_root rel_info stack context  = let
@@ -480,7 +493,7 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
         trav_with_rel' equality stack context tm
         handle e as HOL_ERR _ => (lim_r := old ; raise e)
       end
-      fun apply_reducer (REDUCER rdata, context, tm) =
+      fun apply_reducer (rdata : plain_reducer, context, tm) =
           ((if plain then () else charge tm);
            (#apply rdata) {solver=ctxt_solver,
                            conv=ctxt_conv,
@@ -488,8 +501,6 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
                            stack=stack, relation=(relname, mkrefl)}
                           tm before
            dec lim_r)
-        | apply_reducer _ =
-            raise ERR "TRAVERSE_IN_CONTEXT" "not a plain reducer"
       fun first_reducer tm (r::rs) (c::cs) =
             (apply_reducer (r, c, tm)
              handle HOL_ERR _ => first_reducer tm rs cs)
@@ -500,22 +511,17 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
           (check lim_r; first_reducer tm dprocs contexts2)
       fun descend_in_context (thms,relation) =
         trav_with_rel' relation stack (add_context' (context,thms))
-      fun checked_depther descend args =
-        ((if plain then () else check_abort ()); descend args)
-      (* Lazy congruence setup still runs on each descent when children
-         reuse the conversion for the same relation and context. *)
-      val (depther,current_loop) =
-        if eager then (checked_depther descend_in_context,NONE)
-        else
-          let
-            val loop = ref NO_CONV
-            fun descend (args as (thms,relation)) =
-              if null thms andalso Portable.pointer_eq (relname, relation)
-              then !loop
-              else descend_in_context args
-          in
-            (checked_depther descend,SOME loop)
-          end
+      (* A descent under the same relation that adds no context reuses
+         this entry's loop.  The congruence procedures only descend while
+         they run on a term, by which time the loop is set. *)
+      val loop = ref NO_CONV
+      fun descend_shared (args as (thms,relation)) =
+        if null thms andalso Portable.pointer_eq (relname, relation)
+        then !loop
+        else descend_in_context args
+      val depther =
+        if plain then descend_shared
+        else fn args => (check_abort (); descend_shared args)
       val congproc_args =
           {solver=(fn tm => ctxt_solver stack tm), (* do not eta-convert! *)
            depther=depther,
@@ -531,7 +537,7 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
           fn tm => (check_abort (); conversion tm)
         end
       val (descend,weaken) =
-        if eager then
+        if plain andalso not select_root then
           (FIRSTCQC_CONV (mapfilter apply_congproc congprocs'),
            FIRST_CONV (mapfilter apply_congproc weakenprocs'))
         else
@@ -574,33 +580,22 @@ fun TRAVERSE_IN_CONTEXT eager (config : run_config) limit rewriters
       fun visit tm =
         ((if plain then () else check_abort ());
          trace(4,REDUCE ("Reducing",tm)))
-      fun eager_loop tm = (visit tm; make_conversion eager_loop tm)
     in
       if select_root then high_priority ORELSEC low_priority
-      else case current_loop of
-               NONE => eager_loop
-             | SOME r =>
-                 let
-                   (* Share the conversion with recursive rewrites as well
-                      as same-context descents. *)
-                   val conversion = make_conversion (fn tm => !r tm)
-                   fun loop tm = (visit tm; conversion tm)
-                 in r := loop; loop end
+      else
+        let
+          (* Share the conversion with recursive rewrites as well as
+             same-context descents. *)
+          val conversion = make_conversion (fn tm => !loop tm)
+          fun run tm = (visit tm; conversion tm)
+        in loop := run; run end
     end
   in
     trav_entry select_root stack context
   end
   val entry = trav_with_rel root_only root_rel [] ctxt
 in
-  if plain then entry tm
-  else
-    let
-      val th = entry tm
-    in
-      case !aborted of NONE => th | SOME e => raise e
-    end
-    handle e =>
-      (case !aborted of NONE => raise e | SOME original => raise original)
+  if plain then entry tm else with_callbacks aborted entry tm
 end
 
 (* ---------------------------------------------------------------------
@@ -614,19 +609,20 @@ type traverse_data = {limit : int option,
                       relation: term};
 type xtraverse_data = traverse_data * traverse_config
 
+(* The data with every reducer in the form the traversal loop applies *)
 fun plain_data
       ({limit,rewriters,dprocs,travrules,relation} : traverse_data)
-      ({cond_depth,term_ord,...} : traverse_config) : traverse_data =
+      ({cond_depth,term_ord,...} : traverse_config) =
   let
     val term_ord = Option.getOpt (term_ord, Cond_rewr.ac_term_ord)
-    val convert = map (plain_reducer cond_depth term_ord)
+    val convert = map (plain_reducer_data cond_depth term_ord)
   in
     {rewriters=convert rewriters, dprocs=convert dprocs, limit=limit,
      travrules=travrules, relation=relation}
   end
 
 (* TRAVERSE adds the theorems to the contexts once, before returning a
-   conversion, and builds the congruence procedures eagerly. *)
+   conversion. *)
 fun TRAVERSE data thms =
    let
      val {limit,dprocs,rewriters,travrules,relation} =
@@ -636,7 +632,7 @@ fun TRAVERSE data thms =
      val rel_info = get_relation travrules relation
      val context' = add_context' (context,thms)
    in
-     TRAVERSE_IN_CONTEXT true plain_run limit rewriters dprocs travrules
+     TRAVERSE_IN_CONTEXT plain_run limit rewriters dprocs travrules
                          add_context' rel_info context'
    end;
 
@@ -663,24 +659,19 @@ fun GEN_TRAVERSE_WITH_CONTEXT check_abort observer policy root_only
            add_solver_context collect
              (add_context' (context,reducer_context),solver_context)
        in
-         TRAVERSE_IN_CONTEXT false run limit rewriters dprocs travrules
+         TRAVERSE_IN_CONTEXT run limit rewriters dprocs travrules
                              add_context' rel_info context' tm
        end
    end
 
-fun GEN_TRAVERSE policy root_only xdata thms =
-  GEN_TRAVERSE_WITH_CONTEXT NONE NONE policy root_only xdata
+fun XTRAVERSE xdata thms =
+  GEN_TRAVERSE_WITH_CONTEXT NONE NONE ParentFirst false xdata
     {reducer_context=thms,solver_context=[]}
-
-val XTRAVERSE = GEN_TRAVERSE ParentFirst false
-val ROOT_REWRITE = GEN_TRAVERSE ParentFirst true
 fun TRAVERSE_WITH_CONTEXT policy =
   GEN_TRAVERSE_WITH_CONTEXT NONE NONE policy false
 fun CHILD_FIRST_WITH_ABORT check_abort observer policy =
   GEN_TRAVERSE_WITH_CONTEXT (SOME check_abort) observer (ChildFirst policy)
     false
-fun CHILD_FIRST_WITH_OBSERVER observe policy =
-  GEN_TRAVERSE_WITH_CONTEXT NONE (SOME observe) (ChildFirst policy) false
 val ROOT_REWRITE_WITH_CONTEXT =
   GEN_TRAVERSE_WITH_CONTEXT NONE NONE ParentFirst true
 
@@ -690,15 +681,8 @@ fun NORMALIZE_ARGUMENTS (policy : child_first_policy) child tm =
        as a policy abort. Keep policy failures across those combinators.
        This state belongs to one application, including reentrant calls. *)
     val aborted = ref (NONE : exn option)
-    fun protected callback argument =
-      case !aborted of
-          SOME e => raise e
-        | NONE => callback argument
-            handle e => (aborted := SOME e; raise e)
-    val policy = {charge=protected (#charge policy),
-                  keep_abstraction=protected (#keep_abstraction policy)}
-    fun check_abort () =
-      case !aborted of NONE => () | SOME e => raise e
+    val policy = protect_policy aborted policy
+    val check_abort = check_callback_abort aborted
     fun guarded_child tm = (check_abort (); child tm)
     fun arguments tm =
       (check_abort ();
@@ -718,10 +702,7 @@ fun NORMALIZE_ARGUMENTS (policy : child_first_policy) child tm =
         else TRANS result (normalize next)
       end
   in
-    let val theorem = normalize tm
-    in case !aborted of NONE => theorem | SOME e => raise e end
-    handle e =>
-      (case !aborted of NONE => raise e | SOME original => raise original)
+    with_callbacks aborted normalize tm
   end
 
 

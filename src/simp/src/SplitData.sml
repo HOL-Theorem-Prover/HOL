@@ -10,15 +10,13 @@ val listener_name = "splitLib.persistence.onload"
 
 datatype raw_delta = Add of KernelSig.kernelname | Remove of string
 (* The serialized stream holds names only. Applying an ADD resolves and
-   validates its theorem in the active DB; live/local state retains the
-   same theorem values as the previous split implementation. *)
+   validates its theorem in the active DB; live and local state hold the
+   theorems themselves. *)
 
 type registration =
   {reversed_segment : string -> raw_delta list,
    record : raw_delta -> unit,
    set_reversed : raw_delta list -> unit,
-   get : Context.t -> thm Symtab.table,
-   update : (thm Symtab.table -> thm Symtab.table) -> unit,
    validate : thm -> unit}
 val registration_slot : registration option Context.Data.slot =
   Context.Data.new {name="splitLib.registration", empty=NONE,
@@ -54,8 +52,9 @@ fun apply validate (Add name) db =
       let val th = DB.fetch_knm name
       in validate th; Symtab.update (KernelSig.name_toString name,th) db end
   | apply _ (Remove key) db = Symtab.delete_safe key db
+val update_rules = Context.Data.modify rules_slot
 fun replay (r : registration) thy =
-  #update r (fn db => List.foldl
+  update_rules (fn db => List.foldl
     (fn (d,db) => apply (#validate r) d db) db
     (List.rev (#reversed_segment r thy)))
 
@@ -138,13 +137,12 @@ fun initialize {validate} =
             | SOME data =>
                 (case from_data data of
                      SOME ds => ds
-                   | NONE => raise ERR "theory_data"
+                   | NONE => raise ERR "segment_data"
                        "Foreign split data witness")
         fun record d =
           LTD.write_data_update {thydataty=tag,data=to_data [d]}
         fun set_reversed ds =
           LTD.set_theory_data {thydataty=tag,data=to_data ds}
-        val update = Context.Data.modify rules_slot
         fun handler stored {name,attrname,args,thm} =
           let
             val ctxt = Context.snapshot ()
@@ -162,13 +160,11 @@ fun initialize {validate} =
             val _ = #validate current value
           in
             if stored then #record current (Add knm) else ();
-            #update current (Symtab.update (KernelSig.name_toString knm,value))
+            update_rules (Symtab.update (KernelSig.name_toString knm,value))
           end
         val attribute = {storedf=handler true,localf=handler false}
         val r = {reversed_segment=reversed_segment, record=record,
-                 set_reversed=set_reversed,
-                 get=Context.Data.get rules_slot,
-                 update=update,validate=validate}
+                 set_reversed=set_reversed,validate=validate}
       in
         ThmAttribute.register_attribute ("split",attribute);
         Context.Data.write rules_slot Symtab.empty;
@@ -204,19 +200,15 @@ fun exclude name =
           let val key = KernelSig.name_toString (ThmSetData.toKName name)
           in
             #record r (Remove key);
-            #update r (Symtab.delete_safe key)
+            update_rules (Symtab.delete_safe key)
           end
   end
 
-fun named_rules_of ctxt =
+fun rules_of ctxt =
   case active ctxt of
-      NONE => []
-    | SOME r => Symtab.dest (#get r ctxt)
+      NONE => Symtab.empty
+    | SOME _ => Context.Data.get rules_slot ctxt
+fun named_rules_of ctxt = Symtab.dest (rules_of ctxt)
 fun named_rules () = named_rules_of (Context.snapshot ())
-fun theory_data thy =
-  case active (Context.snapshot ()) of
-      NONE => []
-    | SOME r => List.rev (#reversed_segment r thy)
-fun current_data () = theory_data (Theory.current_theory ())
 
 end

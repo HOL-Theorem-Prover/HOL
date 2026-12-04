@@ -675,7 +675,7 @@ fun mk_cond_rewrs l =
 
 (* Binding happens at tracked construction, not at projection. No shadow
    allowance: aliases/conjuncts may deliberately supply the same reference.
-   As in the baseline bound wrapper, failures do not spend an allowance. *)
+   Only a successful application spends an allowance. *)
 datatype prepared = Prepared of
   {shape : runners, bounded : bool, bound : runners}
 fun is_bounded BoundedRewrites.UNBOUNDED = false

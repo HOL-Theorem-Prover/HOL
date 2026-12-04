@@ -61,8 +61,10 @@ fun source_index include_source sources =
       else index)
     (Binarymap.mkDict rewrite_source_compare) sources
 
-fun many_source_queries (_::_::_::_::_) = true
-  | many_source_queries _ = false
+(* Whether a list has at least [n] elements, without measuring all of it. *)
+fun at_least 0 _ = true
+  | at_least _ [] = false
+  | at_least n (_::rest) = at_least (n - 1) rest
 
 (* Test the ratio without measuring either list in full. *)
 fun at_least_four_per [] _ = true
@@ -79,7 +81,7 @@ fun sparse_source_queries queries (_::_::_::_::sources) =
    its statement. Sparse lookups index only requested origins. Report
    completeness so replay can reuse a dense index for surviving controls. *)
 fun queried_source_index queries sources =
-  if not (many_source_queries queries) then
+  if not (at_least 4 queries) then
     let
       fun origin (RewriteSource {origin,...}) = origin
       val wanted = map origin queries
@@ -269,10 +271,24 @@ type weakener_data =
    net's entries against; [original] is the spelling a decision procedure
    is registered under, and the two are not interchangeable.  A rule
    exclusion carries its parsed pattern for immediate application.  Strict
-   Excl names are reparsed on history replay, as in simpLib; ExclX rule
-   targets keep their resolved patterns across theory contexts. *)
+   Excl names are reparsed when history is replayed; ExclX rule targets
+   keep their resolved patterns across theory contexts. *)
 type rule_exclusion =
   {original : string, pattern : string option * string, strict : bool}
+
+(* What a split exclusion names: the split rule of a split looper, by
+   whether it splits assumptions and by its name, or the case split of a
+   datatype, by its bare or theory-qualified type name.  ExclX text is
+   parsed into these once, by [resolve_exclusion]. *)
+datatype split_target =
+    SplitRule of bool * string
+  | CaseType of string
+
+fun split_target_compare (SplitRule r1,SplitRule r2) =
+      Lib.pair_compare (Lib.bool_compare,String.compare) (r1,r2)
+  | split_target_compare (SplitRule _,CaseType _) = LESS
+  | split_target_compare (CaseType _,SplitRule _) = GREATER
+  | split_target_compare (CaseType t1,CaseType t2) = String.compare (t1,t2)
 
 datatype looper_kind = OrdinaryLooper | SplitLooper of bool
 and looper_entry = LooperEntry of
@@ -315,12 +331,11 @@ and strategy_event =
   | SET_SUBGOALER_EVENT of Traverse.subgoaler option
   | SET_COND_DEPTH_EVENT of int option
   | SET_TERM_ORD_EVENT of (term * term -> order) option
-  (* Add one resolved split/case display to the persistent suppression
+  (* Add one resolved split or case target to the persistent suppression
      set. Unlike DEL_LOOPER_EVENT this also suppresses later additions and
      rules supplied by the ambient split/TypeBase stores. Replay never
-     resolves the display again. Repeated events are idempotent. *)
-  | EXCLUDE_LOOPER_EVENT of string
-  | SET_EXCL_LOOPERS_EVENT of string Binaryset.set
+     resolves the target again. Repeated events are idempotent. *)
+  | EXCLUDE_LOOPER_EVENT of split_target
   | SET_STRATEGY_EVENT of strategy_data
 and simpset = SS of {
     mk_rewrs       : controlled_thm -> controlled_thm list,
@@ -343,7 +358,7 @@ withtype strategy_data =
    subgoaler      : Traverse.subgoaler option,
    cond_depth     : int option,
    term_ord       : (term * term -> order) option,
-   excl_loopers   : string Binaryset.set}
+   excl_splits    : split_target Binaryset.set}
 
 fun frag_name (SSFRAG_CON {name,...}) = name
 
@@ -353,8 +368,8 @@ fun normCong cong_th =
 fun ordinary_looper (name,apply) =
   LooperEntry {kind=OrdinaryLooper,name=name,apply=apply}
 
-(* Constructor-anchored private setters retain the original payload values.
-   Replacement expressions are evaluated by callers, not by these setters. *)
+(* Each setter rebuilds a fragment with one field replaced and every other
+   field kept as the same value. *)
 fun setfrag_name name
       (SSFRAG_CON {convs,rewrs,ac,views,filter,dprocs,congs,threaded_congs,
                    relsimps,loopers,unsafe_solvers,safe_solvers,...}) =
@@ -502,10 +517,8 @@ fun frag_rewrites ssf = map (#2 o #item) (#rewrs (D ssf))
 
 fun add_named_rwt nth ssfrag = ssf_upd_rewrs (cons (apfst SOME nth)) ssfrag
 
-(* A singleton keeps its payload and gets a fresh option. *)
 fun merge_options combine project [] = NONE
-  | merge_options combine project [x] =
-      (case project x of NONE => NONE | SOME y => SOME y)
+  | merge_options combine project [x] = project x
   | merge_options combine project xs =
       case List.mapPartial project xs of
           [] => NONE
@@ -564,12 +577,6 @@ fun std_conv_ss {name,conv,pats} =
 fun ssfrag_name (SSFRAG_CON s) = #name s
 
 (* Fragment-name sets: "" stands for the anonymous fragments *)
-fun name_set_member s =
-    let val nil_included = Binaryset.member(s, "")
-    in
-      fn SOME n => Binaryset.member(s,n)
-       | NONE => nil_included
-    end
 fun names_member [] = K false
   | names_member [name] =
     let val anonymous = name = ""
@@ -579,7 +586,7 @@ fun names_member [] = K false
   | names_member (names as first::_::_::_::_) =
     if List.all (fn name => name = first) names then names_member [first]
     else
-    (let
+    let
       val keys =
           Vector.fromList (Lib.uniq (Listsort.sort String.compare names))
       fun member key =
@@ -597,16 +604,9 @@ fun names_member [] = K false
         in search 0 (Vector.length keys) end
       val anonymous = member ""
     in fn SOME n => member n | NONE => anonymous end
-    handle Size =>
-      name_set_member (Binaryset.addList (Binaryset.empty String.compare,
-                                          names)))
   | names_member names =
     let val anonymous = Lib.mem "" names
     in fn SOME n => Lib.mem n names | NONE => anonymous end
-
-fun at_least 0 _ = true
-  | at_least _ [] = false
-  | at_least n (_::rest) = at_least (n - 1) rest
 
 fun partition_ssfrags names frags =
   case names of
@@ -643,8 +643,8 @@ fun partition_ssfrags names frags =
 
 val empty_excluded : string Binaryset.set = Binaryset.empty String.compare
 
-(* Constructor-anchored updates retain the original flat payload values.
-   Multi-field updates below evaluate replacements in their original order. *)
+(* Rebuild a simpset with [f] applied to its net and every other field
+   kept as the same value. *)
 fun ssupd_net f (SS s) =
   let val initial_net = f (#initial_net s)
   in
@@ -657,7 +657,8 @@ fun ssupd_net f (SS s) =
 
 val empty_strategy : strategy_data =
   {loopers=[], unsafe_solvers=[], safe_solvers=[], subgoaler=NONE,
-   cond_depth=NONE, term_ord=NONE, excl_loopers=empty_excluded}
+   cond_depth=NONE, term_ord=NONE,
+   excl_splits=Binaryset.empty split_target_compare}
 
 val empty_ss =
   SS{mk_rewrs=fn x => [x], history=[], limit=NONE, initial_net=empty,
@@ -678,25 +679,10 @@ fun optprint NONE = "NONE"
 (* Names of the conversions in a simpset's net                               *)
 (*---------------------------------------------------------------------------*)
 
-fun entry_name_match (thypart, ssnm) pats =
-    let (* true will lead to removal *)
-      fun check1 (patthyopt, patbase) =
-          let
-            val checknamepart =
-                patbase = ssnm orelse
-                "rewrite:" ^ patbase = ssnm orelse
-                String.isPrefix ("rewrite:" ^ patbase ^ ".") ssnm
-            val checkthypart =
-                case patthyopt of NONE => true | _ => patthyopt = thypart
-          in
-            checkthypart andalso checknamepart
-          end
-    in
-      List.exists check1 pats
-    end
-
+(* A pattern [(thy,base)] matches an entry named [base], [rewrite:base] or
+   [rewrite:base.<suffix>], in theory [thy] if that is given. *)
 local
-fun prepare_entry_pattern (pattern as (thy,base)) =
+fun prepare_entry_pattern (thy,base) =
     let
       val rewrite = "rewrite:" ^ base
       val prefix = rewrite ^ "."
@@ -707,13 +693,10 @@ fun prepare_entry_pattern (pattern as (thy,base)) =
           NONE => K matches
         | SOME _ => fn thypart => if thy = thypart then matches else K false
     end
-    handle Size =>
-      fn thypart => fn name => entry_name_match (thypart,name) [pattern]
 
 datatype entry_patterns =
     Pending of (string option * string) list
   | Ready of string option * string * string * string * entry_patterns ref
-  | Oversized of (string option * string) list
 in
 fun prepare_entry_name_match [] = K (K false)
   | prepare_entry_name_match [pattern] = prepare_entry_pattern pattern
@@ -729,83 +712,83 @@ fun prepare_entry_name_match [] = K (K false)
                   String.isPrefix prefix name)) orelse
                 matches next thypart name
             | Pending [] => false
-            | Pending (remaining as (thy,base)::rest) =>
-                let
-                  val ready =
-                      (let val rewrite = "rewrite:" ^ base
-                       in Ready (thy,base,rewrite,rewrite ^ ".",
-                                 ref (Pending rest)) end)
-                      handle Size => Oversized remaining
+            | Pending ((thy,base)::rest) =>
+                let val rewrite = "rewrite:" ^ base
                 in
-                  current := ready;
+                  current := Ready (thy,base,rewrite,rewrite ^ ".",
+                                    ref (Pending rest));
                   matches current thypart name
                 end
-            | Oversized remaining => entry_name_match (thypart,name) remaining
     in
       matches first
     end
 end
 
+(* The match above for the net entry a rewrite source [(nm,_)] installs,
+   named [rewrite:Name], or [rewrite:<anonymous>] with no theory part.
+   Matching [rewrite:n] against [base], [rewrite:base] and the prefix
+   [rewrite:base.] is matching [n] against [base] with a leading
+   [rewrite:] removed, [base] and the prefix [base.], so the entry name is
+   never built. *)
+fun prepare_source_name_match pats =
+    let
+      fun prepare (thy,base) =
+          let
+            val base_dot = base ^ "."
+            val stripped =
+                if String.isPrefix "rewrite:" base then
+                  SOME (String.extract (base,8,NONE))
+                else NONE
+            fun matches n =
+                base = n orelse String.isPrefix base_dot n orelse
+                (case stripped of SOME s => s = n | NONE => false)
+            val anonymous = not (isSome thy) andalso matches "<anonymous>"
+          in
+            fn NONE => anonymous
+             | SOME {Thy,Name} =>
+                 (case thy of NONE => true | SOME t => t = Thy) andalso
+                 matches Name
+          end
+      val matchers = map prepare pats
+    in
+      fn nm => List.exists (fn matches => matches nm) matchers
+    end
+
 fun name_match matches ({thypart,ci,...}:net_conv_info) =
   matches thypart (#name ci)
+
+fun known_simpset_thy unknown_thy (thy,name) =
+  if mem thy (ancestry "-") then (SOME thy,name) else unknown_thy (thy,name)
+
+(* The dotted spelling of a user key: [Name], [Name.<digits>],
+   [Thy.Name] or [Thy.Name.Suffix].  [unknown_thy] reads a [Thy.Name] whose
+   [Thy] is not an ancestor. *)
+fun dotted_simpset_name unknown_thy p =
+  case String.fields (equal #".") p of
+      [_] => (NONE,p)
+    | [s1,s2] =>
+        if CharVector.all Char.isDigit s2 then (NONE,p)
+        else known_simpset_thy unknown_thy (s1,s2)
+    | [s1,s2,s3] => (SOME s1,s2 ^ "." ^ s3)
+    | _ => raise ERR ("-*", "User key has too many dots")
 
 (* A user key names a theorem in the kernel [Thy$Name] spelling, in the
    [Thy.Name] spelling, or with no theory part at all.  A dot is not
    decisive on its own: a theorem name can carry a numeric suffix, and can
    itself contain a dot.  This extended reading is reserved for [rule:]
-   exclusions; bare exclusions and [-*] use simpLib's parser below. *)
+   exclusions; bare exclusions and [-*] use [munge_simpset_name]. *)
 fun parse_simpset_name {unknown_thy} p =
-  let
-    fun known_thy (thy,name) =
-      if mem thy (ancestry "-") then (SOME thy,name)
-      else unknown_thy (thy,name)
-    fun dotted () =
-      case String.fields (equal #".") p of
-          [_] => (NONE,p)
-        | [s1,s2] =>
-            if CharVector.all Char.isDigit s2 then (NONE,p)
-            else known_thy (s1,s2)
-        | [s1,s2,s3] => (SOME s1,s2 ^ "." ^ s3)
-        | _ => raise ERR ("-*", "User key has too many dots")
-  in
-    case String.fields (equal #"$") p of
-        [thy,name] =>
-          if thy = "" orelse name = "" then dotted ()
-          else known_thy (thy,name)
-      | _ => dotted ()
-  end
+  case String.fields (equal #"$") p of
+      [thy,name] =>
+        if thy = "" orelse name = "" then dotted_simpset_name unknown_thy p
+        else known_simpset_thy unknown_thy (thy,name)
+    | _ => dotted_simpset_name unknown_thy p
 
-(* simpLib's [munge_pat], used by [-*] and every [Excl] name. *)
+(* The reading of [-*] and of every [Excl] name: the dotted spelling, with
+   a theory part that has to be an ancestor. *)
 fun munge_simpset_name p =
-    let
-      val n = String.size p
-      fun next_dot i =
-          if i = n orelse String.sub (p,i) = #"." then i else next_dot (i + 1)
-      val first = next_dot 0
-    in
-      if first = n then (NONE,p)
-      else
-        let
-          val start = first + 1
-          val second = next_dot start
-          fun digits i =
-              i = n orelse (Char.isDigit (String.sub (p,i)) andalso
-                            digits (i + 1))
-        in
-          if second = n then
-            if digits start then (NONE,p)
-            else
-              let val thy = String.substring (p,0,first)
-              in
-                if mem thy (Theory.ancestry "-") then
-                  (SOME thy,String.extract (p,start,NONE))
-                else raise ERR ("-*", "bad theory name: "^thy)
-              end
-          else if next_dot (second + 1) = n then
-            (SOME (String.substring (p,0,first)),String.extract (p,start,NONE))
-          else raise ERR ("-*", "User key has too many dots")
-        end
-    end
+  dotted_simpset_name
+    (fn (thy,_) => raise ERR ("-*", "bad theory name: "^thy)) p
 
 (* [rule:] exclusions have to be able to name what is installed.  A net
    entry records whatever theory its rewrite was named with, and nothing
@@ -835,7 +818,7 @@ end
 
 fun simpset_has_dproc name (SS s) =
   List.exists
-    (fn reducer => #name (Traverse.reducer_data reducer) = SOME name)
+    (fn reducer => Traverse.reducer_name reducer = SOME name)
     (#dprocs s)
 
 (* The historical rewrite exclusion operation also removes decision
@@ -861,7 +844,7 @@ fun simpset_has_rule_target {pending : rule_exclusion list}
   end
 
 fun dphas_name_from nms reducer =
-  case #name (Traverse.reducer_data reducer) of
+  case Traverse.reducer_name reducer of
       SOME name => Lib.mem name nms
     | NONE => false
 fun filter_dprocs_by_names nms = List.filter (not o dphas_name_from nms)
@@ -873,22 +856,16 @@ fun delete_exclusions (excls : rule_exclusion list) (ss as SS s) =
     if null excls then ss
     else
       let
+        val patterns = map #pattern excls
         val matcher = ref NONE
         fun matches thy name =
           case !matcher of
               SOME match => match thy name
             | NONE =>
-                let val match =
-                  prepare_entry_name_match (map #pattern excls)
+                let val match = prepare_entry_name_match patterns
                 in matcher := SOME match; match thy name end
-        fun retained (nm, _) =
-          let
-            val (thy, name) =
-              case nm of NONE => (NONE, "<anonymous>")
-                       | SOME {Thy,Name} => (SOME Thy, Name)
-          in
-            not (matches thy ("rewrite:" ^ name))
-          end
+        val excluded_source = prepare_source_name_match patterns
+        fun retained (nm, _) = not (excluded_source nm)
       in
         let
           val initial_net =
@@ -1017,7 +994,7 @@ fun upd_loopers f (s:strategy_data) : strategy_data =
     {loopers = loopers, unsafe_solvers = #unsafe_solvers s,
      safe_solvers = #safe_solvers s, subgoaler = #subgoaler s,
      cond_depth = #cond_depth s, term_ord = #term_ord s,
-     excl_loopers = #excl_loopers s}
+     excl_splits = #excl_splits s}
   end
 fun upd_unsafe_solvers f (s:strategy_data) : strategy_data =
   let val unsafe_solvers = f (#unsafe_solvers s)
@@ -1025,7 +1002,7 @@ fun upd_unsafe_solvers f (s:strategy_data) : strategy_data =
     {loopers = #loopers s, unsafe_solvers = unsafe_solvers,
      safe_solvers = #safe_solvers s, subgoaler = #subgoaler s,
      cond_depth = #cond_depth s, term_ord = #term_ord s,
-     excl_loopers = #excl_loopers s}
+     excl_splits = #excl_splits s}
   end
 fun upd_safe_solvers f (s:strategy_data) : strategy_data =
   let val safe_solvers = f (#safe_solvers s)
@@ -1033,7 +1010,7 @@ fun upd_safe_solvers f (s:strategy_data) : strategy_data =
     {loopers = #loopers s, unsafe_solvers = #unsafe_solvers s,
      safe_solvers = safe_solvers, subgoaler = #subgoaler s,
      cond_depth = #cond_depth s, term_ord = #term_ord s,
-     excl_loopers = #excl_loopers s}
+     excl_splits = #excl_splits s}
   end
 fun upd_subgoaler f (s:strategy_data) : strategy_data =
   let val subgoaler = f (#subgoaler s)
@@ -1041,7 +1018,7 @@ fun upd_subgoaler f (s:strategy_data) : strategy_data =
     {loopers = #loopers s, unsafe_solvers = #unsafe_solvers s,
      safe_solvers = #safe_solvers s, subgoaler = subgoaler,
      cond_depth = #cond_depth s, term_ord = #term_ord s,
-     excl_loopers = #excl_loopers s}
+     excl_splits = #excl_splits s}
   end
 fun upd_cond_depth f (s:strategy_data) : strategy_data =
   let val cond_depth = f (#cond_depth s)
@@ -1049,7 +1026,7 @@ fun upd_cond_depth f (s:strategy_data) : strategy_data =
     {loopers = #loopers s, unsafe_solvers = #unsafe_solvers s,
      safe_solvers = #safe_solvers s, subgoaler = #subgoaler s,
      cond_depth = cond_depth, term_ord = #term_ord s,
-     excl_loopers = #excl_loopers s}
+     excl_splits = #excl_splits s}
   end
 fun upd_term_ord f (s:strategy_data) : strategy_data =
   let val term_ord = f (#term_ord s)
@@ -1057,15 +1034,15 @@ fun upd_term_ord f (s:strategy_data) : strategy_data =
     {loopers = #loopers s, unsafe_solvers = #unsafe_solvers s,
      safe_solvers = #safe_solvers s, subgoaler = #subgoaler s,
      cond_depth = #cond_depth s, term_ord = term_ord,
-     excl_loopers = #excl_loopers s}
+     excl_splits = #excl_splits s}
   end
-fun upd_excl_loopers f (s:strategy_data) : strategy_data =
-  let val excl_loopers = f (#excl_loopers s)
+fun upd_excl_splits f (s:strategy_data) : strategy_data =
+  let val excl_splits = f (#excl_splits s)
   in
     {loopers = #loopers s, unsafe_solvers = #unsafe_solvers s,
      safe_solvers = #safe_solvers s, subgoaler = #subgoaler s,
      cond_depth = #cond_depth s, term_ord = #term_ord s,
-     excl_loopers = excl_loopers}
+     excl_splits = excl_splits}
   end
 
 fun fupdhistory f (SS s) =
@@ -1130,10 +1107,6 @@ local
           | entry::rest => entry::merge pending rest
     in merge pending installed end
 
-  fun long_batch 0 _ = true
-    | long_batch _ [] = false
-    | long_batch n (_::rest) = long_batch (n - 1) rest
-
   fun group_updates batch installed =
     let
       (* Replacing the same ID leaves its first position intact. Grouping a
@@ -1149,7 +1122,7 @@ in
   fun update_loopers [] installed = installed
     | update_loopers [looper] installed = update_looper (looper,installed)
     | update_loopers batch installed =
-        if long_batch 65 batch then group_updates batch installed
+        if at_least 65 batch then group_updates batch installed
         else List.foldl update_looper installed batch
 end
 
@@ -1210,9 +1183,6 @@ fun add_solvers [] solvers = solvers
                 gather rest room added
               else if room = 0 then add_indexed added batch
               else gather rest (room - 1) (solver::added)
-        fun short _ [] = true
-          | short 0 _ = false
-          | short n (_::rest) = short (n - 1) rest
         fun skip_installed
               (batch as (solver : Traverse.ssolver)::rest)
               ((installed : Traverse.ssolver)::more) =
@@ -1223,7 +1193,7 @@ fun add_solvers [] solvers = solvers
         case skip_installed batch solvers of
             [] => solvers
           | [solver] => add_solver (solver,solvers)
-          | rest => gather rest (if short 64 rest then 64 else 8) []
+          | rest => gather rest (if at_least 65 rest then 8 else 64) []
       end
 
 fun dedup_solvers solvers = add_solvers solvers []
@@ -1265,9 +1235,8 @@ fun apply_strategy_event event =
        | SET_SUBGOALER_EVENT subgoaler => upd_subgoaler (K subgoaler)
        | SET_COND_DEPTH_EVENT cond_depth => upd_cond_depth (K cond_depth)
        | SET_TERM_ORD_EVENT term_ord => upd_term_ord (K term_ord)
-       | EXCLUDE_LOOPER_EVENT display =>
-           upd_excl_loopers (fn excl => Binaryset.add (excl,display))
-       | SET_EXCL_LOOPERS_EVENT excl => upd_excl_loopers (K excl)
+       | EXCLUDE_LOOPER_EVENT target =>
+           upd_excl_splits (fn excl => Binaryset.add (excl,target))
        | SET_STRATEGY_EVENT strategy => K strategy)
 
 fun strategy_op event ss =
@@ -1304,34 +1273,37 @@ fun del_looper name ss =
 fun remove_solver name ss =
   if has_solver name ss then strategy_op (REMOVE_SOLVER_EVENT name) ss else ss
 
-fun split_looper_id name th =
-  (SplitLooper (splitLib.is_asm_split th),name)
-
-fun split_looper_display name th =
-  (if splitLib.is_asm_split th then "split_asm " else "split ") ^ name
-
+(* The rule is analysed, and a malformed one rejected, here. *)
 fun add_split th =
-  let val name = splitLib.split_thm_name th
-      val (kind,_) = split_looper_id name th
+  let
+    val rule = splitLib.analyse_rule th
+    val tac = splitLib.SPLIT_RULE_TAC [rule]
   in
     strategy_op
       (ADD_LOOPER_EVENT
         (LooperEntry
-          {kind=kind, name=name,
-           apply=K (splitLib.SPLIT_TAC [th])}))
+          {kind=SplitLooper (splitLib.is_asm_rule rule),
+           name=splitLib.split_thm_name th, apply=K tac}))
   end
 
 fun strip_namespace prefix = Lib.total (Lib.unprefix prefix)
 
+(* The split rule a split looper's display names: [looper_display] read
+   back. *)
+fun split_display_rule display =
+  case strip_namespace "split " display of
+      SOME name => SOME (false,name)
+    | NONE =>
+        case strip_namespace "split_asm " display of
+            SOME name => SOME (true,name)
+          | NONE => NONE
+
 fun del_split name ss =
   let
     val ids =
-      case strip_namespace "split " name of
-          SOME base => [(SplitLooper false,base)]
-        | NONE =>
-          case strip_namespace "split_asm " name of
-              SOME base => [(SplitLooper true,base)]
-            | NONE => [(SplitLooper false,name),(SplitLooper true,name)]
+      case split_display_rule name of
+          SOME (asm,base) => [(SplitLooper asm,base)]
+        | NONE => [(SplitLooper false,name),(SplitLooper true,name)]
   in
     List.foldl (fn (id,result) => del_looper_id_quiet id result) ss ids
   end
@@ -1349,10 +1321,9 @@ in
     let
       val old = get ()
       fun reset () = ThreadLocal.set (current, old)
-      val () = ThreadLocal.set (current, SOME ctxt)
-      val result = tac g ctxt handle e => (reset (); raise e)
     in
-      reset (); result
+      ThreadLocal.set (current, SOME ctxt);
+      Portable.finally reset (fn () => tac g ctxt) ()
     end
 end
 
@@ -1367,27 +1338,26 @@ fun split_context () =
    in. *)
 fun splitter_looper ss (asms, goal) ctxt =
   let
-    val excluded = #excl_loopers (strategy_of ss)
+    val excluded = #excl_splits (strategy_of ss)
     val unfiltered = Binaryset.isEmpty excluded
-    fun enabled name = not (Binaryset.member (excluded, name))
-    fun enabled_named (name, th) = enabled (split_looper_display name th)
-    val named = splitLib.named_split_thms_of ctxt
+    fun enabled target = not (Binaryset.member (excluded, target))
+    fun enabled_named (name, rule) =
+      enabled (SplitRule (splitLib.is_asm_rule rule, name))
+    val named = splitLib.named_split_rules_of ctxt
     val persistent =
       map #2 (if unfiltered then named else List.filter enabled_named named)
     fun type_enabled ty =
-      let
-        val {Thy,Tyop,...} = dest_thy_type ty
-        val full = KernelSig.name_toString {Thy=Thy, Name=Tyop}
+      let val {Thy,Tyop,...} = dest_thy_type ty
       in
-        enabled ("split.case " ^ full) andalso
-        enabled ("split.case " ^ Tyop)
+        enabled (CaseType Tyop) andalso
+        enabled (CaseType (KernelSig.name_toString {Thy=Thy, Name=Tyop}))
       end
     val groups = splitLib.goal_split_rule_groups_of ctxt (goal :: asms)
     val datatype_rules =
       List.concat (map #2
         (if unfiltered then groups else List.filter (type_enabled o #1) groups))
   in
-    splitLib.SPLIT_TAC (persistent @ datatype_rules) (asms, goal) ctxt
+    splitLib.SPLIT_RULE_TAC (persistent @ datatype_rules) (asms, goal) ctxt
   end
 
 val cases_simp =
@@ -1408,32 +1378,20 @@ datatype exclusion_target =
     ExcludeRule of rule_exclusion
   | ExcludeLooper of looper_kind * string
   | ExcludeSolver of string
-  | ExcludeSplits of string list
+  | ExcludeSplits of (bool * string) list
   | ExcludeCase of string
 
-(* Membership in the split and case display spaces, rather than the lists
+(* Membership in the split rules and case splits, rather than the lists
    themselves: ExclX asks these questions, and enumerating the case
-   displays means walking all of [TypeBase.elts()].  The display prefix
-   settles almost every name before either store is touched. *)
-fun split_display_exists ss display =
-  (String.isPrefix "split " display orelse
-   String.isPrefix "split_asm " display) andalso
-  let
-    fun is_local (entry as LooperEntry {kind=SplitLooper _,...}) =
-          looper_display entry = display
-      | is_local _ = false
-    fun is_persistent (name,th) = split_looper_display name th = display
-  in
-    List.exists is_local (#loopers (strategy_of ss)) orelse
-    List.exists is_persistent (splitLib.named_split_thms_of (split_context ()))
-  end
+   splits means walking all of [TypeBase.elts()]. *)
+fun split_rule_exists ss (asm,name) =
+  has_looper_id (SplitLooper asm,name) ss orelse
+  List.exists
+    (fn (name',rule) => name' = name andalso splitLib.is_asm_rule rule = asm)
+    (splitLib.named_split_rules_of (split_context ()))
 
-val case_prefix = "split.case "
-
-fun case_display_exists display =
-  String.isPrefix case_prefix display andalso
+fun case_type_exists wanted =
   let
-    val wanted = String.extract (display,String.size case_prefix,NONE)
     (* Compare the common qualified spelling without building a string for
        each entry. Type names can contain dollar signs themselves. *)
     val qualified =
@@ -1452,10 +1410,11 @@ fun case_display_exists display =
     List.exists names (TypeBase.elts_of (split_context ()))
   end
 
-(* Only ExclX resolves targets. Bare names first use simpLib's rule
-   reading; only when that matches nothing do they fall through to the
-   strategy targets. Multiple strategy kinds are ambiguous. Unlike literal
-   Excl, an explicit extended exclusion with no target is an error. *)
+(* Only ExclX resolves targets. Bare names are first read as rule names
+   by [munge_simpset_name]; only when that matches nothing do they fall
+   through to the strategy targets. Multiple strategy kinds are ambiguous.
+   Unlike literal Excl, an explicit extended exclusion with no target is
+   an error. *)
 fun no_target original =
   raise ERR ("process_tags", "ExclX did not match " ^ original)
 
@@ -1503,21 +1462,18 @@ fun resolve_exclusion {pending} ss original =
               case strip_namespace "split:" original of
                   SOME name =>
                     let
-                      val candidates = ["split " ^ name,"split_asm " ^ name]
+                      val candidates = [(false,name),(true,name)]
                     in
-                      if List.exists (split_display_exists ss) candidates
+                      if List.exists (split_rule_exists ss) candidates
                       then SOME (ExcludeSplits candidates)
                       else no_target original
                     end
                 | NONE =>
                   case strip_namespace "case:" original of
                       SOME name =>
-                        let val display = case_prefix ^ name
-                        in
-                          if case_display_exists display
-                          then SOME (ExcludeCase display)
-                          else no_target original
-                        end
+                        if case_type_exists name
+                        then SOME (ExcludeCase name)
+                        else no_target original
                     | NONE =>
                       let
                         fun other_targets () =
@@ -1528,10 +1484,17 @@ fun resolve_exclusion {pending} ss original =
                                else []) @
                               (if has_solver original ss
                                then [ExcludeSolver original] else []) @
-                              (if split_display_exists ss original
-                               then [ExcludeSplits [original]] else []) @
-                              (if case_display_exists original
-                               then [ExcludeCase original] else [])
+                              (case split_display_rule original of
+                                   SOME rule =>
+                                     if split_rule_exists ss rule
+                                     then [ExcludeSplits [rule]] else []
+                                 | NONE =>
+                                   case strip_namespace "split.case "
+                                                        original of
+                                       SOME name =>
+                                         if case_type_exists name
+                                         then [ExcludeCase name] else []
+                                     | NONE => [])
                           in
                             case optional_target original targets of
                                 NONE => no_target original
@@ -1555,29 +1518,17 @@ fun resolve_exclusion {pending} ss original =
                       end
   end
 
-fun exclude_split_display (display,ss) =
-  let
-    (* A split display names a single looper id. *)
-    val without_local =
-      case List.find
-             (fn entry as LooperEntry {kind=SplitLooper _,...} =>
-                   looper_display entry = display
-               | _ => false)
-             (#loopers (strategy_of ss)) of
-          SOME (LooperEntry {kind,name,...}) =>
-            strategy_op (DEL_LOOPER_EVENT (kind,name)) ss
-        | NONE => ss
-  in
-    strategy_op (EXCLUDE_LOOPER_EVENT display) without_local
-  end
+fun exclude_split_rule (rule as (asm,name),ss) =
+  strategy_op (EXCLUDE_LOOPER_EVENT (SplitRule rule))
+    (del_looper_id_quiet (SplitLooper asm,name) ss)
 
 fun apply_exclusion (target,ss) =
   case target of
       ExcludeRule excl => delete_exclusions [excl] ss
     | ExcludeLooper id => strategy_op (DEL_LOOPER_EVENT id) ss
     | ExcludeSolver solver => strategy_op (REMOVE_SOLVER_EVENT solver) ss
-    | ExcludeSplits displays => List.foldl exclude_split_display ss displays
-    | ExcludeCase display => strategy_op (EXCLUDE_LOOPER_EVENT display) ss
+    | ExcludeSplits rules => List.foldl exclude_split_rule ss rules
+    | ExcludeCase name => strategy_op (EXCLUDE_LOOPER_EVENT (CaseType name)) ss
 
 datatype exclusion_request = LiteralExclusion of string
                            | ExtendedExclusion of string
@@ -1865,7 +1816,7 @@ fun mk_tactic_solver (name,tac) =
              | UNBOUNDED => false
    in (plain,rules,List.all owns rules) end
 
- (* Preserve simpLib's ++ schedule: decode every ordinary tag, derive all
+ (* Compile in stages: decode every ordinary tag, derive all
     AC rules, run every rewrite maker, and only then make conversions.
     Carry origins through these stages without allocating new tokens. *)
  fun compile_frag_native event mk_rewrs ac rewrs =
@@ -2004,7 +1955,7 @@ fun mk_tactic_solver (name,tac) =
            in List.mapPartial own_view views
            end
        | AvailableSources =>
-           if isSome native_override andalso many_source_queries views then
+           if isSome native_override andalso at_least 4 views then
              let
                (* Replay also considers ambient sources when a view's
                   own source is missing or has changed. *)
@@ -2609,12 +2560,10 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
       andalso not (ListPair.allEq same_view
         (active_views_of (#history old) (#native_sources old),
          active_views_of (#history current) (#native_sources current)))
-    fun same_prepared (NONE,NONE) = true
-      | same_prepared (SOME (a:prepared_native),SOME (b:prepared_native)) =
-          Portable.pointer_eq (#rules a,#rules b)
-      | same_prepared _ = false
+    fun same_rules (a : prepared_native) (b : prepared_native) =
+      Portable.pointer_eq (#rules a,#rules b)
     fun same_structure (ADDFRAG (_,a,p,_),ADDFRAG (_,b,q,_)) =
-          a = b andalso same_prepared (p,q)
+          a = b andalso Portable.option_eq same_rules p q
       | same_structure (a,b) = Portable.pointer_eq (a,b)
     fun only [] _ = []
       | only convs [] = convs
@@ -2638,14 +2587,13 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
     val changed = only old_convs new_convs @ only new_convs old_convs
     val old_strategy = #strategy old
     val new_strategy = #strategy current
-    fun same_option (NONE,NONE) = true
-      | same_option (SOME a,SOME b) = Portable.pointer_eq (a,b)
-      | same_option _ = false
+    fun same a b = Portable.pointer_eq (a,b)
     val strategy_changed =
       #cond_depth old_strategy <> #cond_depth new_strategy orelse
-      not (same_option
-        (#subgoaler old_strategy,#subgoaler new_strategy)) orelse
-      not (same_option (#term_ord old_strategy,#term_ord new_strategy)) orelse
+      not (Portable.option_eq same
+        (#subgoaler old_strategy) (#subgoaler new_strategy)) orelse
+      not (Portable.option_eq same
+        (#term_ord old_strategy) (#term_ord new_strategy)) orelse
       not (ListPair.allEq Portable.pointer_eq
         (#unsafe_solvers old_strategy,#unsafe_solvers new_strategy))
     val rebuild =
@@ -2687,9 +2635,54 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
      (* Finish the rewrite makers before constructing any conversions. *)
      compile_rewrites name (List.concat (map mk_rewrs prepared))
 
+ (* The context rewrites of a theorem are a function of the theorem and
+    of the rewrite maker, and a theorem whose only hypothesis is its
+    untagged conclusion is ASSUME of that conclusion.  A context memo
+    keeps them for such theorems only, by conclusion, and serves one
+    rewrite maker.  A bounded rewrite counts its uses in its conversion,
+    so rewrites are kept only when none of them is bounded. *)
+ type 'a context_memo = (term, term * 'a) Redblackmap.dict ref
+
+ fun new_context_memo () : 'a context_memo =
+   ref (Redblackmap.mkDict Term.compare)
+
+ (* The rewrites of th made with mk_rewrs, given to compile, and kept in
+    rws when they can be reused *)
+ fun memo_context_rules compile (rws : 'a context_memo) mk_rewrs th : 'a =
+   let
+     val t = concl th
+     val hyps = hypset th
+     fun unbounded (_, UNBOUNDED) = true
+       | unbounded _ = false
+     fun derive () =
+       let
+         val rwts = mk_rewrs (dest_tagged_rewrite th)
+         val cds = compile rwts
+       in
+         if List.all unbounded rwts then
+           rws := Redblackmap.insert (!rws, t, (t, cds))
+         else ();
+         cds
+       end
+   in
+     if HOLset.numItems hyps = 1 andalso Tag.isEmpty (Thm.tag th)
+        andalso HOLset.foldl
+          (fn (h,_) => Portable.pointer_eq (h,t)) false hyps then
+       case Redblackmap.peek (!rws, t) of
+           SOME (t', cds) =>
+             if Portable.pointer_eq (t', t) then cds else derive ()
+         | NONE => derive ()
+     else compile (mk_rewrs (dest_tagged_rewrite th))
+   end
+
+ val compile_context = compile_rewrites "rewrite: from context"
+ fun delay_compile_context rwts = Susp.delay (fn () => compile_context rwts)
+
  (* Both extension projections use this setup once. Collectors
-    continue compiling facts at their original consumption stage. *)
- fun rewriter_context_for_ss_prepared
+    continue compiling facts at their original consumption stage.  With
+    a context memo, the rewrites of a context theorem kept there are
+    reused. *)
+ fun rewriter_context_for_ss_prepared memo
        (SS{mk_rewrs,initial_net,...}) prepared = let
    val prepared_net =
      net_add_convs initial_net
@@ -2701,7 +2694,22 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
    in
      CONVNET (net_add_convs net data)
    end
-   in {initial=CONVNET prepared_net,addcontext=addcontext} end;
+   (* All the rewrite makers run before any conversion is compiled, as in
+      context_convdata *)
+   fun memo_addcontext rws (context,thms) = let
+     val net = context_net context
+     val rules =
+       map (memo_context_rules delay_compile_context rws mk_rewrs) thms
+     val data = List.concat (map Susp.force rules)
+   in
+     CONVNET (net_add_convs net data)
+   end
+   in
+     {initial=CONVNET prepared_net,
+      addcontext=case memo of
+                     NONE => addcontext
+                   | SOME rws => memo_addcontext rws}
+   end;
 
  fun legacy_rewriter {initial,addcontext} = let
    fun apply {solver,conv,context,stack,relation} tm = let
@@ -2714,11 +2722,10 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
         {name=SOME "rewriter_for_ss", addcontext=addcontext,
          apply=apply, initial=initial} end;
 
- fun legacy_rewriter_for_ss_prepared ss prepared =
-   legacy_rewriter (rewriter_context_for_ss_prepared ss prepared)
-
- fun configured_rewriter_for_ss_prepared check_abort traversal ss prepared = let
-   val {initial,addcontext} = rewriter_context_for_ss_prepared ss prepared
+ fun configured_rewriter_for_ss_prepared check_abort traversal memo ss
+       prepared = let
+   val {initial,addcontext} =
+     rewriter_context_for_ss_prepared memo ss prepared
    exception PolicyAbort of exn
    fun apply {solver,conv,context,stack,cond_depth,term_ord,relation} tm = let
      val net = context_net context
@@ -2755,7 +2762,7 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
          initial=initial}
    end;
 
- fun configured_traversedata_for_ss_prepared check_abort traversal
+ fun configured_traversedata_for_ss_prepared check_abort traversal memo
        (ss as (SS ssdata)) (prepared : prepared_rewrites)
        : Traverse.traverse_data =
    let
@@ -2765,7 +2772,7 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
        else map (Traverse.addctxt (source_thms prepared)) existing_dprocs
    in
       {rewriters=[configured_rewriter_for_ss_prepared
-                    check_abort traversal ss prepared],
+                    check_abort traversal memo ss prepared],
        dprocs=dprocs,
        relation= boolSyntax.equality,
        travrules= #travrules ssdata,
@@ -2775,8 +2782,8 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
  (* The tracked default projection omits traversal-strategy settings and
     forwards extension decision procedures unchanged. Both projections share
     installed matchers and their actual controls; neither promotes a set. *)
- fun default_traversedata_for_ss (ss as SS data) : Traverse.traverse_data =
-   {rewriters=[legacy_rewriter_for_ss_prepared ss []],
+ fun traversedata_for_ss (ss as SS data) : Traverse.traverse_data =
+   {rewriters=[legacy_rewriter (rewriter_context_for_ss_prepared NONE ss [])],
     dprocs= #dprocs data, relation=boolSyntax.equality,
     travrules= #travrules data, limit= #limit data};
 
@@ -2791,15 +2798,19 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
        term_ord= #term_ord strategy}
    end;
 
- fun xtraversedata_with_abort check_abort traversal ss prepared
+ fun xtraversedata_with_memo check_abort traversal memo ss prepared
        : Traverse.xtraverse_data =
-   (configured_traversedata_for_ss_prepared check_abort traversal ss prepared,
+   (configured_traversedata_for_ss_prepared check_abort traversal memo ss
+      prepared,
     traverseconfig_for_ss ss);
+
+ fun xtraversedata_with_abort check_abort traversal ss prepared =
+   xtraversedata_with_memo check_abort traversal NONE ss prepared;
 
  fun xtraversedata_for_ss_prepared traversal ss prepared =
    xtraversedata_with_abort (fn () => ()) traversal ss prepared;
 
- (* As default_traversedata_for_ss, making the rewrites of each context
+ (* As traversedata_for_ss, making the rewrites of each context
     theorem with convdata *)
  fun traversedata_with convdata (SS data) : Traverse.traverse_data =
    let
@@ -2817,7 +2828,6 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
       travrules= #travrules data, limit= #limit data}
    end;
 
- fun traversedata_for_ss ss = default_traversedata_for_ss ss;
  fun xtraversedata_for_ss ss = xtraversedata_for_ss_prepared ParentFirst ss [];
 
  fun SIMP_QCONV_WITH_XDATA traversal xdata reducer_context solver_context =
@@ -3020,48 +3030,22 @@ fun SIMP_CONV ss l tm =
   end;
 
 (* Policy HOL_ERR is an abort, not a failed rewrite/eta candidate. The
-   traversal and native ETA entry must share this guard. Scope it per call,
-   restoring an enclosing failure even when a callback reenters a saved
-   preparation. Pretests need the same lifetime, but no quota changes. *)
-fun protect_child_first_callback failure callback argument =
-  case !failure of
-      SOME e => raise e
-    | NONE => callback argument
-        handle e => (failure := SOME e; raise e)
-
-fun check_child_first_abort failure () =
-  case !failure of NONE => () | SOME e => raise e
-
-fun with_child_first_callbacks failure operation argument =
-  let
-    val previous = !failure
-    fun run argument =
-      let
-        val _ = failure := NONE
-        val result = operation argument
-      in case !failure of NONE => result | SOME e => raise e end
-      handle e =>
-        (case !failure of NONE => raise e | SOME original => raise original)
-  in
-    Portable.finally (fn () => failure := previous) run argument
-  end
-
+   traversal and native ETA entry must share this guard (see
+   Traverse.protect_callback). Scope it per call, restoring an enclosing
+   failure even when a callback reenters a saved preparation. Pretests
+   need the same lifetime, but no quota changes. *)
 fun SIMP_CONV_CHILD_FIRST
       (policy : Traverse.child_first_policy) ss l tm =
   let
     val (ss', l') = process_tags ss l
     val failure = ref (NONE : exn option)
-    val policy =
-      {charge=protect_child_first_callback failure (#charge policy),
-       keep_abstraction=
-         protect_child_first_callback failure (#keep_abstraction policy)}
+    val policy = Traverse.protect_policy failure policy
+    val check_abort = Traverse.check_callback_abort failure
   in
-    with_child_first_callbacks failure
+    Traverse.with_callbacks failure
       (TRY_CONV
-        (Traverse.CHILD_FIRST_WITH_ABORT
-           (check_child_first_abort failure) NONE policy
-           (xtraversedata_with_abort (check_child_first_abort failure)
-              (ChildFirst policy) ss' [])
+        (Traverse.CHILD_FIRST_WITH_ABORT check_abort NONE policy
+           (xtraversedata_with_abort check_abort (ChildFirst policy) ss' [])
            {reducer_context=l',solver_context=[]})) tm
   end;
 
@@ -3069,13 +3053,10 @@ fun prepare_child_first_with_observer observer
       (policy : Traverse.child_first_policy) (ss as SS data) =
   let
     val callback_failure = ref (NONE : exn option)
-    fun protected callback argument =
-      protect_child_first_callback callback_failure callback argument
-    val policy =
-      {charge=protected (#charge policy),
-       keep_abstraction=protected (#keep_abstraction policy)}
-    val observer = Option.map protected observer
-    val check_abort = check_child_first_abort callback_failure
+    val policy = Traverse.protect_policy callback_failure policy
+    val observer =
+      Option.map (Traverse.protect_callback callback_failure) observer
+    val check_abort = Traverse.check_callback_abort callback_failure
     val xdata = xtraversedata_with_abort check_abort (ChildFirst policy) ss []
     val bounds = Ho_Net.fold'
       (fn ({configured={bound,...},...} : net_conv_info) => fn found =>
@@ -3087,12 +3068,12 @@ fun prepare_child_first_with_observer observer
         fun restore () = List.app (fn (r, n) => r := n) saved
         fun run argument =
           (List.app (fn (r, declared) => r := declared) bounds;
-           with_child_first_callbacks callback_failure conversion argument)
+           Traverse.with_callbacks callback_failure conversion argument)
       in
         Portable.finally restore run tm
       end
     val scoped =
-      if null bounds then with_child_first_callbacks callback_failure
+      if null bounds then Traverse.with_callbacks callback_failure
       else with_bounds
     fun traversal premises =
       Traverse.CHILD_FIRST_WITH_ABORT check_abort observer policy xdata
@@ -3144,7 +3125,7 @@ fun prepare_child_first_with_observer observer
     {normalize = fn premises => scoped (observed (child premises)),
      arguments = fn premises => scoped (observed
        (Traverse.NORMALIZE_ARGUMENTS policy (child premises))),
-     may_reduce_arguments = with_child_first_callbacks callback_failure
+     may_reduce_arguments = Traverse.with_callbacks callback_failure
        (fn tm => opaque orelse arguments_reducible tm)}
   end;
 
@@ -3220,15 +3201,6 @@ fun simp_conv_with_xdata traversal xdata reducer_context solver_context =
   TRY_CONV
     (SIMP_QCONV_WITH_XDATA traversal xdata reducer_context solver_context)
 
-fun first_tactic enabled apply entries =
-  let
-    fun first [] g ctxt = NO_TAC g ctxt
-      | first (entry::rest) g ctxt =
-          if enabled entry then
-            (apply entry g ctxt handle HOL_ERR _ => first rest g ctxt)
-          else first rest g ctxt
-  in first entries end
-
 fun final_solver_tac traversal xdata (mode : simp_mode) ss
       reducer_context solver_context =
   let
@@ -3253,24 +3225,24 @@ fun final_solver_tac traversal xdata (mode : simp_mode) ss
              (simp_conv_with_xdata traversal xdata
                 reducer_context solver_context)}
       in
-        first_tactic (K true) (solve_with prover_ctxt) solvers g ctxt
+        MAP_FIRST (solve_with prover_ctxt) solvers g ctxt
       end
   end
 
 fun looper_tac ss =
   let
     val s = strategy_of ss
-    (* Suppression displays belong to the split/case namespaces, not to
-       ordinary user loopers that happen to have the same literal name. *)
+    (* Exclusions name split rules; an ordinary looper is deleted
+       instead. *)
     fun enabled (LooperEntry {kind=OrdinaryLooper,...}) = true
-      | enabled entry =
-          not (Binaryset.member (#excl_loopers s,looper_display entry))
+      | enabled (LooperEntry {kind=SplitLooper asm,name,...}) =
+          not (Binaryset.member (#excl_splits s,SplitRule (asm,name)))
     (* A looper raising UNCHANGED declines the goal *)
     fun apply (LooperEntry {apply,...}) g ctxt =
       apply ss g ctxt
       handle Conv.UNCHANGED => NO_TAC g ctxt
   in
-    first_tactic enabled apply (#loopers s)
+    MAP_FIRST apply (List.filter enabled (#loopers s))
   end
 
 (* Charges the limit only when a looper applies *)
@@ -3347,12 +3319,9 @@ fun with_child_first_policy (policy : Traverse.child_first_policy) tac
       g ctxt =
   let
     val failure = ref (NONE : exn option)
-    val policy =
-      {charge=protect_child_first_callback failure (#charge policy),
-       keep_abstraction=
-         protect_child_first_callback failure (#keep_abstraction policy)}
+    val policy = Traverse.protect_policy failure policy
   in
-    with_child_first_callbacks failure
+    Traverse.with_callbacks failure
       (fn (g, ctxt) => tac (ChildFirst policy) g ctxt) (g, ctxt)
   end
 
@@ -3362,8 +3331,10 @@ fun GEN_SIMP_TAC_CHILD_FIRST policy mode ss ths =
       (fn ss => xtraversedata_for_ss_prepared traversal ss []) [] mode ss
       ths)
 
-(* Plain tactic entry points retain simpLib's marker processing and pass
-   schedule unless the invocation opts into a traversal strategy. *)
+(* Plain tactic entry points process markers with
+   [markerLib.process_taclist_then] and rewrite with [SIMP_CONV], unless
+   the simpset or an argument sets a traversal strategy; then they use
+   [GEN_SIMP_TAC]. *)
 fun strategy_free ss ths =
   let
     val s = strategy_of ss
@@ -3477,42 +3448,13 @@ fun popper_of (cfg : simptac_config) =
     if #oldestfirst cfg then pop_last_assum else pop_assum
 
 (* SIMP_RULE ss l, with the context rewrites of each assumption in l
-   derived once per `rws` and reused.  They are a function of the theorem,
-   and a theorem whose only hypothesis is its untagged conclusion is
-   ASSUME of that conclusion, so they are kept for such theorems only,
-   by conclusion, and only while process_tags leaves ss as it is.  A
-   bounded rewrite counts its uses in its conversion, so rewrites are kept
-   only when none of them is bounded.  Only for a simpset whose
-   conversions have no settings (plain_conversions). *)
+   kept in the context memo `rws` and reused, while process_tags leaves ss
+   as it is.  Only for a simpset whose conversions have no settings
+   (plain_conversions). *)
 fun simp_rule_reusing rws ss l =
     let
-      val compile = compile_rewrites "rewrite: from context"
       fun convdata mk_rewrs th =
-          let
-            val t = concl th
-            val hyps = hypset th
-            fun unbounded (_, UNBOUNDED) = true
-              | unbounded _ = false
-            fun derive () =
-                let
-                  val rwts = mk_rewrs (dest_tagged_rewrite th)
-                  val cds = compile rwts
-                in
-                  if List.all unbounded rwts then
-                    rws := Redblackmap.insert (!rws, t, (t, cds))
-                  else ();
-                  cds
-                end
-          in
-            if HOLset.numItems hyps = 1 andalso Tag.isEmpty (Thm.tag th)
-               andalso HOLset.foldl
-                 (fn (h,_) => Portable.pointer_eq (h,t)) false hyps then
-              case Redblackmap.peek (!rws, t) of
-                  SOME (t', cds) =>
-                  if Portable.pointer_eq (t', t) then cds else derive ()
-                | NONE => derive ()
-            else compile (mk_rewrs (dest_tagged_rewrite th))
-          end
+          memo_context_rules compile_context rws mk_rewrs th
       fun conv tm =
           let
             val (ss', l') = process_tags ss l
@@ -3559,8 +3501,7 @@ fun psr0 (seen, rws) (cfg : simptac_config) ss =
     end
 
 fun new_memo () =
-    (ref (Redblackmap.mkDict Term.compare),
-     ref (Redblackmap.mkDict Term.compare))
+    (ref (Redblackmap.mkDict Term.compare), new_context_memo ())
 
 fun allasms0 memo cfg ss (g as (asl,_)) =
     ntac (length asl) (psr0 memo cfg ss) g
@@ -3737,12 +3678,11 @@ fun gen_global_simp_tac_with_bound traversal bound mode
                        (fn ths => (selected := ths; ALL_TAC))
                        (map concl context,target) ctxt
                    in !selected end
-               val (ss1,thl') = prepare_rewrite_arguments ss0 thl
-               val prepared = prepare_rewrites thl'
-               val solver_context = bound_context @ source_thms prepared
+               val (ss,thl') = prepare_rewrite_arguments ss0 thl
                (* Each local marker-adjusted simpset compiles these prepared
                   rules while retaining their invocation-wide controls. *)
-               val ss = ss1
+               val prepared = prepare_rewrites thl'
+               val solver_context = bound_context @ source_thms prepared
 
                fun strip_implications (g as (_,w)) ctxt =
                  if can boolSyntax.dest_imp_only w then
@@ -3769,11 +3709,15 @@ fun gen_global_simp_tac_with_bound traversal bound mode
                val traversal_cache = ref NONE
                fun traversal_state invocation_ss =
                  let
+                   (* The state keeps the context rewrites of the
+                      assumptions in a memo of its own, since the
+                      simpset's rewrite maker is part of the key *)
                    fun build () =
                      let
                        val data =
-                         xtraversedata_for_ss_prepared
-                           traversal invocation_ss prepared
+                         xtraversedata_with_memo (fn () => ()) traversal
+                           (SOME (new_context_memo ())) invocation_ss
+                           prepared
                      in
                        traversal_cache := SOME (invocation_ss,data);
                        data
@@ -3824,14 +3768,7 @@ fun gen_global_simp_tac_with_bound traversal bound mode
                  else
                    case root_rewrite_of (map ASSUME asl) w ctxt of
                        NONE => ALL_TAC goal ctxt
-                     | SOME eq =>
-                         let
-                           val _ = aconv (lhs (concl eq)) w orelse
-                             raise ERR ("GEN_GLOBAL_SIMP_TAC",
-                                        "bad root rewrite")
-                         in
-                           CONV_TAC (K eq) goal ctxt
-                         end
+                     | SOME eq => CONV_TAC (K eq) goal ctxt
 
                (* [outer] is a suffix of the assumption list and [assumed]
                   the matching suffix of its theorems, so that the scan
@@ -3843,7 +3780,7 @@ fun gen_global_simp_tac_with_bound traversal bound mode
                          val target = mk_imp (a,nested)
                        in
                          case root_rewrite_of assumed_rest target ctxt of
-                             SOME eq => SOME (count,target,eq)
+                             SOME eq => SOME (count,eq)
                            | NONE =>
                                find_rebuild target (rest,assumed_rest)
                                             (count + 1) ctxt
@@ -3878,9 +3815,7 @@ fun gen_global_simp_tac_with_bound traversal bound mode
                          | _ => false
                      fun continue next = then_annotated result next ctxt
                    in
-                     if not unchanged then
-                       continue (fixpoint ~1)
-                     else if #structural state then
+                     if not unchanged orelse #structural state then
                        continue (fixpoint ~1)
                      else if #last state > 0 then
                        continue (fixpoint (#last state))
@@ -3902,16 +3837,10 @@ fun gen_global_simp_tac_with_bound traversal bound mode
                and rebuild (goal as (asl,w)) ctxt =
                  case find_rebuild w (asl,map ASSUME asl) 1 ctxt of
                      NONE => ALL_TAC goal ctxt
-                   | SOME (count,target,eq) =>
-                       let
-                         val _ = aconv (lhs (concl eq)) target orelse
-                           raise ERR ("GEN_GLOBAL_SIMP_TAC",
-                                      "bad root rewrite")
-                       in
-                         (ntac count pop_head_mp THEN
-                          CONV_TAC (K eq) THEN strip_implications THEN
-                          fixpoint ~1) goal ctxt
-                       end
+                   | SOME (count,eq) =>
+                       (ntac count pop_head_mp THEN
+                        CONV_TAC (K eq) THEN strip_implications THEN
+                        fixpoint ~1) goal ctxt
              in
                if imp_premises then
                  root_first THEN strip_implications THEN fixpoint ~1
@@ -3997,8 +3926,6 @@ fun type_ssfrag ty =
 (* Pretty printers for ssfrags and simpsets                                  *)
 (*---------------------------------------------------------------------------*)
 
-val reducer_data = Traverse.reducer_data
-
 fun dest_convdata tcd  =
     let
       val {thypart,source,prepared,bound,legacy,
@@ -4013,7 +3940,7 @@ fun pp_text s = HOLPP.add_stringsz (s,UTF8.size s)
 fun pp_ssfrag (SSFRAG_CON {name,convs,rewrs,ac,views,dprocs,congs,
                          threaded_congs,...}) =
  let val convs = map dest_convdata convs
-     val dprocs = map (#name o reducer_data) dprocs
+     val dprocs = map Traverse.reducer_name dprocs
      val thm_blocks = [("Congruence rules",congs),
                        ("Threaded congruence rules",threaded_congs)]
      val ac = map #item ac

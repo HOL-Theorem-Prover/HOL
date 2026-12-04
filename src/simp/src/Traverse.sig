@@ -99,9 +99,7 @@ sig
     | CONTEXT_REDUCER of reducer_context_data
     | CONFIG_REDUCER of reducer_config_data
 
-  (* A reducer's data, in either form.  Nothing is applied. *)
-  val reducer_config_data : reducer -> reducer_config_data
-  val reducer_data : reducer -> reducer_context_data
+  val reducer_name : reducer -> string option
   (* A CONTEXT_REDUCER or CONFIG_REDUCER is given the default depth and
      term order *)
   val dest_reducer : reducer ->
@@ -190,10 +188,10 @@ sig
      contexts and given to the subgoaler and solvers; the solver_context
      theorems are given only to the subgoaler and solvers.
 
-     CHILD_FIRST_WITH_OBSERVER calls the observer on every term offered to
-     the reducers and to the side-condition solvers, even where they fail;
-     CHILD_FIRST_WITH_ABORT also calls the check before each step and
-     solver call.  ROOT_REWRITE applies the reducers at the root of the
+     CHILD_FIRST_WITH_ABORT calls the check before each step and solver
+     call, and the observer, if any, on every term offered to the
+     reducers and to the side-condition solvers, even where they fail.
+     ROOT_REWRITE_WITH_CONTEXT applies the reducers at the root of the
      term only; side conditions are still simplified by the full
      parent-first traversal.  Exceptions raised by a policy, an observer
      or a check propagate out of the traversal unchanged, even where a
@@ -229,16 +227,26 @@ sig
    val XTRAVERSE : xtraverse_data -> thm list -> conv
    val TRAVERSE_WITH_CONTEXT : traversal_policy -> xtraverse_data ->
        {reducer_context : thm list, solver_context : thm list} -> conv
-   val CHILD_FIRST_WITH_OBSERVER : (term -> unit) -> child_first_policy ->
-       xtraverse_data ->
-       {reducer_context : thm list, solver_context : thm list} -> conv
    val CHILD_FIRST_WITH_ABORT : (unit -> unit) -> (term -> unit) option ->
        child_first_policy -> xtraverse_data ->
        {reducer_context : thm list, solver_context : thm list} -> conv
-   val ROOT_REWRITE : xtraverse_data -> thm list -> conv
    val ROOT_REWRITE_WITH_CONTEXT : xtraverse_data ->
        {reducer_context : thm list, solver_context : thm list} -> conv
    val eta_argument : child_first_policy -> conv
    val NORMALIZE_ARGUMENTS : child_first_policy -> conv -> conv
+
+   (* Callbacks that keep their aborts.  protect_callback cell f runs f,
+      unless the cell holds an exception, which it raises; an exception
+      f raises is stored in the empty cell and raised.
+      check_callback_abort cell raises the stored exception, if any.
+      with_callbacks cell f x runs f x with the cell emptied, raises the
+      stored exception, if any, in place of f's result or exception, and
+      restores the cell's previous contents.  protect_policy protects
+      both functions of a policy. *)
+   val protect_callback : exn option ref -> ('a -> 'b) -> 'a -> 'b
+   val check_callback_abort : exn option ref -> unit -> unit
+   val with_callbacks : exn option ref -> ('a -> 'b) -> 'a -> 'b
+   val protect_policy : exn option ref -> child_first_policy ->
+                        child_first_policy
 
 end (* sig *)

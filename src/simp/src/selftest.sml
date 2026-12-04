@@ -673,10 +673,6 @@ val _ =
 val _ = let
   open Traverse
   fun child_first charge = {charge = charge, keep_abstraction = K false}
-  fun gives msg conv t want =
-      (tprint msg;
-       require_msg (check_result (fn th => rhs (concl th) ~~ want))
-                   thm_to_string (QCONV conv) t)
   val f = “f : 'a -> 'a” and g = “g : 'a -> 'a” and h = “h : 'a -> 'a”
   val x = “x : 'a” and a = “a : 'a” and b = “b : 'a”
   val Px = “(P : 'a -> bool) x”
@@ -702,25 +698,27 @@ val _ = let
          (fn t => (ignore (traversal t); NONE) handle e => SOME e)
          t)
 in
-  gives "Child-first traversal rewrites the argument first"
-        (SIMP_CONV_CHILD_FIRST (child_first (fn () => ()))
-           (ss [fg_rule, g_rule]) [])
-        “^f (^g ^x)” “^f ^b”;
-  gives "Root-only traversal rewrites the root once"
-        (ROOT_REWRITE (xtraversedata_for_ss (ss [h_rule, g_rule])) [])
-        “^h (^g ^x)” “^g (^g ^x)”;
-  gives "Solvers see solver-only context; reducers don't"
-        (TRAVERSE_WITH_CONTEXT ParentFirst
-           (xtraversedata_for_ss
-              (set_unsafe_solvers
-                 [{name = "context", solve = solve_from_context}]
-                 (ss [cond_rule])))
-           {reducer_context = [], solver_context = [ASSUME Px]})
-        “^Px /\ (^h ^x = ^a)” “^Px /\ (^b = ^a)”;
-  gives "Subgoaler proves a side condition"
-        (SIMP_CONV (set_subgoaler (fn _ => EQT_INTRO o ASSUME)
-                      (ss [cond_rule])) [])
-        “^h ^x” b;
+  convtest ("Child-first traversal rewrites the argument first",
+            QCONV (SIMP_CONV_CHILD_FIRST (child_first (fn () => ()))
+                     (ss [fg_rule, g_rule]) []),
+            “^f (^g ^x)”, “^f ^b”);
+  convtest ("Root-only traversal rewrites the root once",
+            QCONV (ROOT_REWRITE_WITH_CONTEXT
+                     (xtraversedata_for_ss (ss [h_rule, g_rule]))
+                     {reducer_context = [], solver_context = []}),
+            “^h (^g ^x)”, “^g (^g ^x)”);
+  convtest ("Solvers see solver-only context; reducers don't",
+            QCONV (TRAVERSE_WITH_CONTEXT ParentFirst
+                     (xtraversedata_for_ss
+                        (set_unsafe_solvers
+                           [{name = "context", solve = solve_from_context}]
+                           (ss [cond_rule])))
+                     {reducer_context = [], solver_context = [ASSUME Px]}),
+            “^Px /\ (^h ^x = ^a)”, “^Px /\ (^b = ^a)”);
+  convtest ("Subgoaler proves a side condition",
+            QCONV (SIMP_CONV (set_subgoaler (fn _ => EQT_INTRO o ASSUME)
+                                (ss [cond_rule])) []),
+            “^h ^x”, b);
   escapes "Child-first charge exception escapes the traversal" budget
           (SIMP_CONV_CHILD_FIRST (child_first (fn () => raise budget))
                                  (ss [g_rule]) [])
@@ -756,10 +754,6 @@ val _ = let
             (fn (gs, _) => ListPair.allEq (fn ((_, c), w) => c ~~ w)
                                           (gs, want)))
          goals_to_string (runtac (VALID tac)) g)
-  fun gives msg conv t want =
-      (tprint msg;
-       require_msg (check_result (fn th => rhs (concl th) ~~ want))
-                   thm_to_string (QCONV conv) t)
   val taut_ss =
       add_safe_solver (mk_tactic_solver ("taut", tautLib.TAUT_TAC)) bool_ss
   val contrapos = “(p ==> q) ==> ~q ==> ~p”
@@ -811,14 +805,15 @@ in
   leaves "ExclX solver: excludes a solver"
          (GEN_SIMP_TAC {safe = true} taut_ss [ExclX "solver:taut"])
          ([], contrapos) [contrapos];
-  gives "Side-condition depth 0 leaves conditional rewrites unused"
-        (SIMP_CONV (set_cond_depth 0 bool_ss)
-                   [cond_rule, ASSUME “(P:'a -> bool) b”])
-        “(f:'a -> 'a) b” “(f:'a -> 'a) b”;
-  gives "Term order decides permutative rewrites"
-        (SIMP_CONV (set_term_ord (fn (s, t) => Term.compare (t, s)) bool_ss)
-                   [CONJ_COMM])
-        (mk_conj(p, q)) (mk_conj(q, p));
+  convtest ("Side-condition depth 0 leaves conditional rewrites unused",
+            QCONV (SIMP_CONV (set_cond_depth 0 bool_ss)
+                             [cond_rule, ASSUME “(P:'a -> bool) b”]),
+            “(f:'a -> 'a) b”, “(f:'a -> 'a) b”);
+  convtest ("Term order decides permutative rewrites",
+            QCONV (SIMP_CONV (set_term_ord (fn (s, t) => Term.compare (t, s))
+                                           bool_ss)
+                             [CONJ_COMM]),
+            mk_conj(p, q), mk_conj(q, p));
   leaves "Split splits a conditional" (SIMP_TAC bool_ss [Split bool_split])
          ([], cond_goal) [split_goal];
   tprint "type_asm_split_of gives an assumption rule";
@@ -860,10 +855,10 @@ in
   leaves "ExclX excludes a case split by its display name"
          (SIMP_TAC (bool_ss ++ split_ss) [ExclX "split.case bool"])
          ([], cond_goal) [cond_goal];
-  gives "Threaded congruence rule"
-        (SIMP_CONV (bool_ss ++ threaded_cong_ss [threaded])
-                   [ASSUME “!y:'a. bnd y ==> (bdy y <=> bdy' y)”])
-        “?x:'a. bnd x /\ bdy x” “?x:'a. bnd x /\ bdy' x”;
+  convtest ("Threaded congruence rule",
+            QCONV (SIMP_CONV (bool_ss ++ threaded_cong_ss [threaded])
+                             [ASSUME “!y:'a. bnd y ==> (bdy y <=> bdy' y)”]),
+            “?x:'a. bnd x /\ bdy x”, “?x:'a. bnd x /\ bdy' x”);
   leaves "imp_premises moves premises to the assumptions"
          (GEN_GLOBAL_SIMP_TAC {safe = false} (global true false true)
                               bool_ss [])
@@ -906,9 +901,9 @@ in
     require_msg (check_result (null o fst)) goals_to_string
                 (runtac (child_first_global [whole])) ([], mk_imp (Qx, Rx))
   end;
-  gives "A rewrite bundle's bound is shared across calls"
-        (SIMP_CONV bundled_ss [] THENC SIMP_CONV bundled_ss []) TTp
-        “T /\ p”;
+  convtest ("A rewrite bundle's bound is shared across calls",
+            QCONV (SIMP_CONV bundled_ss [] THENC SIMP_CONV bundled_ss []),
+            TTp, “T /\ p”);
   let
     (* The Once allowance of once_ss is shared across its calls *)
     val once_ss =
@@ -920,11 +915,11 @@ in
     val fTpTq = “(f:bool -> bool -> bool) (T /\ p) (T /\ q)”
   in
     (* normalize uses the Once rewrite, then restores its one use *)
-    gives "Prepared conversions restore the Once count afterwards"
-          (normalize [] THENC SIMP_CONV once_ss []) TTp p;
+    convtest ("Prepared conversions restore the Once count afterwards",
+              QCONV (normalize [] THENC SIMP_CONV once_ss []), TTp, p);
     (* SIMP_CONV has used up the allowance; normalize starts afresh *)
-    gives "Each prepared normalize starts with the full Once allowance"
-          (normalize [] THENC normalize []) TTp p;
+    convtest ("Each prepared normalize starts with the full Once allowance",
+              QCONV (normalize [] THENC normalize []), TTp, p);
     tprint "Prepared arguments share one Once allowance";
     require_msg
       (check_result
@@ -975,10 +970,11 @@ in
                         [“P (y:'a) ((fv:'a -> 'a) x) : bool”,
                          “P ((fa:'a -> 'a) x) (y:'a) : bool”]))
       thm_to_string (SIMP_CONV viewed_ss []) faxfvx;
-    gives "A suspended rewrite source no longer rewrites"
-          (SIMP_CONV (suspend_rewrite_sources [handle_of a ab_ss] ab_ss) [])
-          “Q ((fa:'a -> 'a) x) ((fb:'a -> 'a) x) : bool”
-          “Q ((fa:'a -> 'a) x) (z:'a) : bool”;
+    convtest ("A suspended rewrite source no longer rewrites",
+              QCONV (SIMP_CONV (suspend_rewrite_sources [handle_of a ab_ss]
+                                                        ab_ss) []),
+              “Q ((fa:'a -> 'a) x) ((fb:'a -> 'a) x) : bool”,
+              “Q ((fa:'a -> 'a) x) (z:'a) : bool”);
     tprint "Rewrite source handles survive rebuilding the simpset";
     require (check_result I)
       (fn ss =>

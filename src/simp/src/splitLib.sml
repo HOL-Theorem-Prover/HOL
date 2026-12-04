@@ -85,18 +85,19 @@ fun analyse_rule th =
   end
 
 fun is_asm_split th = #asm (rule_parts th)
+fun is_asm_rule (rule : split_rule) = #asm rule
 
 val persistent_name = KernelSig.name_toString
 
 fun split_thm_name th =
   let
-    fun stored [] = NONE
-      | stored (DB.Stored name :: _) = SOME (persistent_name name)
-      | stored (_ :: rest) = stored rest
-    fun local_location [] = NONE
-      | local_location (DB.Local name :: _) =
-          SOME (persistent_name {Thy = Theory.current_theory (), Name = name})
-      | local_location (_ :: rest) = local_location rest
+    val stored = Lib.get_first
+      (fn DB.Stored name => SOME (persistent_name name) | _ => NONE)
+    val local_location = Lib.get_first
+      (fn DB.Local name =>
+            SOME (persistent_name
+                    {Thy = Theory.current_theory (), Name = name})
+        | _ => NONE)
     val locations = DB.revlookup th
   in
     (* A stored name belongs to the theorem and reads the same in every
@@ -135,6 +136,32 @@ val exclude_split = SplitData.exclude
 val named_split_thms = SplitData.named_rules
 val named_split_thms_of = SplitData.named_rules_of
 fun split_thms () = map #2 (named_split_thms ())
+
+(* The analysed [split] rules of the last rule table asked about.  The
+   table is a new value whenever its rules change, so this is the pointer
+   test [case_const_index_of] below makes against the TypeBase. *)
+val named_split_rule_cache =
+  Sref.new (NONE : (thm Symtab.table * (string * split_rule) list) option)
+
+fun named_split_rules_of ctxt =
+  let
+    val table = SplitData.rules_of ctxt
+    fun rebuild () =
+      let
+        val rules =
+          map (fn (name,th) => (name,analyse_rule th)) (Symtab.dest table)
+      in
+        Sref.update named_split_rule_cache (K (SOME (table,rules)));
+        rules
+      end
+  in
+    if Symtab.is_empty table then []
+    else
+      case Sref.value named_split_rule_cache of
+          SOME (cached,rules) =>
+            if Portable.pointer_eq (cached,table) then rules else rebuild ()
+        | NONE => rebuild ()
+  end
 
 (* Turn a conclusion split rule [!P. P (c ...) = ...] into the rule for a
    negated predicate, which is the form that splits an assumption.  The
@@ -186,8 +213,11 @@ fun split_forms th =
   end
 
 (* [rules] is the derived form the splitter actually applies; it is cached
-   with the rules it comes from, as deriving it costs real inference. *)
-type type_splits = {split : thm, asm_split : thm, rules : thm list}
+   with the rules it comes from, as deriving it costs real inference.
+   [analysed] is [rules] as the splitter takes them. *)
+type type_splits =
+  {split : thm, asm_split : thm, rules : thm list,
+   analysed : split_rule list}
 (* A TypeBase replacement keeps the same external type name.  Retain the
    exact tyinfo used for derivation so that updates and context changes miss
    this cache even when they select that same name again. *)
@@ -219,8 +249,10 @@ fun type_splits_in ctxt ty =
             {case_def = TypeBasePure.case_def_of tyinfo,
              nchotomy = TypeBasePure.nchotomy_of tyinfo}
         val asm_split = mk_asm_split (TypeBasePure.case_elim_of tyinfo)
+        val rules = [split, asm_split]
         val splits =
-          {split=split, asm_split=asm_split, rules=[split, asm_split]}
+          {split=split, asm_split=asm_split, rules=rules,
+           analysed=map analyse_rule rules}
         val entry = {tyinfo=tyinfo, splits=splits}
         val _ =
           Sref.update type_split_cache (Symtab.update (key, entry))
@@ -256,8 +288,7 @@ type case_index = {entries : case_const list Symtab.table, min_arity : int}
 (* Rebuilt whenever the TypeBase value changes, which is the pointer test
    [type_splits_of] makes against the tyinfo it derived from, applied to
    the table those tyinfos live in.  A datatype whose case constant
-   cannot be analysed is left out, which is the skip the group builder
-   below used to make for it on every call. *)
+   cannot be analysed is left out. *)
 val case_const_index =
   Sref.new (NONE : (TypeBasePure.typeBase * case_index) option)
 
@@ -321,17 +352,11 @@ fun goal_split_rule_groups_of ctxt terms =
     val matched = List.foldl (fn (tm,found) => visit tm 0 found)
                     (Binarymap.mkDict Int.compare) terms
     fun group (_,ty,result) =
-      (ty, #rules (type_splits_in ctxt ty)) :: result
+      (ty, #analysed (type_splits_in ctxt ty)) :: result
       handle HOL_ERR _ => result
   in
     Binarymap.foldl group [] matched
   end
-
-fun goal_split_rule_groups terms =
-  goal_split_rule_groups_of (Context.snapshot ()) terms
-
-fun goal_split_rules terms =
-  List.concat (map #2 (goal_split_rule_groups terms))
 
 (* Two types are alpha-variants exactly when each is an instance of the
    other. *)
