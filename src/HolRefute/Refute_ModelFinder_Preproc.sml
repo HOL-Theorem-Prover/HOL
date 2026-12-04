@@ -112,28 +112,48 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
 
   fun close_form term = close_form_with boolSyntax.list_mk_forall term
 
-  (* Substituting an abstraction for a parameter of a coercion makes a
-     redex of each application of it in the coercion's body; the
-     abstraction itself is left as it is. *)
-  fun contract_applications_of arguments term =
+  (* Applies [function] to [operands] and contracts each application of an
+     abstraction among them that this exposes, in turn, but no redex that
+     was already there: fresh variables stand in for the abstractions until
+     the end.  [outer] maps the stand-ins of the enclosing calls. *)
+  fun apply_contracting outer (function, operands) =
     let
+      val stand_ins = map (fn operand =>
+        if Term.is_abs operand then Term.genvar (Term.type_of operand)
+        else operand) operands
+      val own = List.filter (Term.is_abs o #2)
+        (ListPair.zip (stand_ins, operands))
+      val stood_for = own @ outer
+      (* a contraction puts the free variables of these under the binders
+         it is inside *)
+      val avoid = Term.free_varsl (map #2 stood_for)
       fun recurse candidate =
-        if List.exists (Term.aconv candidate) arguments then candidate
-        else
-          let val (head, operands) = HolKernel.strip_comb candidate
+        if Term.is_abs candidate then
+          let
+            val (variable, body) = Term.dest_abs candidate
+            val fresh = Term.variant (avoid @ Term.free_vars candidate)
+              variable
+            val body' =
+              if Term.aconv fresh variable then body
+              else Term.subst [{redex = variable, residue = fresh}] body
           in
-            if not (null operands) andalso Term.is_abs head andalso
-               List.exists (Term.aconv head) arguments
-            then
-              let val operands' = map recurse operands
-              in
-                contract_applications_of operands'
-                  (MFH.s_betapplys (head, operands'))
-              end
-            else map_subterms recurse candidate
+            Term.mk_abs (fresh, recurse body')
+          end
+        else
+          let val (head, arguments) = HolKernel.strip_comb candidate
+          in
+            case List.find (fn (stand_in, _) => Term.aconv stand_in head)
+                   stood_for of
+                SOME (_, abstraction) =>
+                  if null arguments then candidate
+                  else apply_contracting stood_for
+                    (abstraction, map recurse arguments)
+              | NONE => map_subterms recurse candidate
           end
     in
-      recurse term
+      Term.subst (map (fn (stand_in, operand) =>
+          {redex = stand_in, residue = operand}) own)
+        (recurse (MFH.s_betapplys (function, stand_ins)))
     end
 
   (* Replacing a variable by its coercion from the box, an abstraction over
@@ -153,11 +173,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                   val result =
                     if not (null arguments) andalso
                        Term.aconv head replacement then
-                      let val arguments' = map recurse arguments
-                      in
-                        contract_applications_of arguments'
-                          (MFH.s_betapplys (replacement, arguments'))
-                      end
+                      apply_contracting []
+                        (replacement, map recurse arguments)
                     else map_subterms recurse candidate
                 in
                   memo := Redblackmap.insert (!memo, candidate, result);
