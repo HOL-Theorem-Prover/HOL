@@ -5437,6 +5437,8 @@ local
     ``zz_qev_rel (m : num) (n : num) <=> (EVEN m <=> EVEN n)``
   val _ = Datatype.Datatype `zz_rtn = ZzRtN (num -> bool)`
   val _ = Define `zz_rtn_sel (ZzRtN f) = f`
+  val _ = Datatype.Datatype `zz_rp = ZzRp ((num -> bool) # num)`
+  val _ = Define `zz_rp_sel (ZzRp p) = p`
   val _ = Datatype.Datatype
     `zz_rrn = <| zz_rrn_f : num -> bool; zz_rrn_b : bool |>`
   val _ = define_new_type_bijections
@@ -5470,7 +5472,9 @@ in
       ((``!t. ZzRtN (zz_rtn_sel t) = t``,
         ``!t. ZzRtN (zz_rtn_sel t) = ZzRtN (\n. T)``) ::
        at_level2
-         [(``!r. <| zz_rrn_f := r.zz_rrn_f; zz_rrn_b := r.zz_rrn_b |> = r``,
+         [(``!t. ZzRp (zz_rp_sel t) = t``,
+           ``!t. ZzRp (zz_rp_sel t) = ZzRp ((\n. T), 0)``),
+          (``!r. <| zz_rrn_f := r.zz_rrn_f; zz_rrn_b := r.zz_rrn_b |> = r``,
            ``!r. <| zz_rrn_f := r.zz_rrn_f; zz_rrn_b := T |> = r``),
           (``!a. zz_rtdn_abs (zz_rtdn_rep a) = a``,
            ``!a. zz_rtdn_abs (zz_rtdn_rep a) = zz_rtdn_abs (\n. T)``),
