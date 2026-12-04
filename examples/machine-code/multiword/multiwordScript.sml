@@ -2,11 +2,9 @@
 Theory multiword
 Ancestors
   pred_set res_quan arithmetic words bit pair list rich_list
-  relation pair integer fcp ASCIInumbers
+  relation pair integer fcp ASCIInumbers int_bitwise
 Libs
-  wordsLib
-
-val _ = ParseExtras.temp_loose_equality()
+  wordsLib dep_rewrite
 
 val _ = HOLFlags.set_bflag (Parse.avoid_unicode, true);
 
@@ -45,6 +43,59 @@ val SPLIT_LET2 = prove(
               (let x = FST z in let y = SND z in P x y (x,y))``,
   Cases_on `z` \\ SIMP_TAC std_ss [LET_THM]);
 
+Theorem MOD_EXP_SPLIT[local]:
+  ∀A B P M. A < P ∧ 0 < M ⇒ (A + P * B) MOD (P * M) = A + P * (B MOD M)
+Proof
+  rpt strip_tac \\ irule MOD_UNIQUE \\ qexists ‘B DIV M’
+  \\ ‘B = B DIV M * M + B MOD M ∧ B MOD M < M’ by metis_tac [DIVISION]
+  \\ qabbrev_tac ‘d = B DIV M’ \\ qabbrev_tac ‘e = B MOD M’
+  \\ qpat_x_assum ‘B = _’ SUBST1_TAC
+  \\ simp [LEFT_ADD_DISTRIB]
+  \\ irule LESS_LESS_EQ_TRANS \\ qexists ‘P * (e + 1)’
+  \\ simp [LEFT_ADD_DISTRIB]
+  \\ ‘P * (e + 1) ≤ P * M’ by simp []
+  \\ pop_assum mp_tac \\ rewrite_tac [LEFT_ADD_DISTRIB, MULT_CLAUSES]
+  \\ ‘M * P = P * M’ by simp [MULT_COMM]
+  \\ pop_assum SUBST1_TAC \\ decide_tac
+QED
+
+Theorem int_div_neg[local]:
+  ∀m p. 0 < p ⇒
+        (-&m / &p):int = -&(m DIV p + if m MOD p = 0 then 0 else 1)
+Proof
+  rpt strip_tac \\ irule INT_DIV_UNIQUE
+  \\ ‘m = m DIV p * p + m MOD p ∧ m MOD p < p’ by metis_tac [DIVISION]
+  \\ qabbrev_tac ‘d = m DIV p’
+  \\ qabbrev_tac ‘e = m MOD p’
+  \\ qpat_x_assum ‘m = _’ SUBST1_TAC
+  \\ rw []
+  >- (qexists ‘0’ \\ rewrite_tac [GSYM INT_ADD, GSYM INT_MUL, ADD_CLAUSES]
+      \\ intLib.ARITH_TAC)
+  \\ qexists ‘&p - &e’
+  \\ rewrite_tac [GSYM INT_ADD, GSYM INT_MUL, INT_RDISTRIB, GSYM INT_NEG_LMUL,
+                  INT_MUL_LID]
+  \\ qabbrev_tac ‘dp = &d * &p : int’
+  \\ intLib.ARITH_TAC
+QED
+
+Theorem word_or_eq_0[local]:
+  ∀x y:'a word. x ‖ y = 0w ⇔ x = 0w ∧ y = 0w
+Proof
+  srw_tac [wordsLib.WORD_BIT_EQ_ss] [] \\ metis_tac []
+QED
+
+(* adding a carry of 0w or 1w; the carry out is c iff the sum is 0w *)
+Theorem w2n_add_carry[local]:
+  ∀a c:'a word.
+    c = 0w ∨ c = 1w ⇒
+    w2n (a + c) + dimword (:'a) * w2n (if a + c = 0w then c else 0w) =
+    w2n a + w2n c
+Proof
+  rpt strip_tac \\ gvs []
+  \\ Cases_on ‘a = UINT_MAXw’
+  \\ gvs [w2n_plus1, word_T_not_zero, WORD_ADD_EQ_SUB]
+QED
+
 
 (* multiword related general *)
 
@@ -78,7 +129,7 @@ val n2mw_ind = fetch "-" "n2mw_ind"
 Definition i2mw_def:   i2mw i = (i < 0,n2mw (Num (ABS i)))
 End
 
-Definition mw_ok_def:   mw_ok xs = ~(xs = []) ==> ~(LAST xs = 0w)
+Definition mw_ok_def:   mw_ok xs <=> ~(xs = []) ==> ~(LAST xs = 0w)
 End
 
 val n2mw_0 = prove(``(n2mw 0 = [])``,METIS_TAC [n2mw_def]);
@@ -102,7 +153,7 @@ val dimwords_thm = prove(
   FULL_SIMP_TAC std_ss [dimwords_def,MULT,EXP_ADD,dimword_def,AC MULT_COMM MULT_ASSOC]);
 
 val mw_ok_CLAUSES = prove(
-  ``mw_ok [] /\ (mw_ok (x::xs) = ((xs = []) ==> ~(x = 0w)) /\ mw_ok xs)``,
+  ``mw_ok [] /\ (mw_ok (x::xs) <=> ((xs = []) ==> ~(x = 0w)) /\ mw_ok xs)``,
   SIMP_TAC std_ss [mw_ok_def,NOT_NIL_CONS]
   \\ `(xs = []) \/ ?y ys. xs = SNOC y ys` by METIS_TAC [SNOC_CASES]
   \\ ASM_SIMP_TAC std_ss [LAST_DEF,LAST_SNOC,NOT_SNOC_NIL]);
@@ -144,6 +195,41 @@ Theorem mw2n_APPEND:
     !xs ys. mw2n (xs ++ ys) = mw2n xs + dimwords (LENGTH xs) (:'a) * mw2n (ys:'a word list)
 Proof
   Induct \\ ASM_SIMP_TAC std_ss [dimwords_thm,LENGTH,APPEND,mw2n_def] \\ DECIDE_TAC
+QED
+
+Theorem mw2n_DROP[local]:
+  ∀n xs:'a word list.
+    mw2n (DROP n xs) = mw2n xs DIV 2 ** (n * dimindex (:'a))
+Proof
+  Induct \\ Cases_on ‘xs’ \\ simp [mw2n_def]
+  \\ simp [MULT_CLAUSES, EXP_ADD, GSYM DIV_DIV_DIV_MULT]
+  \\ ‘(w2n h + dimword (:'a) * mw2n t) DIV 2 ** dimindex (:'a) = mw2n t’
+    suffices_by simp []
+  \\ irule DIV_UNIQUE \\ qexists ‘w2n h’
+  \\ simp [GSYM dimword_def, w2n_lt]
+QED
+
+Theorem mw2n_LT_EXP[local]:
+  ∀xs:'a word list n.
+    LENGTH xs ≤ n DIV dimindex (:'a) ⇒ mw2n xs < 2 ** n
+Proof
+  rpt strip_tac
+  \\ qspecl_then [‘n DIV dimindex (:'a)’,‘xs’] mp_tac mw2n_DROP
+  \\ simp [DROP_LENGTH_TOO_LONG, mw2n_def] \\ strip_tac
+  \\ irule LESS_LESS_EQ_TRANS
+  \\ qexists ‘2 ** (dimindex (:'a) * (n DIV dimindex (:'a)))’
+  \\ ‘0 < 2 ** (dimindex (:'a) * (n DIV dimindex (:'a)))’ by simp []
+  \\ gvs [DIV_EQ_X]
+  \\ ‘n DIV dimindex (:'a) * dimindex (:'a) ≤ n’ by simp [dividesTheory.DIV_MULT_LE]
+  \\ simp []
+QED
+
+Theorem FOLDL_word_or_eq_0[local]:
+  ∀ys (acc:'a word).
+    FOLDL word_or acc ys = 0w ⇔ acc = 0w ∧ mw2n ys = 0
+Proof
+  assume_tac word_or_eq_0
+  \\ Induct \\ simp [mw2n_def, ZERO_LT_dimword, NOT_ZERO_LT_ZERO, CONJ_ASSOC]
 QED
 
 val k2mw_APPEND = prove(
@@ -224,7 +310,7 @@ val EXISTS_k2mw = prove(
 
 val mw2n_k2mw = prove(
   ``!k n. n < dimwords k (:'a) ==> (mw2n ((k2mw k n):'a word list) = n)``,
-  Induct \\ SIMP_TAC std_ss [dimwords_thm,DECIDE ``n<1 = (n = 0)``,
+  Induct \\ SIMP_TAC std_ss [dimwords_thm,DECIDE ``n<1 <=> (n = 0)``,
    k2mw_def,mw2n_def,RW1[MULT_COMM](GSYM DIV_LT_X),ZERO_LT_dimwords,ZERO_LT_dimword]
   \\ REPEAT STRIP_TAC \\ RES_TAC \\ ASM_SIMP_TAC std_ss [w2n_n2w]
   \\ METIS_TAC [DIVISION,ZERO_LT_dimword,ADD_COMM,MULT_COMM]);
@@ -271,7 +357,7 @@ Proof
   \\ REV (sg `~(n2mw (n DIV dimword (:'a)) = ([]:'a word list))`)
   THEN1 METIS_TAC []
   \\ `0 < n DIV dimword (:'a)` by (FULL_SIMP_TAC std_ss [X_LT_DIV,ZERO_LT_dimword] \\ DECIDE_TAC)
-  \\ ONCE_REWRITE_TAC [n2mw_def] \\ FULL_SIMP_TAC std_ss [DECIDE ``0<n = ~(n = 0)``]
+  \\ ONCE_REWRITE_TAC [n2mw_def] \\ FULL_SIMP_TAC std_ss [DECIDE ``0<n <=> ~(n = 0)``]
   \\ FULL_SIMP_TAC std_ss [NOT_NIL_CONS]
 QED
 
@@ -349,6 +435,18 @@ val IMP_EQ_n2mw = prove(
 val IMP_EQ_n2mw_ALT = prove(
   ``!xs ys. mw_ok xs /\ mw_ok ys /\ (mw2n xs = mw2n ys) ==> (xs = ys)``,
   METIS_TAC [IMP_EQ_n2mw]);
+
+Theorem mw_ok_n2mw_mw2n[local]:
+  ∀xs:'a word list. mw_ok xs ⇒ xs = n2mw (mw2n xs)
+Proof
+  rpt strip_tac \\ drule mw_ok_IMP_EXISTS_n2mw \\ rw [] \\ simp [mw2n_n2mw]
+QED
+
+Theorem mw_ok_DROP[local]:
+  ∀n xs:'a word list. mw_ok xs ⇒ mw_ok (DROP n xs)
+Proof
+  Induct \\ Cases_on ‘xs’ \\ fs [mw_ok_CLAUSES]
+QED
 
 Theorem EXISTS_i2mw[local]:
   !x. mw_ok (SND x) /\ ~(x = (T,[])) ==> ?y. x = i2mw y
@@ -508,6 +606,12 @@ val mw2n_REPLICATE = prove(
   Induct THEN1 EVAL_TAC
   \\ ASM_SIMP_TAC std_ss [REPLICATE,mw2n_def,w2n_n2w,ZERO_LT_dimword]);
 
+Theorem mw_ok_REPLICATE_APPEND[local]:
+  ∀n ys:'a word list. mw_ok ys ∧ ys ≠ [] ⇒ mw_ok (REPLICATE n 0w ++ ys)
+Proof
+  Induct \\ simp [REPLICATE, mw_ok_CLAUSES]
+QED
+
 (* add/sub *)
 
 Definition single_add_def:
@@ -569,7 +673,7 @@ Proof
   \\ ASM_SIMP_TAC std_ss [LESS_MOD,DECIDE ``(n <= m) = ~(m < n:num)``]
   \\ CONV_TAC ((RAND_CONV o RAND_CONV)
        (ONCE_REWRITE_CONV [MATCH_MP DIVISION ZERO_LT_dimword]))
-  \\ SIMP_TAC std_ss [DECIDE ``((m = n + m:num) = (0 = n)) /\ (~(n=0)=0<n)``]
+  \\ SIMP_TAC std_ss [DECIDE ``((m = n + m:num) = (0 = n)) /\ (~(n=0) <=> 0<n)``]
   \\ SIMP_TAC std_ss [X_LT_DIV,ZERO_LT_dimword] \\ DECIDE_TAC
 QED
 
@@ -804,6 +908,13 @@ Proof
   \\ ASM_SIMP_TAC std_ss [NOT_CONS_NIL]
 QED
 
+Theorem mw_ok_mw2n_0[local]:
+  ∀xs:'a word list. mw_ok xs ⇒ (mw2n xs = 0 ⇔ xs = [])
+Proof
+  rpt strip_tac \\ drule mw_ok_IMP_EXISTS_n2mw \\ rw []
+  \\ simp [mw2n_n2mw, n2mw_NIL]
+QED
+
 Theorem n2mw_1:
    n2mw 1 = [1w]
 Proof
@@ -995,7 +1106,7 @@ Proof
   THEN1 ASM_SIMP_TAC std_ss [n2mw_NIL,Num_ABS_EQ_0,INT_MUL_REDUCE,INT_LT_REFL]
   \\ Cases_on `j = 0`
   THEN1 ASM_SIMP_TAC std_ss [n2mw_NIL,Num_ABS_EQ_0,INT_MUL_REDUCE,INT_LT_REFL]
-  \\ `i * j < 0 = ~(i < 0 = j < 0)` by
+  \\ `i * j < 0 <=> ~(i < 0 <=> j < 0)` by
         (SIMP_TAC std_ss [INT_MUL_SIGN_CASES] \\ intLib.COOPER_TAC)
   \\ ASM_SIMP_TAC std_ss [] \\ SRW_TAC [] [] \\ ONCE_REWRITE_TAC [EQ_SYM_EQ]
   \\ MATCH_MP_TAC IMP_EQ_n2mw \\ ASM_SIMP_TAC std_ss [mw_ok_fix]
@@ -1172,7 +1283,7 @@ Theorem mwi_compare_thm:
 Proof
   SIMP_TAC std_ss [i2mw_def,mwi_compare_def,mw_compare_thm,mw_ok_n2mw,mw2n_n2mw]
   \\ REPEAT STRIP_TAC \\ Cases_on `i = j` \\ ASM_SIMP_TAC std_ss [option_eq_def]
-  \\ REV (Cases_on `i < 0 = j < 0`) \\ ASM_SIMP_TAC std_ss [] THEN1 intLib.COOPER_TAC
+  \\ REV (Cases_on `i < 0 <=> j < 0`) \\ ASM_SIMP_TAC std_ss [] THEN1 intLib.COOPER_TAC
   \\ Cases_on `i < 0` \\ Cases_on `j < 0` \\ SRW_TAC [] [option_eq_def,INT_ABS]
   \\ intLib.COOPER_TAC
 QED
@@ -1402,7 +1513,7 @@ val word_reverse_lsl = prove(
   \\ `(dimindex (:'a) - 1 - i) < dimindex (:'a)` by DECIDE_TAC
   \\ Cases_on `i + n < dimindex (:'a)`
   \\ FULL_SIMP_TAC std_ss [fcpTheory.FCP_BETA]
-  \\ `i + n < dimindex (:'a) = n <= dimindex (:'a) - 1 - i` by DECIDE_TAC
+  \\ `i + n < dimindex (:'a) <=> n <= dimindex (:'a) - 1 - i` by DECIDE_TAC
   \\ FULL_SIMP_TAC std_ss [fcpTheory.FCP_BETA,SUB_PLUS]);
 
 val word_reverse_EQ_ZERO = prove(
@@ -1475,7 +1586,7 @@ val mw_div_by_single_ind = fetch "-" "mw_div_by_single_ind"
 Definition mw_simple_div_def:
   (mw_simple_div x [] y = ([],x,T)) /\
   (mw_simple_div x (x1::xs) y =
-     let c1 = x <+ y in
+     let c1 = (x <+ y) in
      let (q,r) = single_div x x1 y in
      let (qs,r,c) = mw_simple_div r xs y in
        (q::qs,r,c /\ c1))
@@ -3145,7 +3256,7 @@ val NEG_DIV_LEMMA = prove(
     ((- & n) / & m = - (& (n DIV m + if n MOD m = 0 then 0 else 1)):int)``,
   STRIP_TAC \\ `& m <> 0i` by intLib.COOPER_TAC
   \\ ASM_SIMP_TAC (srw_ss()) []
-  \\ `0i < &m /\ (0 <= -&n = (n = 0))` by intLib.COOPER_TAC
+  \\ `0i < &m /\ (0 <= -&n <=> (n = 0))` by intLib.COOPER_TAC
   \\ ASM_SIMP_TAC std_ss [int_div,EVAL ``-0i``,NUM_OF_INT]
   \\ Cases_on `n = 0` \\ FULL_SIMP_TAC std_ss [] THEN1
    (`0 < m` by DECIDE_TAC
@@ -3323,7 +3434,7 @@ Proof
   \\ FULL_SIMP_TAC std_ss [PULL_FORALL,AND_IMP_INTRO]
   \\ FULL_SIMP_TAC std_ss [mw_fix_NIL]
   \\ ONCE_REWRITE_TAC [num_to_dec_string_unroll]
-  \\ `(k DIV 10 = 0) = k < 10` by FULL_SIMP_TAC std_ss [DIV_EQ_X,NOT_LESS]
+  \\ `(k DIV 10 = 0) <=> k < 10` by FULL_SIMP_TAC std_ss [DIV_EQ_X,NOT_LESS]
   \\ FULL_SIMP_TAC std_ss []
   \\ Cases_on `k < 10` \\ FULL_SIMP_TAC std_ss [] THEN1
    (EVAL_TAC \\ `48 + k < 256` by DECIDE_TAC
@@ -3811,4 +3922,344 @@ Proof
   \\ match_mp_tac LESS_TRANS
   \\ rename1 `k < 2 ** dimindex (:'a)`
   \\ qexists_tac `k` \\ fs []
+QED
+
+(* ------------------------------------------------------------------------- *)
+(* Shifts definitions                                                        *)
+(* ------------------------------------------------------------------------- *)
+
+(* shift left by k bits (k < dimindex), c holds the bits carried in;
+   the final carry is only emitted when it is nonzero *)
+Definition mw_lsl_bits_def:
+  (mw_lsl_bits [] k c = if c = 0w then [] else [c]) ∧
+  (mw_lsl_bits ((x:'a word)::xs) k c =
+     (x << k || c) :: mw_lsl_bits xs k (x >>> (dimindex (:'a) - k)))
+End
+
+(* shift right by k bits (k < dimindex) and add the carry c (0w or 1w);
+   the most significant word is only emitted when it is nonzero *)
+Definition mw_lsr_bits_def:
+  (mw_lsr_bits [] k c = []) ∧
+  (mw_lsr_bits [x] k c =
+     let z = (x >>> k) + c in
+       if z = 0w then (if c = 0w then [] else [0w; 1w]) else [z]) ∧
+  (mw_lsr_bits ((x:'a word)::y::xs) k c =
+     let z = (x >>> k || y << (dimindex (:'a) - k)) + c in
+       z :: mw_lsr_bits (y::xs) k (if z = 0w then c else 0w))
+End
+
+(* for inputs that are mw_ok, the result is mw_ok *)
+Definition mw_lsl_def:
+  mw_lsl (xs:'a word list) n =
+    if xs = [] then [] else
+      REPLICATE (n DIV dimindex (:'a)) 0w ++
+      mw_lsl_bits xs (n MOD dimindex (:'a)) 0w
+End
+
+Definition mwi_lsl_def:
+  mwi_lsl (s,xs:'a word list) n = (s, mw_lsl xs n)
+End
+
+(* arithmetic shift right, i.e. division by 2 ** n rounding down: the
+   magnitude of a negative number is rounded up by a carry of 1 when a set
+   bit is shifted out *)
+Definition mwi_asr_def:
+  mwi_asr (s,xs:'a word list) n =
+    if LENGTH xs ≤ n DIV dimindex (:'a) then
+      (if s ∧ xs ≠ [] then (T,[1w]) else (F,[]))
+    else
+      (s, mw_lsr_bits (DROP (n DIV dimindex (:'a)) xs) (n MOD dimindex (:'a))
+            (if s ∧ mw2n xs MOD 2 ** n ≠ 0 then 1w else 0w))
+End
+
+Definition mwi_shift_def:
+  mwi_shift x (i:int) =
+    if 0 ≤ i then mwi_lsl x (Num i) else mwi_asr x (Num (-i))
+End
+
+(* ------------------------------------------------------------------------- *)
+(* Shift lemmas                                                              *)
+(* ------------------------------------------------------------------------- *)
+
+Theorem w2n_lsr_carry[local]:
+  ∀h:'a word k. k < dimindex (:'a) ⇒ w2n (h >>> (dimindex (:'a) - k)) < 2 ** k
+Proof
+  rpt strip_tac \\ simp [w2n_lsr, DIV_LT_X, GSYM EXP_ADD]
+  \\ simp [GSYM dimword_def, w2n_lt]
+QED
+
+Theorem w2n_lsl[local]:
+  ∀x:'a word k. w2n (x << k) = (w2n x * 2 ** k) MOD dimword (:'a)
+Proof
+  Cases \\ simp [WORD_MUL_LSL, word_mul_n2w]
+QED
+
+Theorem w2n_or_lsl[local]:
+  ∀a b:'a word n.
+    w2n a < 2 ** n ∧ w2n a + w2n (b << n) < dimword (:'a) ⇒
+    w2n (a || b << n) = w2n a + w2n (b << n)
+Proof
+  rpt strip_tac
+  \\ drule_then (qspec_then ‘b’ assume_tac) word_and_lsl_eq_0
+  \\ drule WORD_ADD_OR \\ disch_then (simp o single o GSYM)
+  \\ simp [word_add_def]
+QED
+
+Theorem mw_lsl_bits_thm[local]:
+  ∀xs (c:'a word) k.
+    k < dimindex (:'a) ∧ w2n c < 2 ** k ⇒
+    mw2n (mw_lsl_bits xs k c) = mw2n xs * 2 ** k + w2n c
+Proof
+  Induct >- rw [mw_lsl_bits_def, mw2n_def]
+  \\ simp [mw_lsl_bits_def, mw2n_def]
+  \\ rpt strip_tac
+  \\ ‘dimword (:'a) = 2 ** (dimindex (:'a) - k) * 2 ** k’
+    by simp [dimword_def, GSYM EXP_ADD]
+  \\ qabbrev_tac ‘P = (2:num) ** (dimindex (:'a) - k)’
+  \\ qabbrev_tac ‘KK = (2:num) ** k’
+  \\ ‘0 < P ∧ 0 < KK’ by simp [Abbr ‘P’, Abbr ‘KK’]
+  \\ ‘w2n (h << k) = (w2n h MOD P) * KK’
+    by simp [w2n_lsl, MOD_COMMON_FACTOR]
+  \\ ‘w2n (h >>> (dimindex (:'a) - k)) = w2n h DIV P’
+    by simp [w2n_lsr, Abbr ‘P’]
+  \\ ‘w2n h DIV P < KK’ by (
+    simp [DIV_LT_X] \\ metis_tac [w2n_lt, MULT_COMM])
+  \\ first_x_assum (qspecl_then [‘h >>> (dimindex (:'a) - k)’,‘k’] mp_tac)
+  \\ simp [] \\ disch_then kall_tac
+  \\ ‘(w2n h MOD P + 1) * KK ≤ P * KK’
+    by (‘w2n h MOD P < P’ by simp [] \\ simp [LE_MULT_RCANCEL])
+  \\ ‘w2n c + w2n h MOD P * KK < P * KK’ by (
+    qpat_x_assum ‘_ ≤ P * KK’ mp_tac \\ qpat_x_assum ‘w2n c < KK’ mp_tac
+    \\ rewrite_tac [RIGHT_ADD_DISTRIB, MULT_CLAUSES] \\ DECIDE_TAC)
+  \\ DEP_REWRITE_TAC [w2n_or_lsl] \\ simp []
+  \\ ‘w2n h = w2n h DIV P * P + w2n h MOD P’ by metis_tac [DIVISION]
+  \\ qabbrev_tac ‘q = w2n h DIV P’
+  \\ qabbrev_tac ‘r = w2n h MOD P’
+  \\ pop_assum kall_tac \\ pop_assum kall_tac
+  \\ asm_rewrite_tac [] \\ simp [LEFT_ADD_DISTRIB, RIGHT_ADD_DISTRIB]
+QED
+
+Theorem mw_lsl_bits_ok[local]:
+  ∀xs (c:'a word) k.
+    k < dimindex (:'a) ∧ w2n c < 2 ** k ∧ mw_ok xs ⇒
+    mw_ok (mw_lsl_bits xs k c)
+Proof
+  Induct >- rw [mw_lsl_bits_def, mw_ok_CLAUSES]
+  \\ rpt strip_tac
+  \\ ‘mw2n (h::xs) ≠ 0’ by simp [mw_ok_mw2n_0]
+  \\ ‘mw2n (mw_lsl_bits (h::xs) k c) ≠ 0’ by simp [mw_lsl_bits_thm]
+  \\ pop_assum mp_tac
+  \\ fs [mw_lsl_bits_def, mw_ok_CLAUSES, w2n_lsr_carry]
+  \\ rpt strip_tac \\ gvs [mw2n_def]
+QED
+
+(* one step of shifting right by k bits *)
+Theorem DIV_EXP_step[local]:
+  ∀x y:'a word r k.
+    k < dimindex (:'a) ⇒
+    (w2n x + dimword (:'a) * (w2n y + dimword (:'a) * r)) DIV 2 ** k =
+    w2n (x >>> k || y << (dimindex (:'a) - k)) +
+    dimword (:'a) * ((w2n y + dimword (:'a) * r) DIV 2 ** k)
+Proof
+  rpt strip_tac
+  \\ ‘dimword (:'a) = 2 ** (dimindex (:'a) - k) * 2 ** k’
+    by simp [dimword_def, GSYM EXP_ADD]
+  \\ qabbrev_tac ‘P = (2:num) ** (dimindex (:'a) - k)’
+  \\ qabbrev_tac ‘KK = (2:num) ** k’
+  \\ ‘0 < P ∧ 0 < KK’ by simp [Abbr ‘P’, Abbr ‘KK’]
+  \\ ‘w2n (y << (dimindex (:'a) - k)) = (w2n y MOD KK) * P’
+    by simp [w2n_lsl, MOD_COMMON_FACTOR]
+  \\ ‘w2n x DIV KK < P’ by (
+    simp [DIV_LT_X] \\ metis_tac [w2n_lt, MULT_COMM])
+  \\ ‘(w2n y MOD KK + 1) * P ≤ KK * P’
+    by (‘w2n y MOD KK < KK’ by simp [] \\ simp [LE_MULT_RCANCEL])
+  \\ ‘w2n x DIV KK + w2n y MOD KK * P < KK * P’ by (
+    qpat_x_assum ‘_ ≤ KK * P’ mp_tac \\ qpat_x_assum ‘_ < P’ mp_tac
+    \\ rewrite_tac [RIGHT_ADD_DISTRIB, MULT_CLAUSES] \\ DECIDE_TAC)
+  \\ DEP_REWRITE_TAC [w2n_or_lsl] \\ simp [w2n_lsr]
+  \\ ‘w2n x + KK * P * (w2n y + KK * P * r) =
+      (P * (w2n y + KK * P * r)) * KK + w2n x’ by simp []
+  \\ pop_assum SUBST1_TAC
+  \\ ‘w2n y + KK * P * r = (P * r) * KK + w2n y’ by simp []
+  \\ pop_assum SUBST1_TAC
+  \\ qpat_assum ‘0 < KK’ (fn th => rewrite_tac [MATCH_MP ADD_DIV_ADD_DIV th])
+  \\ ‘w2n y = w2n y DIV KK * KK + w2n y MOD KK’ by metis_tac [DIVISION]
+  \\ qabbrev_tac ‘b1 = w2n y DIV KK’
+  \\ qabbrev_tac ‘b0 = w2n y MOD KK’
+  \\ asm_rewrite_tac [] \\ simp [LEFT_ADD_DISTRIB, RIGHT_ADD_DISTRIB]
+QED
+
+Theorem mw_lsr_bits_thm[local]:
+  ∀xs k (c:'a word).
+    k < dimindex (:'a) ∧ (c = 0w ∨ c = 1w) ∧ xs ≠ [] ⇒
+    mw2n (mw_lsr_bits xs k c) = mw2n xs DIV 2 ** k + w2n c
+Proof
+  recInduct mw_lsr_bits_ind \\ rpt conj_tac
+  >- simp []
+  >- (
+    rpt gen_tac \\ strip_tac
+    \\ qspecl_then [‘x >>> k’,‘c’] mp_tac w2n_add_carry
+    \\ (impl_tac >- simp [])
+    \\ rw [mw_lsr_bits_def, mw2n_def, w2n_lsr] \\ gvs []
+    \\ ‘w2n (x >>> k) = w2n (0w:'a word)’ by asm_rewrite_tac []
+    \\ pop_assum mp_tac \\ simp_tac std_ss [w2n_lsr, word_0_n2w])
+  \\ rpt gen_tac \\ strip_tac \\ strip_tac
+  \\ qspecl_then [‘x >>> k || y << (dimindex (:'a) - k)’,‘c’] mp_tac
+       w2n_add_carry
+  \\ (impl_tac >- simp []) \\ strip_tac
+  \\ first_x_assum (qspec_then ‘(x >>> k || y << (dimindex (:'a) - k)) + c’ mp_tac)
+  \\ (impl_tac >- rw []) \\ (impl_tac >- rw []) \\ strip_tac
+  \\ drule DIV_EXP_step \\ strip_tac
+  \\ once_rewrite_tac [mw_lsr_bits_def] \\ simp_tac std_ss [LET_THM, mw2n_def]
+  \\ qpat_x_assum ‘mw2n (mw_lsr_bits _ _ _) = _’ SUBST1_TAC
+  \\ qpat_x_assum ‘∀x y r. _’ (fn th => rewrite_tac [th, mw2n_def])
+  \\ qpat_x_assum ‘w2n (_ + c) + _ = _’ mp_tac
+  \\ rewrite_tac [LEFT_ADD_DISTRIB] \\ decide_tac
+QED
+
+Theorem mw_lsr_bits_ok[local]:
+  ∀xs k (c:'a word).
+    k < dimindex (:'a) ∧ (c = 0w ∨ c = 1w) ∧ mw_ok xs ⇒
+    mw_ok (mw_lsr_bits xs k c)
+Proof
+  recInduct mw_lsr_bits_ind \\ rpt conj_tac
+  >~ [‘mw_lsr_bits (_::_::_)’] >- (
+    rpt gen_tac \\ strip_tac \\ strip_tac
+    \\ ‘mw_ok (y::xs)’ by fs [mw_ok_CLAUSES]
+    \\ first_x_assum
+         (qspec_then ‘(x >>> k || y << (dimindex (:'a) - k)) + c’ mp_tac)
+    \\ (impl_tac >- rw []) \\ (impl_tac >- rw []) \\ strip_tac
+    \\ ‘mw2n (y::xs) ≠ 0’ by simp [mw_ok_mw2n_0]
+    \\ ‘2 ** k < dimword (:'a)’ by simp [dimword_def]
+    \\ ‘2 ** k ≤ mw2n (x::y::xs)’ by (
+      once_rewrite_tac [mw2n_def]
+      \\ ‘dimword (:'a) ≤ dimword (:'a) * mw2n (y::xs)’ by simp []
+      \\ decide_tac)
+    \\ ‘0 < mw2n (x::y::xs) DIV 2 ** k’
+      by (‘0 < 2 ** k’ by simp [] \\ asm_simp_tac std_ss [X_LT_DIV])
+    \\ ‘mw2n (mw_lsr_bits (x::y::xs) k c) ≠ 0’ by simp [mw_lsr_bits_thm]
+    \\ pop_assum mp_tac
+    \\ once_rewrite_tac [mw_lsr_bits_def] \\ simp_tac std_ss [LET_THM]
+    \\ rw [mw_ok_CLAUSES] \\ gvs [mw2n_def]
+    \\ CCONTR_TAC \\ gvs [mw2n_def])
+  \\ rw [mw_lsr_bits_def, mw_ok_CLAUSES]
+QED
+
+Theorem mw_lsr_bits_DROP[local]:
+  ∀xs:'a word list n c.
+    mw_ok xs ∧ n DIV dimindex (:'a) < LENGTH xs ∧ (c = 0w ∨ c = 1w) ⇒
+    mw_lsr_bits (DROP (n DIV dimindex (:'a)) xs) (n MOD dimindex (:'a)) c =
+    n2mw (mw2n xs DIV 2 ** n + w2n c)
+Proof
+  rpt gen_tac \\ strip_tac
+  \\ ‘n DIV dimindex (:'a) * dimindex (:'a) + n MOD dimindex (:'a) = n’
+    by metis_tac [DIVISION, DIMINDEX_GT_0]
+  \\ qmatch_goalsub_abbrev_tac ‘mw_lsr_bits ys k c’
+  \\ ‘ys ≠ [] ∧ mw_ok ys’ by simp [Abbr ‘ys’, mw_ok_DROP]
+  \\ ‘k < dimindex (:'a)’ by simp [Abbr ‘k’]
+  \\ ‘mw_ok (mw_lsr_bits ys k c)’ by simp [mw_lsr_bits_ok]
+  \\ drule mw_ok_n2mw_mw2n \\ disch_then SUBST1_TAC
+  \\ simp [mw_lsr_bits_thm, Abbr ‘ys’, mw2n_DROP, DIV_DIV_DIV_MULT]
+  \\ ‘k + dimindex (:'a) * (n DIV dimindex (:'a)) = n’ by simp []
+  \\ rewrite_tac [GSYM EXP_ADD] \\ asm_rewrite_tac []
+QED
+
+(* the bits shifted out by a right shift of n bits, n = q * dimindex + k,
+   are those of the first q words and the low k bits of the next word *)
+Theorem mw_sticky_thm:
+  ∀xs:'a word list q k.
+    q < LENGTH xs ∧ k < dimindex (:'a) ⇒
+    ((FOLDL word_or 0w (TAKE q xs) ‖ EL q xs << (dimindex (:'a) - k)) = 0w ⇔
+     mw2n xs MOD 2 ** (q * dimindex (:'a) + k) = 0)
+Proof
+  rpt strip_tac
+  \\ ‘xs = TAKE q xs ++ EL q xs :: DROP (q + 1) xs’ by
+    metis_tac [DROP_EL_CONS, TAKE_DROP]
+  \\ qabbrev_tac ‘ys = TAKE q xs’ \\ qabbrev_tac ‘x = EL q xs’
+  \\ qabbrev_tac ‘zs = DROP (q + 1) xs’
+  \\ ‘LENGTH ys = q’ by simp [Abbr ‘ys’]
+  \\ ‘mw2n ys < 2 ** (q * dimindex (:'a))’ by
+    (irule mw2n_LT_EXP \\ simp [MULT_DIV])
+  \\ pop_assum mp_tac \\ qpat_x_assum ‘xs = _’ SUBST1_TAC
+  \\ simp [mw2n_APPEND, mw2n_def, dimwords_def, EXP_ADD, FOLDL_word_or_eq_0]
+  \\ strip_tac
+  \\ ‘dimword (:'a) = 2 ** k * 2 ** (dimindex (:'a) - k)’
+    by simp [dimword_def, GSYM EXP_ADD]
+  \\ qabbrev_tac ‘KK = (2:num) ** k’
+  \\ qabbrev_tac ‘P = (2:num) ** (dimindex (:'a) - k)’
+  \\ ‘0 < KK ∧ 0 < P’ by simp [Abbr ‘KK’, Abbr ‘P’]
+  \\ ‘w2n (x << (dimindex (:'a) - k)) = (w2n x MOD KK) * P’
+    by simp [w2n_lsl, MOD_COMMON_FACTOR, Abbr ‘P’, Abbr ‘KK’]
+  \\ ‘x << (dimindex (:'a) - k) = 0w ⇔ w2n x MOD KK = 0’ by
+    (once_rewrite_tac [GSYM w2n_11] \\ asm_rewrite_tac [word_0_n2w] \\ simp [])
+  \\ ‘∀A B P M. A < P ∧ 0 < M ⇒
+               (A + B * P) MOD (M * P) = A + P * (B MOD M)’ by
+    metis_tac [MOD_EXP_SPLIT, MULT_COMM]
+  \\ ‘(w2n x + dimword (:'a) * mw2n zs) MOD KK = w2n x MOD KK’ by
+    (‘dimword (:'a) * mw2n zs = (P * mw2n zs) * KK’ by simp []
+     \\ simp [MOD_TIMES])
+  \\ simp [word_or_eq_0, FOLDL_word_or_eq_0] \\ metis_tac []
+QED
+
+(* ------------------------------------------------------------------------- *)
+(* Shift correctness                                                         *)
+(* ------------------------------------------------------------------------- *)
+
+Theorem mw_lsl_thm:
+  ∀xs:'a word list n. mw_ok xs ⇒ mw_lsl xs n = n2mw (mw2n xs * 2 ** n)
+Proof
+  rpt strip_tac
+  \\ Cases_on ‘xs = []’ >- simp [mw_lsl_def, mw2n_def, Once n2mw_def]
+  \\ ‘mw_ok (mw_lsl xs n) ∧ mw2n (mw_lsl xs n) = mw2n xs * 2 ** n’
+    suffices_by metis_tac [mw_ok_n2mw_mw2n]
+  \\ ‘dimindex (:'a) * (n DIV dimindex (:'a)) + n MOD dimindex (:'a) = n’
+    by metis_tac [DIVISION, DIMINDEX_GT_0, MULT_COMM]
+  \\ ‘mw2n xs ≠ 0’ by simp [mw_ok_mw2n_0]
+  \\ ‘mw2n (mw_lsl_bits xs (n MOD dimindex (:'a)) 0w) =
+      mw2n xs * 2 ** (n MOD dimindex (:'a))’ by simp [mw_lsl_bits_thm]
+  \\ ‘mw_lsl_bits xs (n MOD dimindex (:'a)) 0w ≠ []’
+    by (strip_tac \\ gvs [mw2n_def])
+  \\ rw [mw_lsl_def, mw2n_APPEND, mw2n_REPLICATE, dimwords_def,
+         mw_ok_REPLICATE_APPEND, mw_lsl_bits_ok]
+  \\ rewrite_tac [GSYM MULT_ASSOC, GSYM EXP_ADD] \\ asm_rewrite_tac []
+QED
+
+Theorem mwi_lsl_thm:
+  ∀i n. mwi_lsl (i2mw i : bool # 'a word list) n = i2mw (i * 2 ** n)
+Proof
+  rw [i2mw_def, mwi_lsl_def, mw_lsl_thm, mw2n_n2mw, mw_ok_n2mw]
+  >- simp [INT_MUL_SIGN_CASES]
+  \\ ‘∃a. ABS i = &a’ by (qexists ‘Num (ABS i)’ \\ simp [INT_OF_NUM])
+  \\ asm_rewrite_tac [GSYM INT_ABS_MUL, INT_ABS_NUM, INT_MUL, NUM_OF_INT]
+QED
+
+Theorem mwi_asr_thm:
+  ∀i n. mwi_asr (i2mw i : bool # 'a word list) n = i2mw (i / 2 ** n)
+Proof
+  rpt gen_tac
+  \\ Cases_on ‘0 ≤ i’
+  >- (
+    ‘∃m. i = &m’ by (qexists ‘Num i’ \\ simp [INT_OF_NUM])
+    \\ gvs [i2mw_def, mwi_asr_def, INT_EXP, INT_DIV, mw_ok_n2mw, mw2n_n2mw,
+            mw_lsr_bits_DROP]
+    \\ rw [] \\ drule mw2n_LT_EXP
+    \\ simp [mw2n_n2mw, LESS_DIV_EQ_ZERO, Once n2mw_def])
+  \\ ‘∃m. i = -&m ∧ 0 < m’ by (qexists ‘Num (-i)’ \\ intLib.COOPER_TAC)
+  \\ gvs [i2mw_def, mwi_asr_def, INT_EXP, int_div_neg, mw_ok_n2mw, mw2n_n2mw,
+          mw_lsr_bits_DROP]
+  \\ ‘n2mw m ≠ []’ by simp [n2mw_NIL]
+  \\ ‘LENGTH (n2mw m : 'a word list) ≤ n DIV dimindex (:'a) ⇒
+      m DIV 2 ** n = 0 ∧ m MOD 2 ** n = m’ by (
+    strip_tac \\ drule mw2n_LT_EXP
+    \\ simp [mw2n_n2mw, LESS_DIV_EQ_ZERO, LESS_MOD])
+  \\ ‘m MOD 2 ** n = 0 ⇒ m DIV 2 ** n ≠ 0’ by (
+    rpt strip_tac \\ ‘0 < 2 ** n’ by simp []
+    \\ drule DIVISION \\ disch_then (qspec_then ‘m’ mp_tac) \\ simp [])
+  \\ rw [mw_lsr_bits_DROP, mw_ok_n2mw, mw2n_n2mw] \\ gvs [n2mw_1]
+QED
+
+Theorem mwi_shift_thm:
+  ∀i n. mwi_shift (i2mw i : bool # 'a word list) n = i2mw (int_shift i n)
+Proof
+  rw [mwi_shift_def, int_shift_def, mwi_lsl_thm, mwi_asr_thm, Num_neg]
 QED
