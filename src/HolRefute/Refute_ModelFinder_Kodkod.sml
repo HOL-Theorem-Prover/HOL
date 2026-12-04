@@ -1081,7 +1081,7 @@ fun sym_break_axioms_for_data_type context kk relation_table nfas
 val min_sym_break_card = 7
 
 fun first_order_constructor (spec : MFS.constr_spec) =
-  List.all (not o MFH.is_higher_order_type)
+  List.all (not o MFH.is_higher_order_type o MFH.unbox_type)
     (MFH.constructor_arg_types (#const spec))
 
 fun is_data_type_in_needed_value ty

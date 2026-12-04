@@ -5187,13 +5187,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       (unarize_unbox_etc_type actual)
 
   datatype box_position =
-      InConstr | InSel | InExpr | InPair | InFunLHS | InFunRHS1 | InFunRHS2
+      InConstr | InSel | InConstrArg | InExpr | InPair | InFunLHS |
+      InFunRHS1 | InFunRHS2
 
-  fun in_fun_lhs_for InConstr = InSel
+  fun in_fun_lhs_for InConstr = InConstrArg
     | in_fun_lhs_for _ = InFunLHS
 
   fun in_fun_rhs_for InConstr = InConstr
-    | in_fun_rhs_for InSel = InSel
+    | in_fun_rhs_for InSel = InConstrArg
+    | in_fun_rhs_for InConstrArg = InConstrArg
     | in_fun_rhs_for InFunRHS1 = InFunRHS2
     | in_fun_rhs_for _ = InFunRHS1
 
@@ -5205,6 +5207,11 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       | SOME {Thy = "integer", Tyop = "int", ...} => true
       | _ => false
 
+  (* Preprocessing boxes nothing when every [boxes] entry is [SOME false],
+     so a constructor's argument is then not boxed either. *)
+  fun boxes_anything ({boxes, ...} : mf_context) =
+    List.exists (fn (_, value) => value <> SOME false) boxes
+
   fun is_boxing_worth_it context position ty =
     if is_fun_type ty then
       (* A function type is boxed whatever its
@@ -5212,7 +5219,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
          atom instead of a column per element, which keeps relations under
          Kodkod's tuple limit.  Decided here once, from the shape of the
          type. *)
-      position = InPair orelse position = InFunLHS
+      position = InPair orelse position = InFunLHS orelse
+      position = InConstrArg andalso boxes_anything context
     else if is_pair_type ty then
       let val (left, right) = pairSyntax.dest_prod ty
       in
@@ -5232,9 +5240,17 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        | _ => is_boxing_worth_it context position ty)
   and box_type context position ty =
     if is_fun_type ty then
-      let val (domain, range) = Type.dom_rng ty
+      let
+        val (domain, range) = Type.dom_rng ty
+        fun is_primitive data_ty =
+          is_funbox_type data_ty orelse is_pairbox_type data_ty orelse
+          is_bitword_type data_ty
       in
-        if position <> InConstr andalso position <> InSel andalso
+        if position = InConstr andalso
+           is_primitive (#2 (boolSyntax.strip_fun ty)) orelse
+           position = InSel andalso is_primitive domain then
+          ty
+        else if position <> InConstr andalso position <> InSel andalso
            should_box_type context position ty then
           mk_funbox_type
             (box_type context InFunLHS domain,
@@ -5247,12 +5263,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       let val (left, right) = pairSyntax.dest_prod ty
       in
         if position <> InConstr andalso position <> InSel andalso
+           position <> InConstrArg andalso
            should_box_type context position ty then
           mk_pairbox_type
-            (box_type context InSel left, box_type context InSel right)
+            (box_type context InConstrArg left,
+             box_type context InConstrArg right)
         else
           let val nested =
-            if position = InConstr orelse position = InSel then position
+            if position = InConstr orelse position = InSel orelse
+               position = InConstrArg then InConstrArg
             else InPair
           in
             pairSyntax.mk_prod
@@ -5741,7 +5760,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     in
       List.exists (fn constructor =>
         Term.same_const constructor term andalso
-        Term.type_of constructor = Term.type_of term)
+        unarize_unbox_etc_type (Term.type_of constructor) =
+          unarize_unbox_etc_type (Term.type_of term))
         (registered_constructors result_ty)
     end handle HOL_ERR _ => false
 

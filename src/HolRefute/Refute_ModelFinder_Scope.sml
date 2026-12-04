@@ -892,7 +892,13 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
       val self_rec = num_self_recs > 0
       fun is_complete facto = exact_card facto ty
       fun binder_types argument_ty =
-        #1 (boolSyntax.strip_fun argument_ty)
+        case Lib.total Type.dom_rng argument_ty of
+            SOME (domain, range) => domain :: binder_types range
+          | NONE =>
+              if MFH.is_funbox_type argument_ty then
+                let val args = MFH.boxed_type_args argument_ty
+                in List.nth (args, 0) :: binder_types (List.nth (args, 1)) end
+              else []
       (* Concreteness asks whether each atom of the encoding denotes one
          definite value, not whether the encoding covers the whole type --
          that is [is_complete].  Only a function-typed constructor field can

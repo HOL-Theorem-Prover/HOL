@@ -5404,6 +5404,83 @@ in
       not (never_genuine (refute mf false_goal))) kinds)
 end
 
+(* A value built from an atom's own selectors is that atom, and a
+   quotient's classes stay apart, over representation types that are
+   functions.  Each true goal reaches the solver, is never Genuine, and
+   leaves no finished model unused at the deadline. *)
+local
+  fun quotient name rty relation =
+    let
+      val definition = new_definition (name ^ "_rel_def", relation)
+      val rel = #1 (strip_comb (lhs (#2 (strip_forall (concl definition)))))
+      val equiv = prove (``!x y. ^rel x y = (^rel x = ^rel y)``,
+        simp [FUN_EQ_THM, definition] >> rpt gen_tac >> eq_tac >> rw [] >>
+        TRY (first_x_assum (qspec_then `y` mp_tac) >> simp [] >> NO_TAC) >>
+        metis_tac [])
+      val _ = quotient.define_quotient_type name (name ^ "_abs")
+        (name ^ "_rep") equiv
+    in
+      register_quotient
+        {qty = mk_type (name, []), rty = rty,
+         abs = prim_mk_const {Thy = current_theory (), Name = name ^ "_abs"},
+         rep = prim_mk_const {Thy = current_theory (), Name = name ^ "_rep"},
+         equiv_thm = equiv}
+    end
+  val _ = quotient "zz_qf0" ``:num -> bool``
+    ``zz_qf0_rel (f : num -> bool) (g : num -> bool) <=> (f 0 <=> g 0)``
+  val _ = quotient "zz_qev" ``:num``
+    ``zz_qev_rel (m : num) (n : num) <=> (EVEN m <=> EVEN n)``
+  val _ = Datatype.Datatype `zz_rtn = ZzRtN (num -> bool)`
+  val _ = Define `zz_rtn_sel (ZzRtN f) = f`
+  val _ = Datatype.Datatype
+    `zz_rrn = <| zz_rrn_f : num -> bool; zz_rrn_b : bool |>`
+  val _ = define_new_type_bijections
+    {name = "zz_rtdn_bij", ABS = "zz_rtdn_abs", REP = "zz_rtdn_rep",
+     tyax = new_type_definition ("zz_rtdn",
+       prove (``?x : num -> bool. (\x. T) x``, simp []))}
+  fun never_wrong goal =
+    let val outcome = refute mf_short goal
+    in
+      never_genuine outcome andalso solver_ran outcome andalso
+      (not (is_unknown outcome) orelse
+       unknown_with "finished but unused 0;" outcome)
+    end
+in
+  val _ = mf_test "a quotient over functions keeps its classes apart" (fn () =>
+    List.all (genuine o refute mf)
+      [``!a b : zz_qf0. a = b``,
+       ``zz_qf0_rep (zz_qf0_abs (\n. T)) 0 <=> F``,
+       ``!a b : zz_qn. a = b``] andalso
+    List.all never_wrong
+      [``!f g. (f 0 <=> g 0) ==> zz_qf0_abs f = zz_qf0_abs g``,
+       ``!f g. zz_qf0_abs f = zz_qf0_abs g ==> (f 0 <=> g 0)``,
+       ``!a b c : zz_qf0. a = b \/ b = c \/ a = c``,
+       ``!a b : zz_qn. (!n. zz_qn_rep a n <=> zz_qn_rep b n) ==> a = b``])
+  val _ = mf_test "a constructor of an atom's selectors is that atom" (fn () =>
+    List.all (fn (true_goal, false_goal) =>
+      never_wrong true_goal andalso genuine (refute mf false_goal))
+      [(``!t. ZzRtN (zz_rtn_sel t) = t``,
+        ``!t. ZzRtN (zz_rtn_sel t) = ZzRtN (\n. T)``),
+       (``!r. <| zz_rrn_f := r.zz_rrn_f; zz_rrn_b := r.zz_rrn_b |> = r``,
+        ``!r. <| zz_rrn_f := r.zz_rrn_f; zz_rrn_b := T |> = r``),
+       (``!a. zz_rtdn_abs (zz_rtdn_rep a) = a``,
+        ``!a. zz_rtdn_abs (zz_rtdn_rep a) = zz_rtdn_abs (\n. T)``),
+       (``!a. zz_qf0_abs (zz_qf0_rep a) = a``,
+        ``!a. zz_qf0_abs (zz_qf0_rep a) = zz_qf0_abs (\n. T)``),
+       (``!a. zz_qn_abs (zz_qn_rep a) = a``,
+        ``!a. zz_qn_abs (zz_qn_rep a) = zz_qn_abs (\n. T)``),
+       (``!a. zz_qev_abs (zz_qev_rep a) = a``,
+        ``!a. zz_qev_abs (zz_qev_rep a) = zz_qev_abs 0``)])
+  val _ = mf_test "a function field the goal doesn't read is no model hole"
+    (fn () => genuine_certified (refute mf ``!r. r.zz_rrn_b``))
+  val _ = mf_test "with boxing off, constructor fields are not boxed" (fn () =>
+    let val unboxed = mf |> upd_box [(SOME ``:bool -> bool``, SOME false)]
+    in
+      genuine (refute unboxed ``!t. ZzRtN (zz_rtn_sel t) = ZzRtN (\n. T)``)
+      andalso genuine_certified (refute unboxed ``!r. r.zz_rrn_f 0``)
+    end)
+end
+
 (* [abs] is a typedef's constructor and [rep] its selector, so the
    membership axiom alone makes each atom a value of the type; the inverse
    axioms are not sent (README, "Encodings").  Over an exact and an inexact

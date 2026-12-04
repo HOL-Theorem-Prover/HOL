@@ -682,13 +682,22 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
                            SOME values => List.nth (values, atom)
                          | NONE => IntInf.fromInt atom))))
             else
-              case MFS.data_type_spec data_types ty of
-                  SOME spec =>
-                    if #deep spec andalso not (null (#constrs spec)) then
-                      term_for_data_type seen spec atom
-                    else
-                      atom_term context ty atom
-                | NONE => atom_term context ty atom
+              let
+                (* A box that no selector reads has no value in the model:
+                   it is a hole the replay fills, not an opaque atom. *)
+                fun shallow () =
+                  if MFH.is_funbox_type ty orelse MFH.is_pairbox_type ty then
+                    fresh_replay_hole context DisplayUnknown AnyRepresentation
+                      (MFH.uniterize_unarize_unbox_etc_type ty)
+                  else atom_term context ty atom
+              in
+                case MFS.data_type_spec data_types ty of
+                    SOME spec =>
+                      if #deep spec andalso not (null (#constrs spec)) then
+                        term_for_data_type seen spec atom
+                      else shallow ()
+                  | NONE => shallow ()
+              end
 
     and term_for_data_type seen (spec : MFS.data_type_spec) atom =
       let

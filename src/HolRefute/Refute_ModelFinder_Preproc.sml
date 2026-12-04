@@ -2640,7 +2640,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
 
   fun preprocess_formulas_noting (note : string -> unit)
         (context as
-          {binary_ints, boxes, destroy_constrs, needs, ...} : context)
+          {binary_ints, destroy_constrs, needs, ...} : context)
         assumptions negated =
     let
       (* a pass reports to [note] *)
@@ -2697,7 +2697,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
               (binary_ints = SOME true orelse
                (List.exists should_use_binary_ints all_axioms andalso
                 not (List.exists vetoes_binarization all_axioms)))
-      val box = List.exists (fn (_, value) => value <> SOME false) boxes
+      val box = MFH.boxes_anything context
       val needed_terms =
         case needs of
             SOME terms => map_counted "unfolding the needed values"

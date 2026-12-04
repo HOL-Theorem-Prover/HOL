@@ -247,10 +247,12 @@ signature Refute_ModelFinder_HOL = sig
   val type_matches_unboxed : hol_type * hol_type -> bool
 
   datatype box_position =
-      InConstr | InSel | InExpr | InPair | InFunLHS | InFunRHS1 | InFunRHS2
+      InConstr | InSel | InConstrArg | InExpr | InPair | InFunLHS |
+      InFunRHS1 | InFunRHS2
 
   val is_boolean_type : hol_type -> bool
   val is_integer_type : hol_type -> bool
+  val boxes_anything : mf_context -> bool
   val box_type : mf_context -> box_position -> hol_type -> hol_type
   val is_codatatype : hol_type -> bool
   val is_quot_type : hol_type -> bool
