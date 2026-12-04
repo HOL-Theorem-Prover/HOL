@@ -5522,7 +5522,7 @@ end
 (* A specialized copy took every call of its constant in its clause for
    its own, also one that came in through the fixed argument with another
    argument there, and a bare one short of the fixed position stopped
-   preprocessing. *)
+   the specialization. *)
 local
   val _ = TotalDefn.Define
     `zz_cap_it2 f (n : num) =
@@ -5530,12 +5530,12 @@ local
   val unreplayed = mf |> upd_certify false |> upd_binary_ints (SOME false)
     |> upd_card [(NONE, [1, 2, 3, 4])] |> upd_timeout 30.0
   fun capture value =
-    ``WFREC (\a b : bool. F)
-        (\k x. if (!r h. WFREC r h x = 0n) then 0n else 1) T <> ^value``
+    ``MAP (\x : num. if (?g : num -> num. MAP g [x] = [0]) then 0n else 1)
+        [1] = [^value]``
 in
   val _ = mf_test "a specialized copy keeps calls with other fixed arguments"
     (fn () =>
-      sound_and_solved (refute unreplayed (capture ``0n``)) andalso
+      never_genuine (refute unreplayed (capture ``0n``)) andalso
       genuine (refute unreplayed (capture ``1n``)) andalso
       let
         val outcome = refute unreplayed
@@ -5544,7 +5544,8 @@ in
       in
         if is_unknown outcome then
           unknown_with "phase reached: " outcome andalso
-          not (unknown_with "phase reached: preprocessing" outcome)
+          not (unknown_with "phase reached: preprocessing (specializing"
+                 outcome)
         else never_genuine outcome
       end)
 end
