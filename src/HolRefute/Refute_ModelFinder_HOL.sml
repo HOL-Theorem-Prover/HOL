@@ -62,7 +62,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      equiv_thm : thm, partial : bool}
   type typedef_info =
     {ty : hol_type, rty : hol_type, abs : term, rep : term,
-     pred : term, inverse_axioms : term list, univ : bool}
+     pred : term, univ : bool}
   type frac_info = {tyop : type_operator, ersatz : ersatz list}
   (* A type operator's classification.  The registry holds at most one per
      operator; [Fmap] and the built-in codatatypes are never stored. *)
@@ -322,7 +322,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      underdetermined : term list ref,
      (* the user clauses in use from theorems refuteTheory does not ship *)
      foreign_clauses : term list,
-     choice_guard_inserted : bool ref,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
@@ -386,6 +385,30 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     case Lib.total const_key constant of
         SOME key => rev (KNametab.lookup_list table key)
       | NONE => []
+
+  (* A fact the problem uses that names a [marker] says nothing the finder
+     can read by its HOL meaning: the problem is declined.  An entry the
+     finder keyed by a reserved variable of its own is exempt. *)
+  fun use_fact term =
+    case Refute_ModelFinder_Names.marker term of
+        NONE => ()
+      | SOME found =>
+          let val text = Parse.term_to_string term
+          in
+            raise Refute_ModelFinder_Util.NOT_SUPPORTED
+              ("refused fact (marker " ^
+               Refute_ModelFinder_Names.marker_name found ^ "): " ^
+               (if size text <= 160 then text
+                else String.substring (text, 0, 160) ^ "..."))
+          end
+
+  fun use_entry key term =
+    if Term.is_var key andalso
+       Refute_ModelFinder_Names.is_reserved_name (#1 (Term.dest_var key))
+    then ()
+    else use_fact term
+
+  fun use_theorem theorem = use_fact (Thm.concl theorem)
 
   fun add_simps table constant axioms =
     let val key = const_key constant
@@ -536,6 +559,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      ({Thy = "relation", Name = "O"}, 2),
      ({Thy = "refute", Name = "unknown"}, 0),
      ({Thy = "refute", Name = "is_unknown"}, 1),
+     ({Thy = "refute", Name = "definite"}, 1),
+     ({Thy = "refute", Name = "sound_definite"}, 1),
      ({Thy = "refute", Name = "safe_The"}, 1),
      ({Thy = "refute", Name = "bisim_suc"}, 0),
      ({Thy = "refute", Name = "bisim_zero"}, 0),
@@ -1020,12 +1045,13 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* Excluding boolean-result [bool$COND] routes it through
      [is_built_in_const] = false, so harvesting picks up its Eps-based
-     COND_DEF axiom, which the [min$@] guard's exact-domain escape
-     (below) then covers for free -- sound, pure overhead, since
-     Refute_ModelFinder_Nut.sml's structural [is_cond] already encodes
-     COND directly.  [is_built_in_const] is not narrowly scoped -- it
-     also gates Refute_ModelFinder_Mono.sml's [is_harmless_axiom] -- so
-     this exclusion is correctness-relevant, not a cleanup. *)
+     COND_DEF axiom, whose [@] takes Nut's choice guard like any other --
+     sound, but where the guard gives no value the liberal problem reads
+     the axiom freely, though Refute_ModelFinder_Nut.sml's structural
+     [is_cond] already encodes COND directly.  [is_built_in_const] is not
+     narrowly scoped -- it also gates Refute_ModelFinder_Mono.sml's
+     [is_harmless_axiom] -- so this exclusion is correctness-relevant, not
+     a cleanup. *)
   fun arity_of_built_in_const constant =
     let
       val key = original_const_key constant
@@ -1108,22 +1134,27 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     if is_built_in_const constant then []
     else
       let
-        val props =
+        (* each with the table's own entry, which is the fact used *)
+        val (props, use) =
           case frac_target_for_constant constant of
-              NONE => table_lookup table constant
+              NONE =>
+                (map (fn prop => (prop, prop)) (table_lookup table constant),
+                 use_entry constant)
             | SOME target =>
                 let val key = original_const_key constant
                 in
-                  rev (KNametab.lookup_list table key)
-                  |> map (specialize_frac_prop target constant)
+                  (rev (KNametab.lookup_list table key)
+                   |> map (fn entry =>
+                        (entry, specialize_frac_prop target constant entry)),
+                   use_fact)
                 end
       in
         props
-        |> List.mapPartial (fn prop =>
+        |> List.mapPartial (fn (entry, prop) =>
              case matching_instantiations constant prop of
                  first :: _ =>
                    if has_matching_iterator_markers constant first then
-                     SOME first
+                     (use entry; SOME first)
                    else NONE
                | [] => NONE)
       end
@@ -1145,7 +1176,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     end
 
   fun nondef_props_for_const table constant =
-    List.concat (map (all_instantiations constant)
+    List.concat (map (fn entry =>
+        case all_instantiations constant entry of
+            [] => []
+          | instances => (use_entry constant entry; instances))
       (table_lookup table constant))
     |> Util.distinct_terms
 
@@ -1764,6 +1798,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
            "discharged; Refute cannot derive its unrolling equation\n")
       fun install kind case_thm =
         let
+          val () = use_theorem case_thm
           val cases = quantified_conjuncts case_thm
           val rules =
             case derived_fixpoint_rule_theorem case_thm of
@@ -1870,6 +1905,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                          val _ = if valid then () else
                            raise err "fixpoint_group_of_const"
                              "malformed fixpoint theorem group"
+                         val () = List.app use_theorem
+                           [cases_theorem, rules_theorem]
                          val group : fixpoint_group =
                            {kind = kind, stem = stem, members = members,
                             rules = rules, cases = cases, derived = false}
@@ -3678,10 +3715,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
            primitive_constant {Thy = Thy, Name = Name}) constructor_names}))
       handle HOL_ERR _ => NONE
 
-  (* Vis continuations in both interaction-tree theories have function type.
-     As in Isabelle's nth_sub_bisim, [comparison] in
-     [codatatype_bisim_axioms] therefore compares their finite continuation
-     graphs by equality rather than recursively by bisimulation. *)
   val builtin_codatatypes =
     [{Thy = "llist", Tyop = "llist", case_name = "llist_CASE",
       constructor_names = ["LNIL", "LCONS"]},
@@ -4164,17 +4197,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         (Term.mk_var ("r", Term.type_of representation))
       val univ = Term.aconv
         (Refute_Util.beta_normalize (beta_apply (pred, probe))) boolSyntax.T
-      val inverse_axioms =
-        let
-          val (outer, body) = boolSyntax.strip_forall conclusion
-          fun close conjunct =
-            let val (inner, matrix) = boolSyntax.strip_forall conjunct
-            in boolSyntax.list_mk_forall (outer @ inner, matrix) end
-        in
-          map close (boolSyntax.strip_conj body)
-        end
     in
-      (pred, inverse_axioms, univ)
+      (pred, univ)
     end
 
   fun parse_absrep thms supplied_abs supplied_rep =
@@ -4202,7 +4226,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           raise err "register_typedef"
             "type operator already has an incompatible classification"
         else ()
-      val (pred, inverse_axioms, univ) =
+      val (pred, univ) =
         parse_absrep absrep_thms abs rep
       val {rty = raw_rty, pred = raw_pred} =
         case raw_typedef_data ty of
@@ -4220,7 +4244,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           "bijections predicate does not match the type definition"
       val normalized : typedef_info =
         {ty = ty, rty = rty, abs = abs, rep = rep, pred = pred,
-         inverse_axioms = inverse_axioms, univ = univ}
+         univ = univ}
     in
       Typedef normalized
     end
@@ -4329,6 +4353,20 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       (Refute_RegistrationData.history (Refute_Session.context ()) operator)
 
   fun class_of_operator operator = Option.map #class (resolve_operator operator)
+
+  (* The theorems of the registration behind a type a problem encodes are
+     facts it uses ([use_fact]). *)
+  fun use_registration ty =
+    case Option.mapPartial resolve_operator (Lib.total type_operator_of ty) of
+        SOME {input = SOME descriptor, ...} =>
+          (case descriptor of
+               Refute_RegistrationData.Codata {witness, ...} =>
+                 Option.app use_theorem witness
+             | Refute_RegistrationData.Typedef {absrep_thms, ...} =>
+                 List.app use_theorem absrep_thms
+             | Refute_RegistrationData.Quotient {equiv_thm, ...} =>
+                 use_theorem equiv_thm)
+      | _ => ()
 
   fun class_of_type ty =
     case Lib.total type_operator_of ty of
@@ -5264,10 +5302,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       val pred = Term.prim_mk_const {Thy = "refute", Name = "Frac"}
     in
       (* As in Nitpick's synthetic frac typedef, constructor/selector
-         axioms provide the bijection.  Inverse theorems belong only to
-         genuine HOL typedefs and would duplicate that encoding here. *)
+         axioms provide the bijection. *)
       {ty = ty, rty = frac_pair_type, abs = abs, rep = rep,
-       pred = pred, inverse_axioms = [], univ = false}
+       pred = pred, univ = false}
     end
 
   (* Retypes one of the fmap route's own constants (abs_fmap'/FLOOKUP/
@@ -5288,21 +5325,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      first, harvesting never registers the slower is_fmap/fmap_ABS/fmap_REP
      typedef.
 
-     [inverse_axioms] are the proved abs_fmap'_FLOOKUP/FLOOKUP_abs_fmap'
-     (refuteScript.sml).  FLOOKUP_abs_fmap' is a biconditional so that
-     [guarded_inverse_axiom] also emits the [onto] axiom bounding the
-     abstract carrier to [pred]'s extension.  That function guards with the
-     literal [FINITE {x | f x <> NONE}] rather than [pred] ([is_fmap'],
-     FINITE disjoined with [unknown]); the two translate identically at
-     every polarity, so no scope is lost.  No tested verdict depends on
-     these axioms: FLOOKUP, a registered rep function, is rewritten to a
-     selector pattern on [abs] (do_const in unfold_defs_in_term), and
-     abs_fmap' is a plain definition unfolding to its choice body, so
-     [rep (abs f) = f] holds by construction.
-
      Built once at the generic instance [:'a |-> 'b]; every fmap type is a
-     type instantiation of it, so a call only has to instantiate.  The two
-     self-checks are settled here for every instance as well: each compares
+     type instantiation of it, so a call only has to instantiate.  The
+     self-check is settled here for every instance as well: it compares
      terms a type instantiation rewrites in step. *)
   val generic_fmap_typedef : typedef_info =
     let
@@ -5337,29 +5362,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
               ("synthetic_fmap_typedef: is_fmap'_FLOOKUP does not " ^
                "match the emitted fmap membership axiom")
         end
-      val theta = Type.match_type
-        (Term.type_of (Term.prim_mk_const
-          {Thy = "refute", Name = "abs_fmap'"})) (Type.-->(rty, ty))
-      val inverse_axioms =
-        [Term.inst theta (Thm.concl refuteTheory.abs_fmap'_FLOOKUP),
-         Term.inst theta (Thm.concl refuteTheory.FLOOKUP_abs_fmap')]
-      (* theta is computed off abs_fmap' alone, so confirm -- rather than
-         assume -- that every type variable it leaves behind in an inverse
-         axiom is one of [ty]'s own, not some other, stray variable theta
-         failed to bind; the latter would otherwise be silent, and it is
-         exactly [ty]'s variables that the per-call [Term.inst] rewrites. *)
-      val ty_vars = Type.type_vars ty
-      val () =
-        if List.all (fn axiom => List.all
-          (fn tv => List.exists (fn v => v = tv) ty_vars)
-          (Term.type_vars_in_term axiom)) inverse_axioms
-        then ()
-        else raise Fail
-          ("synthetic_fmap_typedef: theta left a type variable in " ^
-           "the fmap inverse axioms that is not free in ty")
     in
       {ty = ty, rty = rty, abs = abs, rep = rep, pred = pred,
-       inverse_axioms = inverse_axioms, univ = false}
+       univ = false}
     end
 
   (* [ty] need not be ground: [is_typedef]/[is_data_type] (below) call this
@@ -5367,13 +5372,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      (verified: [:'a |-> 'b] reaches this point with both type variables
      still free), which the generic match accepts unchanged. *)
   fun instantiate_typedef
-        ({ty = registered, rty, abs, rep, pred, inverse_axioms, univ}
+        ({ty = registered, rty, abs, rep, pred, univ}
          : typedef_info) ty : typedef_info =
     let val theta = Type.match_type registered ty in
       {ty = ty, rty = Type.type_subst theta rty,
        abs = Term.inst theta abs, rep = Term.inst theta rep,
        pred = Term.inst theta pred,
-       inverse_axioms = map (Term.inst theta) inverse_axioms,
        univ = univ}
     end
 
@@ -6408,6 +6412,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun unknown_value ty =
     Term.mk_thy_const {Thy = "refute", Name = "unknown", Ty = ty}
 
+  fun mk_marker name formula = Term.mk_comb (Term.mk_thy_const
+    {Thy = "refute", Name = name,
+     Ty = Type.-->(Type.bool, Type.bool)}, formula)
+
   fun select_nth_constr_arg context constructor value index result_ty =
     let
       val (head, arguments) = HolKernel.strip_comb value
@@ -6950,9 +6958,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       val relation = quotient_relation_for_type qty
       val constructor = quot_constructor rty qty
       val normal = quot_normal_for_type qty rty
-      val a = Term.mk_var ("a", qty)
-      val x = Term.mk_var ("x", rty)
-      val y = Term.mk_var ("y", rty)
+      (* Atom variables: README, "Encodings". *)
+      val a = Refute_ModelFinder_Names.mk_atom_var 0 qty
+      val x = Refute_ModelFinder_Names.mk_atom_var 1 rty
+      val y = Refute_ModelFinder_Names.mk_atom_var 2 rty
       val sel_a = select_nth_constr_arg context constructor a 0 rty
       val normal_sel = Term.mk_comb (normal, sel_a)
       val normal_x = Term.mk_comb (normal, x)
@@ -6985,69 +6994,21 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       | SOME {univ = true, ...} => []
       | SOME {rty, rep, pred, ...} =>
           let
-            val abstract = Term.mk_var ("a", ty)
+            (* An atom variable. *)
+            val abstract = Refute_ModelFinder_Names.mk_atom_var 0 ty
             val represented = Term.mk_comb (rep, abstract)
           in
             [boolSyntax.mk_forall (abstract,
                Refute_Util.beta_normalize (beta_apply (pred, represented)))]
           end
 
-  (* HOL4 states the second bijection law as the biconditional
-     [!r. P r <=> rep (abs r) = r], but the encoding cannot carry it: for
-     an [r] outside [P] the value [abs r] is unrepresented, so
-     [rep (abs r) = r] is unknown rather than false, the biconditional is
-     unknown rather than true, and no scope of a proper-subset typedef is
-     then satisfiable.  Guarding the equation by [P] keeps the half that
-     mentions only represented values, and the surjectivity of [rep]
-     restates the discarded half without naming [abs], so the abstract
-     carrier stays pinned to [P]'s extension rather than to some subset of
-     it.  Together with the membership axiom [!a. P (rep a)] emitted by
-     [optimized_typedef_axioms], the pair is equivalent to the
-     biconditional, so this trades no models either way.  A whole-type
-     typedef has [P r] equal to [T] and degenerates to [T ==> ...]. *)
-  fun guarded_inverse_axiom abs rep axiom =
-    let
-      val (variables, body) = boolSyntax.strip_forall axiom
-      val (raw_guard, equation) = boolSyntax.dest_eq body
-      val _ = if Term.type_of raw_guard = Type.bool then () else raise Match
-      val (represented, argument) = boolSyntax.dest_eq equation
-      val (rep_head, rep_arguments) = HolKernel.strip_comb represented
-      val _ = if length rep_arguments = 1 then () else raise Match
-      val (abs_head, abs_arguments) =
-        HolKernel.strip_comb (hd rep_arguments)
-      val _ =
-        if length abs_arguments = 1 andalso
-           same_registered_constant rep rep_head andalso
-           same_registered_constant abs abs_head andalso
-           Term.aconv (hd abs_arguments) argument then ()
-        else raise Match
-      val guard = Refute_Util.beta_normalize raw_guard
-      val abstract = Term.variant (Term.all_vars axiom)
-        (Term.mk_var ("a", Term.type_of (hd rep_arguments)))
-      val onto = boolSyntax.mk_exists (abstract,
-        boolSyntax.mk_eq (Term.mk_comb (rep_head, abstract), argument))
-      fun close matrix = boolSyntax.list_mk_forall
-        (variables, boolSyntax.mk_imp (guard, matrix))
-    in
-      [close equation, close onto]
-    end
-    handle HOL_ERR _ => [axiom] | Match => [axiom]
-
-  (* The registration accessor above keeps returning the theorem's own
-     conjuncts; only the encoding sees the guarded restatement. *)
-  fun optimized_inverse_axioms_for_rep_fun rep =
-    case typedef_for_rep rep of
-        NONE => []
-      | SOME {abs, rep = registered, inverse_axioms, ...} =>
-          List.concat
-            (map (guarded_inverse_axiom abs registered) inverse_axioms)
-
   fun codatatype_bisim_axioms context ty =
     let
       val constructors = data_type_constrs context ty
-      val n = Term.mk_var ("n", bisim_iterator_type)
-      val x = Term.mk_var ("x", ty)
-      val y = Term.mk_var ("y", ty)
+      (* Atom variables. *)
+      val n = Refute_ModelFinder_Names.mk_atom_var 0 bisim_iterator_type
+      val x = Refute_ModelFinder_Names.mk_atom_var 1 ty
+      val y = Refute_ModelFinder_Names.mk_atom_var 2 ty
       val m = Term.mk_var ("m", bisim_iterator_type)
       val predecessor = Term.mk_comb
         (Term.mk_thy_const
@@ -7056,6 +7017,22 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
               bisim_iterator_type)},
          Term.mk_abs (m, boolSyntax.mk_eq
            (Term.mk_comb (bisim_suc_const, m), n)))
+      (* [=] on a field from which [ty] is reachable (through type
+         arguments, constructor fields and typedef representations) keeps
+         two atoms with the same unfolding apart: declined. *)
+      fun next field_ty =
+        #Args (Type.dest_thy_type field_ty) @
+        List.concat (map constructor_arg_types
+          (data_type_constrs context field_ty)) @
+        (case typedef_for_type field_ty of
+             SOME {rty, ...} => [rty]
+           | NONE => [])
+      fun reaches _ [] = false
+        | reaches visited (candidate :: rest) =
+            candidate = ty orelse
+            (if Type.is_vartype candidate orelse Lib.mem candidate visited
+             then reaches visited rest
+             else reaches (candidate :: visited) (next candidate @ rest))
 
       fun comparison constructor index argument_ty =
         let
@@ -7063,16 +7040,25 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
             argument_ty
           val right = select_nth_constr_arg context constructor y index
             argument_ty
-          val relation =
-            if is_codatatype argument_ty then
-              Term.mk_comb (bisim_const argument_ty, predecessor)
-            else
-              Term.mk_thy_const
-                {Thy = "min", Name = "=",
-                 Ty = Type.-->(argument_ty,
-                   Type.-->(argument_ty, Type.bool))}
+          (* a function into a codatatype is compared pointwise: by [=],
+             two self loops through distinct atoms are never forced to be
+             one value *)
+          val (domains, range) = boolSyntax.strip_fun argument_ty
+          val points = map (fn (index, domain) =>
+            Term.mk_var ("p" ^ Int.toString index, domain))
+            (Lib.enumerate 0 domains)
         in
-          Term.list_mk_comb (relation, [left, right])
+          if is_codatatype range then
+            boolSyntax.list_mk_forall (points,
+              Term.list_mk_comb (bisim_const range,
+                [predecessor, Term.list_mk_comb (left, points),
+                 Term.list_mk_comb (right, points)]))
+          else if reaches [] [argument_ty] then
+            raise Refute_ModelFinder_Util.NOT_SUPPORTED
+              ("codatatype " ^ Parse.type_to_string ty ^
+               " has a field of type " ^ Parse.type_to_string argument_ty ^
+               " that reaches it other than as a codatatype")
+          else boolSyntax.mk_eq (left, right)
         end
 
       fun branch constructor =
@@ -7603,16 +7589,14 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   (* [?x. P x] for a choice predicate.  [s_betapply], not a bare
      [Term.mk_comb]: an un-beta-reduced redex leaves [DECIDE]'s fragment,
      silently disabling the escape. *)
-  fun choice_predicate_nonempty_avoiding avoid predicate =
+  fun choice_predicate_nonempty predicate =
     let
       val (domain_ty, _) = Type.dom_rng (Term.type_of predicate)
-      val witness = Term.variant (Term.all_vars predicate @ avoid)
+      val witness = Term.variant (Term.all_vars predicate)
         (Term.mk_var ("x", domain_ty))
     in
       boolSyntax.mk_exists (witness, s_betapply (predicate, witness))
     end
-
-  val choice_predicate_nonempty = choice_predicate_nonempty_avoiding []
 
   val choice_predicate_decide_budget = 120
   val choice_predicate_decide_attempt_cap = 32
@@ -7657,8 +7641,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       | _ => NONE
 
   fun unfold_defs_in_term
-        (context as {total_consts, whack_weakening, choice_guard_inserted,
-                     lookups, ...}
+        (context as {total_consts, whack_weakening, lookups, ...}
            : mf_context) term =
     let
       val {case_info, whacked, replacement, ...} = !lookups
@@ -7896,72 +7879,42 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                      process_args depth rest)
                | [] => do_term depth (eta_expand constant 1))
           else if same_key key {Thy = "min", Name = "@"} then
-            (* [deviation from upstream] Eps_psimp (refuteScript.sml)
-               only constrains $@ P once some in-scope value satisfies P;
-               with no witness it is vacuous, and the raw encoding reads
-               an arbitrary atom off $@, turning a sound problem into a
-               countermodel of a true theorem.  Guard every syntactic
-               occurrence -- goal and harvested axiom alike, since
-               add_axiom (Refute_ModelFinder_Preproc.sml) feeds every
-               axiom back through this pass -- by the one-shot rewrite
-               $@ P ~> if (?x. P x) then $@ P else unknown.  The inner
-               $@ P is not re-walked, so this does not loop.
-               refute$safe_The is excluded: its empty extension already
-               yields an empty relation, so it needs no guard.
-
-               Two escapes stand the guard down where the unguarded read
-               is independently sound: provably-empty, when
-               [~(?x. P x)] is a HOL theorem so HOL itself leaves $@ P
-               unspecified ([choice_predicate_provably_empty] above);
-               and exact domain [bool] (Refute_ModelFinder_Nut.sml
-               hardwires [bool_atom] to card 2), where Eps_psimp asserted
-               positively puts P's occurrence at negative polarity, and
-               the encoder resolves an unknown/unrepresented read at
-               negative polarity to True ([unknown_formula],
-               Refute_ModelFinder_Kodkod.sml) rather than discarding it,
-               so an unknown read still fires the axiom and forces $@ P
-               onto a genuine witness -- sound because unknown reads
-               strengthen the axiom, not because they are ignored.
-               Other domain types are undecided here: this pass runs
-               before any scope exists. *)
+            (* Every occurrence of [$@ P], in the goal and in every axiom
+               (add_axiom feeds each through this pass), reads as
+               [if definite (P c) \/ sound_definite (~?x. P x) then c
+               else unknown] for [c = $@ P], unless [~?x. P x] is a HOL
+               theorem, where HOL leaves [$@ P] unspecified.  The markers
+               (refuteScript.sml) hold where their argument is definitely
+               true in the model; the guard is true in every extension that
+               gives [$@] its real meaning (README, "Hilbert
+               choice").  Emptiness is read soundly in both problems: no
+               witness among the atoms is not an empty predicate.  The [c]
+               inside the guard is not walked again. *)
             (case arguments of
                  predicate :: rest =>
                    let
                      val predicate' = do_term depth predicate
-                     val (domain_ty, _) =
-                       Type.dom_rng (Term.type_of predicate')
                      val choice = Term.mk_comb (constant, predicate')
                      val applied =
                        s_betapplys (choice, process_args depth rest)
+                     val guard = boolSyntax.mk_disj
+                       (mk_marker "definite"
+                          (s_betapply (predicate', choice)),
+                        mk_marker "sound_definite" (boolSyntax.mk_neg
+                          (choice_predicate_nonempty predicate')))
                      val result_ty = Term.type_of applied
-                     val nonempty =
-                       choice_predicate_nonempty_avoiding
-                         (Term.all_vars applied) predicate'
                    in
-                     (* Decided on [predicate], not [predicate'] (the
-                        [do_term] image): the escape's soundness -- HOL
-                        leaves [$@ P] unspecified when [~(?x. P x)] holds
-                        -- is about the original predicate's HOL
-                        extension, not [do_term]'s rewritten shape, so
-                        [choice_predicate_provably_empty] builds its own
-                        claim from the predicate it is given. *)
-                     if domain_ty = Type.bool orelse
-                        choice_predicate_provably_empty context predicate
-                     then
-                       applied
-                     else
-                       (* Bounds signal (ii): a guarded occurrence's
-                          [unknown] branch is only a sound read of "no HOL
-                          witness" when the scope this problem is eventually
-                          checked at happens to be exact for [domain_ty] --
-                          unknowable here, before any scope is chosen.  Mark
-                          the problem so a clean search may never conclude
-                          [NoCounterexample] from it (total_scope_search,
-                          Refute_ModelFinder.sml), only a bounds-relative
-                          [Unknown], regardless of which scope actually ran. *)
-                       (choice_guard_inserted := true;
-                        boolSyntax.mk_cond
-                          (nonempty, applied, unknown_value result_ty))
+                     if choice_predicate_provably_empty context predicate
+                     then applied
+                     (* A Boolean [COND] is harvested through its
+                        definition, which reads [$@] again. *)
+                     else if result_ty = Type.bool then
+                       boolSyntax.mk_disj
+                         (boolSyntax.mk_conj (guard, applied),
+                          boolSyntax.mk_conj (boolSyntax.mk_neg guard,
+                            unknown_value Type.bool))
+                     else boolSyntax.mk_cond (guard, applied,
+                       unknown_value result_ty)
                    end
                | [] => do_term depth (eta_expand constant 1))
           else
@@ -8136,8 +8089,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   fun clause_key prop = #1 (pair_for_prop prop)
 
-  fun is_usable registered_cases exempt prop =
-    exempt (clause_key prop) orelse is_pattern_clause registered_cases prop
 
   (* A rejected theorem takes with it every definable constant it mentions,
      whatever the shape of the clause that speaks of it. *)
@@ -8149,10 +8100,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         map const_key (List.concat (map (HolKernel.find_terms
           (is_definable_head registered_cases)) (kept @ dropped)))) theorems)
 
-  fun usable_user_clauses label exempt usable rejected_keys theorems =
+  fun usable_user_clauses label usable rejected_keys theorems =
     let
       fun rejected prop =
-        not (exempt (clause_key prop)) andalso
         List.exists (same_key (clause_key prop)) rejected_keys
       val props = List.concat (map #1 theorems)
     in
@@ -8177,29 +8127,21 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       (const_table * const_table * term list) Refute_Core.call_key =
     Refute_Core.call_key ()
 
-  (* [min$@] has no definition to replace: its [refute_psimp] clause
-     [Eps_psimp] is conditional by nature, read only where
-     [unfold_defs_in_term] admits a description.  Its clauses are never
-     rejected, not even beside a rejected clause of the same theorem. *)
   fun user_tables registered_cases user_simp_table refute_simp_props
                   refute_psimp_props =
     Refute_Core.call_memo user_tables_key (fn () =>
       let
-        fun never _ = false
-        val choice = same_key {Thy = "min", Name = "@"}
-        val usable_simp = is_usable registered_cases never
-        val usable_psimp = is_usable registered_cases choice
+        val usable = is_pattern_clause registered_cases
         (* A constant's clauses go together whichever attribute holds them:
            a [refute_simp] clause left beside a rejected [refute_psimp] one
            would replace the definition on its own. *)
         val rejected =
-          rejected_keys registered_cases usable_simp refute_simp_props @
-          rejected_keys registered_cases usable_psimp refute_psimp_props
+          rejected_keys registered_cases usable refute_simp_props @
+          rejected_keys registered_cases usable refute_psimp_props
         val (simps, foreign_simps) =
-          usable_user_clauses "refute_simp" never usable_simp rejected
-            refute_simp_props
+          usable_user_clauses "refute_simp" usable rejected refute_simp_props
         val (psimps, foreign_psimps) =
-          usable_user_clauses "refute_psimp" choice usable_psimp rejected
+          usable_user_clauses "refute_psimp" usable rejected
             refute_psimp_props
         (* A refute_simp restatement replaces, rather than supplements, the
            DefnBase equations for its head constant: Isabelle's
@@ -8260,7 +8202,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        definition_successors = ref (Redblackmap.mkDict Term.compare),
        underdetermined = ref [],
        foreign_clauses = foreign_clauses,
-       choice_guard_inserted = ref false,
        choice_empty_cache = ref (Redblackmap.mkDict Term.compare),
        choice_predicate_attempts = ref 0,
        prefix_origins = ref [],

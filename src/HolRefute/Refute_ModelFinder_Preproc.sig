@@ -14,16 +14,14 @@ signature Refute_ModelFinder_Preproc = sig
 
   val is_generated_const : term -> bool
 
-  (* A test sees each preprocessed problem: its nondefinitions,
-     definitions, typedef membership axioms and needed values first. *)
+  (* A test sees each preprocessed problem. *)
   val preprocess_check :
     ((unit -> context) -> context -> term ->
-     term list * term list * term list * term list * bool * bool * bool ->
-     unit) ref
+     term list * term list * term list * bool * bool * bool -> unit) ref
 
   val preprocess_formulas :
     context -> term list -> term ->
-    term list * term list * term list * term list * bool * bool * bool
+    term list * term list * term list * bool * bool * bool
 
   (* The same, reporting each pass, and each
      axiom of a pass over the axioms, to the function before it starts;
@@ -31,5 +29,5 @@ signature Refute_ModelFinder_Preproc = sig
   val pass_observer : (string -> unit) ref
   val preprocess_formulas_noting :
     (string -> unit) -> context -> term list -> term ->
-    term list * term list * term list * term list * bool * bool * bool
+    term list * term list * term list * bool * bool * bool
 end

@@ -426,8 +426,7 @@ inductive predicate, set comprehension or word operation it cannot
 encode) to variables, literals and constructor patterns; otherwise
 its conjuncts, and every other conjunct of either attribute for the
 constants it names, are ignored, and the `"Refute"` trace reports
-them at level 1.  `refute_psimp` conjuncts for `$@`, such as
-`Eps_psimp`, are exempt.
+them at level 1.
 
 | Attribute | Use of the conjuncts for `c` |
 |---|---|

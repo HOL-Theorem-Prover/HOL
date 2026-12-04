@@ -444,13 +444,11 @@ val _ = Refute_ModelFinder_Preproc.preprocess_check :=
     in
       preprocess_compared := !preprocess_compared + 1;
       if (case expected of
-              SOME (nondefs, defs, typedefs, needs, mono, poly, binarize) =>
+              SOME (nondefs, defs, needs, mono, poly, binarize) =>
                 (case result of
-                     (nondefs', defs', typedefs', needs', mono', poly',
-                      binarize') =>
+                     (nondefs', defs', needs', mono', poly', binarize') =>
                        same_terms (nondefs, nondefs') andalso
                        same_terms (defs, defs') andalso
-                       same_terms (typedefs, typedefs') andalso
                        same_terms (needs, needs') andalso
                        mono = mono' andalso poly = poly' andalso
                        binarize = binarize')
@@ -5071,7 +5069,7 @@ in
               val _ = table := KNametab.update
                 (Refute_ModelFinder_HOL.const_key ``zz_neg_premise``,
                  [premised]) (!table)
-              val (nondefs, defs, _, _, _, _, _) =
+              val (nondefs, defs, _, _, _, _) =
                 Refute_ModelFinder_Preproc.preprocess_formulas context []
                   negated
             in
@@ -5153,6 +5151,341 @@ in
             false_goals) membership
       end)
 end
+
+(* Every occurrence of [$@ P], bare ones eta-expanded, is guarded by
+   [definite (P c) \/ sound_definite (~?x.  P x)], whose emptiness half is
+   read soundly in both problems; the guard reads its argument as an
+   ordinary formula, also where a definition reads [$@]. *)
+local
+  val _ = new_definition ("zz_eps_c_def", ``zz_eps_c = @n:num. 5 < n``)
+  val _ = new_definition ("zz_eps_h_def",
+    ``zz_eps_h (n : num) <=> n < @m. n < m``)
+  val _ = TotalDefn.Define
+    `(zz_eps_g [] = T) /\
+     (zz_eps_g ((n : num) :: ns) = (n < (@m. n < m) /\ zz_eps_g ns))`
+in
+  val _ = mf_test "a choice is guarded wherever it occurs" (fn () =>
+    List.all (never_genuine o refute mf_short)
+      [``(@n. n < 2) = (@n : num. n <= 1)``,
+       ``!P : num -> bool. P 0 ==> P ($@ P)``, ``5 < zz_eps_c``,
+       ``@b : bool. b /\ ?n : num. 0 < n``,
+       ``EVERY (\n : num. 5 < n)
+           (MAP ($@ : (num -> bool) -> num) [\n. 5 < n])``,
+       ``!n : num. n < @m. n < m``, ``!n. zz_eps_h n``, ``!l. zz_eps_g l``]
+      andalso
+    List.all (genuine o refute mf)
+      [``zz_eps_c < 5``, ``~(@b : bool. b /\ ?n : num. 0 < n)``,
+       ``!n : num. n < @m. m < 2``])
+
+  (* No witness among the atoms is no empty predicate, in either problem:
+     no model below the card that holds the witness. *)
+  val _ = mf_test "a choice without a witness atom is unknown" (fn () =>
+    let val unary = mf |> upd_binary_ints (SOME false)
+                       |> upd_max_potential 1
+    in
+      bounds_clean (refute (unary |> upd_card [(NONE, [1, 2, 3, 4, 5])])
+                      ``(@j : num. j = 5) <> 5``) andalso
+      genuine (refute unary ``(@j : num. j = 5) <> 5``) andalso
+      bounds_clean (refute mf_short
+        ``(@n : num. n < 0) = x /\ (@n : num. n < 0) = y ==> x = y``)
+    end)
+end
+
+(* A predicate boxed as a function atom, here a list element, is a table
+   over its domain's atoms only: applied to a value with no atom it is
+   unknown, not false.  Read as false, the guard of [?x.  P x] made [\n. 5 <
+   n] empty at two nums. *)
+val _ = mf_test "a function box is unknown off its atoms" (fn () =>
+  List.all (never_genuine o refute mf_short)
+    [``EVERY (\P : num -> bool. ?x. P x) [\n. 5 < n]``,
+     ``EVERY I (MAP (\P : num -> bool. ?x. P x) [\n. 5 < n])``,
+     ``EVERY (\P : num -> bool. ~!x. ~P x) [\n. 5 < n]``] andalso
+  genuine
+    (refute mf ``~EVERY I (MAP (\P : num -> bool. ?x. P x) [\n. 5 < n])``))
+
+(* A user goal cannot mark a quantifier as one over atoms: a binder with
+   an atom variable's name is refused. *)
+val _ = mf_test "a goal binding an atom variable is refused" (fn () =>
+  let val n = mk_var ("refute$atom0$", ``:num``)
+  in
+    List.all (fn goal =>
+      unknown_with "reserved variable in user goal" (refute mf_short goal))
+      [mk_exists (n, ``5 < ^n``), mk_forall (n, ``^n < 5``)]
+  end)
+
+(* [is_unknown] and [definite] are read relative to the scope, not by
+   their HOL meaning: a goal naming one is refused, and a definition
+   through one is a refused fact. *)
+local
+  val _ = new_definition ("zz_mk_u_def",
+    ``zz_mk_u (x : num) = refute$is_unknown (x + 1 - 1)``)
+  val _ = new_definition ("zz_mk_u2_def",
+    ``zz_mk_u2 (x : num) = refute$is_unknown x``)
+  val _ = new_definition ("zz_mk_d_def",
+    ``zz_mk_d (x : num) = refute$definite (x < x + 1)``)
+  val _ = new_definition ("zz_mk_d2_def",
+    ``zz_mk_d2 (x : num) = refute$definite T``)
+in
+  val _ = mf_test "a scope-relative marker is no HOL fact" (fn () =>
+    List.all (unknown_with "scope-relative marker in user goal" o
+              refute mf_short)
+      [``refute$is_unknown (0 : num) = refute$is_unknown (SUC 0 - 1)``,
+       ``refute$definite T = refute$definite (!n : num. n < n + 1)``]
+    andalso
+    List.all (never_genuine o refute mf_short)
+      [``!x. zz_mk_u x = zz_mk_u2 x``, ``!x. zz_mk_d x = zz_mk_d2 x``])
+end
+
+(* A theorem the finder did not build is user input, as a goal is: one
+   that binds a variable with the finder's reserved prefix (an atom
+   variable's quantifier ranges over the atoms only), or names a marker,
+   is a refused fact.  One per way a user statement enters: a typedef
+   predicate, a definition, an inductive rule, a quotient relation, a user
+   clause replacing a definition and a definition reached through a frac
+   carrier (the marker in a definition: "a scope-relative marker is no HOL
+   fact"). *)
+local
+  val atom = mk_var ("refute$atom0$", ``:num``)
+  val forged = mk_forall (atom, ``^atom < 2``)
+  val no_forged =
+    prove (mk_eq (forged, F), simp [] >> qexists_tac `2` >> simp [])
+  val marked = ``refute$is_unknown (x + 1 - 1 : num) <> refute$is_unknown x``
+  fun typedef name body =
+    define_new_type_bijections
+      {name = name ^ "_bij", ABS = name ^ "_abs", REP = name ^ "_rep",
+       tyax = new_type_definition (name,
+         prove (mk_exists (``x : num``, mk_comb (mk_abs (``x : num``,
+                  mk_disj (``x = 0n``, body)), ``x : num``)),
+                qexists_tac `0` >> simp []))}
+  val _ = typedef "zz_fa" forged
+  val _ = typedef "zz_fu" marked
+  val _ = new_definition ("zz_fd_def",
+    mk_eq (``zz_fd (x : num) : bool``, mk_disj (``x = 0n``, forged)))
+  val _ = IndDefLib.Hol_reln `!x : num. (x = 0 \/ ^forged) ==> zz_ir x`
+  val _ = IndDefLib.Hol_reln `!x : num. (x = 0 \/ ^marked) ==> zz_im x`
+  (* the relation inline, so the registration's own theorem carries it *)
+  fun quotient name body extra =
+    let
+      val relation = list_mk_abs ([``x : num``, ``y : num``],
+        mk_disj (``x = y : num``, mk_conj (``x <= 1 /\ y <= 1``, body)))
+      fun constant suffix =
+        prim_mk_const {Thy = current_theory (), Name = name ^ suffix}
+      val equivalence = prove
+        (``!x y. ^relation x y = (^relation x = ^relation y)``,
+         simp (FUN_EQ_THM :: extra) >> rpt gen_tac >> eq_tac >> simp [] >>
+         disch_then (qspec_then `x` mp_tac) >> simp [])
+    in
+      quotient.define_quotient_type name (name ^ "_abs") (name ^ "_rep")
+        equivalence;
+      register_quotient
+        {qty = mk_type (name, []), rty = ``:num``, abs = constant "_abs",
+         rep = constant "_rep", equiv_thm = equivalence}
+    end
+  val _ = quotient "zz_qf" forged [no_forged]
+  val _ = quotient "zz_qm" marked []
+  (* reached only retyped to a caller's frac carrier *)
+  val _ = new_type ("zz_fq", 0)
+  val _ = new_constant ("zz_fq_add", ``:zz_fq -> zz_fq -> zz_fq``)
+  val _ = new_definition ("zz_fg_def",
+    mk_eq (``zz_fg (x : frac) : bool``, forged))
+  val _ = new_definition ("zz_fplus_def",
+    ``zz_fplus (x : frac) (y : frac) = if zz_fg x then x else y``)
+  fun with_frac_carrier f =
+    registration_context (fn () =>
+      (register_frac_type
+         {tyop = {Thy = current_theory (), Tyop = "zz_fq"},
+          ersatz =
+            [{original = {Thy = current_theory (), Name = "zz_fq_add"},
+              replacement = {Thy = current_theory (), Name = "zz_fplus"}}]};
+       f ()))
+  val zz_us_def = new_definition ("zz_us_def", ``zz_us (x : num) <=> x = 0``)
+  fun clause body =
+    prove (``!x. zz_us x <=> x = 0 \/ ^body``, rw [zz_us_def, no_forged])
+  fun with_clause body f =
+    let val saved = #getDB Refute_Core.refute_simp ()
+    in
+      Portable.finally (fn () => #temp_setDB Refute_Core.refute_simp saved)
+        (fn () => (#temp_setDB Refute_Core.refute_simp
+                     (clause body :: saved); f ())) ()
+    end
+in
+  val _ = mf_test "a forged reserved name or marker in user input is refused"
+    (fn () =>
+      let
+        val card2 = mf |> upd_card [(SOME ``:num``, [2]), (NONE, [2])]
+                       |> upd_timeout 20.0
+        fun refusal reason =
+          String.isSubstring "refused fact (marker" reason
+        fun marker_refused (Counterexample cs) =
+              List.all (fn (c : counterexample) =>
+                case #certainty c of
+                    Potential reasons => List.exists refusal reasons
+                  | _ => false) cs
+          | marker_refused (Unknown reasons) = List.exists refusal reasons
+          | marker_refused _ = false
+        fun refused config goal =
+          let val outcome = refute config goal
+          in never_genuine outcome andalso marker_refused outcome end
+        fun sound goal = refused mf_short goal andalso refused card2 goal
+        val specialized =
+          refute mf_short ``?l. EVERY (\x. x < (n : num)) l /\ LENGTH l > 1``
+      in
+        List.all sound
+          [``!a. zz_fa_rep a = 0``, ``!a. zz_fu_rep a = 0``,
+           ``!x. zz_fd x ==> x = 0``, ``!x. zz_ir x ==> x = 0``,
+           ``!x. zz_im x ==> x = 0``, ``zz_qf_abs 0 <> zz_qf_abs 1``,
+           ``zz_qm_abs 0 <> zz_qm_abs 1``] andalso
+        List.all (fn body =>
+          with_clause body (fn () => sound ``!x. zz_us x ==> x = 0``))
+          [forged, marked] andalso
+        with_frac_carrier (fn () => sound ``!a b. zz_fq_add a b = b``) andalso
+        genuine (refute mf_short ``!a. zz_td_or_rep a = 1``) andalso
+        (* the finder's own names in an equation it specialized; only the
+           liberal problem has a model of this goal *)
+        cex_where (K true) specialized andalso
+        not (marker_refused specialized)
+      end)
+end
+
+(* The inverse, quotient and bisimulation axioms quantify over atoms only
+   (README, "Encodings"); a quantifier or an equality of the predicate or
+   relation they mention keeps its ordinary reading.  Per kind, a true goal
+   and a false one, whose genuine model may follow a liberal one. *)
+local
+  val _ = define_new_type_bijections
+    {name = "zz_ti_bij", ABS = "zz_ti_abs", REP = "zz_ti_rep",
+     tyax = new_type_definition ("zz_ti",
+       prove (``?x : num. (\x. x = 0 \/ !n : num. n < 2) x``,
+              qexists_tac `0` >> simp []))}
+  val zz_q_rel_def = new_definition ("zz_q_rel_def",
+    ``zz_q_rel (x : num) y <=>
+        x = y \/ (?k : num. 5 < k) /\ x <= 1 /\ y <= 1``)
+  val zz_q_equiv = prove
+    (``!x y. zz_q_rel x y = (zz_q_rel x = zz_q_rel y)``,
+     rw [zz_q_rel_def, FUN_EQ_THM] >>
+     `?k : num. 5 < k` by (qexists_tac `6` >> simp []) >>
+     simp [] >> eq_tac >> rw [] >> fs [] >>
+     metis_tac [DECIDE ``x : num <= x``])
+  val _ = quotient.define_quotient_type "zz_q" "zz_q_abs" "zz_q_rep"
+    zz_q_equiv
+  val _ = register_quotient
+    {qty = ``:zz_q``, rty = ``:num``, abs = ``zz_q_abs``,
+     rep = ``zz_q_rep``, equiv_thm = zz_q_equiv}
+  val kinds =
+    [(``zz_ti_rep (zz_ti_abs 0) = 0``, ``zz_ti_rep (zz_ti_abs 0) = 1``),
+     (``zz_q_abs 0 = zz_q_abs 1``, ``zz_q_abs 2 = zz_q_abs 3``),
+     (``(xs = llist$LCONS (a : num) xs /\ ys = llist$LCONS a ys) ==>
+        xs = ys``,
+      ``(xs = llist$LCONS (0 : num) xs /\ ys = llist$LCONS 1 ys) ==>
+        xs = ys``)]
+in
+  val _ = mf_test "encoding axioms quantify over atoms only" (fn () =>
+    List.all (fn (true_goal, false_goal) =>
+      never_genuine (refute mf_short true_goal) andalso
+      not (never_genuine (refute mf false_goal))) kinds)
+end
+
+(* [abs] is a typedef's constructor and [rep] its selector, so the
+   membership axiom alone makes each atom a value of the type; the inverse
+   axioms are not sent (README, "Encodings").  Over an exact and an inexact
+   representation type. *)
+local
+  val _ = define_new_type_bijections
+    {name = "zz_t3_bij", ABS = "zz_t3_abs", REP = "zz_t3_rep",
+     tyax = new_type_definition ("zz_t3",
+       prove (``?x : bool # bool. (\p. p <> (T, T)) x``,
+              qexists_tac `(F, F)` >> simp []))}
+  val _ = define_new_type_bijections
+    {name = "zz_te_bij", ABS = "zz_te_abs", REP = "zz_te_rep",
+     tyax = new_type_definition ("zz_te",
+       prove (``?x : num. EVEN x``, qexists_tac `0` >> simp []))}
+in
+  val _ = mf_test "a typedef needs no inverse axioms" (fn () =>
+    List.all (never_genuine o refute mf_short)
+      [``!a. zz_t3_abs (zz_t3_rep a) = a``,
+       ``!r. r <> (T, T) ==> zz_t3_rep (zz_t3_abs r) = r``,
+       ``?a b c : zz_t3. a <> b /\ b <> c /\ a <> c``,
+       ``!a. zz_te_abs (zz_te_rep a) = a``,
+       ``!r. EVEN r ==> zz_te_rep (zz_te_abs r) = r``] andalso
+    List.all (genuine o refute mf)
+      [``!f : num |-> num. FLOOKUP f 1 = NONE``,
+       ``!f : num |-> num. FLOOKUP (f |+ (1, 2)) 1 = SOME 3``])
+end
+
+(* Two atoms bisimilar to the iterator's depth are one atom.  With a finite
+   answer type the itree is concrete, so [t = u] reads as identity of
+   atoms; a continuation is compared pointwise, which forces two loops
+   through distinct atoms together. *)
+val _ = mf_test "bisimilar atoms are one value" (fn () =>
+  let
+    fun loops ty = ``!e (t : (^(ty_antiq ty), num, num) itree$itree) u.
+      t = itree$Vis e (\b. t) /\ u = itree$Vis e (\b. u) ==> t = u``
+  in
+    List.all (never_genuine o refute mf_short)
+      [loops ``:bool``, loops ``:unit``,
+       ``!e (t : (bool, num, num) itree$itree) u.
+           t = itree$Vis e (\b. u) /\ u = itree$Vis e (\b. t) ==> t = u``,
+       ``!e (t : (bool, num, num) itree$itree) u.
+           t = itree$Vis e (\b. if b then t else itree$Ret 0) /\
+           u = itree$Vis e (\b. if b then u else itree$Ret 0) ==> t = u``,
+       ``!e (k1 : num -> (num, num, num) itree$itree) k2.
+           (!n. k1 n = k2 n) ==> itree$Vis e k1 = itree$Vis e k2``,
+       ``!a (t : bool ltree$ltree) u.
+           t = ltree$Branch a [|t|] /\ u = ltree$Branch a [|u|] ==>
+           t = u``] andalso
+    List.all (genuine o refute mf)
+      [``!e (t : (bool, num, num) itree$itree) u.
+           t = itree$Vis e (\b. if b then t else itree$Ret 0) /\
+           u = itree$Vis e (\b. if b then u else itree$Ret 1) ==> t = u``,
+       ``!t : (num, num, num) itree$itree. ?r. t = itree$Ret r``,
+       ``!l : num llist. LFINITE l``,
+       ``!l : (bool, num, num) itree$itree option llist. LFINITE l``,
+       ``!t : bool ltree$ltree. ?a. t = ltree$Branch a LNIL``]
+  end)
+
+(* The bisimulation compares a field by [=] unless its type is a
+   codatatype or a function into one.  [=] is exact unless the type being
+   axiomatized is reachable from the field's type (through type arguments,
+   constructor fields and typedef representations): then two atoms with
+   the same unfolding stay apart.  No built-in codatatype has such a field
+   (README, "Encodings"). *)
+val _ = test "no field a bisimulation compares by = reaches its own type"
+  (fn () =>
+    let
+      val context = Refute_ModelFinder_HOL.make_context (#mf mf) []
+      fun next ty =
+        #Args (Type.dest_thy_type ty) @
+        List.concat (map Refute_ModelFinder_HOL.constructor_arg_types
+          (Refute_ModelFinder_HOL.data_type_constrs context ty)) @
+        (case Refute_ModelFinder_HOL.typedef_for_type ty of
+             SOME {rty, ...} => [rty]
+           | NONE => [])
+      fun reaches target visited [] = false
+        | reaches target visited (ty :: rest) =
+            ty = target orelse
+            (if Type.is_vartype ty orelse Lib.mem ty visited then
+               reaches target visited rest
+             else reaches target (ty :: visited) (next ty @ rest))
+      fun compared_by_eq ty =
+        not (Refute_ModelFinder_HOL.is_codatatype
+               (#2 (boolSyntax.strip_fun ty)))
+      fun closed ty =
+        List.all (fn constructor =>
+          List.all (fn field =>
+            not (compared_by_eq field) orelse
+            not (reaches ty [] [field]))
+            (Refute_ModelFinder_HOL.constructor_arg_types constructor))
+          (Refute_ModelFinder_HOL.data_type_constrs context ty)
+    in
+      List.all closed
+        [``:bool ltree$ltree``, ``:bool ltree$ltree llist``,
+         ``:(bool, num, num) itree$itree option llist``,
+         ``:(bool, num, num) itree$itree``,
+         ``:(bool, num, num) itreeTau$itree``, ``:num lbtree$lbtree``,
+         ``:(num, bool) path``, ``:num llist llist``] andalso
+      (* the search sees through a lazy list to its element type *)
+      reaches ``:bool ltree$ltree`` [] [``:bool ltree$ltree llist``]
+    end)
 
 (* A specialization congruence put the other specialization's fixed
    [zz_cong_partial NONE] on a definition's left side, where an argument
@@ -5429,8 +5762,8 @@ in
       val _ = Refute_ModelFinder_Preproc.preprocess_check :=
         (fn fresh => fn context => fn negated => fn result =>
           ((case result of
-                (nondefs, defs, typedefs, needs, _, _, _) =>
-                  captured := nondefs @ defs @ typedefs @ needs);
+                (nondefs, defs, needs, _, _, _) =>
+                  captured := nondefs @ defs @ needs);
            saved fresh context negated result))
       val _ = MFHb.strict_binder_check := false
     in

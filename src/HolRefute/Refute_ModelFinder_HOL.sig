@@ -53,7 +53,7 @@ signature Refute_ModelFinder_HOL = sig
 
   type typedef_info =
     {ty : hol_type, rty : hol_type, abs : term, rep : term,
-     pred : term, inverse_axioms : term list, univ : bool}
+     pred : term, univ : bool}
 
   type frac_info = {tyop : type_operator, ersatz : ersatz list}
 
@@ -114,7 +114,6 @@ signature Refute_ModelFinder_HOL = sig
      underdetermined : term list ref,
      (* the user clauses in use from theorems refuteTheory does not ship *)
      foreign_clauses : term list,
-     choice_guard_inserted : bool ref,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
@@ -328,8 +327,12 @@ signature Refute_ModelFinder_HOL = sig
   val unarize_unbox_etc_term : term -> term
   val optimized_quot_type_axioms : mf_context -> hol_type -> term list
   val optimized_typedef_axioms : hol_type -> term list
-  val optimized_inverse_axioms_for_rep_fun : term -> term list
   val codatatype_bisim_axioms : mf_context -> hol_type -> term list
+  (* A fact a problem uses that names a marker
+     (Refute_ModelFinder_Names.marker) declines the problem: NOT_SUPPORTED.
+     [use_registration] applies it to the theorems registering a type. *)
+  val use_fact : term -> unit
+  val use_registration : hol_type -> unit
   val assignment_lookup : (''a * 'b) list -> ''a -> 'b option
   val card_of_type : (hol_type * int) list -> hol_type -> int
   val bounded_card_of_type :

@@ -1808,6 +1808,8 @@ fun kodkod_formula_from_nut offsets
                         | Util.Neg => KK.True)
                | MFNT.Op1 (MFNT.IsUnknown, _, _, first) =>
                    kk_no (to_r first)
+               | MFNT.Op1 (MFNT.Definite, _, _, first) => to_f first
+               | MFNT.Op1 (MFNT.SoundDefinite, _, _, first) => to_f first
                | MFNT.Op1 (MFNT.Cast, _, _, first) =>
                    to_f_with_polarity polarity first
                | MFNT.Op2 (MFNT.All, _, _, first, second) =>
@@ -3147,7 +3149,6 @@ type assembly_params =
    nonsel_names : nut list,
    nondef_us : nut list,
    def_us : nut list,
-   typedef_us : nut list,
    need_us : nut list}
 
 fun scope_with_offsets
@@ -3445,7 +3446,7 @@ fun cheapest_first universe formula =
 
 fun assemble_variant_in
       ({debug, kodkod_sym_break, comment, solver, unsound_delay, nondef_us,
-        def_us, typedef_us, need_us, ...} : assembly_params)
+        def_us, need_us, ...} : assembly_params)
       (scope, kk, free_names, sel_names, nonsel_names, rep_table, renaming,
        plain, need)
       unsound : rich_problem =
@@ -3463,15 +3464,15 @@ fun assemble_variant_in
     val cache = MFNT.new_cache ()
     val _ = sharing_stats := {calls = 0, hits = 0, nodes = 0, output_dag = 0,
                               output_tree = 0, register_uses = 0}
-    fun choose_shared mode nut =
+    fun choose_shared definition nut =
       let
         val chosen = MFNT.choose_reps_in_nut_shared cache scope unsound
-          rep_table mode nut
+          rep_table definition nut
         val shared = MFNT.share_nut cache chosen
         val _ = if !check_sharing then
             (sharing_checks := !sharing_checks + 1;
             if MFNT.expand_shared shared =
-               MFNT.choose_reps_in_nut scope unsound rep_table mode nut
+               MFNT.choose_reps_in_nut scope unsound rep_table definition nut
             then ()
             else raise Util.BAD ("Refute_ModelFinder_Kodkod.assemble_variant",
               "the shared nut does not expand to the nut of the tree pass"))
@@ -3480,12 +3481,10 @@ fun assemble_variant_in
       in
         shared
       end
-    val def_us = map (choose_shared MFNT.Def) def_us
-    (* a typedef's membership axiom *)
-    val typedef_us = map (choose_shared MFNT.OuterForall) typedef_us
-    val nondef_us = map (choose_shared MFNT.NonDef) nondef_us
+    val def_us = map (choose_shared true) def_us
+    val nondef_us = map (choose_shared false) nondef_us
     val need_us = map
-      (MFNT.choose_reps_in_nut scope unsound rep_table MFNT.NonDef) need_us
+      (MFNT.choose_reps_in_nut scope unsound rep_table false) need_us
     (* An entry a word table leaves unspecified
        ([word_log2 0w]) is an absent optional too, so it vetoes exhaustion
        the same way.  A table too large to emit is rejected anyway. *)
@@ -3511,18 +3510,16 @@ fun assemble_variant_in
                  MFR.Formula _ => false
                | _ => true)
         | _ => unspecified_table item))
-      (def_us @ typedef_us @ nondef_us @ need_us)
+      (def_us @ nondef_us @ need_us)
     val (free_rels, sel_rels, other_rels, pool, rel_table) = renaming ()
     val def_us = map (MFNT.rename_vars_in_nut pool rel_table) def_us
-    val typedef_us = map (MFNT.rename_vars_in_nut pool rel_table) typedef_us
     val nondef_us = map (MFNT.rename_vars_in_nut pool rel_table) nondef_us
     val need_us = map (MFNT.rename_vars_in_nut pool rel_table) need_us
     val _ = Util.count_stage "variant formula"
     val def_fs = map (kodkod_formula_from_nut offsets kk) def_us
-    val typedef_fs = map (kodkod_formula_from_nut offsets kk) typedef_us
     val nondef_fs = map (kodkod_formula_from_nut offsets kk) nondef_us
     val formula = List.foldl (fn (formula, result) =>
-      MFP.s_and result formula) KK.True (def_fs @ typedef_fs @ nondef_fs)
+      MFP.s_and result formula) KK.True (def_fs @ nondef_fs)
     val _ =
       let val {calls, hits, nodes, output_dag, output_tree, ...} =
         !sharing_stats

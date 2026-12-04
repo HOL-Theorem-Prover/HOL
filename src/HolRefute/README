@@ -254,11 +254,60 @@ computed.  A carrier below its exact size never supports
 `NoCounterexample`, nor does a table entry HOL leaves unspecified
 (`word_log2 0w`).
 A typedef over `:num` or `:int` also disables smart binarization.
-A typedef's membership axiom `!a. P (rep a)` is a formula of its own:
-only the quantifier over `a` omits its guard, while `P`'s quantifiers
-keep theirs, as in any other axiom, and its equalities stay ordinary
-ones.  Read as a definition, a typedef such as `\x. x = 0 \/ !n. n < 2`
-gave true goals genuine models.
+
+Encodings.  A model is Genuine only if each atom of an encoded type can
+stand for a value of that type, distinct atoms for distinct values.  The
+axioms that make this so are sent as ordinary formulas, read in the
+sound polarity; only their leading `!` ranges over the atoms without a
+guard.  Its binders are atom variables (reserved names
+`refute$atom<k>$`): a marked binder ranges over the atoms under `!` and
+`?` alike, since a pass may rewrite `!x. ~φ` to `~?x. φ`.  The mark
+matters only for `!` at positive and `?` at negative polarity; the guard
+does not weaken the other two.  A quantifier node drops its guard only
+when every variable it binds is marked; each HOL binder is its own node,
+so an unmarked variable keeps its guard.  Passes only rename a marked
+binder, keeping the mark (a primed name keeps it), and a user goal
+binding one is refused.
+- Datatypes and boxes: each atom is a constructor applied to its
+  selectors' values, and two atoms with the same constructor and the
+  same selector values are one atom.
+- Typedefs are datatypes whose one constructor is `abs`, with `rep` its
+  selector.  The membership axiom `!a. P (rep a)` makes each atom's
+  representation definitely a member of `P`, so the atom is
+  `abs (rep a)`.  The bijection laws are not sent: they pin nothing the
+  constructor does not.  `abs r` with no atom for its value is unknown.
+  The type's exact cardinality is its representation type's, so it is
+  complete only when `P` holds everywhere.
+- Quotients are datatypes over normal forms.  Each atom's representation
+  is its own normal form, and the relation between two representations
+  with known normal forms forces those to be equal.  So two atoms'
+  representations are never related, and they are different classes.
+  The `is_unknown` premises only weaken this where a normal form has no
+  value, which never holds at an atom's own representation.
+- Codatatypes: two atoms bisimilar to the iterator's depth are one atom.
+  A step compares a field whose type is a codatatype, or a function
+  into one, by the previous depth's bisimulation, a function pointwise
+  (`!p. bisim n' (f p) (g p)`), and any other field by `=`.  Read
+  soundly, two atoms with the same unfolding are forced bisimilar at
+  every depth, so distinct atoms are distinct values.  The step is a
+  premise, so its `!p` is read toward "bisimilar" in both problems:
+  false only if an atom `p` separates the two, and an unknown `f p`
+  leaves it possibly true.  `=` would keep two atoms with the same
+  unfolding apart where the type being axiomatized is reachable from
+  the field's type (through type arguments, constructor fields and
+  typedef representations), so such a field declines the problem; no
+  built-in codatatype has one, which a selftest checks.  An equation
+  between two atom variables is identity of atoms at any type: each
+  denotes its atom's one value.
+
+A predicate's quantifiers follow the rule of any nondefinition and its
+equalities stay ordinary ones.  Read as a definition, a typedef such as
+`\x. x = 0 \/ !n. n < 2` gave true goals Genuine models.
+`refute$is_unknown`, `refute$definite` and `refute$sound_definite` are
+read relative to the scope, not by their HOL meaning.  A goal that names
+one, or binds a reserved variable, is refused, and so is a problem that
+uses a fact naming one: a definition, a clause, a fixpoint theorem or a
+registration's theorem.
 
 Only the equations a user wrote are harvested for a function: HOL4
 completes a non-exhaustive pattern set with `ARB`, but that completion
@@ -284,13 +333,11 @@ with a clause that is not has all its clauses left out, and so is every
 clause, from any theorem, of each constant it keys or mentions; they are
 reported at trace level 1, and those constants keep their definitions
 (or their specifications).  A conditional clause is never a definition.
-`refute_psimp` clauses for `min$@`, such as `Eps_psimp`, are exempt, and
-a rejected theorem never takes them with it.  A circular clause whose
-left side takes only variables, such as `f n = f (n - 1)`, leaves its
-constant free (models are only Potential), unless the constant has a
-registered induction theorem and the clause is one of its own equations
-or one `refuteTheory` ships.  The clauses that do act
-replace the definition, so they must cover the constant: `f 0 = 1` alone
+A circular clause whose left side takes only variables, such as
+`f n = f (n - 1)`, leaves its constant free (models are only Potential),
+unless the constant has a registered induction theorem and the clause is
+one of its own equations or one `refuteTheory` ships.  The clauses that
+do act replace the definition, so they must cover the constant: `f 0 = 1` alone
 leaves `f` free on every other argument, and a true goal such as
 `f 1 = 5` then gets models that only the kernel check rejects, or an
 uncertified `Genuine` when that check runs out of time.
@@ -304,11 +351,28 @@ once.  `refuteTheory` supplies ersatz definitions (`wf'`, `wfrec'`,
 `card'`, `sum'`, fmap rows, `safe_The`) for second-order or badly-unfolding
 constants; a value-position `unknown` in any harvested axiom vetoes
 `NoCounterexample` (`unknown_value`, `Refute_ModelFinder_Kodkod.sml`).
-Hilbert choice is guarded per occurrence as `if ?x. P x then @P else
-unknown` (`unfold_defs_in_term`), a deliberate deviation from Isabelle,
-which leaves each `Eps` occurrence unguarded and constrains it only
-through the witness-conditional `Eps_psimp`; an inserted guard vetoes
-`NoCounterexample`.
+Hilbert choice.  `$@` is an open constant
+with no clause.  It is specialized per fixed predicate, and the
+congruence axioms between its copies make them one choice function.
+Each occurrence `$@ P`, with `P` fixed, bound or eta-expanded, is read
+as `if definite (P c) \/ sound_definite (~?x. P x) then c else unknown`
+(`unfold_defs_in_term`), where `c` is that occurrence.  At a Boolean
+result the reading is `(g /\ c) \/ (~g /\ unknown)`, since a Boolean
+`COND` is harvested through a definition that reads `$@`.
+`definite φ` and `sound_definite φ` are built-ins that Nut translates as
+φ in positive polarity with its guards, whatever the context: in the
+sound problem each holds only where φ holds in every extension of the
+model.  `definite` reads φ by the problem's mode, so the liberal problem
+keeps every model with a real witness; `sound_definite` reads it soundly
+in the liberal problem too, so no witness among the atoms is never taken
+for an empty predicate, and a scope too small to hold a witness gives
+`unknown`.  Preprocessing treats their arguments as neutral and rewrites
+them only to equivalent formulas.  They are never specialized, harvested
+or part of a definition cycle.  A model resting on an `unknown` branch
+never supports `NoCounterexample`.  A predicate
+that is provably empty takes no guard.  Isabelle's Nitpick leaves `Eps`
+unguarded and constrains it through the witness-conditional
+`Eps_psimp`; here no clause is sent and `$@` stays open.
 
 Kodkodi setup: Unix only, needs Java, `setsid` and `/bin/sleep`.  Set
 `HOL4_KODKODI` to an unpacked `kodkodi-1.5.7` component (from

@@ -271,6 +271,9 @@ fun deep_data_types all_types sel_names =
       Util.same_type ty ``:unit`` orelse Util.same_type ty MFH.num_type orelse
       MFH.is_bitword_type ty orelse
       Option.isSome (MFH.word_dimension ty) orelse
+      (* A typedef's atoms print as [abs] of their representation even
+         where no axiom names [rep]. *)
+      MFH.is_typedef ty orelse
       (MFH.is_data_type ty andalso selected ty)) all_types
   end
 
@@ -322,8 +325,8 @@ fun solver_arguments deadline solver =
 
 (* The assembly parameters of a scope. *)
 fun assembly_params deadline (mf : Refute_Core.mf_config)
-      all_types solver free_names nonsel_names nondef_us def_us typedef_us
-      need_us (scope : MFS.scope) : MFK.assembly_params =
+      all_types solver free_names nonsel_names nondef_us def_us need_us
+      (scope : MFS.scope) : MFK.assembly_params =
   let
     val effective_total_consts =
       Option.getOpt (#total_consts mf, exact_totality all_types scope)
@@ -340,7 +343,6 @@ fun assembly_params deadline (mf : Refute_Core.mf_config)
      nonsel_names = nonsel_names,
      nondef_us = nondef_us,
      def_us = def_us,
-     typedef_us = typedef_us,
      need_us = need_us}
   end
 
@@ -736,7 +738,7 @@ fun run_instance deadline started (config : Refute_Core.config)
         SOME reason => raise Util.NOT_SUPPORTED reason
       | NONE => ()
     val preprocessed as
-        (nondef_ts, def_ts, typedef_ts, need_ts, got_all_mono_user_axioms,
+        (nondef_ts, def_ts, need_ts, got_all_mono_user_axioms,
          no_poly_user_axioms, binarize) =
       MFP.preprocess_formulas_noting (preprocessing_pass progress deadline)
         context [] negated
@@ -748,7 +750,7 @@ fun run_instance deadline started (config : Refute_Core.config)
        was absent from the surface goal.  Scan the complete preprocessed
        problem as well as the early surface-goal guard in [run]. *)
     val _ =
-      case harvest_guard (nondef_ts @ def_ts @ typedef_ts) of
+      case harvest_guard (nondef_ts @ def_ts) of
           (SOME reason, _) => raise Util.NOT_SUPPORTED reason
         | (NONE, true) =>
             (* The first preprocessing pass did not know the harvested
@@ -762,18 +764,15 @@ fun run_instance deadline started (config : Refute_Core.config)
     val _ = enter_phase progress ("preprocessing (translating " ^
       Int.toString (length nondef_ts) ^ " axioms and " ^
       Int.toString (length def_ts) ^ " definitions)")
-    val _ = MFH.refresh_iterator_arg_types context
-      (nondef_ts @ def_ts @ typedef_ts)
+    val _ = MFH.refresh_iterator_arg_types context (nondef_ts @ def_ts)
     val _ = MFH.print_wf_cache context
     val nondef_us = map (MFNT.nut_from_term context MFNT.Eq) nondef_ts
     val def_us = map (MFNT.nut_from_term context MFNT.DefEq) def_ts
-    (* never [DefEq]: see [add_typedef_axiom] *)
-    val typedef_us = map (MFNT.nut_from_term context MFNT.Eq) typedef_ts
     val need_us = map (MFNT.nut_from_term context MFNT.Eq) need_ts
     val (free_names, const_names) =
       List.foldl (fn (nut, names) =>
         MFNT.add_free_and_const_names nut names)
-        ([], []) (nondef_us @ def_us @ typedef_us @ need_us)
+        ([], []) (nondef_us @ def_us @ need_us)
     val (sel_names, nonsel_names) = List.partition
       (MFN.is_sel o MFNT.nickname_of) const_names
     (* The word literals of the problem are the
@@ -783,12 +782,10 @@ fun run_instance deadline started (config : Refute_Core.config)
     val _ =
       case nondef_ts of
           goal :: axioms =>
-            MFH.set_word_literals context [goal]
-              (axioms @ def_ts @ typedef_ts @ need_ts)
-        | [] => MFH.set_word_literals context []
-              (def_ts @ typedef_ts @ need_ts)
+            MFH.set_word_literals context [goal] (axioms @ def_ts @ need_ts)
+        | [] => MFH.set_word_literals context [] (def_ts @ need_ts)
     val all_types = ground_types context binarize
-      (nondef_ts @ def_ts @ typedef_ts @ need_ts)
+      (nondef_ts @ def_ts @ need_ts)
     val unique_scope = #card_mode mf = Refute_Core.FixedBound andalso
       List.all (fn (_, values) => length values = 1) (#card mf)
     val calculus_mono_cache = ref ([] : (hol_type * bool) list)
@@ -817,7 +814,7 @@ fun run_instance deadline started (config : Refute_Core.config)
               val result =
                 (Util.apply_within_budget (#tac_timeout context)
                    (MFMono.formulas_monotonic context binarize ty)
-                   (nondef_ts @ typedef_ts, def_ts)
+                   (nondef_ts, def_ts)
                  handle e as Refute_RegistrationData.Invalid _ => raise e
                       | exn => abandoned_mono_verdict
                      (fn (kind, detail) =>
@@ -1517,7 +1514,7 @@ fun run_instance deadline started (config : Refute_Core.config)
         val _ = enter_phase progress "assembly"
         val _ = check_deadline deadline
         val params = assembly_params deadline mf all_types solver
-          free_names nonsel_names nondef_us def_us typedef_us need_us scope
+          free_names nonsel_names nondef_us def_us need_us scope
         fun add assemble unsound (kept, unknown) =
           let
               (* progress tracking. *)
@@ -1633,21 +1630,15 @@ fun run_instance deadline started (config : Refute_Core.config)
        types, the scope metadata records both semantic completeness and
        concreteness; forced, unsound finitization is deliberately excluded.
        Empty [all_types] is the constant-formula case and is vacuously
-       covered once its (empty) frontier has been checked.  A guarded
-       [min$@] occurrence (Refute_ModelFinder_HOL.sml,
-       [choice_guard_inserted]) additionally vetoes totality: its [unknown]
-       branch reads as "no HOL witness" only when the scope actually
-       checked happened to be exact for that occurrence's domain type, which
-       this static, problem-wide flag cannot tell apart from a scope that
-       merely truncated one -- so no scope may certify exhaustion while it
-       is set.  A [refute$unknown] that reached a value position vetoes it
-       for a sharper reason ([unknown_value], Refute_ModelFinder_Kodkod.sml):
+       covered once its (empty) frontier has been checked.  A
+       [refute$unknown] that reached a value position, such as a guarded
+       [min$@] occurrence's (Refute_ModelFinder_HOL.sml), vetoes it
+       ([unknown_value], Refute_ModelFinder_Kodkod.sml):
        there the unsound problem is no weaker than the sound one, so the two
        go UNSAT together and exhaustion would answer NoCounterexample to a
        proposition and its negation alike. *)
     fun total_scope_search () =
       !fully_exhausted andalso
-      not (!(#choice_guard_inserted context)) andalso
       not (List.exists (#unknown_value o metadata) (!generated_problems))
         andalso
       not (List.exists Type.is_vartype all_types) andalso

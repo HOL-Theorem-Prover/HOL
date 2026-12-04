@@ -55,7 +55,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
 
   datatype op1 =
     Not | Finite | Converse | Closure | SingletonSet | IsUnknown |
-    SafeThe | First | Second | Cast
+    SafeThe | First | Second | Cast | Definite | SoundDefinite
 
   (* [SignedLess] is the signed order at a value-list carrier *)
   datatype op2 =
@@ -131,6 +131,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     | string_for_op1 First = "First"
     | string_for_op1 Second = "Second"
     | string_for_op1 Cast = "Cast"
+    | string_for_op1 Definite = "Definite"
+    | string_for_op1 SoundDefinite = "SoundDefinite"
 
   fun string_for_op2 All = "All"
     | string_for_op2 Exist = "Exist"
@@ -893,6 +895,14 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                       andalso length arguments = 1 then
                 Op1 (IsUnknown, Type.bool, MFR.Any, sub (hd arguments))
               else if Term.is_const head andalso
+                      is_named {Thy = "refute", Name = "definite"} head
+                      andalso length arguments = 1 then
+                Op1 (Definite, Type.bool, MFR.Any, sub (hd arguments))
+              else if Term.is_const head andalso
+                      is_named {Thy = "refute", Name = "sound_definite"}
+                        head andalso length arguments = 1 then
+                Op1 (SoundDefinite, Type.bool, MFR.Any, sub (hd arguments))
+              else if Term.is_const head andalso
                       is_named {Thy = "refute", Name = "safe_The"} head
                       andalso length arguments = 1 then
                 Op1 (SafeThe, Term.type_of candidate, MFR.Any,
@@ -1049,8 +1059,9 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       | Op1 (SingletonSet, _, _, _) => true
       | Op1 (Converse, _, _, inner) => is_fully_representable_set inner
       | Op2 (Lambda, _, _, _, Cst (False, _, _)) => true
+      (* a selector's set, a function box's included, holds only its
+         atoms' members: not one *)
       | Op2 (Apply, _, _, ConstName (name, _, _), _) =>
-          is_selector_like name orelse
           MFN.original_name name = "list$LIST_TO_SET"
       | _ => false
 
@@ -1341,6 +1352,9 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
   fun untuple f (Tuple (_, _, nuts)) = List.concat (map (untuple f) nuts)
     | untuple f nut = [f nut]
 
+  fun is_atom_var (BoundName (_, _, _, name)) = MFN.is_atom_var_name name
+    | is_atom_var _ = false
+
   (* The constructor is looked up in the scope's
      map of constructors, not by a search through every data type. *)
   fun constructor_for_construct data_types selectors ty =
@@ -1524,7 +1538,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       case operator of
           Not => 0 | Finite => 1 | Converse => 2 | Closure => 3
         | SingletonSet => 4 | IsUnknown => 5 | SafeThe => 6 | First => 7
-        | Second => 8 | Cast => 9
+        | Second => 8 | Cast => 9 | Definite => 10
+        | SoundDefinite => 11
 
     fun op2_rank operator =
       case operator of
@@ -1777,9 +1792,6 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       visit (canon_entry cache body)
     end
 
-  (* See the signature. *)
-  datatype formula_mode = NonDef | Def | OuterForall
-
   (* With a cache the work is the cache's: every
      call of [aux] is looked up by its node, the representations of the
      node's free bound variables, the definition flag and the polarity, and
@@ -1788,7 +1800,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
      selftests compare the DAG's expansion against. *)
   fun choose_reps_with cache
         (scope as {card_assigns, data_types, ofs, ...} : scope)
-        unsound table mode nut =
+        unsound table definition nut =
     let
       val bool_atom = MFR.Atom (2, MFS.offset_of_type ofs Type.bool)
       fun bool_rep polarity optional =
@@ -1815,16 +1827,6 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
             (case cache of
                  NONE => substitute_in_nut needle replacement body
                | SOME c => substitute_in_dag c needle replacement body)
-        end
-      and quantified table definition polarity binder body =
-        let
-          val table' = List.foldl
-            (fn (variable, current) =>
-              choose_rep_for_bound_var scope variable current)
-            table (untuple (fn item => item) binder)
-        in
-          (aux table' definition polarity binder,
-           aux table' definition polarity body)
         end
       and aux table definition polarity candidate =
         case cache of
@@ -2069,6 +2071,17 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                     Op1 (IsUnknown, ty, MFR.Formula Util.Neut, first')
                   else Cst (False, ty, MFR.Formula Util.Neut)
                 end
+            (* The argument is read as a nondefinition at positive
+               polarity, whatever the enclosing formula is, and the node is
+               an exact Boolean. *)
+            | Op1 (Definite, ty, _, first) =>
+                Op1 (Definite, ty, MFR.Formula Util.Neut,
+                  aux table false Util.Pos first)
+            (* The sound reading, also in the liberal problem; the tree
+               pass keeps the two caches' variants apart. *)
+            | Op1 (SoundDefinite, ty, _, first) =>
+                Op1 (SoundDefinite, ty, MFR.Formula Util.Neut,
+                  choose_reps_with NONE scope false table false first)
             | Op1 (operator, ty, _, first) =>
                 let
                   val first' = sub first
@@ -2163,8 +2176,12 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                     else opt_opt_case ()
                 in
                   (* concreteness is of the scope *)
+                  (* Two atom variables denote their atoms' values, so
+                     they are equal exactly when the atoms are (README,
+                     "Encodings"). *)
                   if unsound orelse polarity = Util.Neg orelse
-                     MFS.is_concrete_type scope true (type_of first) then
+                     MFS.is_concrete_type scope true (type_of first) orelse
+                     (is_atom_var first andalso is_atom_var second) then
                     case (MFR.is_opt_rep (rep_of first'),
                           MFR.is_opt_rep (rep_of second')) of
                         (true, true) => opt_opt_case ()
@@ -2229,8 +2246,12 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
             | Op2 (operator, ty, _, binder, body) =>
                 if operator = All orelse operator = Exist then
                   let
-                    val (binder', body') =
-                      quantified table definition polarity binder body
+                    val table' = List.foldl
+                      (fn (variable, current) =>
+                        choose_rep_for_bound_var scope variable current)
+                      table (untuple (fn item => item) binder)
+                    val binder' = aux table' definition polarity binder
+                    val body' = aux table' definition polarity body
                   in
                     if polarity = Util.Neut andalso
                        MFR.is_opt_rep (rep_of body') then
@@ -2239,12 +2260,16 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                       let
                         val quantified = s_op2 operator ty
                           (MFR.Formula polarity) binder' body'
-                        (* completeness is of the scope *)
+                        (* completeness is of the scope, and a
+                           quantifier over atom variables ranges over the
+                           atoms (README, "Encodings") *)
                         val omit_guard = definition orelse
                           (unsound andalso
                            ((polarity = Util.Pos) = (operator = All))) orelse
                           MFS.is_complete_type scope true
-                            (type_of binder)
+                            (type_of binder) orelse
+                          List.all is_atom_var
+                            (untuple (fn item => item) binder)
                       in
                         if omit_guard then quantified
                         else
@@ -2353,18 +2378,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                 end
         end
     in
-      case (mode, nut) of
-          (Def, _) => aux table true Util.Pos nut
-        | (OuterForall, Op2 (All, ty, _, binder, body)) =>
-            let
-              val (binder', body') =
-                quantified table false Util.Pos binder body
-              val result =
-                s_op2 All ty (MFR.Formula Util.Pos) binder' body'
-            in
-              case cache of NONE => result | SOME c => canon c result
-            end
-        | _ => aux table false Util.Pos nut
+      aux table definition Util.Pos nut
     end
 
   val choose_reps_in_nut = choose_reps_with NONE

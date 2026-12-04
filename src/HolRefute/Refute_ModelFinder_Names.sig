@@ -27,6 +27,8 @@ signature Refute_ModelFinder_Names = sig
   val is_special_name : string -> bool
   val is_bound_var_name : string -> bool
   val is_cong_var_name : string -> bool
+  val is_atom_var_name : string -> bool
+  val mk_atom_var : int -> hol_type -> term
   val sel_no_from_name : string -> int
   val mk_reserved_var : string -> hol_type -> term
   val mk_numeral : int -> hol_type -> term
@@ -73,6 +75,10 @@ signature Refute_ModelFinder_Names = sig
   val mk_generated_binder : string -> hol_type -> term
   val is_generated_binder_name : string -> bool
   val reserved_frees : term -> term list
+  (* A subterm the finder reads by its scope: a reserved variable or
+     [refute$is_unknown], [refute$definite], [refute$sound_definite]. *)
+  val marker : term -> term option
+  val marker_name : term -> string
   val assert_user_goal : term -> unit
   val assert_no_reserved_in_theorem : string -> Thm.thm -> unit
   val rename_colliding_goal_vars :
