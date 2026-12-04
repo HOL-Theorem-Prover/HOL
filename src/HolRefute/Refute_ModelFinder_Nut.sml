@@ -1052,18 +1052,21 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
   fun is_selector_like name =
     MFN.is_sel name andalso MFN.sel_no_from_name name >= 0
 
-  fun is_fully_representable_set nut =
-    not (MFR.is_opt_rep (rep_of nut)) andalso
-    case nut of
-        FreeName _ => true
-      | Op1 (SingletonSet, _, _, _) => true
-      | Op1 (Converse, _, _, inner) => is_fully_representable_set inner
-      | Op2 (Lambda, _, _, _, Cst (False, _, _)) => true
-      (* a selector's set, a function box's included, holds only its
-         atoms' members: not one *)
-      | Op2 (Apply, _, _, ConstName (name, _, _), _) =>
-          MFN.original_name name = "list$LIST_TO_SET"
-      | _ => false
+  (* [set l] of a list with an atom has no member outside the atoms, even
+     where its members among them are unknown; a selector's set, a
+     function box's included, holds only its atoms' members: not one *)
+  fun is_fully_representable_set
+        (Op2 (Apply, _, _, ConstName (name, _, _), list)) =
+        MFN.original_name name = "list$LIST_TO_SET" andalso
+        not (MFR.is_opt_rep (rep_of list))
+    | is_fully_representable_set nut =
+        not (MFR.is_opt_rep (rep_of nut)) andalso
+        case nut of
+            FreeName _ => true
+          | Op1 (SingletonSet, _, _, _) => true
+          | Op1 (Converse, _, _, inner) => is_fully_representable_set inner
+          | Op2 (Lambda, _, _, _, Cst (False, _, _)) => true
+          | _ => false
 
   fun choose_rep_for_free_var scope variable (variables, table) =
     let
@@ -2204,16 +2207,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                   val function_ty = type_of first'
                   val function_rep = rep_of first'
                   val optional =
-                    (case first' of
-                         ConstName (name, _, _) =>
-                           if MFN.original_name name =
-                                "list$LIST_TO_SET" andalso
-                              not (MFR.is_opt_rep (rep_of second')) then
-                             false
-                           else MFR.is_opt_rep function_rep orelse
-                             MFR.is_opt_rep (rep_of second')
-                       | _ => MFR.is_opt_rep function_rep orelse
-                           MFR.is_opt_rep (rep_of second'))
+                    MFR.is_opt_rep function_rep orelse
+                    MFR.is_opt_rep (rep_of second')
                   val range_rep =
                     if MFH.is_boolean_type ty then
                       bool_rep polarity optional

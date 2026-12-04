@@ -724,17 +724,8 @@ fun kk_disjoint_sets _ [] = True
       (kk_disjoint_sets kk relations) relations
 
 fun declarative_axiom_for_plain_rel kk
-      (MFNT.FreeRel
-        (index, _, representation as MFR.Func _, nickname)) =
-    let
-      val effective_rep =
-        if MFN.original_name nickname = "list$LIST_TO_SET" then
-          MFR.unopt_rep representation
-        else
-          representation
-    in
-      kk_n_ary_function kk effective_rep (Rel index)
-    end
+      (MFNT.FreeRel (index, _, representation as MFR.Func _, _)) =
+    kk_n_ary_function kk representation (Rel index)
   | declarative_axiom_for_plain_rel
       ({kk_lone, kk_one, ...} : kodkod_constrs)
       (MFNT.FreeRel (index, _, representation, _)) =

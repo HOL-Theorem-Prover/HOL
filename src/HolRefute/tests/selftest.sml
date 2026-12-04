@@ -5535,7 +5535,8 @@ local
 in
   val _ = mf_test "a specialized copy keeps calls with other fixed arguments"
     (fn () =>
-      never_genuine (refute unreplayed (capture ``0n``)) andalso
+      let val outcome = refute unreplayed (capture ``0n``)
+      in never_genuine outcome andalso not (is_unknown outcome) end andalso
       genuine (refute unreplayed (capture ``1n``)) andalso
       let
         val outcome = refute unreplayed
@@ -5548,6 +5549,21 @@ in
                  outcome)
         else never_genuine outcome
       end)
+end
+
+(* [set] is read like any other constant, unknown where its clause can't
+   decide it.  Forced total, its clause for [h :: t] through the
+   specialized [INSERT] was false wherever the box of [(h, x)] had no atom,
+   so a list of two elements had no model in any scope. *)
+local
+  val unreplayed = mf |> upd_certify false
+in
+  val _ = mf_test "set of a list is not forced total" (fn () =>
+    List.all (genuine o refute mf)
+      [``set [1n; 2] = {2n}``, ``1n IN set [1n; 2] ==> F``] andalso
+    List.all (sound_and_solved o refute unreplayed)
+      [``set [1n; 2] = {1; 2}``, ``1n IN set [1n; 2]``,
+       ``~(3n IN set [1n; 2])``, ``!x : num l. MEM x l ==> x IN set l``])
 end
 
 (* A definition's own pattern variable over a pair type stays unboxed: boxed,
