@@ -21,6 +21,8 @@ Contents
 New features
 ------------
 
+-   `SOSLib.with_csdp_launcher` lets callers choose how CSDP is run during a nonlinear arithmetic proof.
+
 -   Proof traces can be converted to version 0.1.0 binary PFT files and replayed in HOL4 or Candle.
     `src/postkernel/prooftrace/pft.sh` converts a theory's proof dump, and `pft.sh merge` combines selected exports and their dependencies into one file; see `src/postkernel/prooftrace/README.md`.
     Raw traces from earlier versions must be regenerated.
