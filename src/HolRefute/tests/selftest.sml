@@ -5516,6 +5516,32 @@ in
              zz_cong (u = 0) T NONE``))
 end
 
+(* A specialized copy took every call of its constant in its clause for
+   its own, also one that came in through the fixed argument with another
+   argument there, and a bare one short of the fixed position stopped
+   preprocessing. *)
+local
+  val _ = TotalDefn.Define
+    `zz_cap_it2 f (n : num) =
+       if n = 0 then 0n else f n (zz_cap_it2 f (n - 1))`
+  val unreplayed = mf |> upd_certify false |> upd_binary_ints (SOME false)
+    |> upd_card [(NONE, [1, 2, 3, 4])] |> upd_timeout 30.0
+  fun capture value =
+    ``WFREC (\a b : bool. F)
+        (\k x. if (!r h. WFREC r h x = 0n) then 0n else 1) T <> ^value``
+in
+  val _ = mf_test "a specialized copy keeps calls with other fixed arguments"
+    (fn () =>
+      sound_and_solved (refute unreplayed (capture ``0n``)) andalso
+      genuine (refute unreplayed (capture ``1n``)) andalso
+      (case refute unreplayed
+              ``zz_cap_it2 (\n m. if EVERY (\h. h (\a b. 0) (n - 1) = 0)
+                  [zz_cap_it2] then 0 else 1) 2 = 0`` of
+           Unknown reasons => not (List.exists
+             (String.isSubstring "filter_out_indices") reasons)
+         | outcome => never_genuine outcome))
+end
+
 (* A definition's own pattern variable over a pair type stays unboxed: boxed,
    it ranged over the box atoms only, and with none in scope [MAP f (h::t)]
    or [EVERY P (h::t)] matched no list of flat tuples. *)

@@ -1413,24 +1413,30 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         (ListPair.map (fn (parameter, argument) =>
           {redex = parameter, residue = argument})
           (fixed_params, fixed_args)) raw_body
-      fun recurse arguments candidate =
-        if Term.is_comb candidate then
-          let val (function, argument) = Term.dest_comb candidate
-          in recurse (recurse [] argument :: arguments) function end
-        else if Term.is_abs candidate then
-          let val (variable, abs_body) = Term.dest_abs candidate
-          in
+      fun is_own_call function arguments =
+        same_function function original andalso
+        List.all (fn index => index < length arguments) fixed_indices andalso
+        ListPair.allEq (fn (left, right) => Term.aconv left right)
+          (Util.filter_indices fixed_indices arguments, fixed_args)
+      fun recurse candidate =
+        let val (function, arguments) = HolKernel.strip_comb candidate
+        in
+          if is_own_call function arguments then
             Term.list_mk_comb
-              (Term.mk_abs (variable, recurse [] abs_body), arguments)
-          end
-        else if same_function candidate original then
-          Term.list_mk_comb
-            (special, extra_args @
-              Util.filter_out_indices fixed_indices arguments)
-        else
-          Term.list_mk_comb (candidate, arguments)
+              (special, extra_args @
+                map recurse (Util.filter_out_indices fixed_indices arguments))
+          else if Term.is_abs function then
+            let val (variable, abs_body) = Term.dest_abs function
+            in
+              Term.list_mk_comb
+                (Term.mk_abs (variable, recurse abs_body),
+                 map recurse arguments)
+            end
+          else
+            Term.list_mk_comb (function, map recurse arguments)
+        end
     in
-      recurse [] body
+      recurse body
     end
 
   fun is_ersatz_call ({lookups, ...} : context) original candidate =
