@@ -17,27 +17,27 @@ val _ = temp_delsimps ["TAKE1_DROP"];
 
 (* general *)
 
-Definition b2n_def:   (b2n T = 1) /\ (b2n F = 0:num)
+Definition b2n_def:   (b2n T = 1) ∧ (b2n F = 0:num)
 End
 Definition b2w_def:   b2w c = n2w (b2n c)
 End
 
 Theorem MULT_ADD_LESS_MULT[local]:
-  ∀m n k l j. m < l /\ n < k /\ j <= k ==> m * j + n < l * k:num
+  ∀m n k l j. m < l ∧ n < k ∧ j ≤ k ⇒ m * j + n < l * k:num
 Proof
   rpt strip_tac
-  \\ ‘SUC m <= l’ by asm_rewrite_tac [GSYM LESS_EQ]
-  \\ ‘m * k + k <= l * k’ by asm_simp_tac bool_ss [LE_MULT_RCANCEL,GSYM MULT]
-  \\ ‘m * j <= m * k’ by asm_simp_tac bool_ss [LE_MULT_LCANCEL]
+  \\ ‘SUC m ≤ l’ by asm_rewrite_tac [GSYM LESS_EQ]
+  \\ ‘m * k + k ≤ l * k’ by asm_simp_tac bool_ss [LE_MULT_RCANCEL,GSYM MULT]
+  \\ ‘m * j ≤ m * k’ by asm_simp_tac bool_ss [LE_MULT_LCANCEL]
   \\ decide_tac
 QED
 
 Theorem MULT_ADD_LESS_MULT_ADD[local]:
-  ∀m n k l p. m < l /\ n < k /\ p < k ==> m * k + n < l * k + p:num
+  ∀m n k l p. m < l ∧ n < k ∧ p < k ⇒ m * k + n < l * k + p:num
 Proof
   rpt strip_tac
-  \\ ‘SUC m <= l’ by asm_rewrite_tac [GSYM LESS_EQ]
-  \\ ‘m * k + k <= l * k’ by asm_simp_tac bool_ss [LE_MULT_RCANCEL,GSYM MULT]
+  \\ ‘SUC m ≤ l’ by asm_rewrite_tac [GSYM LESS_EQ]
+  \\ ‘m * k + k ≤ l * k’ by asm_simp_tac bool_ss [LE_MULT_RCANCEL,GSYM MULT]
   \\ decide_tac
 QED
 
@@ -108,17 +108,17 @@ Definition dimwords_def:   dimwords k n = (2:num) ** (k * dimindex n)
 End
 
 Definition k2mw_def:
-  (k2mw 0 n = []:('a word) list) /\
+  (k2mw 0 n = []:('a word) list) ∧
   (k2mw (SUC l) n = n2w n :: k2mw l (n DIV dimword(:'a)))
 End
 
 Definition mw2n_def:
-  (mw2n [] = 0) /\
+  (mw2n [] = 0) ∧
   (mw2n (x::xs) = w2n (x:'a word) + dimword (:'a) * mw2n xs)
 End
 
 Definition mw2i_def:
-  (mw2i (F,xs) = (& (mw2n xs)):int) /\
+  (mw2i (F,xs) = (& (mw2n xs)):int) ∧
   (mw2i (T,xs) = - & (mw2n xs))
 End
 
@@ -136,7 +136,7 @@ Definition i2mw_def:
 End
 
 Definition mw_ok_def:
-  mw_ok xs <=> ~(xs = []) ==> ~(LAST xs = 0w)
+  mw_ok xs ⇔ ¬(xs = []) ⇒ ¬(LAST xs = 0w)
 End
 
 Theorem n2mw_0[local]:
@@ -146,7 +146,7 @@ Proof
 QED
 
 Theorem n2mw_thm[local]:
-  ~(n = 0) ==> (n2mw n = (n2w (n MOD dimword (:'a)):'a word) ::
+  ¬(n = 0) ⇒ (n2mw n = (n2w (n MOD dimword (:'a)):'a word) ::
                            n2mw (n DIV dimword(:'a)))
 Proof
   metis_tac [n2mw_def]
@@ -165,17 +165,17 @@ Theorem dimwords_SUC[local] =
    REWRITE_CONV [GSYM dimwords_def,GSYM dimword_def]) “dimwords (SUC k) (:'a)”;
 
 Theorem dimwords_thm[local]:
-  (dimwords 0 (:'a) = 1) /\
+  (dimwords 0 (:'a) = 1) ∧
     (dimwords (SUC k) (:'a) = dimword (:'a) * dimwords k (:'a))
 Proof
   full_simp_tac std_ss [dimwords_def,MULT,EXP_ADD,dimword_def,AC MULT_COMM MULT_ASSOC]
 QED
 
 Theorem mw_ok_CLAUSES[local]:
-  mw_ok [] /\ (mw_ok (x::xs) <=> ((xs = []) ==> ~(x = 0w)) /\ mw_ok xs)
+  mw_ok [] ∧ (mw_ok (x::xs) ⇔ ((xs = []) ⇒ ¬(x = 0w)) ∧ mw_ok xs)
 Proof
   simp_tac std_ss [mw_ok_def,NOT_NIL_CONS]
-  \\ ‘(xs = []) \/ ∃y ys. xs = SNOC y ys’ by metis_tac [SNOC_CASES]
+  \\ ‘(xs = []) ∨ ∃y ys. xs = SNOC y ys’ by metis_tac [SNOC_CASES]
   \\ asm_simp_tac std_ss [LAST_DEF,LAST_SNOC,NOT_SNOC_NIL]
 QED
 
@@ -280,7 +280,7 @@ Theorem dimwords_ADD[local] =
    REWRITE_CONV [GSYM dimwords_def]) “dimwords (i+j) (:'a)”;
 
 Theorem TWO_dimwords_LE_dinwords_SUC[local]:
-  ∀i. 2 * dimwords i (:'a) <= dimwords (SUC i) (:'a)
+  ∀i. 2 * dimwords i (:'a) ≤ dimwords (SUC i) (:'a)
 Proof
   rewrite_tac [dimwords_def,MULT,EXP_ADD] \\ strip_tac
   \\ assume_tac (MATCH_MP LESS_OR DIMINDEX_GT_0)
@@ -311,7 +311,7 @@ Proof
 QED
 
 Theorem k2mw_EXISTS:
-    ∀xs:('a word) list. ∃k. (xs = k2mw (LENGTH xs) k) /\ k < dimwords (LENGTH xs) (:'a)
+    ∀xs:('a word) list. ∃k. (xs = k2mw (LENGTH xs) k) ∧ k < dimwords (LENGTH xs) (:'a)
 Proof
   Induct \\ rewrite_tac [k2mw_def,LENGTH]
   >- (qexists ‘0’ \\ rewrite_tac [dimwords_def,EXP,MULT_CLAUSES] \\ EVAL_TAC)
@@ -323,7 +323,7 @@ Proof
 QED
 
 Theorem mw2n_MAP_ZERO[local]:
-  ∀xs ys. mw2n (xs ++ MAP (\x.0w) ys) = mw2n xs
+  ∀xs ys. mw2n (xs ++ MAP (λx.0w) ys) = mw2n xs
 Proof
   Induct >- (simp_tac std_ss [APPEND] \\ Induct
     \\ full_simp_tac std_ss [MAP,mw2n_def,w2n_n2w,ZERO_LT_dimword])
@@ -332,7 +332,7 @@ QED
 
 Theorem EXISTS_k2mw[local]:
   ∀(xs:'a word list).
-      ∃n k. (xs = k2mw k n) /\ (LENGTH xs = k) /\ n < dimwords k (:'a)
+      ∃n k. (xs = k2mw k n) ∧ (LENGTH xs = k) ∧ n < dimwords k (:'a)
 Proof
   Induct \\ full_simp_tac std_ss [k2mw_def,LENGTH,CONS_11] \\ rpt strip_tac
   >- (qexists ‘0’ \\ simp_tac std_ss [ZERO_LT_dimwords])
@@ -347,16 +347,16 @@ Proof
 QED
 
 Theorem mw2n_k2mw[local]:
-  ∀k n. n < dimwords k (:'a) ==> (mw2n ((k2mw k n):'a word list) = n)
+  ∀k n. n < dimwords k (:'a) ⇒ (mw2n ((k2mw k n):'a word list) = n)
 Proof
-  Induct \\ simp_tac std_ss [dimwords_thm,DECIDE “n<1 <=> (n = 0)”,
+  Induct \\ simp_tac std_ss [dimwords_thm,DECIDE “n<1 ⇔ (n = 0)”,
    k2mw_def,mw2n_def,RW1[MULT_COMM](GSYM DIV_LT_X),ZERO_LT_dimwords,ZERO_LT_dimword]
   \\ rpt strip_tac \\ res_tac \\ asm_simp_tac std_ss [w2n_n2w]
   \\ metis_tac [DIVISION,ZERO_LT_dimword,ADD_COMM,MULT_COMM]
 QED
 
 Theorem mw2n_gt[local]:
-  ∀xs. mw_ok xs /\ ~(xs = []) ==> dimwords (LENGTH xs - 1) (:'a) <= mw2n (xs:'a word list)
+  ∀xs. mw_ok xs ∧ ¬(xs = []) ⇒ dimwords (LENGTH xs - 1) (:'a) ≤ mw2n (xs:'a word list)
 Proof
   Induct \\ simp_tac std_ss [NOT_NIL_CONS,LENGTH,ADD1,mw2n_def]
   \\ Cases_on ‘xs’ >-
@@ -366,14 +366,14 @@ Proof
   \\ ‘mw_ok (h::t)’ by full_simp_tac std_ss [mw_ok_def,LAST_CONS,NOT_NIL_CONS]
   \\ res_tac \\ full_simp_tac std_ss [LENGTH,dimwords_thm,mw2n_def]
   \\ ‘0 < dimword (:'a)’ by metis_tac [ZERO_LT_dimword]
-  \\ ‘~(dimword (:'a) = 0)’ by decide_tac
-  \\ match_mp_tac (DECIDE “m <= k ==> m <= n + k:num”)
+  \\ ‘¬(dimword (:'a) = 0)’ by decide_tac
+  \\ match_mp_tac (DECIDE “m ≤ k ⇒ m ≤ n + k:num”)
   \\ asm_simp_tac std_ss [LE_MULT_LCANCEL]
 QED
 
 Theorem mw2n_LESS:
     ∀(xs:'a word list) (ys:'a word list).
-       mw_ok xs /\ mw_ok ys /\ mw2n xs <= mw2n ys ==> LENGTH xs <= LENGTH ys
+       mw_ok xs ∧ mw_ok ys ∧ mw2n xs ≤ mw2n ys ⇒ LENGTH xs ≤ LENGTH ys
 Proof
   rpt strip_tac \\ Cases_on ‘xs = []’ \\ asm_simp_tac std_ss [LENGTH]
   \\ Cases_on ‘ys = []’ >-
@@ -396,15 +396,15 @@ Proof
   >- (once_rewrite_tac [n2mw_def]
     \\ asm_simp_tac std_ss [mw_ok_def,LAST_DEF,n2w_11,ZERO_LT_dimword])
   \\ full_simp_tac std_ss [mw_ok_def,NOT_NIL_CONS,LAST_DEF]
-  \\ reverse (sg ‘~(n2mw (n DIV dimword (:'a)) = ([]:'a word list))’)
+  \\ reverse (sg ‘¬(n2mw (n DIV dimword (:'a)) = ([]:'a word list))’)
   >- metis_tac []
   \\ ‘0 < n DIV dimword (:'a)’ by (full_simp_tac std_ss [X_LT_DIV,ZERO_LT_dimword] \\ decide_tac)
-  \\ once_rewrite_tac [n2mw_def] \\ full_simp_tac std_ss [DECIDE “0<n <=> ~(n = 0)”]
+  \\ once_rewrite_tac [n2mw_def] \\ full_simp_tac std_ss [DECIDE “0<n ⇔ ¬(n = 0)”]
   \\ full_simp_tac std_ss [NOT_NIL_CONS]
 QED
 
 Theorem mw_ok_i2mw:
-  ∀i x xs. (i2mw i = (x,xs)) ==> mw_ok xs
+  ∀i x xs. (i2mw i = (x,xs)) ⇒ mw_ok xs
 Proof
   simp_tac std_ss [i2mw_def,mw_ok_n2mw]
 QED
@@ -461,29 +461,29 @@ Proof
 QED
 
 Theorem mw_ok_IMP_EXISTS_n2mw[local]:
-  ∀xs. mw_ok xs ==> ∃n. xs = n2mw n
+  ∀xs. mw_ok xs ⇒ ∃n. xs = n2mw n
 Proof
   Induct >- metis_tac [n2mw_def] \\ simp_tac std_ss [mw_ok_CLAUSES]
   \\ rpt strip_tac \\ res_tac \\ asm_simp_tac std_ss []
   \\ qexists ‘n * dimword (:'a) + w2n h’
   \\ CONV_TAC (RAND_CONV (ONCE_REWRITE_CONV [n2mw_def]))
   \\ simp_tac std_ss [DIV_MULT,w2n_lt,MOD_MULT,n2w_w2n,
-       MATCH_MP (DECIDE “0<n ==> ~(n = 0)”) ZERO_LT_dimword]
+       MATCH_MP (DECIDE “0<n ⇒ ¬(n = 0)”) ZERO_LT_dimword]
   \\ Cases_on ‘n = 0’ \\ asm_simp_tac std_ss []
   \\ ‘xs = []’ by metis_tac [n2mw_def] \\ full_simp_tac std_ss []
-  \\ qpat_x_assum ‘h <> 0w’ mp_tac \\ qspec_tac (‘h’,‘h’) \\ Cases
+  \\ qpat_x_assum ‘h ≠ 0w’ mp_tac \\ qspec_tac (‘h’,‘h’) \\ Cases
   \\ full_simp_tac std_ss [n2w_11,ZERO_LT_dimword,w2n_n2w]
 QED
 
 Theorem IMP_EQ_n2mw:
-  ∀xs i. mw_ok xs /\ (mw2n xs = i) ==> (xs = n2mw i)
+  ∀xs i. mw_ok xs ∧ (mw2n xs = i) ⇒ (xs = n2mw i)
 Proof
   rpt strip_tac \\ imp_res_tac mw_ok_IMP_EXISTS_n2mw
   \\ full_simp_tac std_ss [n2mw_11,mw2n_n2mw]
 QED
 
 Theorem IMP_EQ_n2mw_ALT:
-  ∀xs ys. mw_ok xs /\ mw_ok ys /\ (mw2n xs = mw2n ys) ==> (xs = ys)
+  ∀xs ys. mw_ok xs ∧ mw_ok ys ∧ (mw2n xs = mw2n ys) ⇒ (xs = ys)
 Proof
   metis_tac [IMP_EQ_n2mw]
 QED
@@ -501,40 +501,40 @@ Proof
 QED
 
 Theorem EXISTS_i2mw:
-  ∀x. mw_ok (SND x) /\ ~(x = (T,[])) ==> ∃y. x = i2mw y
+  ∀x. mw_ok (SND x) ∧ ¬(x = (T,[])) ⇒ ∃y. x = i2mw y
 Proof
   Cases \\ simp_tac std_ss [Excl "lift_disj_eq"] \\ rpt strip_tac
   \\ imp_res_tac mw_ok_IMP_EXISTS_n2mw >-
    (qexists ‘(& n)’ \\ asm_simp_tac std_ss [i2mw_def,n2mw_11]
     \\ rpt (pop_assum kall_tac) \\ intLib.COOPER_TAC)
-  \\ ‘~(n = 0)’ by metis_tac [n2mw_def]
+  \\ ‘¬(n = 0)’ by metis_tac [n2mw_def]
   \\ qexists ‘if q then -(& n) else (& n)’ \\ pop_assum mp_tac
   \\ Cases_on ‘q’ \\ full_simp_tac std_ss [i2mw_def,n2mw_11]
   \\ rpt (pop_assum kall_tac) \\ intLib.COOPER_TAC
 QED
 
 Theorem mw2i_EQ_IMP_EQ_i2mw[local]:
-  ∀x. mw_ok (SND x) /\ ~(x = (T,[])) /\ (mw2i x = i) ==> (x = i2mw i)
+  ∀x. mw_ok (SND x) ∧ ¬(x = (T,[])) ∧ (mw2i x = i) ⇒ (x = i2mw i)
 Proof
   rpt strip_tac \\ imp_res_tac EXISTS_i2mw \\ full_simp_tac std_ss [mw2i_i2mw]
 QED
 
 Theorem LENGTH_n2mw_LESS_LENGTH_n2mw:
-  ∀m n. m <= n ==>
-        LENGTH (n2mw m:'a word list) <= LENGTH (n2mw n:'a word list)
+  ∀m n. m ≤ n ⇒
+        LENGTH (n2mw m:'a word list) ≤ LENGTH (n2mw n:'a word list)
 Proof
   ho_match_mp_tac n2mw_ind
   \\ rpt strip_tac \\ Cases_on ‘m = 0’ \\ Cases_on ‘n = 0’
   \\ once_rewrite_tac [n2mw_def] \\ asm_simp_tac std_ss [LENGTH] >- decide_tac
-  \\ reverse (sg ‘m DIV dimword (:'a) <= n DIV dimword (:'a)’) >- metis_tac []
+  \\ reverse (sg ‘m DIV dimword (:'a) ≤ n DIV dimword (:'a)’) >- metis_tac []
   \\ simp_tac std_ss [X_LE_DIV,ZERO_LT_dimword]
-  \\ match_mp_tac (DECIDE “∀p. m + p <= n ==> m <= n”)
+  \\ match_mp_tac (DECIDE “∀p. m + p ≤ n ⇒ m ≤ n”)
   \\ qexists ‘m MOD dimword (:'a)’
   \\ asm_simp_tac std_ss [GSYM DIVISION,ZERO_LT_dimword]
 QED
 
 Theorem mw2n_EQ_IMP_EQ[local]:
-  ∀xs ys. (LENGTH xs = LENGTH ys) /\ (mw2n xs = mw2n ys) ==> (xs = ys)
+  ∀xs ys. (LENGTH xs = LENGTH ys) ∧ (mw2n xs = mw2n ys) ⇒ (xs = ys)
 Proof
   rpt strip_tac
   \\ qspec_then ‘xs’ strip_assume_tac EXISTS_k2mw
@@ -567,7 +567,7 @@ Proof
 QED
 
 Theorem mw_ok_mw_fix_ID:
-  ∀xs. mw_ok xs ==> (mw_fix xs = xs)
+  ∀xs. mw_ok xs ⇒ (mw_fix xs = xs)
 Proof
   Cases \\ asm_simp_tac std_ss [mw_ok_def,Once mw_fix_def,NOT_NIL_CONS]
 QED
@@ -577,7 +577,7 @@ Theorem mw2n_mw_fix[local]:
 Proof
   ho_match_mp_tac mw_fix_ind \\ rpt strip_tac
   \\ once_rewrite_tac [mw_fix_def]
-  \\ ‘(xs = []) \/ ∃y ys. xs = SNOC y ys’ by metis_tac [SNOC_CASES]
+  \\ ‘(xs = []) ∨ ∃y ys. xs = SNOC y ys’ by metis_tac [SNOC_CASES]
   \\ full_simp_tac std_ss [NOT_SNOC_NIL,LAST_SNOC,FRONT_SNOC]
   \\ Cases_on ‘y = 0w’ \\ asm_simp_tac std_ss [SNOC_APPEND]
   \\ asm_simp_tac std_ss [mw2n_APPEND,mw2n_def,w2n_n2w,ZERO_LT_dimword]
@@ -590,7 +590,7 @@ Proof
 QED
 
 Theorem mw_zerofix_thm[local]:
-  ∀x b xs. ~(mw_zerofix x = (T,[])) /\ mw_ok (SND (mw_zerofix (b, mw_fix xs)))
+  ∀x b xs. ¬(mw_zerofix x = (T,[])) ∧ mw_ok (SND (mw_zerofix (b, mw_fix xs)))
 Proof
   srw_tac [] [mw_zerofix_def,mw_ok_CLAUSES,mw_ok_fix]
 QED
@@ -634,13 +634,13 @@ Proof
 QED
 
 Theorem mw_ok_mw_mw2n[local]:
-  ∀xs. mw_ok xs ==> (xs = n2mw (mw2n xs))
+  ∀xs. mw_ok xs ⇒ (xs = n2mw (mw2n xs))
 Proof
   metis_tac [n2mw_mw2n,mw_ok_fix,mw_ok_mw_fix_ID]
 QED
 
 Theorem LENGTH_mw_fix:
-    ∀xs. LENGTH (mw_fix xs) <= LENGTH xs
+    ∀xs. LENGTH (mw_fix xs) ≤ LENGTH xs
 Proof
   ho_match_mp_tac SNOC_INDUCT \\ rpt strip_tac
   \\ simp_tac (srw_ss()) [Once mw_fix_def] \\ srw_tac [] []
@@ -664,7 +664,7 @@ Proof
       SNOC 0w (REPLICATE (LENGTH xs - LENGTH (mw_fix xs)) 0x0w)’ by
    (‘LENGTH (SNOC 0x0w xs) - LENGTH (mw_fix xs) =
      SUC (LENGTH xs - LENGTH (mw_fix xs))’ by
-     (‘LENGTH (mw_fix xs) <= LENGTH xs’ by metis_tac [LENGTH_mw_fix]
+     (‘LENGTH (mw_fix xs) ≤ LENGTH xs’ by metis_tac [LENGTH_mw_fix]
       \\ full_simp_tac std_ss [LENGTH_SNOC] \\ decide_tac)
     \\ full_simp_tac std_ss [REPLICATE_SNOC])
   \\ full_simp_tac std_ss []
@@ -688,25 +688,25 @@ QED
 
 Definition single_add_def:
   single_add (x:'a word) (y:'a word) c =
-    (x + y + b2w c, dimword (:'a) <= w2n x + w2n y + b2n c)
+    (x + y + b2w c, dimword (:'a) ≤ w2n x + w2n y + b2n c)
 End
 
 Definition mw_add_def:
-  (mw_add [] ys c = ([],c)) /\
+  (mw_add [] ys c = ([],c)) ∧
   (mw_add (x::xs) ys c =
     let (z,c1) = single_add x (HD ys) c in
     let (zs,c2) = mw_add xs (TL ys) c1 in (z::zs,c2))
 End
 
 Definition single_sub_def:
-  single_sub (x:'a word) (y:'a word) c = single_add x (~y) c
+  single_sub (x:'a word) (y:'a word) c = single_add x (¬y) c
 End
 
 Definition mw_sub_def:
-  (mw_sub [] ys c = ([],c)) /\
+  (mw_sub [] ys c = ([],c)) ∧
   (mw_sub (x::xs) [] c =
     let (z,c1) = single_sub x 0w c in
-    let (zs,c2) = mw_sub xs [] c1 in (z::zs,c2)) /\
+    let (zs,c2) = mw_sub xs [] c1 in (z::zs,c2)) ∧
   (mw_sub (x::xs) (y::ys) c =
     let (z,c1) = single_sub x y c in
     let (zs,c2) = mw_sub xs ys c1 in (z::zs,c2))
@@ -714,12 +714,12 @@ End
 
 Theorem single_add_thm:
     ∀(x:'a word) y z c d.
-      (single_add x y c = (z,d)) ==>
+      (single_add x y c = (z,d)) ⇒
       (w2n z + dimword (:'a) * b2n d = w2n x + w2n y + b2n c)
 Proof
   ntac 2 Cases_word \\ once_rewrite_tac [EQ_SYM_EQ]
   \\ asm_simp_tac std_ss [single_add_def,w2n_n2w,LESS_MOD,b2w_def] \\ strip_tac
-  \\ Cases_on ‘dimword (:'a) <= n + n' + b2n c’
+  \\ Cases_on ‘dimword (:'a) ≤ n + n' + b2n c’
   \\ full_simp_tac std_ss [word_add_n2w,GSYM NOT_LESS,w2n_n2w,b2n_def]
   \\ reverse (sg ‘(n + n' + b2n c) DIV dimword (:'a) = 1’)
   >- metis_tac [DIVISION,MULT_CLAUSES,ADD_COMM,ZERO_LT_dimword]
@@ -744,21 +744,21 @@ Proof
   \\ Cases_on ‘x’ \\ Cases_on ‘y’ \\ asm_simp_tac std_ss [w2n_n2w,LESS_MOD]
   \\ simp_tac std_ss [word_add_n2w,w2n_n2w]
   \\ Cases_on ‘n + n' + b2n c < dimword (:'a)’
-  \\ asm_simp_tac std_ss [LESS_MOD,DECIDE “(n <= m) = ~(m < n:num)”]
+  \\ asm_simp_tac std_ss [LESS_MOD,DECIDE “(n ≤ m) = ¬(m < n:num)”]
   \\ CONV_TAC ((RAND_CONV o RAND_CONV)
        (ONCE_REWRITE_CONV [MATCH_MP DIVISION ZERO_LT_dimword]))
-  \\ simp_tac std_ss [DECIDE “((m = n + m:num) = (0 = n)) /\ (~(n=0) <=> 0<n)”]
+  \\ simp_tac std_ss [DECIDE “((m = n + m:num) = (0 = n)) ∧ (¬(n=0) ⇔ 0<n)”]
   \\ simp_tac std_ss [X_LT_DIV,ZERO_LT_dimword] \\ decide_tac
 QED
 
 Theorem mw_add_thm[local]:
   ∀xs ys c (zs:'a word list) d.
-    (mw_add xs ys c = (zs,d)) /\ (LENGTH xs = LENGTH ys) ==>
+    (mw_add xs ys c = (zs,d)) ∧ (LENGTH xs = LENGTH ys) ⇒
     (mw2n zs + dimwords (LENGTH xs) (:'a) * b2n d =
      mw2n xs + mw2n ys + b2n c)
 Proof
   Induct \\ Cases_on ‘ys’ \\ simp_tac std_ss
-    [mw_add_def,LENGTH,dimwords_thm,mw2n_def,DECIDE “~(SUC n = 0)”,HD,TL]
+    [mw_add_def,LENGTH,dimwords_thm,mw2n_def,DECIDE “¬(SUC n = 0)”,HD,TL]
   \\ BasicProvers.LET_ELIM_TAC
   \\ qpat_x_assum ‘bb = (zs,d)’ (assume_tac o GSYM)
   \\ full_simp_tac std_ss [mw2n_def]
@@ -771,7 +771,7 @@ QED
 
 Theorem single_sub_thm[local]:
   ∀(x:'a word) y z c d.
-    (single_sub x y c = (z,d)) ==>
+    (single_sub x y c = (z,d)) ⇒
     (w2n z + dimword (:'a) * b2n d + w2n y = w2n x + b2n c + (dimword(:'a) - 1))
 Proof
   simp_tac std_ss [single_sub_def] \\ rpt strip_tac
@@ -784,13 +784,13 @@ QED
 
 Theorem mw_sub_lemma:
   ∀xs ys c (zs:'a word list) d.
-    (mw_sub xs ys c = (zs,d)) /\ (LENGTH xs = LENGTH ys) ==>
+    (mw_sub xs ys c = (zs,d)) ∧ (LENGTH xs = LENGTH ys) ⇒
     (mw2n zs + mw2n ys + dimwords (LENGTH xs) (:'a) * b2n d =
-     mw2n xs + b2n c + (dimwords (LENGTH xs) (:'a) - 1)) /\
+     mw2n xs + b2n c + (dimwords (LENGTH xs) (:'a) - 1)) ∧
     (LENGTH zs = LENGTH xs)
 Proof
   Induct \\ Cases_on ‘ys’ \\ simp_tac std_ss
-    [mw_sub_def,LENGTH,dimwords_thm,mw2n_def,DECIDE “~(SUC n = 0)”,HD,TL]
+    [mw_sub_def,LENGTH,dimwords_thm,mw2n_def,DECIDE “¬(SUC n = 0)”,HD,TL]
   \\ BasicProvers.LET_ELIM_TAC \\ imp_res_tac single_sub_thm
   \\ qpat_x_assum ‘bb = (zs,d)’ (assume_tac o GSYM)
   \\ full_simp_tac std_ss [mw2n_def]
@@ -807,7 +807,7 @@ QED
 
 Theorem mw_sub_thm[local]:
   ∀xs ys c zs d.
-    (LENGTH xs = LENGTH ys) /\ mw2n ys <= mw2n xs ==>
+    (LENGTH xs = LENGTH ys) ∧ mw2n ys ≤ mw2n xs ⇒
     (mw2n (FST (mw_sub xs ys T)) = mw2n xs - mw2n ys)
 Proof
   once_rewrite_tac [EQ_SYM_EQ] \\ rpt strip_tac
@@ -822,7 +822,7 @@ Proof
 QED
 
 Definition mw_addv_def:
-  (mw_addv [] ys c = if c then [1w] else []) /\
+  (mw_addv [] ys c = if c then [1w] else []) ∧
   (mw_addv (x::xs) ys c =
      let (y,ys2) = if ys = [] then (0w,ys) else (HD ys, TL ys) in
      let (z,c1) = single_add x y c in
@@ -830,14 +830,14 @@ Definition mw_addv_def:
 End
 
 Theorem WORD_NOT_ZERO_ONE[local]:
-  ~(0w = 1w)
+  ¬(0w = 1w)
 Proof
   simp_tac std_ss [n2w_11,ZERO_LT_dimword,ONE_LT_dimword]
 QED
 
 Theorem mw_addv_thm[local]:
   ∀xs (ys:'a word list) c.
-    (LENGTH ys <= LENGTH xs) ==>
+    (LENGTH ys ≤ LENGTH xs) ⇒
     (mw2n (mw_addv xs ys c) = mw2n xs + mw2n ys + b2n c)
 Proof
   Induct \\ Cases_on ‘ys’ \\ simp_tac std_ss [LENGTH] >-
@@ -854,7 +854,7 @@ Proof
 QED
 
 Theorem mw_ok_addv[local]:
-  ∀xs ys c. mw_ok xs /\ mw_ok ys ==> mw_ok (mw_addv xs (ys:'a word list) c)
+  ∀xs ys c. mw_ok xs ∧ mw_ok ys ⇒ mw_ok (mw_addv xs (ys:'a word list) c)
 Proof
   Induct >- (Cases_on ‘c’
     \\ simp_tac std_ss [mw_addv_def,mw_ok_def,LAST_DEF,WORD_NOT_ZERO_ONE])
@@ -868,7 +868,7 @@ Proof
   \\ reverse (Cases_on ‘xs’) \\ full_simp_tac std_ss [mw_addv_def,SPLIT_LET2]
   \\ simp_tac std_ss [LET_DEF,NOT_CONS_NIL]
   \\ qabbrev_tac ‘h2 = FST (if ys = [] then (0w,[]) else (HD ys,TL ys))’
-  \\ qpat_x_assum ‘h <> 0w’ mp_tac \\ qspec_tac (‘h’,‘h’) \\ Cases
+  \\ qpat_x_assum ‘h ≠ 0w’ mp_tac \\ qspec_tac (‘h’,‘h’) \\ Cases
   \\ asm_simp_tac std_ss [n2w_11,ZERO_LT_dimword]
   \\ ‘∃z d. single_add (n2w n) h2 c = (z,d)’ by metis_tac [PAIR]
   \\ imp_res_tac single_add_thm
@@ -880,10 +880,10 @@ QED
 
 Theorem mw_addv_EQ_mw_add:
   ∀xs1 xs2 ys c1.
-    (LENGTH ys = LENGTH xs1) ==>
+    (LENGTH ys = LENGTH xs1) ⇒
     (mw_addv (xs1 ++ xs2) ys c1 =
      let (zs1,c2) = mw_add xs1 ys c1 in
-     let (zs2,c3) = mw_add xs2 (MAP (\x.0w) xs2) c2 in
+     let (zs2,c3) = mw_add xs2 (MAP (λx.0w) xs2) c2 in
        zs1 ++ zs2 ++ if c3 then [1w] else [])
 Proof
   Induct >-
@@ -891,20 +891,20 @@ Proof
     >- simp_tac std_ss [LET_DEF,APPEND] \\ rpt strip_tac
     \\ full_simp_tac std_ss [MAP,HD,TL,LET_DEF] \\ Cases_on ‘single_add h 0x0w c1’
     \\ full_simp_tac std_ss [APPEND]
-    \\ ‘∃ts t. mw_add xs2 (MAP (\x. 0x0w) xs2) r = (ts,t)’ by metis_tac [PAIR]
+    \\ ‘∃ts t. mw_add xs2 (MAP (λx. 0x0w) xs2) r = (ts,t)’ by metis_tac [PAIR]
     \\ asm_simp_tac std_ss [APPEND])
-  \\ Cases_on ‘ys’ \\ full_simp_tac std_ss [LENGTH,DECIDE “~(SUC n = 0)”]
+  \\ Cases_on ‘ys’ \\ full_simp_tac std_ss [LENGTH,DECIDE “¬(SUC n = 0)”]
   \\ full_simp_tac std_ss [APPEND,LENGTH,LENGTH_NIL,mw_addv_def,mw_add_def,
        NOT_NIL_CONS,LET_DEF,TL,HD] \\ rpt strip_tac
   \\ Cases_on ‘single_add h' h c1’ \\ asm_simp_tac std_ss []
   \\ Cases_on ‘mw_add xs1 t r’ \\ asm_simp_tac std_ss []
-  \\ Cases_on ‘mw_add xs2 (MAP (\x. 0x0w) xs2) r'’
+  \\ Cases_on ‘mw_add xs2 (MAP (λx. 0x0w) xs2) r'’
   \\ asm_simp_tac std_ss [APPEND]
 QED
 
 Theorem mw_sub_APPEND:
   ∀xs1 xs2 ys c.
-    (LENGTH xs1 = LENGTH ys) ==>
+    (LENGTH xs1 = LENGTH ys) ⇒
     (mw_sub (xs1 ++ xs2) ys c =
      let (ts1,c) = mw_sub xs1 ys c in
      let (ts2,c) = mw_sub xs2 [] c in
@@ -947,7 +947,7 @@ Proof
 QED
 
 Theorem mw_subv_thm[local]:
-  ∀xs ys. mw2n ys <= mw2n xs /\ (LENGTH ys <= LENGTH xs) ==>
+  ∀xs ys. mw2n ys ≤ mw2n xs ∧ (LENGTH ys ≤ LENGTH xs) ⇒
           (mw2n (mw_subv xs ys) = mw2n xs - mw2n ys)
 Proof
   simp_tac std_ss [mw_subv_def,mw2n_mw_fix] \\ rpt strip_tac
@@ -966,26 +966,26 @@ QED
 Definition mwi_add_def:
   mwi_add (s,xs) (t,ys) =
     if s = t then
-      if LENGTH ys <= LENGTH xs then (s, mw_addv xs ys F) else (s, mw_addv ys xs F)
+      if LENGTH ys ≤ LENGTH xs then (s, mw_addv xs ys F) else (s, mw_addv ys xs F)
     else
       if mw2n ys = mw2n xs then (F,[]) else
-      if mw2n ys <= mw2n xs then (s,mw_subv xs ys) else (~s,mw_subv ys xs)
+      if mw2n ys ≤ mw2n xs then (s,mw_subv xs ys) else (¬s,mw_subv ys xs)
 End
 
 Definition mwi_sub_def:
-  mwi_sub (s,xs) (t,ys) = mwi_add (s,xs) (~t,ys)
+  mwi_sub (s,xs) (t,ys) = mwi_add (s,xs) (¬t,ys)
 End
 
 Theorem mwi_add_lemma[local]:
   ∀s t xs ys.
-    mw_ok xs /\ mw_ok ys ==>
+    mw_ok xs ∧ mw_ok ys ⇒
     (mw2i (mwi_add (s,xs) (t,ys)) = mw2i (s,xs) + mw2i (t,ys))
 Proof
-  rpt strip_tac \\ Cases_on ‘s’ \\ Cases_on ‘t’ \\ Cases_on ‘mw2n ys <= mw2n xs’
-  \\ Cases_on ‘LENGTH ys <= LENGTH xs’
-  \\ imp_res_tac (DECIDE “~(m<=n) ==> n <= m:num”)
+  rpt strip_tac \\ Cases_on ‘s’ \\ Cases_on ‘t’ \\ Cases_on ‘mw2n ys ≤ mw2n xs’
+  \\ Cases_on ‘LENGTH ys ≤ LENGTH xs’
+  \\ imp_res_tac (DECIDE “¬(m≤n) ⇒ n ≤ m:num”)
   \\ imp_res_tac mw2n_LESS \\ Cases_on ‘mw2n xs = mw2n ys’
-  \\ imp_res_tac (DECIDE “m<=n/\~(m=n) ==> ~(n<=m:num)”)
+  \\ imp_res_tac (DECIDE “m≤n∧¬(m=n) ⇒ ¬(n≤m:num)”)
   \\ full_simp_tac std_ss [mwi_add_def,mw2i_def,mw_addv_thm,INT_ADD_CALCULATE,
        AC ADD_COMM ADD_ASSOC,mw_subv_thm,INT_ADD_REDUCE,mw2n_def,b2n_def]
 QED
@@ -994,7 +994,7 @@ Theorem mwi_add_lemma2[local] = RW [mw_ok_n2mw,GSYM i2mw_def,mw2i_i2mw]
   (Q.SPECL [‘i<0:int’,‘j<0:int’,‘n2mw (Num (ABS i))’,‘n2mw (Num (ABS j))’] mwi_add_lemma);
 
 Theorem mw_addv_IMP_NIL[local]:
-  ∀xs ys. (mw_addv xs ys c = []) ==> (xs = [])
+  ∀xs ys. (mw_addv xs ys c = []) ⇒ (xs = [])
 Proof
   Induct \\ simp_tac std_ss [mw_addv_def,SPLIT_LET2]
   \\ simp_tac std_ss [LET_DEF,NOT_CONS_NIL]
@@ -1035,12 +1035,12 @@ Proof
   \\ srw_tac [] [] \\ CCONTR_TAC \\ full_simp_tac std_ss []
   \\ imp_res_tac mw_addv_IMP_NIL \\ full_simp_tac std_ss [LENGTH,LENGTH_NIL]
   >- (full_simp_tac std_ss [mw_addv_def,n2mw_NIL] \\ intLib.COOPER_TAC)
-  \\ imp_res_tac (METIS_PROVE [] “(xs = ys) ==> (mw2n xs = mw2n ys)”)
+  \\ imp_res_tac (METIS_PROVE [] “(xs = ys) ⇒ (mw2n xs = mw2n ys)”)
   \\ full_simp_tac std_ss [mw2n_def]
   \\ imp_res_tac (SIMP_RULE std_ss [mw2n_n2mw,GSYM AND_IMP_INTRO,
        LENGTH_n2mw_LESS_LENGTH_n2mw] (Q.SPECL [‘n2mw n’,‘n2mw m’] mw_subv_thm))
   >- (full_simp_tac std_ss [] \\ decide_tac)
-  \\ ‘Num (ABS i) <= Num (ABS j)’ by intLib.COOPER_TAC
+  \\ ‘Num (ABS i) ≤ Num (ABS j)’ by intLib.COOPER_TAC
   \\ imp_res_tac (SIMP_RULE std_ss [mw2n_n2mw,GSYM AND_IMP_INTRO,
        LENGTH_n2mw_LESS_LENGTH_n2mw] (Q.SPECL [‘n2mw n’,‘n2mw m’] mw_subv_thm))
   \\ intLib.COOPER_TAC
@@ -1048,7 +1048,7 @@ QED
 
 Theorem mwi_sub_lemma[local]:
   ∀s t xs ys.
-      mw_ok xs /\ mw_ok ys ==>
+      mw_ok xs ∧ mw_ok ys ⇒
       (mw2i (mwi_sub (s,xs) (t,ys)) = mw2i (s,xs) - mw2i (t,ys))
 Proof
   asm_simp_tac std_ss [mwi_add_lemma,mwi_sub_def] \\ Cases_on ‘t’
@@ -1070,12 +1070,12 @@ Proof
   \\ srw_tac [] [] \\ CCONTR_TAC \\ full_simp_tac std_ss []
   \\ imp_res_tac mw_addv_IMP_NIL \\ full_simp_tac std_ss [LENGTH,LENGTH_NIL]
   >- (full_simp_tac std_ss [mw_addv_def,n2mw_NIL] \\ intLib.COOPER_TAC)
-  \\ imp_res_tac (METIS_PROVE [] “(xs = ys) ==> (mw2n xs = mw2n ys)”)
+  \\ imp_res_tac (METIS_PROVE [] “(xs = ys) ⇒ (mw2n xs = mw2n ys)”)
   \\ full_simp_tac std_ss [mw2n_def]
   \\ imp_res_tac (SIMP_RULE std_ss [mw2n_n2mw,GSYM AND_IMP_INTRO,
        LENGTH_n2mw_LESS_LENGTH_n2mw] (Q.SPECL [‘n2mw n’,‘n2mw m’] mw_subv_thm))
   \\ full_simp_tac std_ss [] >- decide_tac
-  \\ ‘Num (ABS i) <= Num (ABS j)’ by intLib.COOPER_TAC
+  \\ ‘Num (ABS i) ≤ Num (ABS j)’ by intLib.COOPER_TAC
   \\ imp_res_tac (SIMP_RULE std_ss [mw2n_n2mw,GSYM AND_IMP_INTRO,
        LENGTH_n2mw_LESS_LENGTH_n2mw] (Q.SPECL [‘n2mw n’,‘n2mw m’] mw_subv_thm))
   \\ decide_tac
@@ -1097,14 +1097,14 @@ Definition single_mul_add_def:
 End
 
 Definition mw_mul_pass_def:
-  (mw_mul_pass x [] zs k = [k]) /\
+  (mw_mul_pass x [] zs k = [k]) ∧
   (mw_mul_pass x (y::ys) zs k =
     let (y1,k1) = single_mul_add x y k (HD zs) in
       y1 :: mw_mul_pass x ys (TL zs) k1)
 End
 
 Definition mw_mul_def:
-  (mw_mul [] ys zs = zs) /\
+  (mw_mul [] ys zs = zs) ∧
   (mw_mul (x::xs) ys zs =
     let zs2 = mw_mul_pass x ys zs 0w in
       HD zs2 :: mw_mul xs ys (TL zs2))
@@ -1112,13 +1112,13 @@ End
 
 Definition mwi_mul_def:
   mwi_mul (s,xs) (t,ys) =
-    if (xs = []) \/ (ys = []) then (F,[]) else
-      (~(s = t), mw_fix (mw_mul xs ys (MAP (\x.0w) ys)))
+    if (xs = []) ∨ (ys = []) then (F,[]) else
+      (¬(s = t), mw_fix (mw_mul xs ys (MAP (λx.0w) ys)))
 End
 
 Theorem single_mul_thm[local]:
   ∀(x:'a word) y k z l.
-      (single_mul x y k = (z,l)) ==>
+      (single_mul x y k = (z,l)) ⇒
       (w2n z + dimword (:'a) * w2n l = w2n x * w2n y + w2n k)
 Proof
   ntac 3 Cases_word \\ once_rewrite_tac [EQ_SYM_EQ]
@@ -1131,7 +1131,7 @@ Proof
 QED
 
 Theorem ADD_LESS_MULT[local]:
-  ∀n. 1 < n ==> n + (n - 1) < n * n
+  ∀n. 1 < n ⇒ n + (n - 1) < n * n
 Proof
   Induct \\ simp_tac std_ss [MULT_CLAUSES] \\ rpt strip_tac
   \\ Cases_on ‘1<n’ \\ res_tac >- decide_tac
@@ -1140,7 +1140,7 @@ QED
 
 Theorem single_mul_add_thm:
     ∀(p:'a word) q k1 k2 x1 x2.
-      (single_mul_add p q k1 k2 = (x1,x2)) ==>
+      (single_mul_add p q k1 k2 = (x1,x2)) ⇒
       (w2n x1 + dimword (:'a) * w2n x2 = w2n p * w2n q + w2n k1 + w2n k2)
 Proof
   simp_tac std_ss [single_mul_add_def] \\ BasicProvers.LET_ELIM_TAC
@@ -1153,13 +1153,13 @@ Proof
   \\ full_simp_tac std_ss [HD,TL,mw2n_def]
   \\ imp_res_tac single_mul_thm \\ full_simp_tac std_ss []
   \\ Cases_on ‘c’ \\ full_simp_tac std_ss [b2n_def] \\ CCONTR_TAC
-  \\ ‘dimword (:'a) * dimword (:'a) <= w2n p * w2n q + w2n k1 + w2n k2’ by decide_tac
+  \\ ‘dimword (:'a) * dimword (:'a) ≤ w2n p * w2n q + w2n k1 + w2n k2’ by decide_tac
   \\ pop_assum mp_tac \\ asm_simp_tac std_ss [GSYM NOT_LESS]
-  \\ ‘w2n p < dimword (:'a) /\ w2n k1 < dimword (:'a)’ by metis_tac [w2n_lt]
-  \\ ‘w2n q < dimword (:'a) /\ w2n k2 < dimword (:'a)’ by metis_tac [w2n_lt]
-  \\ ‘w2n p <= dimword (:'a) - 1’ by decide_tac
-  \\ ‘w2n q <= dimword (:'a) - 1’ by decide_tac
-  \\ ‘w2n p * w2n q <= (dimword (:'a) - 1) * (dimword (:'a) - 1)’ by metis_tac [LESS_MONO_MULT2]
+  \\ ‘w2n p < dimword (:'a) ∧ w2n k1 < dimword (:'a)’ by metis_tac [w2n_lt]
+  \\ ‘w2n q < dimword (:'a) ∧ w2n k2 < dimword (:'a)’ by metis_tac [w2n_lt]
+  \\ ‘w2n p ≤ dimword (:'a) - 1’ by decide_tac
+  \\ ‘w2n q ≤ dimword (:'a) - 1’ by decide_tac
+  \\ ‘w2n p * w2n q ≤ (dimword (:'a) - 1) * (dimword (:'a) - 1)’ by metis_tac [LESS_MONO_MULT2]
   \\ full_simp_tac std_ss [LEFT_SUB_DISTRIB,RIGHT_SUB_DISTRIB,GSYM SUB_PLUS]
   \\ assume_tac (MATCH_MP ADD_LESS_MULT ONE_LT_dimword)
   \\ qabbrev_tac ‘d = dimword(:'a)’ \\ decide_tac
@@ -1167,12 +1167,12 @@ QED
 
 Theorem mw_mul_pass_thm[local]:
   ∀ys zs (x:'a word) k.
-      (LENGTH ys = LENGTH zs) ==>
-      (mw2n (mw_mul_pass x ys zs k) = w2n x * mw2n ys + mw2n zs + w2n k) /\
+      (LENGTH ys = LENGTH zs) ⇒
+      (mw2n (mw_mul_pass x ys zs k) = w2n x * mw2n ys + mw2n zs + w2n k) ∧
       (LENGTH (mw_mul_pass x ys zs k) = LENGTH ys + 1)
 Proof
   Induct \\ Cases_on ‘zs’ \\ simp_tac std_ss
-    [mw_mul_pass_def,LENGTH,dimwords_thm,mw2n_def,DECIDE “~(SUC n = 0)”,HD,TL]
+    [mw_mul_pass_def,LENGTH,dimwords_thm,mw2n_def,DECIDE “¬(SUC n = 0)”,HD,TL]
   \\ pop_assum (qspec_then ‘t’ assume_tac) \\ rpt strip_tac
   \\ BasicProvers.LET_ELIM_TAC
   \\ full_simp_tac std_ss [mw2n_def,LEFT_ADD_DISTRIB,LENGTH,ADD1,TL]
@@ -1181,14 +1181,14 @@ QED
 
 Theorem mw_mul_thm:
     ∀xs ys (zs:'a word list).
-      (LENGTH ys = LENGTH zs) ==>
+      (LENGTH ys = LENGTH zs) ⇒
       (mw2n (mw_mul xs ys zs) = mw2n xs * mw2n ys + mw2n zs)
 Proof
   Induct \\ simp_tac std_ss [mw_mul_def,mw2n_def] \\ rpt strip_tac
   \\ simp_tac std_ss [LET_DEF,mw2n_def]
   \\ qspecl_then [‘ys’,‘zs’,‘h’,‘0w’] (strip_assume_tac o UNDISCH) mw_mul_pass_thm
   \\ qabbrev_tac ‘qs = mw_mul_pass h ys zs (0w:'a word)’ \\ pop_assum kall_tac
-  \\ Cases_on ‘qs’ \\ full_simp_tac std_ss [LENGTH,DECIDE “~(0 = SUC n)”,ADD1]
+  \\ Cases_on ‘qs’ \\ full_simp_tac std_ss [LENGTH,DECIDE “¬(0 = SUC n)”,ADD1]
   \\ full_simp_tac std_ss [TL,HD,mw2n_def,w2n_n2w,ZERO_LT_dimword]
   \\ decide_tac
 QED
@@ -1215,7 +1215,7 @@ Proof
   >- asm_simp_tac std_ss [n2mw_NIL,Num_ABS_EQ_0,INT_MUL_REDUCE,INT_LT_REFL]
   \\ Cases_on ‘j = 0’
   >- asm_simp_tac std_ss [n2mw_NIL,Num_ABS_EQ_0,INT_MUL_REDUCE,INT_LT_REFL]
-  \\ ‘i * j < 0 <=> ~(i < 0 <=> j < 0)’ by
+  \\ ‘i * j < 0 ⇔ ¬(i < 0 ⇔ j < 0)’ by
         (simp_tac std_ss [INT_MUL_SIGN_CASES] \\ intLib.COOPER_TAC)
   \\ asm_simp_tac std_ss [] \\ srw_tac [] [] \\ once_rewrite_tac [EQ_SYM_EQ]
   \\ match_mp_tac IMP_EQ_n2mw \\ asm_simp_tac std_ss [mw_ok_fix]
@@ -1230,10 +1230,10 @@ QED
 (* div by 2 *)
 
 Definition mw_shift_def:
-  (mw_shift [] = []) /\
-  (mw_shift [w] = [w >>> 1]) /\
+  (mw_shift [] = []) ∧
+  (mw_shift [w] = [w >>> 1]) ∧
   (mw_shift ((w:'a word)::x::xs) =
-     (w >>> 1 !! x << (dimindex (:'a) - 1)) :: mw_shift (x::xs))
+     (w >>> 1 ‖ x << (dimindex (:'a) - 1)) :: mw_shift (x::xs))
 End
 
 Theorem w2n_add[local]:
@@ -1308,8 +1308,8 @@ Definition mw_compare_def:
 End
 
 Definition option_eq_def:
-  (option_eq b NONE = NONE) /\
-  (option_eq b (SOME x) = SOME (~(b = x)))
+  (option_eq b NONE = NONE) ∧
+  (option_eq b (SOME x) = SOME (¬(b = x)))
 End
 
 Definition mwi_compare_def:
@@ -1326,12 +1326,12 @@ Definition mwi_eq_def:
 End
 
 Theorem LAST_IMP_mw2n_LESS_mw2n[local]:
-  ∀xs ys. (LENGTH xs = LENGTH ys) /\ (LAST xs <+ LAST ys) /\ ~(xs = []) ==>
+  ∀xs ys. (LENGTH xs = LENGTH ys) ∧ (LAST xs <+ LAST ys) ∧ ¬(xs = []) ⇒
             mw2n xs < mw2n ys
 Proof
-  strip_tac \\ ‘(xs = []) \/ ∃x xs1. xs = SNOC x xs1’ by metis_tac [SNOC_CASES]
-  \\ strip_tac \\ ‘(ys = []) \/ ∃y ys1. ys = SNOC y ys1’ by metis_tac [SNOC_CASES]
-  \\ asm_simp_tac std_ss [LENGTH_SNOC,LENGTH,DECIDE “~(SUC n = 0)”,LAST_SNOC]
+  strip_tac \\ ‘(xs = []) ∨ ∃x xs1. xs = SNOC x xs1’ by metis_tac [SNOC_CASES]
+  \\ strip_tac \\ ‘(ys = []) ∨ ∃y ys1. ys = SNOC y ys1’ by metis_tac [SNOC_CASES]
+  \\ asm_simp_tac std_ss [LENGTH_SNOC,LENGTH,DECIDE “¬(SUC n = 0)”,LAST_SNOC]
   \\ simp_tac std_ss [SNOC_APPEND,mw2n_APPEND,mw2n_def] \\ rpt strip_tac
   \\ once_rewrite_tac [ADD_COMM] \\ once_rewrite_tac [MULT_COMM]
   \\ match_mp_tac MULT_ADD_LESS_MULT_ADD
@@ -1339,36 +1339,36 @@ Proof
 QED
 
 Theorem mw_cmp_thm:
-    ∀xs ys. (LENGTH ys = LENGTH xs) ==>
+    ∀xs ys. (LENGTH ys = LENGTH xs) ⇒
             (mw_cmp xs ys = if mw2n xs = mw2n ys then NONE else
                               SOME (mw2n xs < mw2n ys))
 Proof
   ho_match_mp_tac SNOC_INDUCT \\ rpt strip_tac \\ once_rewrite_tac [mw_cmp_def]
   >- full_simp_tac std_ss [LENGTH,LENGTH_NIL]
-  \\ ‘(ys = []) \/ ∃z zs. ys = SNOC z zs’ by metis_tac [SNOC_CASES]
-  \\ full_simp_tac std_ss [LENGTH,DECIDE “~(0 = SUC n)”,LENGTH_SNOC]
+  \\ ‘(ys = []) ∨ ∃z zs. ys = SNOC z zs’ by metis_tac [SNOC_CASES]
+  \\ full_simp_tac std_ss [LENGTH,DECIDE “¬(0 = SUC n)”,LENGTH_SNOC]
   \\ full_simp_tac std_ss [LAST_SNOC,NOT_NIL_SNOC]
   \\ Cases_on ‘x = z’ \\ asm_simp_tac std_ss [FRONT_SNOC]
   >- asm_simp_tac std_ss [SNOC_APPEND,mw2n_APPEND]
   \\ Cases_on ‘x <+ z’ \\ asm_simp_tac std_ss [] >-
    (reverse (sg ‘mw2n (SNOC x xs) < mw2n (SNOC z zs)’) >- decide_tac
     \\ metis_tac [LAST_IMP_mw2n_LESS_mw2n,LENGTH_SNOC,LAST_SNOC,NOT_NIL_SNOC])
-  \\ match_mp_tac (DECIDE “n < m ==> m <> n /\ ~(m < n:num)”)
+  \\ match_mp_tac (DECIDE “n < m ⇒ m ≠ n ∧ ¬(m < n:num)”)
   \\ metis_tac [LAST_IMP_mw2n_LESS_mw2n,LENGTH_SNOC,LAST_SNOC,NOT_NIL_SNOC,
                  WORD_LOWER_LOWER_CASES]
 QED
 
 Theorem LENGTH_LESS_IMP_mw2n_LESS:
     ∀(xs:'a word list) (ys:'a word list).
-      mw_ok xs /\ mw_ok ys /\ LENGTH xs < LENGTH ys ==> mw2n xs < mw2n ys
+      mw_ok xs ∧ mw_ok ys ∧ LENGTH xs < LENGTH ys ⇒ mw2n xs < mw2n ys
 Proof
   rpt strip_tac \\ Q.ISPEC_THEN ‘ys:'a word list’ strip_assume_tac SNOC_CASES
   \\ full_simp_tac std_ss [LENGTH,mw_ok_def,NOT_SNOC_NIL,LAST_SNOC,LENGTH_SNOC]
   \\ simp_tac std_ss [SNOC_APPEND,mw2n_APPEND,mw2n_def]
-  \\ qpat_x_assum ‘~(x = 0w)’ mp_tac \\ qspec_tac (‘x’,‘x’)
+  \\ qpat_x_assum ‘¬(x = 0w)’ mp_tac \\ qspec_tac (‘x’,‘x’)
   \\ Cases \\ asm_simp_tac std_ss [n2w_11,w2n_n2w,ZERO_LT_dimword]
   \\ rpt strip_tac \\ Q.ISPEC_THEN ‘xs:'a word list’ assume_tac mw2n_lt
-  \\ ‘dimwords (LENGTH xs) (:'a) <= dimwords (LENGTH l) (:'a)’ by
+  \\ ‘dimwords (LENGTH xs) (:'a) ≤ dimwords (LENGTH l) (:'a)’ by
        (simp_tac std_ss [dimwords_def] \\ decide_tac)
   \\ ‘0 < dimwords (LENGTH l) (:'a)’ by full_simp_tac std_ss [ZERO_LT_dimwords]
   \\ Cases_on ‘n’ \\ full_simp_tac std_ss [MULT_CLAUSES] \\ decide_tac
@@ -1376,22 +1376,22 @@ QED
 
 Theorem mw2n_LESS_IMP_LENGTH_LESS_EQ:
     ∀xs:'a word list ys:'a word list.
-      mw_ok xs /\ mw_ok ys /\ mw2n xs < mw2n ys ==> LENGTH xs <= LENGTH ys
+      mw_ok xs ∧ mw_ok ys ∧ mw2n xs < mw2n ys ⇒ LENGTH xs ≤ LENGTH ys
 Proof
   simp_tac std_ss [GSYM NOT_LESS] \\ rpt strip_tac
   \\ imp_res_tac LENGTH_LESS_IMP_mw2n_LESS \\ decide_tac
 QED
 
 Theorem mw_compare_thm:
-    ∀xs ys. mw_ok xs /\ mw_ok ys ==>
+    ∀xs ys. mw_ok xs ∧ mw_ok ys ⇒
             (mw_compare xs ys = if mw2n xs = mw2n ys then NONE else
                                   SOME (mw2n xs < mw2n ys))
 Proof
   rpt strip_tac \\ asm_simp_tac std_ss [mw_compare_def]
   \\ Cases_on ‘LENGTH xs = LENGTH ys’ \\ asm_simp_tac std_ss [mw_cmp_thm]
-  \\ ‘LENGTH xs < LENGTH ys \/ LENGTH ys < LENGTH xs’ by decide_tac
+  \\ ‘LENGTH xs < LENGTH ys ∨ LENGTH ys < LENGTH xs’ by decide_tac
   \\ imp_res_tac LENGTH_LESS_IMP_mw2n_LESS
-  \\ imp_res_tac (DECIDE “m < n ==> ~(n < m) /\ ~(m = n:num)”)
+  \\ imp_res_tac (DECIDE “m < n ⇒ ¬(n < m) ∧ ¬(m = n:num)”)
   \\ asm_simp_tac std_ss []
 QED
 
@@ -1400,16 +1400,16 @@ Theorem mwi_compare_thm:
 Proof
   simp_tac std_ss [i2mw_def,mwi_compare_def,mw_compare_thm,mw_ok_n2mw,mw2n_n2mw]
   \\ rpt strip_tac \\ Cases_on ‘i = j’ \\ asm_simp_tac std_ss [option_eq_def]
-  \\ reverse (Cases_on ‘i < 0 <=> j < 0’) \\ asm_simp_tac std_ss [] >- intLib.COOPER_TAC
+  \\ reverse (Cases_on ‘i < 0 ⇔ j < 0’) \\ asm_simp_tac std_ss [] >- intLib.COOPER_TAC
   \\ Cases_on ‘i < 0’ \\ Cases_on ‘j < 0’ \\ srw_tac [] [option_eq_def,INT_ABS]
   \\ intLib.COOPER_TAC
 QED
 
 Theorem mw_subv_NOT_NIL:
-    ∀xs ys. mw_ok xs /\ mw_ok ys /\ mw2n xs < mw2n ys ==> ~(mw_subv ys xs = [])
+    ∀xs ys. mw_ok xs ∧ mw_ok ys ∧ mw2n xs < mw2n ys ⇒ ¬(mw_subv ys xs = [])
 Proof
   rpt strip_tac \\ imp_res_tac mw2n_LESS_IMP_LENGTH_LESS_EQ
-  \\ ‘mw2n xs <= mw2n ys’ by decide_tac \\ imp_res_tac mw_subv_thm
+  \\ ‘mw2n xs ≤ mw2n ys’ by decide_tac \\ imp_res_tac mw_subv_thm
   \\ pop_assum mp_tac \\ asm_simp_tac std_ss [mw2n_def] \\ decide_tac
 QED
 
@@ -1417,7 +1417,7 @@ QED
 (* alternative compare *)
 
 Definition mw_cmp_alt_def:
-  (mw_cmp_alt [] ys b = b) /\
+  (mw_cmp_alt [] ys b = b) ∧
   (mw_cmp_alt (x::xs) ys b =
      mw_cmp_alt xs (TL ys) (if x = HD ys then b else
                             if x <+ HD ys then SOME T else SOME F))
@@ -1425,13 +1425,13 @@ End
 
 Theorem mw_cmp_CONS[local]:
   ∀xs ys.
-      (LENGTH xs = LENGTH ys) ==>
+      (LENGTH xs = LENGTH ys) ⇒
       (mw_cmp (x::xs) (y::ys) =
         case mw_cmp xs ys of NONE => mw_cmp [x] [y] | t => t)
 Proof
   ho_match_mp_tac mw_cmp_ind \\ rpt strip_tac
-  \\ ‘(xs = []) \/ ∃x1 l1. xs = SNOC x1 l1’ by metis_tac [SNOC_CASES]
-  \\ ‘(ys = []) \/ ∃x2 l2. ys = SNOC x2 l2’ by metis_tac [SNOC_CASES]
+  \\ ‘(xs = []) ∨ ∃x1 l1. xs = SNOC x1 l1’ by metis_tac [SNOC_CASES]
+  \\ ‘(ys = []) ∨ ∃x2 l2. ys = SNOC x2 l2’ by metis_tac [SNOC_CASES]
   \\ full_simp_tac (srw_ss()) [EVAL “mw_cmp [] []”]
   \\ simp_tac (srw_ss()) [Once mw_cmp_def,LAST_DEF,FRONT_DEF]
   \\ full_simp_tac std_ss [GSYM SNOC_APPEND,FRONT_SNOC]
@@ -1442,7 +1442,7 @@ QED
 
 Theorem mw_cmp_alt_lemma[local]:
   ∀xs ys res.
-      (LENGTH xs = LENGTH ys) ==>
+      (LENGTH xs = LENGTH ys) ⇒
       (mw_cmp_alt xs ys res =
          case mw_cmp xs ys of NONE => res | SOME t => SOME t)
 Proof
@@ -1459,7 +1459,7 @@ Proof
 QED
 
 Theorem mw_cmp_alt_thm:
-    (LENGTH xs = LENGTH ys) ==>
+    (LENGTH xs = LENGTH ys) ⇒
     (mw_cmp xs ys = mw_cmp_alt xs ys NONE)
 Proof
   Cases_on ‘mw_cmp xs ys’ \\ asm_simp_tac std_ss [mw_cmp_alt_lemma]
@@ -1503,7 +1503,7 @@ Proof
   simp_tac std_ss [LENGTH_mw_mul_pass,mw_mul_by_single_def]
 QED
 
-Theorem PULL_CONJ[local] = METIS_PROVE [] “∀a b c.( a ==> b /\ c) ==>(a ==> b) /\ (a ==> c)”;
+Theorem PULL_CONJ[local] = METIS_PROVE [] “∀a b c.( a ⇒ b ∧ c) ⇒(a ⇒ b) ∧ (a ⇒ c)”;
 
 (*   Two theorems and corresponding tactics for handling equations
      in a more "high-level" way, compared with the ones I know.          *)
@@ -1516,7 +1516,7 @@ Theorem EQ_M_R_S_i[local] =
 val EQT_M_R_S_i = fn x => (match_mp_tac (Q.SPECL [‘xxx’,x,‘yyy’] EQ_M_R_S_i))
 
 Theorem EQ_A_S_R_2:
-    ∀c d a b. d <= c /\ a + c < b + d ==> a < b
+    ∀c d a b. d ≤ c ∧ a + c < b + d ⇒ a < b
 Proof
   rpt strip_tac  >> rw_tac arith_ss[]
 QED
@@ -1531,32 +1531,32 @@ val EQT_A_S_R_2 =
 (* division arithmetic lemmas*)
 
 Theorem DIV_thm2:
-    0 < b /\ a < c * b ==> a DIV b < c
+    0 < b ∧ a < c * b ⇒ a DIV b < c
 Proof
   strip_tac >> metis_tac[DIV_LT_X]
 QED
 
 Theorem DIV_thm3:
-    ∀a b. 0 < b ==> (a DIV b * b <= a)
+    ∀a b. 0 < b ⇒ (a DIV b * b ≤ a)
 Proof
   rpt strip_tac >> imp_res_tac DIVISION >> metis_tac[LESS_EQ_ADD]
 QED
 
 Theorem DIV_thm4:
-    ∀a b. 0 < b ==> (a - a DIV b * b < b)
+    ∀a b. 0 < b ⇒ (a - a DIV b * b < b)
 Proof
   rpt strip_tac >> imp_res_tac DIVISION >>
   metis_tac[MOD_LESS_EQ,DIV_thm3,CANCEL_SUB,ADD_SUB,ADD_COMM]
 QED
 
 Theorem DIV_thm4_bis:
-    ∀a b. 0 < b ==> a < b + a DIV b * b
+    ∀a b. 0 < b ⇒ a < b + a DIV b * b
 Proof strip_tac >>
   metis_tac[DIV_EQ_X,MULT,ADD_COMM]
 QED
 
 Theorem DIV_thm1:
-    0 < b /\ b <= c ==> a DIV c <= a DIV b
+    0 < b ∧ b ≤ c ⇒ a DIV c ≤ a DIV b
 Proof
   strip_tac >> qsuff_tac ‘a < (a DIV b + 1) * c’ >- (
   strip_tac >> metis_tac[LESS_LESS_EQ_TRANS,DIV_LE_X]) >>
@@ -1566,7 +1566,7 @@ Proof
 QED
 
 Theorem DIV_thm5:
-    0 < b /\ a - q*b < b ==> (q >= a DIV b)
+    0 < b ∧ a - q*b < b ⇒ (q ≥ a DIV b)
 Proof
   rw[GREATER_EQ] >> rw[DIV_LE_X] >> srw_tac[ARITH_ss][]
 QED
@@ -1574,7 +1574,7 @@ QED
 (* word & multiWord general *)
 
 Theorem NOT_0w_bis:
-    w <> 0w ==> 0 < w2n w
+    w ≠ 0w ⇒ 0 < w2n w
 Proof
   Cases_on ‘w’>> fs [] >> decide_tac
 QED
@@ -1597,8 +1597,8 @@ Proof
 QED
 
 Theorem mw2n_msf_NIL:
-    ∀(xs:'a word list). (xs <> []) /\
-                        (mw2n xs < dimwords (LENGTH (FRONT xs)) (:'a)) ==>
+    ∀(xs:'a word list). (xs ≠ []) ∧
+                        (mw2n xs < dimwords (LENGTH (FRONT xs)) (:'a)) ⇒
                         (mw2n xs = mw2n (FRONT xs))
 Proof
   rpt strip_tac >>
@@ -1617,7 +1617,7 @@ QED
 
 Theorem mw_mul_by_single_lemma:
     ∀(x:'a word) (ys:'a word list).
-    (mw2n (mw_mul_by_single x ys) = w2n x * mw2n ys) /\
+    (mw2n (mw_mul_by_single x ys) = w2n x * mw2n ys) ∧
     (LENGTH (mw_mul_by_single x ys) = LENGTH ys + 1)
 Proof
   rpt strip_tac >>
@@ -1635,7 +1635,7 @@ Proof
   \\ ‘(dimindex (:'a) - 1 - i) < dimindex (:'a)’ by decide_tac
   \\ Cases_on ‘i + n < dimindex (:'a)’
   \\ full_simp_tac std_ss [fcpTheory.FCP_BETA]
-  \\ ‘i + n < dimindex (:'a) <=> n <= dimindex (:'a) - 1 - i’ by decide_tac
+  \\ ‘i + n < dimindex (:'a) ⇔ n ≤ dimindex (:'a) - 1 - i’ by decide_tac
   \\ full_simp_tac std_ss [fcpTheory.FCP_BETA,SUB_PLUS]
 QED
 
@@ -1661,15 +1661,15 @@ QED
 
 Definition calc_d_def:
   calc_d (v1:'a word, d:'a word) =
-    if (v1 = 0w) \/ word_msb(v1) then d else
+    if (v1 = 0w) ∨ word_msb(v1) then d else
       calc_d (v1 * 2w, d * 2w)
 Termination
-  WF_REL_TAC ‘measure (\(v1,d). w2n (word_reverse v1))’
+  WF_REL_TAC ‘measure (λ(v1,d). w2n (word_reverse v1))’
   \\ simp_tac std_ss [WORD_MUL_LSL |> Q.SPECL [‘w’,‘1’] |>
          SIMP_RULE std_ss [Once WORD_MULT_COMM] |> GSYM]
   \\ full_simp_tac std_ss [word_reverse_lsl,w2n_lsr]
   \\ rpt strip_tac
-  \\ ‘~(word_reverse v1 = 0w)’ by full_simp_tac std_ss [word_reverse_EQ_ZERO]
+  \\ ‘¬(word_reverse v1 = 0w)’ by full_simp_tac std_ss [word_reverse_EQ_ZERO]
   \\ Cases_on ‘word_reverse v1’
   \\ full_simp_tac (srw_ss()) [DIV_LT_X] \\ decide_tac
 End
@@ -1687,16 +1687,16 @@ End
    Euclidean division algorithm *)
 
 Definition mw_div_by_single_def:
-  (mw_div_by_single [] (y:'a word) = [0w]:'a word list) /\
-  (mw_div_by_single ([x]:'a word list) (y:'a word) = (\(a,b).if w2n x < w2n y then [b] else a::[b]) (single_div 0w x y)) /\
+  (mw_div_by_single [] (y:'a word) = [0w]:'a word list) ∧
+  (mw_div_by_single ([x]:'a word list) (y:'a word) = (λ(a,b).if w2n x < w2n y then [b] else a::[b]) (single_div 0w x y)) ∧
   (mw_div_by_single (x1::x2::xs:'a word list) (y:'a word) =
-    if (w2n x1 < w2n y) \/ (w2n y = 0)
+    if (w2n x1 < w2n y) ∨ (w2n y = 0)
       then let (q,r) = single_div x1 x2 y in
       q::(mw_div_by_single (r::xs) y)
       else let (q,r) = single_div 0w x1 y in
       q::(mw_div_by_single (r::x2::xs) y))
 Termination
-  WF_REL_TAC‘measure(\(xs,y). if w2n (HD xs) < w2n y
+  WF_REL_TAC‘measure(λ(xs,y). if w2n (HD xs) < w2n y
                             then 2 * LENGTH xs
                             else 2 * LENGTH xs + 1)’ >>
   lrw[single_div_def] >>
@@ -1706,12 +1706,12 @@ Termination
 End
 
 Definition mw_simple_div_def:
-  (mw_simple_div x [] y = ([],x,T)) /\
+  (mw_simple_div x [] y = ([],x,T)) ∧
   (mw_simple_div x (x1::xs) y =
      let c1 = (x <+ y) in
      let (q,r) = single_div x x1 y in
      let (qs,r,c) = mw_simple_div r xs y in
-       (q::qs,r,c /\ c1))
+       (q::qs,r,c ∧ c1))
 End
 
 (* This function encloses the 3rd step "D3" of Knuth's algorithm.  It
@@ -1735,14 +1735,14 @@ Definition mw_div_test_def:
           else q2
     else q
 Termination
-  WF_REL_TAC ‘measure (\(q,u1,u2,u3,v1,v2). w2n q)’ >>
+  WF_REL_TAC ‘measure (λ(q,u1,u2,u3,v1,v2). w2n q)’ >>
   rpt strip_tac >>
   Cases_on ‘w2n q’ >- (
-  qsuff_tac ‘mw_cmp [u3; u2; u1] (mw_mul_by_single 0w [v2; v1]) <> SOME T’ >- fs[] >>
+  qsuff_tac ‘mw_cmp [u3; u2; u1] (mw_mul_by_single 0w [v2; v1]) ≠ SOME T’ >- fs[] >>
   qpat_abbrev_tac ‘x = mw_mul_by_single 0w [v2;v1]’ >>
   qpat_abbrev_tac ‘u = [u3;u2;u1]’ >>
   ‘LENGTH x = LENGTH u’ by fs[mw_mul_by_single_lemma,Abbr‘x’,Abbr‘u’] >>
-  ‘~(mw2n u < mw2n x)’ by rw[mw_mul_by_single_lemma,Abbr‘x’] >>
+  ‘¬(mw2n u < mw2n x)’ by rw[mw_mul_by_single_lemma,Abbr‘x’] >>
   fs[mw_cmp_thm]) >>
   rw[SUC_SUB1] >>
   ‘n < dimword(:'a)’ by metis_tac[w2n_lt,DECIDE “n < SUC n”,LESS_TRANS] >>
@@ -1801,7 +1801,7 @@ Termination
   qpat_abbrev_tac ‘ws = FST (mw_sub (REVERSE us) qys T)’ >>
   ‘LENGTH ws = LENGTH (REVERSE us)’ by metis_tac[PAIR,mw_sub_lemma,Abbr‘ws’] >>
   lrw[] >>
-  qsuff_tac ‘ws <> []’ >- metis_tac[rich_listTheory.LENGTH_BUTLAST,LENGTH_REVERSE,prim_recTheory.PRE,DECIDE “n < SUC n”] >-
+  qsuff_tac ‘ws ≠ []’ >- metis_tac[rich_listTheory.LENGTH_BUTLAST,LENGTH_REVERSE,prim_recTheory.PRE,DECIDE “n < SUC n”] >-
   metis_tac[NULL,rich_listTheory.LENGTH_NOT_NULL,DECIDE “0 < SUC n”,LENGTH_REVERSE] >-
   metis_tac[rich_listTheory.LENGTH_BUTLAST,LENGTH_REVERSE,prim_recTheory.PRE,DECIDE “n < SUC n”] >>
   metis_tac[NULL,rich_listTheory.LENGTH_NOT_NULL,DECIDE “0 < SUC n”,LENGTH_REVERSE]
@@ -1810,7 +1810,7 @@ End
 (* calc_d Lemmas  *)
 
 Theorem d_word_msb:
-  ∀(a:'a word). word_msb a <=> dimword(:'a) DIV 2 <= w2n a
+  ∀(a:'a word). word_msb a ⇔ dimword(:'a) DIV 2 ≤ w2n a
 Proof
   Cases \\ ‘0 < dimindex (:'a)’ by full_simp_tac std_ss [DIMINDEX_GT_0]
   \\ ‘(dimindex(:'a)) - 1 < (dimindex (:'a))’ by decide_tac
@@ -1835,8 +1835,8 @@ QED
 
 Theorem d_lemma2:
   ∀(v1:'a word) (d:'a word).
-  FST(v1,d) <> 0w ==>
-  dimword(:'a) DIV 2 <= w2n ((calc_d (FST(v1,d),1w:'a word)) * (FST (v1,d)))
+  FST(v1,d) ≠ 0w ⇒
+  dimword(:'a) DIV 2 ≤ w2n ((calc_d (FST(v1,d),1w:'a word)) * (FST (v1,d)))
 Proof
 
   ho_match_mp_tac calc_d_ind >> rpt strip_tac >>
@@ -1847,7 +1847,7 @@ Proof
   ‘(2 * w2n d) < dimword(:'a)’ by metis_tac[MULT_COMM,DIV_thm3,LESS_LESS_EQ_TRANS,LT_MULT_RCANCEL] >>
   Cases_on ‘dimword(:'a) = 2’ >- (‘w2n d = 0’ by decide_tac >> metis_tac[w2n_eq_0]) >>
   assume_tac ONE_LT_dimword >> ‘2 < dimword(:'a)’ by decide_tac >>
-  ‘2w * d <> 0w’ by rw[word_mul_def] >>
+  ‘2w * d ≠ 0w’ by rw[word_mul_def] >>
   ‘2w = 1w * 2w’ by rw[] >>
   ‘calc_d(2w *d, 2w) = calc_d(2w*d,1w) * 2w’ by metis_tac[d_lemma1,FST,SND] >> pop_assum SUBST1_TAC >>
   res_tac >>rw[]
@@ -1855,7 +1855,7 @@ QED
 
 Theorem d_lemma2_bis:
   ∀(v1:'a word) (d:'a word).
-  FST(v1,d) <> 0w ==> calc_d (FST(v1,d),1w) <> 0w
+  FST(v1,d) ≠ 0w ⇒ calc_d (FST(v1,d),1w) ≠ 0w
 Proof
   rpt strip_tac >> imp_res_tac d_lemma2 >>
   ‘w2n (calc_d (FST (v1,d),1w)) = 0’ by metis_tac[word_0_n2w] >>
@@ -1919,7 +1919,7 @@ Proof
            ‘dimword(:'a) DIV 2 = 2 ** SUC n' DIV 2 ** 1’ by srw_tac[][] >>
            ‘dimword(:'a) DIV 2 = 2 ** n'’
                by metis_tac[SUC_SUB1,EXP_SUB,
-                            DECIDE “(0 < 2) /\ (1 <= SUC n')” ] >>
+                            DECIDE “(0 < 2) ∧ (1 ≤ SUC n')” ] >>
            ‘ 2 ** n < 2 ** n'’ by metis_tac[] >>
            full_simp_tac (srw_ss())[]) >>
         ‘w2n (2w * d) = 2 * w2n d’
@@ -1941,8 +1941,8 @@ QED
 
 Theorem d_lemma5:
   ∀(v1:'a word) (d:'a word).
-  2 <= w2n (calc_d (FST(v1,d),1w:'a word)) ==>
-  w2n (calc_d (FST(v1,d),1w:'a word)) * SUC (w2n (FST (v1,d))) <= dimword(:'a)
+  2 ≤ w2n (calc_d (FST(v1,d),1w:'a word)) ⇒
+  w2n (calc_d (FST(v1,d),1w:'a word)) * SUC (w2n (FST (v1,d))) ≤ dimword(:'a)
 Proof
 
   rpt strip_tac >>
@@ -1959,10 +1959,10 @@ QED
 
 Theorem d_clauses:
   ∀(vs:'a word list) (v1:'a word).
-  (0 < w2n v1) ==>
-  (0 < w2n (calc_d (v1,1w))) /\
-  (mw2n (mw_mul_by_single (calc_d (v1,1w)) (REVERSE (v1::vs))) = mw2n (FRONT (mw_mul_by_single (calc_d (v1,1w)) (REVERSE (v1::vs))))) /\
-  (dimword(:'a) DIV 2 <= w2n (LAST (FRONT (mw_mul_by_single (calc_d (v1,1w)) (REVERSE (v1::vs))))))
+  (0 < w2n v1) ⇒
+  (0 < w2n (calc_d (v1,1w))) ∧
+  (mw2n (mw_mul_by_single (calc_d (v1,1w)) (REVERSE (v1::vs))) = mw2n (FRONT (mw_mul_by_single (calc_d (v1,1w)) (REVERSE (v1::vs))))) ∧
+  (dimword(:'a) DIV 2 ≤ w2n (LAST (FRONT (mw_mul_by_single (calc_d (v1,1w)) (REVERSE (v1::vs))))))
 Proof
 
   rpt gen_tac >> strip_tac >>
@@ -1975,12 +1975,12 @@ Proof
                 strip_tac >- decide_tac >>
                 lrw[mw2n_msf] >>
                 metis_tac[ZERO_LT_EXP,ZERO_LT_dimword,ADD_COMM,LESS_EQ_ADD,LESS_LESS_EQ_TRANS,ZERO_LESS_MULT,dimwords_dimword]) >>
-         ‘X <> []’ by metis_tac[mw2n_def,NOT_ZERO_LT_ZERO] >>
+         ‘X ≠ []’ by metis_tac[mw2n_def,NOT_ZERO_LT_ZERO] >>
          qsuff_tac ‘mw2n X = mw2n (FRONT X)’
-         >-( qsuff_tac ‘dimword(:'a) DIV 2 * dimwords (LENGTH vs) (:'a) <= mw2n X’
+         >-( qsuff_tac ‘dimword(:'a) DIV 2 * dimwords (LENGTH vs) (:'a) ≤ mw2n X’
                 >-( rpt strip_tac >- decide_tac >>
                        full_simp_tac std_ss [] >>
-                       ‘FRONT X <> []’ by metis_tac[NOT_ZERO_LT_ZERO,mw2n_def] >>
+                       ‘FRONT X ≠ []’ by metis_tac[NOT_ZERO_LT_ZERO,mw2n_def] >>
                        ‘mw2n (FRONT X) = mw2n (FRONT (FRONT X) ++  [LAST (FRONT X)])’ by metis_tac[APPEND_FRONT_LAST] >>
                        pop_assum (fn x => full_simp_tac std_ss [x,mw2n_msf]) >>
                        ‘LENGTH (FRONT (FRONT X)) = LENGTH (vs:'a word list)’ by metis_tac[rich_listTheory.LENGTH_BUTLAST,prim_recTheory.PRE,
@@ -1996,8 +1996,8 @@ Proof
                 pop_assum SUBST1_TAC >>
                 srw_tac[][mw2n_msf,LEFT_ADD_DISTRIB] >>
                 rewrite_tac[DECIDE “a*b + a * (c * d) = a*d*c + a*b”] >>
-                ‘v1 <> 0w’ by (Cases_on ‘v1 = 0w’ >> full_simp_tac (srw_ss())[]) >>
-                ‘∀(a:'a word) (b:'a word).w2n (a * b) <= w2n a * w2n b’ by srw_tac[][word_mul_def,MOD_LESS_EQ] >>
+                ‘v1 ≠ 0w’ by (Cases_on ‘v1 = 0w’ >> full_simp_tac (srw_ss())[]) >>
+                ‘∀(a:'a word) (b:'a word).w2n (a * b) ≤ w2n a * w2n b’ by srw_tac[][word_mul_def,MOD_LESS_EQ] >>
                 metis_tac[d_lemma2,FST,LESS_MONO_MULT,LESS_EQ_ADD,LESS_EQ_TRANS]) >>
          match_mp_tac mw2n_msf_NIL >> strip_tac >- metis_tac[] >>
          srw_tac[][rich_listTheory.LENGTH_BUTLAST] >>
@@ -2008,9 +2008,9 @@ Proof
          full_simp_tac (srw_ss())[mw2n_msf,LEFT_ADD_DISTRIB] >>
          rewrite_tac[DECIDE “x*y + x*(z*w) = x*w*z + x*y”,EXP] >>
          qpat_abbrev_tac ‘Y = Z * w2n v1 * dimwords (LENGTH vs) (:'a)’ >>
-         Cases_on ‘v1 = 0w’ >- metis_tac[word_0_n2w,DECIDE “~(0<0)”] >>
+         Cases_on ‘v1 = 0w’ >- metis_tac[word_0_n2w,DECIDE “¬(0<0)”] >>
          ‘0 < Z’ by metis_tac[FST,d_lemma2_bis,NOT_0w_bis] >>
-         ‘2 <= Z’ by decide_tac >>
+         ‘2 ≤ Z’ by decide_tac >>
          match_mp_tac LESS_LESS_EQ_TRANS >>
          exists_tac “Y + Z * dimwords (LENGTH (vs:'a word list)) (:'a)” >> strip_tac >-
          metis_tac[LESS_MONO_ADD,ADD_COMM,MULT_COMM,mw2n_lt,LENGTH_REVERSE,LT_MULT_RCANCEL] >>
@@ -2021,12 +2021,12 @@ Proof
 QED
 
 Theorem LAST_FRONT_mw_mul_by_single_NOT_ZERO:
-    mw_ok ys /\ ys <> [] /\ 2 < dimword (:'a)  ==>
-    LAST (FRONT (mw_mul_by_single (calc_d (LAST ys,0x1w:'a word)) ys)) <> 0x0w
+    mw_ok ys ∧ ys ≠ [] ∧ 2 < dimword (:'a)  ⇒
+    LAST (FRONT (mw_mul_by_single (calc_d (LAST ys,0x1w:'a word)) ys)) ≠ 0x0w
 Proof
   strip_tac
   \\ qspecl_then [‘TL (REVERSE ys)’,‘HD (REVERSE ys)’] mp_tac d_clauses
-  \\ ‘~(NULL (REVERSE ys))’ by full_simp_tac std_ss [NULL_EQ,REVERSE_EQ_NIL]
+  \\ ‘¬(NULL (REVERSE ys))’ by full_simp_tac std_ss [NULL_EQ,REVERSE_EQ_NIL]
   \\ full_simp_tac std_ss [CONS,NULL_DEF,REVERSE_REVERSE]
   \\ full_simp_tac std_ss [HD_REVERSE]
   \\ Cases_on ‘LAST (FRONT (mw_mul_by_single (calc_d (LAST ys,0x1w)) ys))’
@@ -2041,7 +2041,7 @@ QED
 (* Single Division: x1x2 / y *)
 
 Theorem single_div_lemma1:
-   w2n (x1:'a word) < w2n (y:'a word) ==>
+   w2n (x1:'a word) < w2n (y:'a word) ⇒
    (w2n (x2:'a word) +  dimword(:'a) * w2n x1) DIV w2n y < dimword(:'a)
 Proof
   strip_tac >> match_mp_tac DIV_thm2 >> strip_tac >- decide_tac >>
@@ -2052,7 +2052,7 @@ Proof
 QED
 
 Theorem single_div_lemma2:
-    y <> 0w ==> w2n (SND (single_div x1 x2 y)) < w2n y
+    y ≠ 0w ⇒ w2n (SND (single_div x1 x2 y)) < w2n y
 Proof
   lrw[single_div_def] >>
   ‘ 0 < w2n y’ by prove_tac [NOT_0w_bis] >>
@@ -2060,27 +2060,27 @@ Proof
   qpat_abbrev_tac‘x = w2n x2 + dimword (:'a) * w2n x1’ >>
   qpat_abbrev_tac‘z = x MOD w2n y’ >>
   ‘z < w2n y’ by prove_tac[MOD_LESS] >>
-  ‘z MOD dimword(:'a) <= z’ by prove_tac[MOD_LESS_EQ] >>
+  ‘z MOD dimword(:'a) ≤ z’ by prove_tac[MOD_LESS_EQ] >>
   decide_tac
 QED
 
 Theorem single_div_thm:
     ∀(x1:'a word) (x2:'a word) y q r. (single_div x1 x2 y = (q,r))
-    ==>(((w2n x1 * dimword(:'a) + w2n x2) DIV w2n y < dimword(:'a) /\
-          y <> 0w)
-    ==> ((w2n q = (w2n x1 * dimword(:'a) + w2n x2) DIV w2n y) /\
+    ⇒(((w2n x1 * dimword(:'a) + w2n x2) DIV w2n y < dimword(:'a) ∧
+          y ≠ 0w)
+    ⇒ ((w2n q = (w2n x1 * dimword(:'a) + w2n x2) DIV w2n y) ∧
          (w2n r = (w2n x1 * dimword(:'a) + w2n x2) MOD w2n y)))
 Proof
 
   lrw[single_div_def] >> full_simp_tac (srw_ss()) [] >> lrw[w2n_n2w] >>
-  ‘∀w. w <> 0w ==> 0 < w2n w’ by (Cases_on ‘w’>> full_simp_tac (srw_ss()) [] >> decide_tac) >>
+  ‘∀w. w ≠ 0w ⇒ 0 < w2n w’ by (Cases_on ‘w’>> full_simp_tac (srw_ss()) [] >> decide_tac) >>
   ‘w2n y < dimword(:'a)’ by lrw[w2n_lt] >>
   metis_tac[MOD_LESS,LESS_TRANS]
 QED
 
 Theorem single_div_thm_bis:
-    ∀(x1:'a word) (x2:'a word) y q r. (single_div x1 x2 y = (q,r)) /\
-    (w2n x1 < w2n y) ==>
+    ∀(x1:'a word) (x2:'a word) y q r. (single_div x1 x2 y = (q,r)) ∧
+    (w2n x1 < w2n y) ⇒
     (w2n q * w2n y + w2n r = w2n x1 * dimword(:'a) + w2n x2)
 Proof
 
@@ -2094,7 +2094,7 @@ QED
 (* Division by single: x_{1}x_{2}...x_{n} / y  *)
 
 Theorem mw_div_by_single_LENGTH:
-  ∀x xs y. w2n x < w2n y ==>
+  ∀x xs y. w2n x < w2n y ⇒
     (LENGTH (mw_div_by_single (x::xs) y) = SUC (LENGTH xs))
 Proof
 
@@ -2106,12 +2106,12 @@ Proof
   qpat_abbrev_tac ‘w:'a word = n2w ((w2n h + dimword (:'a) * w2n x) MOD w2n y)’ >>
   ‘w2n w < w2n y’ by (qunabbrev_tac ‘w’ >>
          rewrite_tac[w2n_n2w] >>
-         metis_tac[DECIDE “∀a. 0 <= a”,LESS_EQ_LESS_TRANS,MOD_LESS_EQ,MOD_LESS,ZERO_LT_dimword]) >>
+         metis_tac[DECIDE “∀a. 0 ≤ a”,LESS_EQ_LESS_TRANS,MOD_LESS_EQ,MOD_LESS,ZERO_LT_dimword]) >>
   metis_tac[LENGTH, DECIDE “n < SUC n”]
 QED
 
 Theorem mw_div_by_single_thm:
-  ∀xs y. 0 < w2n y ==> (mw2n (REVERSE xs) = mw2n (mw_mul_by_single y (REVERSE (FRONT (mw_div_by_single xs y)))) + w2n (LAST (mw_div_by_single xs y)))
+  ∀xs y. 0 < w2n y ⇒ (mw2n (REVERSE xs) = mw2n (mw_mul_by_single y (REVERSE (FRONT (mw_div_by_single xs y)))) + w2n (LAST (mw_div_by_single xs y)))
 Proof
 
   ho_match_mp_tac mw_div_by_single_ind >>
@@ -2119,7 +2119,7 @@ Proof
   >- (srw_tac[][Once mw_div_by_single_def] >> srw_tac[][mw_div_by_single_def,mw_mul_by_single_def,mw_mul_pass_def,mw2n_def])
   >- (srw_tac[][single_div_def,mw_mul_by_single_lemma,mw_div_by_single_def,mw2n_def] >>
          metis_tac[MULT_COMM,DIVISION,w2n_lt,LESS_MOD,MOD_LESS_EQ,DIV_LESS_EQ,LESS_EQ_LESS_TRANS]) >>
-  Cases_on ‘(w2n x1 < w2n y \/ (w2n y = 0))’ >>
+  Cases_on ‘(w2n x1 < w2n y ∨ (w2n y = 0))’ >>
   qpat_abbrev_tac ‘rxs = REVERSE (x1::x2::xs)’ >>
   srw_tac[][Once mw_div_by_single_def]
   >~ [‘0 < w2n 0w’] >- full_simp_tac (srw_ss())[]
@@ -2130,7 +2130,7 @@ Proof
                qpat_x_assum ‘xxx=r’ (fn x => rewrite_tac[GSYM x]) >>
                srw_tac[][w2n_n2w] >>
                metis_tac[LESS_EQ_LESS_TRANS,MOD_LESS_EQ,MOD_LESS,ZERO_LT_dimword]) >>
-         ‘mw_div_by_single (r::xs) y <> []’ by
+         ‘mw_div_by_single (r::xs) y ≠ []’ by
          metis_tac[mw_div_by_single_LENGTH,NOT_NIL_EQ_LENGTH_NOT_0,DECIDE “0 < SUC n”] >>
          srw_tac[][LAST_DEF,FRONT_DEF,mw2n_msf,mw_mul_by_single_lemma] >>
          ‘mw2n rxs = mw2n (REVERSE (r::xs)) + w2n q * w2n y * dimwords (LENGTH xs) (:'a)’ by(qunabbrev_tac ‘rxs’ >>
@@ -2159,7 +2159,7 @@ Proof
         qpat_x_assum ‘xxx=r’ (fn x => rewrite_tac[GSYM x]) >>
         srw_tac[][w2n_n2w] >>
         metis_tac[LESS_EQ_LESS_TRANS,MOD_LESS_EQ,MOD_LESS,ZERO_LT_dimword]) >>
-  ‘mw_div_by_single (r::x2::xs) y <> []’ by
+  ‘mw_div_by_single (r::x2::xs) y ≠ []’ by
   metis_tac[mw_div_by_single_LENGTH,NOT_NIL_EQ_LENGTH_NOT_0,DECIDE “0 < SUC n”] >>
   lrw[mw_mul_by_single_lemma,FRONT_DEF,LAST_DEF,mw2n_msf] >>
   ‘LENGTH (FRONT (mw_div_by_single (r::x2::xs) y)) = SUC (LENGTH xs)’ by
@@ -2169,12 +2169,12 @@ QED
 
 Theorem mw_div_by_single_thm_bis:
   ∀xs y.
-    0 < w2n y ==>
+    0 < w2n y ⇒
     (mw2n (REVERSE (FRONT (mw_div_by_single xs y))) =
-     mw2n (REVERSE xs) DIV w2n y) /\
+     mw2n (REVERSE xs) DIV w2n y) ∧
     (w2n (LAST (mw_div_by_single xs y)) = mw2n (REVERSE xs) MOD w2n y)
 Proof
-  qsuff_tac ‘∀ (xs:'a word list) (y:'a word). 0 < w2n y ==>
+  qsuff_tac ‘∀ (xs:'a word list) (y:'a word). 0 < w2n y ⇒
                w2n (LAST (mw_div_by_single xs y)) < w2n y’
   >-( rpt strip_tac >>
          imp_res_tac mw_div_by_single_thm >>
@@ -2200,7 +2200,7 @@ Proof
          pop_assum (fn x => rewrite_tac[GSYM x]) >>
          srw_tac[][] >>
          metis_tac[MOD_LESS,LESS_EQ_LESS_TRANS,MOD_LESS_EQ,ZERO_LT_dimword]) >>
-  ‘mw_div_by_single w y <> []’
+  ‘mw_div_by_single w y ≠ []’
     by metis_tac[DECIDE “0 < SUC x”,NOT_NIL_EQ_LENGTH_NOT_0,
                  mw_div_by_single_LENGTH] >>
   qunabbrev_tac ‘w’ >>
@@ -2210,8 +2210,8 @@ QED
 
 Theorem mw_simple_div_lemma[local]:
   ∀xs x y qs (r:'a word) c.
-      (mw_simple_div x xs y = (qs,r,c)) /\ 0w <+ y /\ x <+ y ==>
-      (mw_div_by_single (x::xs) y = SNOC r qs) /\ c
+      (mw_simple_div x xs y = (qs,r,c)) ∧ 0w <+ y ∧ x <+ y ⇒
+      (mw_div_by_single (x::xs) y = SNOC r qs) ∧ c
 Proof
   Induct >-
    (full_simp_tac std_ss [mw_simple_div_def,mw_div_by_single_def,WORD_LO]
@@ -2230,7 +2230,7 @@ Proof
   \\ simp_tac std_ss [SNOC,CONS_11] \\ strip_tac \\ once_rewrite_tac [EQ_SYM_EQ]
   \\ qpat_x_assum ‘∀x.bb’ match_mp_tac
   \\ full_simp_tac std_ss [WORD_LO]
-  \\ ‘y <> 0w’ by (Cases_on ‘y’ \\ full_simp_tac (srw_ss()) [] \\ decide_tac)
+  \\ ‘y ≠ 0w’ by (Cases_on ‘y’ \\ full_simp_tac (srw_ss()) [] \\ decide_tac)
   \\ ‘(w2n x * dimword (:'a) + w2n h) DIV w2n y < dimword (:'a)’ by
    (full_simp_tac (srw_ss()) [DIV_LT_X]
     \\ match_mp_tac LESS_LESS_EQ_TRANS
@@ -2250,9 +2250,9 @@ QED
 
 Theorem mw_simple_div_thm:
     ∀xs y qs (r:'a word) c.
-      (mw_simple_div 0w xs y = (qs,r,c)) /\ 0w <+ y ==>
-      (mw2n (REVERSE qs) = mw2n (REVERSE xs) DIV w2n y) /\
-      (w2n r = mw2n (REVERSE xs) MOD w2n y) /\ c
+      (mw_simple_div 0w xs y = (qs,r,c)) ∧ 0w <+ y ⇒
+      (mw2n (REVERSE qs) = mw2n (REVERSE xs) DIV w2n y) ∧
+      (w2n r = mw2n (REVERSE xs) MOD w2n y) ∧ c
 Proof
   rpt strip_tac \\ imp_res_tac mw_simple_div_lemma
   \\ full_simp_tac (srw_ss()) [WORD_LO]
@@ -2269,12 +2269,12 @@ QED
 
 Theorem mw_div_range1:
     ∀ (u1:'a word) u2 us (v1:'a word) vs.
-    (LENGTH us = LENGTH vs) /\
-    0 < w2n v1 /\
+    (LENGTH us = LENGTH vs) ∧
+    0 < w2n v1 ∧
     mw2n (REVERSE (u1::u2::us)) DIV mw2n (REVERSE (v1::vs))
-    < dimword(:'a) ==>
+    < dimword(:'a) ⇒
     MIN ((w2n u1 * dimword(:'a) + w2n u2) DIV w2n v1) (dimword(:'a)-1)
-    >= mw2n (REVERSE (u1::u2::us)) DIV mw2n (REVERSE (v1::vs))
+    ≥ mw2n (REVERSE (u1::u2::us)) DIV mw2n (REVERSE (v1::vs))
 Proof
 
     rpt gen_tac >>
@@ -2293,18 +2293,18 @@ Proof
     qpat_abbrev_tac‘U1 = w2n u1’ >>
     qpat_abbrev_tac‘U2 = w2n u2’ >>
     full_simp_tac (srw_ss())[] >>
-    ‘a + 1 <= V1 + a DIV V1 * V1’
+    ‘a + 1 ≤ V1 + a DIV V1 * V1’
     by metis_tac[DIV_thm4,LESS_MONO_ADD,DIV_thm3,SUB_ADD,LESS_EQ,ADD1] >>
     qpat_abbrev_tac‘q=a DIV V1’ >>
     rewrite_tac[GSYM ADD1,EXP] >>
     qpat_abbrev_tac‘offset= dimword(:'a) ** (LENGTH t)’ >>
-    match_mp_tac (METIS_PROVE [ADD_COMM,LESS_EQ_ADD,LESS_LESS_EQ_TRANS] “(a < b) ==> (a < c + b)”) >>
+    match_mp_tac (METIS_PROVE [ADD_COMM,LESS_EQ_ADD,LESS_LESS_EQ_TRANS] “(a < b) ⇒ (a < c + b)”) >>
     rewrite_tac[RIGHT_ADD_DISTRIB] >>
     once_rewrite_tac[METIS_PROVE [ADD_ASSOC,ADD_COMM] “a + (b + c) = b + (a + c)”] >>
-    match_mp_tac (METIS_PROVE [ADD_COMM,LESS_EQ_ADD,LESS_LESS_EQ_TRANS] “(a < b) ==> (a < c + b)”) >>
+    match_mp_tac (METIS_PROVE [ADD_COMM,LESS_EQ_ADD,LESS_LESS_EQ_TRANS] “(a < b) ⇒ (a < c + b)”) >>
     rw_tac arith_ss [] >>
     once_rewrite_tac[DECIDE “a*b*c = a*c*b”] >> rewrite_tac[GSYM RIGHT_ADD_DISTRIB] >>
-    ‘offset * (a + 1) <= offset * (V1 + q * V1)’ by metis_tac[LESS_MONO_MULT,MULT_COMM] >>
+    ‘offset * (a + 1) ≤ offset * (V1 + q * V1)’ by metis_tac[LESS_MONO_MULT,MULT_COMM] >>
     match_mp_tac LESS_LESS_EQ_TRANS >>
     exists_tac “offset * (a + 1)” >> lrw[] >>
     ‘U2 + U1 * dimword(:'a) = a’ by metis_tac[Abbr‘a’,ADD_COMM] >>
@@ -2316,12 +2316,12 @@ QED
 
 Theorem mw_div_range2:
   ∀ (u1:'a word) u2 us (v1:'a word) vs.
-    (LENGTH us = LENGTH vs) /\
+    (LENGTH us = LENGTH vs) ∧
     mw2n (REVERSE (u1::u2::us)) DIV mw2n (REVERSE (v1::vs))
-    < dimword(:'a) /\
-    dimword(:'a) DIV 2 <= w2n v1 ==>
+    < dimword(:'a) ∧
+    dimword(:'a) DIV 2 ≤ w2n v1 ⇒
     MIN ((w2n u1 * dimword(:'a) + w2n u2) DIV w2n v1) (dimword(:'a)-1)
-    <= mw2n (REVERSE (u1::u2::us)) DIV mw2n (REVERSE (v1::vs)) + 2
+    ≤ mw2n (REVERSE (u1::u2::us)) DIV mw2n (REVERSE (v1::vs)) + 2
 Proof[exclude_simps = DIV_0 MOD_0]
 
     rpt gen_tac >>
@@ -2329,48 +2329,48 @@ Proof[exclude_simps = DIV_0 MOD_0]
     qpat_abbrev_tac‘U = mw2n (REVERSE (u1::u2::us))’>>
     qpat_abbrev_tac‘q = U DIV V’ >>
     qpat_abbrev_tac‘q' = MIN ((w2n u1 * dimword(:'a) + w2n u2) DIV w2n v1) (dimword(:'a) - 1)’ >>
-    Cases_on ‘V <= U’
+    Cases_on ‘V ≤ U’
     >-( (match_mp_tac o (fn (x,y) => y)) (EQ_IMP_RULE MONO_NOT_EQ) >>
            strip_tac >>
-           qpat_x_assum ‘~x’ (assume_tac o (fn x => (MP ((fn (x,y)=>x) (EQ_IMP_RULE (Q.SPECL [‘q'’,‘q+2’] NOT_LESS_EQUAL)))  x))) >>
+           qpat_x_assum ‘¬x’ (assume_tac o (fn x => (MP ((fn (x,y)=>x) (EQ_IMP_RULE (Q.SPECL [‘q'’,‘q+2’] NOT_LESS_EQUAL)))  x))) >>
            Cases_on ‘LENGTH us = LENGTH vs’
            >-( Cases_on ‘q < dimword(:'a)’
                   >-( srw_tac[][] >> rewrite_tac [NOT_LESS_EQUAL] >>
-                         ‘3 <= q' - q’ by metis_tac[SUB_LEFT_LESS,ADD_COMM,LESS_EQ,DECIDE “3 = SUC 2”] >>
+                         ‘3 ≤ q' - q’ by metis_tac[SUB_LEFT_LESS,ADD_COMM,LESS_EQ,DECIDE “3 = SUC 2”] >>
                          qpat_abbrev_tac‘b = dimword(:'a)’ >> rewrite_tac[HD] >>
                          Cases_on ‘0 < w2n v1’
                          >-( qpat_abbrev_tac‘a = w2n v1’ >>
                                 ‘0 < b ** LENGTH vs’ by metis_tac[Abbr‘b’,ZERO_LT_dimword,ZERO_LT_EXP] >>
                                 ‘0 < V’ by (lrw[Abbr‘V’,Abbr‘a’,mw2n_msf,dimwords_dimword] >> metis_tac[ADD_COMM,MULT_COMM,LESS_EQ_ADD,LE_MULT_CANCEL_LBARE,LESS_EQ_TRANS,LESS_LESS_EQ_TRANS]) >>
-                                ‘b ** (LENGTH vs ) <= V’ by (lrw[Abbr‘V’,mw2n_msf,LENGTH_REVERSE,dimwords_dimword] >> metis_tac[LE_MULT_CANCEL_LBARE,LESS_EQ_ADD,ADD_COMM,LESS_EQ_TRANS]) >>
+                                ‘b ** (LENGTH vs ) ≤ V’ by (lrw[Abbr‘V’,mw2n_msf,LENGTH_REVERSE,dimwords_dimword] >> metis_tac[LE_MULT_CANCEL_LBARE,LESS_EQ_ADD,ADD_COMM,LESS_EQ_TRANS]) >>
                                 Cases_on ‘V = b ** (LENGTH vs)’
                                 >-( ‘V = mw2n ((REVERSE vs)++[v1])’ by full_simp_tac (srw_ss())[] >>
                                        qpat_x_assum ‘V = mw2n xxx’ (fn x => (assume_tac (RW[mw2n_msf,LENGTH_REVERSE,dimwords_dimword] x))) >>
-                                       ‘b ** LENGTH vs * w2n v1 <= V’ by metis_tac[ADD_COMM,LESS_EQ_ADD] >>
+                                       ‘b ** LENGTH vs * w2n v1 ≤ V’ by metis_tac[ADD_COMM,LESS_EQ_ADD] >>
                                        ‘0 < b ** LENGTH vs’ by metis_tac[ZERO_LT_EXP,Abbr‘b’,ZERO_LT_dimword] >>
-                                       ‘a <= 1’ by metis_tac[Abbr‘a’,LE_MULT_CANCEL_RBARE,NOT_ZERO_LT_ZERO] >>
+                                       ‘a ≤ 1’ by metis_tac[Abbr‘a’,LE_MULT_CANCEL_RBARE,NOT_ZERO_LT_ZERO] >>
                                        ‘a = 1’ by decide_tac  >>
                                        ‘U = mw2n (REVERSE us) + V*(w2n u2) + V*b*(w2n u1)’ by full_simp_tac (srw_ss())[MULT_COMM,Abbr‘b’,Abbr‘U’,LENGTH_REVERSE,mw2n_msf,dimwords_dimword,GSYM ADD1,EXP,ENC] >>
                                        qpat_x_assum ‘U = xxx’ (fn x => assume_tac(RW[GSYM MULT_ASSOC,GSYM ADD_ASSOC,GSYM LEFT_ADD_DISTRIB] x)) >>
                                        ‘mw2n (REVERSE us) < V’ by metis_tac[mw2n_lt,dimwords_dimword,Abbr‘b’,LENGTH_REVERSE] >>
                                        ‘q = w2n u1 * b + w2n u2’ by metis_tac[RIGHT_ADD_DISTRIB,DIV_MULT,ADD_COMM,MULT_COMM] >>
                                        ‘q' = MIN (b-1) q’ by full_simp_tac (srw_ss())[MIN_COMM,ENC] >>
-                                       ‘~(b - 1 < q)’ by decide_tac >>
+                                       ‘¬(b - 1 < q)’ by decide_tac >>
                                        ‘q' = q’ by full_simp_tac (srw_ss())[MIN_DEF] >>
                                        rw_tac arith_ss [] ) >>
                                 ‘b ** (LENGTH vs) < V’ by decide_tac >>
-                                qpat_x_assum ‘xxx <> yyy’ kall_tac >>
-                                ‘2 * V * (V - b ** (LENGTH vs)) <= U * b ** (LENGTH vs)’ by( qpat_abbrev_tac‘l = b ** LENGTH vs’ >>
+                                qpat_x_assum ‘xxx ≠ yyy’ kall_tac >>
+                                ‘2 * V * (V - b ** (LENGTH vs)) ≤ U * b ** (LENGTH vs)’ by( qpat_abbrev_tac‘l = b ** LENGTH vs’ >>
                                        ‘l < V’ by metis_tac[LE_MULT_CANCEL_LBARE,LESS_EQ_LESS_TRANS] >>
                                        qpat_abbrev_tac‘X= V - l’ >> ‘0 < X’ by metis_tac[SUB_LESS_0] >>
                                        ‘0 < l’ by metis_tac[ZERO_LT_dimword,ZERO_LT_EXP] >>
                                        ‘0 < q*V’ by metis_tac[DIV_GT0,ZERO_LESS_MULT] >>
                                        ‘U - V < q * V + V - V’ by metis_tac[DIV_thm4,DIV_thm3,LESS_MONO_ADD,SUB_ADD,ADD_COMM,LT_SUB_RCANCEL,ADD_0] >>
                                        qpat_x_assum ‘U - V < xxx’ (fn x => ‘U-V < q*V’ by metis_tac[x,ADD_SUB]) >>
-                                       ‘q' <= (w2n u1 * b + w2n u2) DIV a’ by lrw[Abbr‘a’,Abbr‘q'’] >>
-                                       ‘q' * (a * l) <= (w2n u1 * b + w2n u2) * l’ by metis_tac[MULT_ASSOC,Abbr‘a’,DIV_thm3,LESS_EQ_TRANS,LESS_MONO_MULT,Abbr‘q'’] >>
+                                       ‘q' ≤ (w2n u1 * b + w2n u2) DIV a’ by lrw[Abbr‘a’,Abbr‘q'’] >>
+                                       ‘q' * (a * l) ≤ (w2n u1 * b + w2n u2) * l’ by metis_tac[MULT_ASSOC,Abbr‘a’,DIV_thm3,LESS_EQ_TRANS,LESS_MONO_MULT,Abbr‘q'’] >>
                                        ‘U = (w2n u1 * b + w2n u2) * l + mw2n (REVERSE us)’ by lrw[Abbr‘U’,Abbr‘b’,Abbr‘l’,mw2n_msf,dimwords_dimword,EXP,GSYM ADD1] >>
-                                       ‘q' * (a * l) <= U’ by metis_tac[Abbr‘a’,LESS_EQ_ADD,LESS_EQ_TRANS,Abbr‘q'’] >>
+                                       ‘q' * (a * l) ≤ U’ by metis_tac[Abbr‘a’,LESS_EQ_ADD,LESS_EQ_TRANS,Abbr‘q'’] >>
                                        Cases_on ‘U = 0’ >- gvs[ENC] >>
                                        ‘q' * X < U’ by( Cases_on ‘0 < q'’
                                               >-( ‘V = a * l + mw2n(REVERSE vs)’ by lrw[Abbr‘V’,Abbr‘l’,Abbr‘a’,mw2n_msf,dimwords_dimword] >>
@@ -2379,57 +2379,57 @@ Proof[exclude_simps = DIV_0 MOD_0]
                                                      ‘X < a * l’ by full_simp_tac (srw_ss())[Abbr‘X’,ADD_SUB,LT_SUB_RCANCEL,LT_ADDL,ADD_COMM] >>
                                                      metis_tac[LT_MULT_RCANCEL,MULT_COMM,LESS_LESS_EQ_TRANS]) >>
                                               decide_tac) >>
-                                       qpat_x_assum ‘q' <= xxx’ kall_tac >>
-                                       rpt (qpat_x_assum ‘q' * (a * l) <= xxx’ kall_tac) >>
-                                       ‘3 * (X * V) <= q' * (X * V) - q * (X * V) /\
-                                       (q' * (X * V) < U * V) /\
+                                       qpat_x_assum ‘q' ≤ xxx’ kall_tac >>
+                                       rpt (qpat_x_assum ‘q' * (a * l) ≤ xxx’ kall_tac) >>
+                                       ‘3 * (X * V) ≤ q' * (X * V) - q * (X * V) ∧
+                                       (q' * (X * V) < U * V) ∧
                                        ((U - V) * X < q * (V * X))’
                                        by metis_tac[LESS_MONO_MULT,RIGHT_SUB_DISTRIB,LT_MULT_RCANCEL,MULT_ASSOC] >>
-                                       ‘3 * (X * V) <= U * V - (U-V)*X’ by decide_tac >>
+                                       ‘3 * (X * V) ≤ U * V - (U-V)*X’ by decide_tac >>
                                        qunabbrev_tac ‘X’ >>
-                                       ‘3 * ((V-l)*V) <= U*V - ((U-V)*V - (U-V)*l)’ by metis_tac[LEFT_SUB_DISTRIB] >>
-                                       ‘(U-V)*l <= (U-V)*V’ by metis_tac[LESS_IMP_LESS_OR_EQ,LE_MULT_LCANCEL] >>
-                                       ‘3 * ((V-l)*V) <= U*V + (U-V)*l - (U-V)*V’ by metis_tac[SUB_SUB] >>
-                                       ‘3 * ((V-l)*V) <= U*V + (U*l - V*l) - (U*V - V*V)’ by metis_tac[RIGHT_SUB_DISTRIB]>>
-                                       ‘3 * ((V-l)*V) <= U*V + (U*l - V*l) + V*V - U*V’by metis_tac[LE_MULT_RCANCEL,SUB_SUB] >>
-                                       ‘3 * ((V-l)*V) <= U*l - V*l + V*V’ by metis_tac[ADD_ASSOC,PROVE [ADD_COMM,ADD_ASSOC,ADD_SUB] “a+b-a=b”]>>
-                                       ‘V*l <= U*l’ by metis_tac[LESS_MONO_MULT] >>
-                                       ‘3*((V-l)*V) <= (V*V + U*l) - V*l’ by metis_tac[ADD_COMM,LESS_MONO_MULT,LESS_EQ_ADD_SUB] >>
-                                       ‘3*((V-l)*V) <= U*l + V*(V-l)’ by metis_tac[ADD_COMM,LEFT_SUB_DISTRIB,LESS_EQ_ADD_SUB,SUB_LESS_0,LESS_IMP_LESS_OR_EQ,LE_MULT_LCANCEL] >>
-                                       qpat_x_assum ‘xxx <= yyy + V*(V-l)’ (fn x =>
+                                       ‘3 * ((V-l)*V) ≤ U*V - ((U-V)*V - (U-V)*l)’ by metis_tac[LEFT_SUB_DISTRIB] >>
+                                       ‘(U-V)*l ≤ (U-V)*V’ by metis_tac[LESS_IMP_LESS_OR_EQ,LE_MULT_LCANCEL] >>
+                                       ‘3 * ((V-l)*V) ≤ U*V + (U-V)*l - (U-V)*V’ by metis_tac[SUB_SUB] >>
+                                       ‘3 * ((V-l)*V) ≤ U*V + (U*l - V*l) - (U*V - V*V)’ by metis_tac[RIGHT_SUB_DISTRIB]>>
+                                       ‘3 * ((V-l)*V) ≤ U*V + (U*l - V*l) + V*V - U*V’by metis_tac[LE_MULT_RCANCEL,SUB_SUB] >>
+                                       ‘3 * ((V-l)*V) ≤ U*l - V*l + V*V’ by metis_tac[ADD_ASSOC,PROVE [ADD_COMM,ADD_ASSOC,ADD_SUB] “a+b-a=b”]>>
+                                       ‘V*l ≤ U*l’ by metis_tac[LESS_MONO_MULT] >>
+                                       ‘3*((V-l)*V) ≤ (V*V + U*l) - V*l’ by metis_tac[ADD_COMM,LESS_MONO_MULT,LESS_EQ_ADD_SUB] >>
+                                       ‘3*((V-l)*V) ≤ U*l + V*(V-l)’ by metis_tac[ADD_COMM,LEFT_SUB_DISTRIB,LESS_EQ_ADD_SUB,SUB_LESS_0,LESS_IMP_LESS_OR_EQ,LE_MULT_LCANCEL] >>
+                                       qpat_x_assum ‘xxx ≤ yyy + V*(V-l)’ (fn x =>
                                                    assume_tac (RW[DECIDE “3 = 2 + 1”,RIGHT_ADD_DISTRIB,MULT_LEFT_1] x)) >>
-                                       ‘(V-l)*V <= V*V’ by metis_tac[SUB_LESS_EQ,LESS_MONO_MULT] >>
-                                       rpt (qpat_x_assum ‘3*xxx <= yyy’ kall_tac) >>
+                                       ‘(V-l)*V ≤ V*V’ by metis_tac[SUB_LESS_EQ,LESS_MONO_MULT] >>
+                                       rpt (qpat_x_assum ‘3*xxx ≤ yyy’ kall_tac) >>
                                        metis_tac[MULT_COMM,MULT_ASSOC,LESS_EQ_MONO_ADD_EQ]) >>
                                ‘V = (a-1+1) * b ** LENGTH vs + mw2n(REVERSE vs)’ by lrw[Abbr‘V’,Abbr‘a’,mw2n_msf,dimwords_dimword] >>
                                qpat_x_assum ‘V = xxx’ (fn x => (assume_tac (RW[RIGHT_ADD_DISTRIB,MULT_LEFT_1,Once (DECIDE “a + b + c = a + c + b”)] x))) >>
-                               ‘(a - 1) * b ** (LENGTH vs) <= V - b ** (LENGTH vs)’  by metis_tac[ADD_SUB,LESS_EQ_ADD] >>
-                               ‘2 * V * ((a-1) * b ** LENGTH vs) <= 2 * V * (V - b ** LENGTH vs)’ by full_simp_tac (srw_ss())[] >>
-                               ‘2 * V * ((a-1) * b ** LENGTH vs) <= U * b ** LENGTH vs’ by metis_tac[LESS_EQ_TRANS] >>
-                               qpat_x_assum ‘xxx <= U * b ** LENGTH vs’ (fn x => assume_tac (RW[MULT_ASSOC] x)) >>
-                               ‘b ** LENGTH vs <> 0’ by metis_tac[ZERO_LT_EXP,Abbr‘b’,ZERO_LT_dimword,NOT_ZERO_LT_ZERO] >>
-                               ‘2 * V * (a-1) <= U’ by metis_tac[LE_MULT_RCANCEL] >>
-                               qpat_x_assum ‘2 * V * xxx <= U’ (fn x => (assume_tac (RW[Once (DECIDE “a * b * c = a * c * b”)] x))) >>
-                               ‘2 * (a-1) <= q’ by metis_tac[Abbr‘q’,DIV_LE_MONOTONE,MULT_DIV] >>
-                               ‘q + 3 <= q'’ by metis_tac [LESS_EQ, EVAL “SUC 2”,ADD,ADD_COMM] >>
-                               ‘q <= (q' - 3)’ by metis_tac[LE_SUB_RCANCEL,ADD_SUB,ADD_COMM,LESS_EQ_ADD] >>
-                               qpat_x_assum ‘ q + 3 <= q'’ kall_tac >>
-                               ‘∀xx yy.MIN xx yy <= yy’ by srw_tac[][] >>
-                               ‘q' <= b - 1’ by metis_tac[] >> qpat_x_assum ‘∀xx yy. zzz’ kall_tac >>
-                               ‘2 <= b - 2’ by metis_tac[SUB_LESS_EQ,LESS_EQ_TRANS,LE_SUB_RCANCEL,DECIDE “(3-1 = 2)/\(b - 1 - 1 = b - 2)”]  >>
-                               ‘2 <= 2 * a’ by metis_tac[LE_MULT_CANCEL_LBARE,Abbr‘a’] >>
-                               ‘q' - 3 <= b - 4’ by  metis_tac[LE_SUB_RCANCEL,SUB_LESS_EQ,LESS_EQ_TRANS,DECIDE “x - 1 - 3 = x - 4”] >>
-                               ‘2 * a <= b - 2’ by rw_tac arith_ss [] >>
-                               qpat_x_assum ‘2*a <= xxx’ (fn x => ‘a <= (b - 2) DIV 2’ by metis_tac [DIV_LE_MONOTONE, DECIDE “0<2”, MULT_COMM,MULT_DIV,x]) >>
-                               ‘2 <= b’ by metis_tac[SUB_LESS_EQ, LESS_EQ_TRANS] >>
-                               ‘a <= (b DIV 2 - 1)’ by metis_tac[DECIDE “0<2”,MULT_RIGHT_1,DIV_SUB] >>
+                               ‘(a - 1) * b ** (LENGTH vs) ≤ V - b ** (LENGTH vs)’  by metis_tac[ADD_SUB,LESS_EQ_ADD] >>
+                               ‘2 * V * ((a-1) * b ** LENGTH vs) ≤ 2 * V * (V - b ** LENGTH vs)’ by full_simp_tac (srw_ss())[] >>
+                               ‘2 * V * ((a-1) * b ** LENGTH vs) ≤ U * b ** LENGTH vs’ by metis_tac[LESS_EQ_TRANS] >>
+                               qpat_x_assum ‘xxx ≤ U * b ** LENGTH vs’ (fn x => assume_tac (RW[MULT_ASSOC] x)) >>
+                               ‘b ** LENGTH vs ≠ 0’ by metis_tac[ZERO_LT_EXP,Abbr‘b’,ZERO_LT_dimword,NOT_ZERO_LT_ZERO] >>
+                               ‘2 * V * (a-1) ≤ U’ by metis_tac[LE_MULT_RCANCEL] >>
+                               qpat_x_assum ‘2 * V * xxx ≤ U’ (fn x => (assume_tac (RW[Once (DECIDE “a * b * c = a * c * b”)] x))) >>
+                               ‘2 * (a-1) ≤ q’ by metis_tac[Abbr‘q’,DIV_LE_MONOTONE,MULT_DIV] >>
+                               ‘q + 3 ≤ q'’ by metis_tac [LESS_EQ, EVAL “SUC 2”,ADD,ADD_COMM] >>
+                               ‘q ≤ (q' - 3)’ by metis_tac[LE_SUB_RCANCEL,ADD_SUB,ADD_COMM,LESS_EQ_ADD] >>
+                               qpat_x_assum ‘ q + 3 ≤ q'’ kall_tac >>
+                               ‘∀xx yy.MIN xx yy ≤ yy’ by srw_tac[][] >>
+                               ‘q' ≤ b - 1’ by metis_tac[] >> qpat_x_assum ‘∀xx yy. zzz’ kall_tac >>
+                               ‘2 ≤ b - 2’ by metis_tac[SUB_LESS_EQ,LESS_EQ_TRANS,LE_SUB_RCANCEL,DECIDE “(3-1 = 2)∧(b - 1 - 1 = b - 2)”]  >>
+                               ‘2 ≤ 2 * a’ by metis_tac[LE_MULT_CANCEL_LBARE,Abbr‘a’] >>
+                               ‘q' - 3 ≤ b - 4’ by  metis_tac[LE_SUB_RCANCEL,SUB_LESS_EQ,LESS_EQ_TRANS,DECIDE “x - 1 - 3 = x - 4”] >>
+                               ‘2 * a ≤ b - 2’ by rw_tac arith_ss [] >>
+                               qpat_x_assum ‘2*a ≤ xxx’ (fn x => ‘a ≤ (b - 2) DIV 2’ by metis_tac [DIV_LE_MONOTONE, DECIDE “0<2”, MULT_COMM,MULT_DIV,x]) >>
+                               ‘2 ≤ b’ by metis_tac[SUB_LESS_EQ, LESS_EQ_TRANS] >>
+                               ‘a ≤ (b DIV 2 - 1)’ by metis_tac[DECIDE “0<2”,MULT_RIGHT_1,DIV_SUB] >>
                                rw_tac arith_ss [Abbr‘b’,ZERO_LT_dimword] ) >>
                        ‘w2n v1 = 0’ by decide_tac >>
                        metis_tac[DIV_GT0,DECIDE “0<2”,ONE_LT_dimword,Abbr‘b’,LESS_EQ,TWO]) >>
                decide_tac)>>
        decide_tac)>>
   strip_tac >>
-  qpat_x_assum ‘~x’ (fn x => assume_tac(MP ((fn (x,y) => x)(EQ_IMP_RULE (Q.SPECL [‘V’,‘U’] NOT_LESS_EQUAL))) x)) >>
+  qpat_x_assum ‘¬x’ (fn x => assume_tac(MP ((fn (x,y) => x)(EQ_IMP_RULE (Q.SPECL [‘V’,‘U’] NOT_LESS_EQUAL))) x)) >>
   ‘LENGTH ((REVERSE us) ++ [u2]) = SUC(LENGTH us)’ by lrw[] >>
   ‘U = mw2n (REVERSE us) + dimword(:'a) ** LENGTH us * w2n u2 + dimword(:'a) ** (LENGTH(REVERSE us ++ [u2])) * w2n u1’ by full_simp_tac (srw_ss())[Abbr‘U’,LENGTH_REVERSE,GSYM ADD1,mw2n_msf,dimwords_dimword] >>
   ‘U = mw2n (REVERSE us) + dimword(:'a) ** LENGTH us * w2n u2 + dimword(:'a) ** (LENGTH us) * dimword(:'a) * w2n u1’ by full_simp_tac (srw_ss())[EXP,MULT_COMM] >>
@@ -2437,22 +2437,22 @@ Proof[exclude_simps = DIV_0 MOD_0]
   ‘V = mw2n (REVERSE vs) + dimword(:'a) ** LENGTH vs * w2n v1’ by full_simp_tac (srw_ss())[mw2n_msf,dimwords_dimword] >>
   ‘V < dimword(:'a) ** LENGTH vs * SUC (w2n v1)’ by metis_tac[mw2n_lt,LENGTH_REVERSE,LESS_MONO_ADD,MULT,ADD_COMM,MULT_COMM,dimwords_dimword] >>
   ‘U < dimword(:'a) ** SUC(LENGTH us)’ by metis_tac[mw2n_lt,LESS_TRANS,LENGTH_REVERSE,LENGTH,dimwords_dimword]>>
-  ‘w2n u2 + dimword(:'a) * w2n u1 <= w2n v1’ by metis_tac[ADD_COMM,LESS_EQ_ADD,LESS_EQ_LESS_TRANS,LESS_TRANS,LT_MULT_LCANCEL,DECIDE “a < SUC b ==> (a <= b)”] >>
-  ‘MIN a b <= a’ by lrw[] >>
-  ‘q' <= (w2n u2 +  dimword(:'a)*w2n u1) DIV w2n v1’ by full_simp_tac (srw_ss())[ADD_COMM,MULT_COMM,Abbr‘q'’]>>
+  ‘w2n u2 + dimword(:'a) * w2n u1 ≤ w2n v1’ by metis_tac[ADD_COMM,LESS_EQ_ADD,LESS_EQ_LESS_TRANS,LESS_TRANS,LT_MULT_LCANCEL,DECIDE “a < SUC b ⇒ (a ≤ b)”] >>
+  ‘MIN a b ≤ a’ by lrw[] >>
+  ‘q' ≤ (w2n u2 +  dimword(:'a)*w2n u1) DIV w2n v1’ by full_simp_tac (srw_ss())[ADD_COMM,MULT_COMM,Abbr‘q'’]>>
   ‘0 < w2n v1’ by metis_tac[DIV_GT0,DECIDE “0<2”,ONE_LT_dimword,LESS_EQ,TWO,ONE,LESS_EQ_TRANS]  >>
-  ‘(w2n u2 +  dimword(:'a)*w2n u1) DIV w2n v1 <= 1’ by (Cases_on ‘w2n u2 + dimword(:'a)*w2n u1 = w2n v1’ >- (rw_tac arith_ss[]) >>
-  ‘(w2n u2 + dimword(:'a) * w2n u1) < w2n v1’ by rw_tac arith_ss[] >> metis_tac[LESS_DIV_EQ_ZERO, DECIDE “0<=1”]) >>
+  ‘(w2n u2 +  dimword(:'a)*w2n u1) DIV w2n v1 ≤ 1’ by (Cases_on ‘w2n u2 + dimword(:'a)*w2n u1 = w2n v1’ >- (rw_tac arith_ss[]) >>
+  ‘(w2n u2 + dimword(:'a) * w2n u1) < w2n v1’ by rw_tac arith_ss[] >> metis_tac[LESS_DIV_EQ_ZERO, DECIDE “0≤1”]) >>
   lrw[]
 QED
 
 Theorem mw_div_test_lemma1:
-  ∀q u1 u2 u3 v1 v2. w2n (mw_div_test q u1 u2 u3 v1 v2) <= w2n q
+  ∀q u1 u2 u3 v1 v2. w2n (mw_div_test q u1 u2 u3 v1 v2) ≤ w2n q
 Proof
     ho_match_mp_tac mw_div_test_ind >> rpt strip_tac >>
     srw_tac[][Once mw_div_test_def] >>
-    ‘w2n q2 <= w2n q’ by
-    metis_tac[Abbr‘q2’,w2n_n2w,ZERO_LT_dimword,MOD_LESS_EQ,LESS_EQ_TRANS,DECIDE “x - 1 <=x”] >>
+    ‘w2n q2 ≤ w2n q’ by
+    metis_tac[Abbr‘q2’,w2n_n2w,ZERO_LT_dimword,MOD_LESS_EQ,LESS_EQ_TRANS,DECIDE “x - 1 ≤x”] >>
     Cases_on ‘mw_cmp [u2; u1] (FST (mw_add [FST s; SND s] [0w; 1w] F)) = SOME T’
            >> full_simp_tac (srw_ss())[] >> metis_tac[LESS_EQ_TRANS]
 QED
@@ -2460,11 +2460,11 @@ QED
 Theorem mw_div_test_lemma2:
   ∀(us:'a word list) (vs:'a word list).
   ∀q u1 u2 u3 v1 v2.
-   (0 < w2n v1) /\ (LENGTH us = LENGTH vs) /\
-   (mw2n (REVERSE (u1::u2::u3::us)) DIV mw2n (REVERSE (v1::v2::vs)) < dimword(:'a)) /\
-   (mw2n (REVERSE (u1::u2::u3::us)) DIV mw2n (REVERSE (v1::v2::vs)) <= w2n q) ==>
+   (0 < w2n v1) ∧ (LENGTH us = LENGTH vs) ∧
+   (mw2n (REVERSE (u1::u2::u3::us)) DIV mw2n (REVERSE (v1::v2::vs)) < dimword(:'a)) ∧
+   (mw2n (REVERSE (u1::u2::u3::us)) DIV mw2n (REVERSE (v1::v2::vs)) ≤ w2n q) ⇒
    (mw2n (REVERSE (u1::u2::u3::us)) DIV mw2n (REVERSE (v1::v2::vs))
-    <= w2n (mw_div_test q u1 u2 u3 v1 v2))
+    ≤ w2n (mw_div_test q u1 u2 u3 v1 v2))
 Proof
 
     gen_tac >> gen_tac >>
@@ -2474,7 +2474,7 @@ Proof
     >-( qpat_abbrev_tac ‘u = u1::u2::u3::us’ >>
            qpat_abbrev_tac‘ v = v1::v2::vs’ >>
            srw_tac[][Once mw_div_test_def] >>
-           qsuff_tac ‘mw2n (REVERSE (u:'a word list)) DIV mw2n (REVERSE (v:'a word list)) <= w2n (n2w (w2n (q:'a word) - 1):'a word)’
+           qsuff_tac ‘mw2n (REVERSE (u:'a word list)) DIV mw2n (REVERSE (v:'a word list)) ≤ w2n (n2w (w2n (q:'a word) - 1):'a word)’
            >-( strip_tac >>
                   Cases_on ‘mw_cmp [u2; u1] (FST (mw_add [FST s; SND s] [0w; 1w] F)) = SOME T’ >>
                   metis_tac[Abbr‘q2’]) >>
@@ -2483,7 +2483,7 @@ Proof
            >-( strip_tac >>
                   Cases_on ‘mw2n (REVERSE u) DIV mw2n (REVERSE v) = 0’ >- decide_tac >>
                   ‘0 < w2n q’ by decide_tac >>
-                  ‘w2n (n2w (w2n (q:'a word) - 1):'a word) = w2n q - 1’ by metis_tac[w2n_n2w,LESS_MOD,DECIDE “x - 1 <= x”,LESS_EQ_LESS_TRANS,w2n_lt] >>
+                  ‘w2n (n2w (w2n (q:'a word) - 1):'a word) = w2n q - 1’ by metis_tac[w2n_n2w,LESS_MOD,DECIDE “x - 1 ≤ x”,LESS_EQ_LESS_TRANS,w2n_lt] >>
                   pop_assum SUBST1_TAC >>
                   qunabbrev_tac ‘v’ >>
                   srw_tac[][mw2n_msf,EXP, GSYM ADD1,dimwords_dimword] >>
@@ -2491,12 +2491,12 @@ Proof
                    by metis_tac[ZERO_LT_dimword,LE_MULT_CANCEL_LBARE,LESS_EQ_ADD,LESS_EQ_TRANS,LESS_LESS_EQ_TRANS] >>
                    ‘0 < dimword(:'a) ** (LENGTH vs)’ by  metis_tac[ZERO_LT_dimword,ZERO_LT_EXP]  >>
                    qpat_abbrev_tac ‘U = mw2n (REVERSE u)’ >>
-                   qsuff_tac ‘U DIV ((w2n v1 * dimword(:'a) + w2n v2) * dimword(:'a)**(LENGTH vs)) <= w2n q - 1’
+                   qsuff_tac ‘U DIV ((w2n v1 * dimword(:'a) + w2n v2) * dimword(:'a)**(LENGTH vs)) ≤ w2n q - 1’
                    >-( qpat_abbrev_tac‘X = (w2n v1 * dimword(:'a) + w2n v2) * dimword(:'a) ** (LENGTH vs)’ >>
                           qpat_abbrev_tac‘V = mw2n (REVERSE vs) + dimword (:'a) ** LENGTH vs * w2n v2 + dimword (:'a) * dimword (:'a) ** LENGTH vs * w2n v1’ >>
                           strip_tac >>
                           ‘0 < X’ by metis_tac[Abbr ‘X’,ZERO_LESS_MULT]>>
-                          ‘X <= V’ by metis_tac[LESS_EQ_ADD,LESS_EQ_TRANS,DECIDE “vs + l*v2 + b*l*v1 = (v1*b + v2)*l + vs”] >>
+                          ‘X ≤ V’ by metis_tac[LESS_EQ_ADD,LESS_EQ_TRANS,DECIDE “vs + l*v2 + b*l*v1 = (v1*b + v2)*l + vs”] >>
                           metis_tac[DIV_thm1,LESS_EQ_TRANS]) >>
                    qpat_abbrev_tac‘X1 = w2n v1 * dimword(:'a) + w2n v2’ >>
                    qpat_abbrev_tac‘X2 = dimword(:'a) ** LENGTH vs’ >>
@@ -2514,7 +2514,7 @@ Proof
                    metis_tac[SUC_SUB1,LESS_EQ,LESS_EQ_MONO]) >>
             rewrite_tac[DECIDE “a1 * d * d + a2 * d + a3 = a3 + d * (a2 + ( d * a1))”,
                         DECIDE “w * (b1 * d + b2) = w *( b2 + d * b1)”] >>
-            ‘(w2n u1 = mw2n [u1]) /\ (w2n v1 = mw2n [v1])’ by lrw[mw2n_def] >>
+            ‘(w2n u1 = mw2n [u1]) ∧ (w2n v1 = mw2n [v1])’ by lrw[mw2n_def] >>
             pop_assum SUBST1_TAC >> pop_assum SUBST1_TAC >>
             rewrite_tac[SPEC_ALL (GSYM (CONJUNCT2 mw2n_def)),GSYM (CONJUNCT1 (SPEC_ALL mw_mul_by_single_lemma))] >>
             ‘LENGTH [u3;u2;u1] = LENGTH (mw_mul_by_single q [v2;v1])’ by lrw[mw_mul_by_single_lemma] >>
@@ -2524,8 +2524,8 @@ QED
 
 Theorem q_thm:
   ∀(u1:'a word) u2 us (v1:'a word) vs.
-  (LENGTH us = LENGTH vs) /\ (0 < w2n v1) /\
-  (mw2n (REVERSE (u1::u2::us)) DIV mw2n (REVERSE (v1::vs)) < dimword(:'a)) ==>
+  (LENGTH us = LENGTH vs) ∧ (0 < w2n v1) ∧
+  (mw2n (REVERSE (u1::u2::us)) DIV mw2n (REVERSE (v1::vs)) < dimword(:'a)) ⇒
   w2n u1 * dimword(:'a) + w2n u2 < dimword(:'a) * (1 + w2n v1)
 Proof
   rpt gen_tac >>
@@ -2543,7 +2543,7 @@ Proof
   metis_tac[LESS_EQ_TRANS,LESS_EQ_ADD,ADD_COMM]) >>
   match_mp_tac LESS_LESS_EQ_TRANS >> exists_tac “dimword(:'a) * V” >> strip_tac >- decide_tac >>
   asm_rewrite_tac[] >>
-  qsuff_tac ‘V <= (1 + w2n v1) * dimword(:'a) ** LENGTH vs’ >- (
+  qsuff_tac ‘V ≤ (1 + w2n v1) * dimword(:'a) ** LENGTH vs’ >- (
   strip_tac >> metis_tac[MULT_COMM,LESS_MONO_MULT,MULT_ASSOC] ) >>
   lrw[Abbr‘V’,mw2n_msf,dimwords_dimword] >> rewrite_tac[RIGHT_ADD_DISTRIB,MULT_LEFT_1] >>
   metis_tac[LENGTH_REVERSE,ADD_COMM,LESS_EQ_MONO_ADD_EQ,mw2n_lt,dimwords_dimword,LESS_IMP_LESS_OR_EQ]
@@ -2551,13 +2551,13 @@ QED
 
 Theorem mw_div_test_thm:
   ∀(u1:'a word) u2 u3 us (v1:'a word) v2 vs.
-    (LENGTH us = LENGTH vs) /\ (dimword(:'a) DIV 2 <= w2n v1) /\
-    (mw2n (REVERSE (u1::u2::u3::us)) DIV (mw2n (REVERSE (v1::v2::vs))) < dimword(:'a))  ==>
+    (LENGTH us = LENGTH vs) ∧ (dimword(:'a) DIV 2 ≤ w2n v1) ∧
+    (mw2n (REVERSE (u1::u2::u3::us)) DIV (mw2n (REVERSE (v1::v2::vs))) < dimword(:'a))  ⇒
     let q = if w2n u1 < w2n v1 then FST (single_div u1 u2 v1) else (n2w (dimword(:'a) - 1):'a word)
     in
-      w2n (mw_div_test q u1 u2 u3 v1 v2) < dimword(:'a) /\ (
+      w2n (mw_div_test q u1 u2 u3 v1 v2) < dimword(:'a) ∧ (
       (w2n (mw_div_test q u1 u2 u3 v1 v2) =
-       mw2n (REVERSE (u1::u2::u3::us)) DIV mw2n (REVERSE (v1::v2::vs))) \/
+       mw2n (REVERSE (u1::u2::u3::us)) DIV mw2n (REVERSE (v1::v2::vs))) ∨
       (w2n (mw_div_test q u1 u2 u3 v1 v2) =
        SUC (mw2n (REVERSE (u1::u2::u3::us)) DIV mw2n (REVERSE (v1::v2::vs)))))
 Proof
@@ -2569,7 +2569,7 @@ Proof
   qpat_abbrev_tac ‘q = if w2n u1 < w2n v1 then FST (single_div u1 u2 v1) else n2w (dimword (:'a) - 1)’ >>
   srw_tac[][] >- metis_tac[w2n_lt] >>
   ‘LENGTH (u3::us) = LENGTH (v2::vs)’ by lrw[] >>
-  ‘0 < w2n v1’ by metis_tac[ONE_LT_dimword,DECIDE “0<2 /\ ((1<x)==>(2 <= x))”,DIV_GT0,LESS_LESS_EQ_TRANS] >>
+  ‘0 < w2n v1’ by metis_tac[ONE_LT_dimword,DECIDE “0<2 ∧ ((1<x)⇒(2 ≤ x))”,DIV_GT0,LESS_LESS_EQ_TRANS] >>
     ‘0 < V’ by (full_simp_tac (srw_ss())[Abbr‘V’,mw2n_msf,dimwords_dimword,Once ADD_COMM,Once MULT_COMM]
                 >> metis_tac[ZERO_LT_dimword,ZERO_LT_EXP,LESS_EQ_ADD, LE_MULT_CANCEL_LBARE,
                              LESS_LESS_EQ_TRANS]) >>
@@ -2579,30 +2579,30 @@ Proof
      >-( imp_res_tac single_div_lemma1 >>
          pop_assum (qspecl_then [‘u2:'a word’] assume_tac) >>
          full_simp_tac arith_ss[] >>
-         ‘∀a b. (a <= b) ==> (a = MIN a b)’ by lrw[MIN_DEF] >>
+         ‘∀a b. (a ≤ b) ⇒ (a = MIN a b)’ by lrw[MIN_DEF] >>
          metis_tac[SUB_LESS_OR]) >>
-     ‘∀a b. (a <= b) ==> (a = MIN b a)’ by lrw[MIN_DEF,MIN_COMM] >>
+     ‘∀a b. (a ≤ b) ⇒ (a = MIN b a)’ by lrw[MIN_DEF,MIN_COMM] >>
      pop_assum(fn x => match_mp_tac x) >>
-     ‘∀a b. a * w2n v1 <= b ==> (a <= b DIV w2n v1)’ by metis_tac[X_LE_DIV] >>
+     ‘∀a b. a * w2n v1 ≤ b ⇒ (a ≤ b DIV w2n v1)’ by metis_tac[X_LE_DIV] >>
      pop_assum(fn x => match_mp_tac x) >>
      rewrite_tac[RIGHT_SUB_DISTRIB] >>
      metis_tac[NOT_LESS,MULT_COMM,LESS_MONO_MULT,SUB_LESS_EQ,LESS_EQ_ADD,LESS_EQ_TRANS]) >>
   markerLib.RM_ABBREV_TAC "q" >>
   ‘dimword(:'a) - 1 < dimword(:'a)’ by (Cases_on ‘dimword(:'a)’ >> full_simp_tac (srw_ss())[ZERO_LT_dimword]) >>
-  ‘w2n q <= dimword(:'a)-1’ by metis_tac[w2n_lt,SUB_LESS_OR]  >>
-  ‘w2n q>=Q’ by metis_tac[Abbr‘Q’,mw_div_range1,Abbr ‘U’, Abbr‘V’] >>
-  qpat_x_assum ‘w2n q >= Q’ (fn x => ‘Q <= w2n q’ by metis_tac [x,GREATER_EQ]) >>
-  ‘Q <= w2n (mw_div_test q u1 u2 u3 v1 v2)’ by metis_tac[mw_div_test_lemma2] >>
-  ‘w2n q <= Q + 2’ by metis_tac[Abbr‘Q’,mw_div_range2,Abbr ‘U’, Abbr‘V’] >>
+  ‘w2n q ≤ dimword(:'a)-1’ by metis_tac[w2n_lt,SUB_LESS_OR]  >>
+  ‘w2n q≥Q’ by metis_tac[Abbr‘Q’,mw_div_range1,Abbr ‘U’, Abbr‘V’] >>
+  qpat_x_assum ‘w2n q ≥ Q’ (fn x => ‘Q ≤ w2n q’ by metis_tac [x,GREATER_EQ]) >>
+  ‘Q ≤ w2n (mw_div_test q u1 u2 u3 v1 v2)’ by metis_tac[mw_div_test_lemma2] >>
+  ‘w2n q ≤ Q + 2’ by metis_tac[Abbr‘Q’,mw_div_range2,Abbr ‘U’, Abbr‘V’] >>
   reverse (Cases_on ‘w2n q = Q + 2’) >-
-   (‘w2n q <= SUC Q’ by decide_tac >>
+   (‘w2n q ≤ SUC Q’ by decide_tac >>
     qpat_abbrev_tac‘test = w2n (mw_div_test q u1 u2 u3 v1 v2)’ >>
-    ‘test <> dimword(:'a)’ by metis_tac[w2n_lt,prim_recTheory.LESS_NOT_EQ] >>
-    ‘test <= w2n q’ by metis_tac[mw_div_test_lemma1] >>
+    ‘test ≠ dimword(:'a)’ by metis_tac[w2n_lt,prim_recTheory.LESS_NOT_EQ] >>
+    ‘test ≤ w2n q’ by metis_tac[mw_div_test_lemma1] >>
     decide_tac) >>
   reverse (sg ‘mw_cmp [u3; u2; u1] (mw_mul_by_single q [v2; v1]) = SOME T’)
   >- (qpat_abbrev_tac‘test = w2n (mw_div_test q u1 u2 u3 v1 v2)’ >>
-      ‘test <= w2n q - 1’ by( qunabbrev_tac ‘test’ >>
+      ‘test ≤ w2n q - 1’ by( qunabbrev_tac ‘test’ >>
                               rpt (qpat_x_assum ‘w2n q = xxx’ kall_tac) >>
                               srw_tac[][Once mw_div_test_def] >>
                               ‘w2n q2 = w2n q - 1’ by (qunabbrev_tac ‘q2’ >> lrw[]) >>
@@ -2624,7 +2624,7 @@ Proof
   qpat_abbrev_tac‘U2 = w2n u2’ >>
   qpat_abbrev_tac‘U3 = w2n u3’ >>
   EQT_M_R_S_i ‘b**(LENGTH (vs:'a word list))’ >>
-  ‘w2n q * mw2n (REVERSE vs) <= mw2n (REVERSE (us:'a word list)) + mw2n (REVERSE (v1::v2::(vs:'a word list)))’ by
+  ‘w2n q * mw2n (REVERSE vs) ≤ mw2n (REVERSE (us:'a word list)) + mw2n (REVERSE (v1::v2::(vs:'a word list)))’ by
     (match_mp_tac (GEN_ALL (Q.SPECL [‘a1*a2’,‘a4’,‘a5+a4’] LESS_EQ_TRANS)) >>
      reverse strip_tac >- metis_tac[LESS_EQ_ADD,ADD_COMM] >>
      match_mp_tac LESS_EQ_TRANS >>
@@ -2637,7 +2637,7 @@ Proof
        \\ full_simp_tac std_ss [dimword_def,GSYM EXP_EXP_MULT]
        \\ once_rewrite_tac [MULT_COMM]
        \\ full_simp_tac std_ss [GSYM dimwords_def]
-       \\ match_mp_tac (DECIDE “n < m ==> n <= m:num”)
+       \\ match_mp_tac (DECIDE “n < m ⇒ n ≤ m:num”)
        \\ simp_tac std_ss [mw2n_lt]) >>
      qunabbrev_tac ‘V’ >> lrw[mw2n_msf,dimwords_dimword,GSYM ADD1,GSYM EXP]>>
      once_rewrite_tac[DECIDE“a + (b + c) = b + (a + c):num”] >>
@@ -2668,9 +2668,9 @@ QED
 
 Theorem mw_div_loop_LENGTH:
   ∀(zs:'a word list) (ys:'a word list).
-    dimword(:'a) DIV 2 <= w2n (HD ys) /\
-    LENGTH ys < LENGTH zs /\
-    1 < LENGTH ys  ==>
+    dimword(:'a) DIV 2 ≤ w2n (HD ys) ∧
+    LENGTH ys < LENGTH zs ∧
+    1 < LENGTH ys  ⇒
     (LENGTH (mw_div_loop zs ys) = LENGTH zs)
 Proof
   ho_match_mp_tac mw_div_loop_ind >>
@@ -2685,8 +2685,8 @@ Proof
          qunabbrev_tac ‘zs2'’ >>
          rewrite_tac[LENGTH_APPEND,LENGTH_REVERSE,LENGTH_DROP] >>
          qpat_abbrev_tac ‘X = (FST (mw_sub (REVERSE us) q3ys T))’ >>
-         ‘0 < LENGTH us /\ (LENGTH us = SUC(LENGTH ys))’ by metis_tac[LENGTH_TAKE,LESS_EQ,DECIDE “0 < SUC x”] >>
-         ‘X <> [] /\ (LENGTH X = SUC(LENGTH ys))’ by metis_tac[mw_sub_lemma,PAIR,LENGTH_REVERSE,NOT_NIL_EQ_LENGTH_NOT_0] >>
+         ‘0 < LENGTH us ∧ (LENGTH us = SUC(LENGTH ys))’ by metis_tac[LENGTH_TAKE,LESS_EQ,DECIDE “0 < SUC x”] >>
+         ‘X ≠ [] ∧ (LENGTH X = SUC(LENGTH ys))’ by metis_tac[mw_sub_lemma,PAIR,LENGTH_REVERSE,NOT_NIL_EQ_LENGTH_NOT_0] >>
          srw_tac[][rich_listTheory.LENGTH_BUTLAST,prim_recTheory.PRE] >>
          rw_tac arith_ss[]) >>
       Cases_on ‘LENGTH ys < LENGTH zs2'’ >- metis_tac[] >>
@@ -2698,8 +2698,8 @@ Proof
      qunabbrev_tac ‘zs2’ >>
      rewrite_tac[LENGTH_APPEND,LENGTH_REVERSE,LENGTH_DROP] >>
      qpat_abbrev_tac ‘X = (FST (mw_sub (REVERSE us) q2ys T))’ >>
-     ‘0 < LENGTH us /\ (LENGTH us = SUC(LENGTH ys))’ by metis_tac[LENGTH_TAKE,LESS_EQ,DECIDE “0 < SUC x”] >>
-     ‘X <> [] /\ (LENGTH X = SUC(LENGTH ys))’ by metis_tac[mw_sub_lemma,PAIR,LENGTH_REVERSE,NOT_NIL_EQ_LENGTH_NOT_0] >>
+     ‘0 < LENGTH us ∧ (LENGTH us = SUC(LENGTH ys))’ by metis_tac[LENGTH_TAKE,LESS_EQ,DECIDE “0 < SUC x”] >>
+     ‘X ≠ [] ∧ (LENGTH X = SUC(LENGTH ys))’ by metis_tac[mw_sub_lemma,PAIR,LENGTH_REVERSE,NOT_NIL_EQ_LENGTH_NOT_0] >>
      srw_tac[][rich_listTheory.LENGTH_BUTLAST,prim_recTheory.PRE] >>
      rw_tac arith_ss[]) >>
   Cases_on ‘LENGTH ys < LENGTH zs2’ >- metis_tac[] >>
@@ -2714,7 +2714,7 @@ val tac_div_loop_1 =
               srw_tac[][TAKE_APPEND2,REVERSE_APPEND,SUC_SUB] >>
               ‘LENGTH (TAKE 1 (DROP (SUC (LENGTH ys)) zs)) = 1’ by metis_tac[LENGTH_TAKE,LENGTH_DROP,LESS_EQ,SUB_LESS_0,ONE] >>
               srw_tac[][mw2n_APPEND,dimwords_dimword] >>
-              ‘∀a b. (a < b * mw2n (REVERSE ys) ==> a DIV mw2n (REVERSE ys) < b)’ by metis_tac[DIV_LT_X] >>
+              ‘∀a b. (a < b * mw2n (REVERSE ys) ⇒ a DIV mw2n (REVERSE ys) < b)’ by metis_tac[DIV_LT_X] >>
               pop_assum (fn x => match_mp_tac x) >>
               match_mp_tac LESS_LESS_EQ_TRANS >> exists_tac “dimword(:'a) * SUC (mw2n (REVERSE (us:'a word list)) - mw2n (q3ys:'a word list))” >>
               strip_tac
@@ -2730,8 +2730,8 @@ val tac_div_loop_1 =
       ‘mw2n (REVERSE (BUTLASTN (LENGTH ys) (mw_div_loop zs2 ys))) *
       mw2n (REVERSE ys) + mw2n (REVERSE (LASTN (LENGTH ys) (mw_div_loop zs2 ys))) =
       mw2n (REVERSE zs2)’ by metis_tac[] >>
-      qpat_x_assum ‘ xx /\ (us = us) /\ yyy ==> zz’ kall_tac >>
-      ‘LENGTH ys <= LENGTH (mw_div_loop zs2 ys) /\ (LENGTH (mw_div_loop zs2 ys) = LENGTH zs2)’ by metis_tac[mw_div_loop_LENGTH,LESS_IMP_LESS_OR_EQ] >>
+      qpat_x_assum ‘ xx ∧ (us = us) ∧ yyy ⇒ zz’ kall_tac >>
+      ‘LENGTH ys ≤ LENGTH (mw_div_loop zs2 ys) ∧ (LENGTH (mw_div_loop zs2 ys) = LENGTH zs2)’ by metis_tac[mw_div_loop_LENGTH,LESS_IMP_LESS_OR_EQ] >>
       srw_tac[][rich_listTheory.LASTN_CONS,rich_listTheory.BUTLASTN_CONS,mw2n_msf,dimwords_dimword,rich_listTheory.LENGTH_BUTLASTN] >>
       rewrite_tac[DECIDE “(a + b)* c + d = a*c + d + b*c”] >>
       qpat_x_assum ‘xxx = mw2n (REVERSE zs2)’ (fn x => rewrite_tac[x]) >>
@@ -2751,9 +2751,9 @@ val tac_div_loop_2 =
         srw_tac[][Once mw_div_loop_def] >>
         srw_tac[][Once mw_div_loop_def] >> pop_assum kall_tac >>
         ‘LENGTH zs2 = LENGTH ys’ by decide_tac   >>
-        ‘LENGTH ys <= LENGTH (q3::zs2)’ by metis_tac[LENGTH,DECIDE “n <= SUC n”] >>
+        ‘LENGTH ys ≤ LENGTH (q3::zs2)’ by metis_tac[LENGTH,DECIDE “n ≤ SUC n”] >>
         srw_tac[][rich_listTheory.BUTLASTN_CONS,rich_listTheory.LASTN_CONS,mw2n_msf,dimwords_dimword] >>
-        ‘(BUTLASTN (LENGTH ys) zs2 = []) /\
+        ‘(BUTLASTN (LENGTH ys) zs2 = []) ∧
          (LASTN (LENGTH ys) zs2 = zs2)’ by metis_tac[rich_listTheory.BUTLASTN_LENGTH_NIL,rich_listTheory.LASTN_LENGTH_ID] >>
         pop_assum (fn x => rewrite_tac[x]) >>    pop_assum (fn x => rewrite_tac[x]) >>
         rw_tac arith_ss[LENGTH,REVERSE_SNOC_DEF,mw2n_def] >>
@@ -2775,11 +2775,11 @@ val tac_div_loop_test =
        full_simp_tac std_ss[HD,TL,LENGTH] >>
        metis_tac[mw_div_test_thm];
 
-Theorem mw_div_loop_thm :
+Theorem mw_div_loop_thm:
   ∀(zs:'a word list) (ys:'a word list).
-    dimword(:'a) DIV 2 <= w2n (HD ys) /\
-    LENGTH ys < LENGTH zs /\ 1 < LENGTH ys /\
-    ((mw2n (REVERSE (TAKE (SUC (LENGTH ys)) zs)) DIV mw2n (REVERSE ys)) < dimword(:'a) ) ==>
+    dimword(:'a) DIV 2 ≤ w2n (HD ys) ∧
+    LENGTH ys < LENGTH zs ∧ 1 < LENGTH ys ∧
+    ((mw2n (REVERSE (TAKE (SUC (LENGTH ys)) zs)) DIV mw2n (REVERSE ys)) < dimword(:'a) ) ⇒
     (let rslt = mw_div_loop zs ys in
        mw2n (REVERSE( BUTLASTN (LENGTH ys) rslt)) * mw2n (REVERSE ys) + mw2n (REVERSE (LASTN (LENGTH ys) rslt)) =
        mw2n (REVERSE zs))
@@ -2804,9 +2804,9 @@ Proof
   qpat_abbrev_tac ‘w = FST (mw_sub (REVERSE us) q3ys T)’ >>
   qpat_abbrev_tac ‘zs2 = (REVERSE (FRONT w) ++ DROP (SUC (LENGTH ys)) zs)’ >>
   ‘LENGTH q3ys = LENGTH us’ by metis_tac[Abbr‘us’,Abbr‘q3ys’,mw_mul_by_single_lemma,ADD1,LENGTH_TAKE,LESS_EQ,LENGTH_REVERSE] >>
-  ‘0 < LENGTH us /\ (LENGTH us = SUC(LENGTH ys))’ by metis_tac[LENGTH_TAKE,LESS_EQ,DECIDE “0 < SUC x”] >>
+  ‘0 < LENGTH us ∧ (LENGTH us = SUC(LENGTH ys))’ by metis_tac[LENGTH_TAKE,LESS_EQ,DECIDE “0 < SUC x”] >>
   ‘0 < mw2n (REVERSE ys)’ by
-    (‘ys <> []’ by metis_tac[NOT_NIL_EQ_LENGTH_NOT_0,DECIDE “0<1”,LESS_TRANS] >>
+    (‘ys ≠ []’ by metis_tac[NOT_NIL_EQ_LENGTH_NOT_0,DECIDE “0<1”,LESS_TRANS] >>
      ‘∃h t. ys = h::t’ by metis_tac[list_CASES] >>
      full_simp_tac std_ss[HD] >>
      pop_assum (fn x => lrw[x,mw2n_msf,dimwords_dimword]) >>
@@ -2814,29 +2814,29 @@ Proof
      metis_tac[LESS_LESS_EQ_TRANS,ZERO_LT_EXP,ZERO_LT_dimword,LESS_EQ_ADD,ZERO_LESS_MULT,ADD_COMM]) >>
   sg ‘w2n q3 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)’
   (* 4 subgoals here *)
-  THENL[‘(w2n q2 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)) \/(w2n q2 = SUC (mw2n (REVERSE us) DIV mw2n (REVERSE ys)))’ by tac_div_loop_test
+  THENL[‘(w2n q2 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)) ∨(w2n q2 = SUC (mw2n (REVERSE us) DIV mw2n (REVERSE ys)))’ by tac_div_loop_test
         >-(‘mw2n (REVERSE us) < mw2n (mw_mul_by_single q2 (REVERSE ys))’ by full_simp_tac std_ss[ADD1,LENGTH,LENGTH_REVERSE,mw_mul_by_single_lemma,mw_cmp_thm] >>
            pop_assum (fn x => assume_tac (RW[mw_mul_by_single_lemma] x)) >>
            qpat_x_assum ‘w2n q2 = xxx’ (fn x => full_simp_tac std_ss [x]) >>
            metis_tac[NOT_LESS,DIV_thm3]) >>
         metis_tac[SUC_SUB1,w2n_n2w,w2n_lt,LESS_MOD,DECIDE “x < SUC x”,LESS_TRANS,Abbr‘q3’],
         all_tac,
-        ‘(w2n q3 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)) \/(w2n q3 = SUC (mw2n (REVERSE us) DIV mw2n (REVERSE ys)))’ by tac_div_loop_test >>
+        ‘(w2n q3 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)) ∨(w2n q3 = SUC (mw2n (REVERSE us) DIV mw2n (REVERSE ys)))’ by tac_div_loop_test >>
         ‘LENGTH q3ys = LENGTH (REVERSE us)’ by metis_tac[ADD1,LENGTH,LENGTH_REVERSE,mw_mul_by_single_lemma,Abbr‘q3ys’] >>
-        ‘mw2n q3ys <= mw2n (REVERSE us)’ by full_simp_tac std_ss[mw_cmp_thm,NOT_LESS] >>
+        ‘mw2n q3ys ≤ mw2n (REVERSE us)’ by full_simp_tac std_ss[mw_cmp_thm,NOT_LESS] >>
         qunabbrev_tac ‘q3ys’ >>
         pop_assum (fn x => assume_tac (RW[mw_mul_by_single_lemma] x)) >>
         qpat_x_assum ‘w2n q3 = xxx’ (fn x => full_simp_tac std_ss [x]) >>
         metis_tac[X_LE_DIV,NOT_LESS,DECIDE “z < SUC z”],
         all_tac] >>
   (* 2 subgoals here *)
-  ‘w <> [] /\ (LENGTH w = SUC(LENGTH ys))’ by metis_tac[mw_sub_lemma,PAIR,LENGTH_REVERSE,NOT_NIL_EQ_LENGTH_NOT_0] >>
+  ‘w ≠ [] ∧ (LENGTH w = SUC(LENGTH ys))’ by metis_tac[mw_sub_lemma,PAIR,LENGTH_REVERSE,NOT_NIL_EQ_LENGTH_NOT_0] >>
   ‘LENGTH zs = SUC (LENGTH zs2)’ by (
     qunabbrev_tac ‘zs2’ >>
     rewrite_tac[LENGTH_APPEND,LENGTH_REVERSE,LENGTH_DROP] >>
     srw_tac[][rich_listTheory.LENGTH_BUTLAST,prim_recTheory.PRE] >>
     rw_tac arith_ss[]) >>
-  ‘mw2n q3ys <= mw2n (REVERSE us)’ by metis_tac[Abbr‘q3ys’,mw_mul_by_single_lemma,DIV_thm3] >>
+  ‘mw2n q3ys ≤ mw2n (REVERSE us)’ by metis_tac[Abbr‘q3ys’,mw_mul_by_single_lemma,DIV_thm3] >>
   ‘mw2n w = mw2n (REVERSE us) - mw2n q3ys’ by metis_tac[LENGTH_REVERSE,mw_sub_thm] >>
   ‘mw2n (FRONT w) = mw2n w’ by(
     ‘mw2n w < dimword(:'a) ** LENGTH (FRONT w)’ by (
@@ -2855,7 +2855,7 @@ QED
 
 val tac_div_loop_bis_1 =
     ‘0 < LENGTH zs2’ by decide_tac >>
-    ‘LENGTH ys <= LENGTH (mw_div_loop zs2 ys)’ by metis_tac[NOT_NIL_EQ_LENGTH_NOT_0,mw_div_loop_LENGTH,LESS_IMP_LESS_OR_EQ] >>
+    ‘LENGTH ys ≤ LENGTH (mw_div_loop zs2 ys)’ by metis_tac[NOT_NIL_EQ_LENGTH_NOT_0,mw_div_loop_LENGTH,LESS_IMP_LESS_OR_EQ] >>
     srw_tac[][LASTN_CONS] >>
     ‘mw2n (REVERSE (TAKE (SUC (LENGTH ys)) zs2)) DIV mw2n (REVERSE ys) < dimword (:'a)’ by(    ‘SUC (LENGTH ys) < LENGTH zs’ by decide_tac >>
               qunabbrev_tac ‘zs2’ >>
@@ -2864,7 +2864,7 @@ val tac_div_loop_bis_1 =
               srw_tac[][TAKE_APPEND2,REVERSE_APPEND,SUC_SUB] >>
               ‘LENGTH (TAKE 1 (DROP (SUC (LENGTH ys)) zs)) = 1’ by metis_tac[LENGTH_TAKE,LENGTH_DROP,LESS_EQ,SUB_LESS_0,ONE] >>
               srw_tac[][mw2n_APPEND,dimwords_dimword] >>
-              ‘∀a b. (a < b * mw2n (REVERSE ys) ==> a DIV mw2n (REVERSE ys) < b)’ by metis_tac[DIV_LT_X] >>
+              ‘∀a b. (a < b * mw2n (REVERSE ys) ⇒ a DIV mw2n (REVERSE ys) < b)’ by metis_tac[DIV_LT_X] >>
               pop_assum (fn x => match_mp_tac x) >>
               match_mp_tac LESS_LESS_EQ_TRANS >> exists_tac “dimword(:'a) * SUC (mw2n (REVERSE (us:'a word list)) - mw2n (q3ys:'a word list))” >>
               strip_tac
@@ -2894,23 +2894,23 @@ val tac_div_loop_bis_2 =
 
 Theorem mw_div_loop_thm_bis:
   ∀(zs:'a word list) (ys:'a word list).
-    dimword(:'a) DIV 2 <= w2n (HD ys) /\
-    LENGTH ys < LENGTH zs /\ 1 < LENGTH ys /\
+    dimword(:'a) DIV 2 ≤ w2n (HD ys) ∧
+    LENGTH ys < LENGTH zs ∧ 1 < LENGTH ys ∧
     ((mw2n (REVERSE (TAKE (SUC (LENGTH ys)) zs)) DIV mw2n (REVERSE ys)) <
-     dimword(:'a) ) ==>
+     dimword(:'a) ) ⇒
     (let rslt = mw_div_loop zs ys
      in
        (mw2n (REVERSE( BUTLASTN (LENGTH ys) rslt)) =
-        mw2n (REVERSE zs) DIV mw2n (REVERSE ys)) /\
+        mw2n (REVERSE zs) DIV mw2n (REVERSE ys)) ∧
        (mw2n (REVERSE (LASTN (LENGTH ys) rslt)) =
         mw2n (REVERSE zs) MOD mw2n (REVERSE ys)))
 Proof
   qsuff_tac
   ‘∀(zs:'a word list) (ys:'a word list).
-     dimword(:'a) DIV 2 <= w2n (HD ys) /\
-     LENGTH ys < LENGTH zs /\ 1 < LENGTH ys /\
+     dimword(:'a) DIV 2 ≤ w2n (HD ys) ∧
+     LENGTH ys < LENGTH zs ∧ 1 < LENGTH ys ∧
      ((mw2n (REVERSE (TAKE (SUC (LENGTH ys)) zs)) DIV mw2n (REVERSE ys)) <
-      dimword(:'a) ) ==>
+      dimword(:'a) ) ⇒
      mw2n (REVERSE (LASTN (LENGTH ys) (mw_div_loop zs ys))) < mw2n (REVERSE ys)’
   >- (rpt strip_tac >>
       srw_tac[][] >>
@@ -2920,7 +2920,7 @@ Proof
          mw2n (REVERSE (LASTN (LENGTH ys) rslt))’ by metis_tac[] >>
       pop_assum SUBST1_TAC >>
       ‘0 < mw2n (REVERSE ys)’ by
-        (‘ys <> []’
+        (‘ys ≠ []’
            by metis_tac[NOT_NIL_EQ_LENGTH_NOT_0,DECIDE “0<1”,LESS_TRANS] >>
          ‘∃h t. ys = h::t’ by metis_tac[list_CASES] >>
          full_simp_tac std_ss[HD] >>
@@ -2950,13 +2950,13 @@ Proof
   qpat_abbrev_tac ‘w = FST (mw_sub (REVERSE us) q3ys T)’ >>
   qpat_abbrev_tac ‘zs2 = (REVERSE (FRONT w) ++ DROP (SUC (LENGTH ys)) zs)’ >>
   srw_tac[][] >>
-  ‘0 < LENGTH us /\ (LENGTH us = SUC(LENGTH ys))’
+  ‘0 < LENGTH us ∧ (LENGTH us = SUC(LENGTH ys))’
     by metis_tac[LENGTH_TAKE,LESS_EQ,DECIDE “0 < SUC x”] >>
   ‘LENGTH q3ys = LENGTH us’
     by metis_tac[Abbr‘us’,Abbr‘q3ys’,mw_mul_by_single_lemma,ADD1,LENGTH_TAKE,
                  LESS_EQ,LENGTH_REVERSE] >>
   ‘0 < mw2n (REVERSE ys)’ by
-    (‘ys <> []’ by metis_tac[NOT_NIL_EQ_LENGTH_NOT_0,DECIDE “0<1”,LESS_TRANS] >>
+    (‘ys ≠ []’ by metis_tac[NOT_NIL_EQ_LENGTH_NOT_0,DECIDE “0<1”,LESS_TRANS] >>
      ‘∃h t. ys = h::t’ by metis_tac[list_CASES] >>
      full_simp_tac std_ss[HD] >>
      pop_assum (fn x => lrw[x,mw2n_msf,dimwords_dimword]) >>
@@ -2965,7 +2965,7 @@ Proof
      metis_tac[LESS_LESS_EQ_TRANS,ZERO_LT_EXP,ZERO_LT_dimword,LESS_EQ_ADD,
                ZERO_LESS_MULT, ADD_COMM]) >>
   sg ‘w2n q3 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)’
-  THENL[‘(w2n q2 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)) \/
+  THENL[‘(w2n q2 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)) ∨
          (w2n q2 = SUC (mw2n (REVERSE us) DIV mw2n (REVERSE ys)))’
           by tac_div_loop_test
         >- (‘mw2n (REVERSE us) < mw2n (mw_mul_by_single q2 (REVERSE ys))’
@@ -2977,22 +2977,22 @@ Proof
         metis_tac[SUC_SUB1,w2n_n2w,w2n_lt,LESS_MOD,DECIDE “x < SUC x”,
                   LESS_TRANS,Abbr‘q3’],
         all_tac,
-        ‘(w2n q3 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)) \/
+        ‘(w2n q3 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)) ∨
          (w2n q3 = SUC (mw2n (REVERSE us) DIV mw2n (REVERSE ys)))’
           by tac_div_loop_test >>
         ‘LENGTH q3ys = LENGTH (REVERSE us)’
           by metis_tac[ADD1,LENGTH,LENGTH_REVERSE,
                        mw_mul_by_single_lemma,Abbr‘q3ys’] >>
-        ‘mw2n q3ys <= mw2n (REVERSE us)’
+        ‘mw2n q3ys ≤ mw2n (REVERSE us)’
           by full_simp_tac std_ss[mw_cmp_thm,NOT_LESS] >>
         qunabbrev_tac ‘q3ys’ >>
         pop_assum (fn x => assume_tac (RW[mw_mul_by_single_lemma] x)) >>
         qpat_x_assum ‘w2n q3 = xxx’ (fn x => full_simp_tac std_ss [x]) >>
         metis_tac[X_LE_DIV,NOT_LESS,DECIDE “z < SUC z”],
         all_tac] >>
-  ‘mw2n q3ys <= mw2n (REVERSE us)’
+  ‘mw2n q3ys ≤ mw2n (REVERSE us)’
     by metis_tac[Abbr‘q3ys’,mw_mul_by_single_lemma,DIV_thm3] >>
-  ‘w <> [] /\ (LENGTH w = SUC(LENGTH ys))’
+  ‘w ≠ [] ∧ (LENGTH w = SUC(LENGTH ys))’
     by metis_tac[mw_sub_lemma,PAIR,LENGTH_REVERSE,NOT_NIL_EQ_LENGTH_NOT_0] >>
   ‘mw2n w = mw2n (REVERSE us) - mw2n q3ys’
     by metis_tac[Abbr‘w’,LENGTH_REVERSE,mw_sub_thm] >>
@@ -3043,7 +3043,7 @@ Definition mw_div_aux_def:
       let (qs,rs) = mw_div_aux zs1 (FRONT zs2) ys in
         (q::qs,rs)
 Termination
-  WF_REL_TAC ‘measure (\(zs1,zs2,ys). LENGTH zs1)’
+  WF_REL_TAC ‘measure (λ(zs1,zs2,ys). LENGTH zs1)’
   \\ simp_tac std_ss [LENGTH_FRONT,DECIDE “PRE n = n - 1”]
   \\ simp_tac std_ss [GSYM LENGTH_NIL] \\ decide_tac
 End
@@ -3096,29 +3096,29 @@ Proof
 QED
 
 Theorem LENGTH_mw_sub:
-    ∀xs1 ys c qs1 c1. (mw_sub xs1 ys c = (qs1,c1)) ==> (LENGTH xs1 = LENGTH qs1)
+    ∀xs1 ys c qs1 c1. (mw_sub xs1 ys c = (qs1,c1)) ⇒ (LENGTH xs1 = LENGTH qs1)
 Proof
   Induct \\ Cases_on ‘ys’
   \\ full_simp_tac std_ss [mw_sub_def,LET_DEF,single_add_def,single_sub_def]
   \\ CONV_TAC (DEPTH_CONV PairRules.PBETA_CONV) \\ rpt strip_tac >-
-   (qabbrev_tac ‘t = (dimword (:'a) <= w2n h + w2n (~0w:'a word) + b2n c)’
+   (qabbrev_tac ‘t = (dimword (:'a) ≤ w2n h + w2n (¬0w:'a word) + b2n c)’
     \\ ‘∃x1 x2. mw_sub xs1 [] t = (x1,x2)’ by metis_tac [PAIR]
     \\ res_tac \\ Cases_on ‘qs1’ \\ full_simp_tac (srw_ss()) [])
-  \\ qabbrev_tac ‘tt = (dimword (:'a) <= w2n h' + w2n (~h) + b2n c)’
+  \\ qabbrev_tac ‘tt = (dimword (:'a) ≤ w2n h' + w2n (¬h) + b2n c)’
   \\ ‘∃x1 x2. mw_sub xs1 t tt = (x1,x2)’ by metis_tac [PAIR]
   \\ res_tac \\ Cases_on ‘qs1’ \\ full_simp_tac (srw_ss()) []
 QED
 
 Theorem mw_div_aux_lemma[local]:
   ∀zs1 zs2 ys qs rs.
-      (LENGTH zs2 = LENGTH ys) /\ 1 < LENGTH ys /\
-      (mw_div_aux zs1 zs2 ys = (qs,rs)) ==>
+      (LENGTH zs2 = LENGTH ys) ∧ 1 < LENGTH ys ∧
+      (mw_div_aux zs1 zs2 ys = (qs,rs)) ⇒
       (mw_div_loop (REVERSE (zs1 ++ zs2)) (REVERSE ys) =
-         qs ++ REVERSE rs) /\ (LENGTH rs = LENGTH ys)
+         qs ++ REVERSE rs) ∧ (LENGTH rs = LENGTH ys)
 Proof
   strip_tac \\ completeInduct_on ‘LENGTH zs1’ \\ ntac 2 strip_tac
   \\ full_simp_tac std_ss [PULL_FORALL] \\ ntac 5 strip_tac
-  \\ ‘(zs1 = []) \/ ∃x l. zs1 = SNOC x l’ by metis_tac [SNOC_CASES] >-
+  \\ ‘(zs1 = []) ∨ ∃x l. zs1 = SNOC x l’ by metis_tac [SNOC_CASES] >-
    (full_simp_tac std_ss [APPEND,EVAL “mw_div_aux [] zs2 ys”]
     \\ once_rewrite_tac [mw_div_loop_def]
     \\ qpat_x_assum ‘[] = qs’ (assume_tac o GSYM)
@@ -3189,7 +3189,7 @@ Definition mwi_divmod_def:
     let mod = mw_fix mod in
     let res = if s = t then res else
               if mod = [] then res else mw_addv res [] T in
-    let res_sign = (if res = [] then F else ~(s = t)) in
+    let res_sign = (if res = [] then F else ¬(s = t)) in
     let mod = if s = t then mod else
               if mod = [] then mod else mw_subv ys mod in
     let mod_sign = (if mod = [] then F else t) in
@@ -3205,7 +3205,7 @@ Definition mwi_mod_def:
 End
 
 Theorem MULT_DIV_MULT_EQ_MULT[local]:
-  ∀n k m. 0 < n /\ 0 < k ==> ((m * n) DIV (k * n) = m DIV k)
+  ∀n k m. 0 < n ∧ 0 < k ⇒ ((m * n) DIV (k * n) = m DIV k)
 Proof
   once_rewrite_tac [MULT_COMM]
   \\ simp_tac std_ss [GSYM DIV_DIV_DIV_MULT,RW1 [MULT_COMM] MULT_DIV]
@@ -3213,7 +3213,7 @@ QED
 
 Theorem LENGTH_mw_simple_div:
     ∀xs x ys qs r c.
-      (mw_simple_div x xs ys = (qs,r,c)) ==> (LENGTH xs = LENGTH qs)
+      (mw_simple_div x xs ys = (qs,r,c)) ⇒ (LENGTH xs = LENGTH qs)
 Proof
   Induct \\ simp_tac std_ss [mw_simple_div_def,LET_DEF]
   \\ rpt strip_tac \\ Cases_on ‘single_div x h ys’
@@ -3226,9 +3226,9 @@ QED
 
 Theorem mw_div_thm:
     ∀xs ys mod res c.
-      (mw_div xs ys = (res,mod,c)) /\ mw2n ys <> 0 ==>
-      (mw2n res = mw2n xs DIV mw2n ys) /\
-      (mw2n mod = mw2n xs MOD mw2n ys) /\ c /\ (LENGTH mod = LENGTH (mw_fix ys))
+      (mw_div xs ys = (res,mod,c)) ∧ mw2n ys ≠ 0 ⇒
+      (mw2n res = mw2n xs DIV mw2n ys) ∧
+      (mw2n mod = mw2n xs MOD mw2n ys) ∧ c ∧ (LENGTH mod = LENGTH (mw_fix ys))
 Proof
   ntac 5 strip_tac \\ once_rewrite_tac [EQ_SYM_EQ]
   \\ simp_tac std_ss [LET_DEF,mw_div_def]
@@ -3271,7 +3271,7 @@ Proof
          LENGTH_mw_mul_pass] \\ decide_tac)
   \\ ‘LENGTH ys1 = LENGTH (mw_fix ys)’ by
    (qunabbrev_tac ‘ys1’
-    \\ ‘mw_mul_by_single d (mw_fix ys) <> []’ by
+    \\ ‘mw_mul_by_single d (mw_fix ys) ≠ []’ by
      (full_simp_tac std_ss [GSYM LENGTH_NIL]
       \\ simp_tac std_ss [LENGTH_APPEND,LENGTH,mw_mul_by_single_def,
            LENGTH_mw_mul_pass])
@@ -3279,9 +3279,9 @@ Proof
     \\ simp_tac std_ss [LENGTH_APPEND,LENGTH,mw_mul_by_single_def,
          LENGTH_mw_mul_pass] \\ decide_tac)
   \\ full_simp_tac std_ss []
-  \\ ‘LENGTH (mw_fix ys) <> 0’ by
+  \\ ‘LENGTH (mw_fix ys) ≠ 0’ by
         (full_simp_tac std_ss [LENGTH_NIL,mw_fix_NIL])
-  \\ ‘LENGTH (mw_fix ys) <= LENGTH xs1’ by
+  \\ ‘LENGTH (mw_fix ys) ≤ LENGTH xs1’ by
         (full_simp_tac std_ss [] \\ decide_tac)
   \\ imp_res_tac APPEND_BUTLASTN_LASTN \\ full_simp_tac std_ss []
   \\ pop_assum kall_tac
@@ -3296,12 +3296,12 @@ Proof
    (‘mw_ok (mw_fix ys)’ by full_simp_tac std_ss [mw_ok_fix]
     \\ pop_assum mp_tac \\ full_simp_tac std_ss [mw_ok_def,LENGTH_NIL]
     \\ Cases_on ‘LAST (mw_fix ys)’ \\ srw_tac [] [] \\ decide_tac)
-  \\ ‘FRONT (mw_mul_by_single d (mw_fix ys)) <> []’ by
-   (sg ‘mw_mul_by_single d (mw_fix ys) <> []’
+  \\ ‘FRONT (mw_mul_by_single d (mw_fix ys)) ≠ []’ by
+   (sg ‘mw_mul_by_single d (mw_fix ys) ≠ []’
     \\ simp_tac std_ss [GSYM LENGTH_NIL,LENGTH_FRONT,mw_mul_by_single_def,
          LENGTH_mw_mul_pass] \\ decide_tac)
-  \\ ‘(mw2n ys1 = mw2n ys * w2n d) /\
-      dimword (:'a) DIV 2 <= w2n (HD (REVERSE ys1))’ by
+  \\ ‘(mw2n ys1 = mw2n ys * w2n d) ∧
+      dimword (:'a) DIV 2 ≤ w2n (HD (REVERSE ys1))’ by
     (qunabbrev_tac ‘ys1’ \\ full_simp_tac (srw_ss()) [AC MULT_COMM MULT_ASSOC,
       mw2n_APPEND,mw2n_def,mw_mul_by_single_lemma,mw2n_mw_fix]
      \\ imp_res_tac (GSYM d_clauses)
@@ -3318,7 +3318,7 @@ Proof
     \\ imp_res_tac (GSYM d_clauses) \\ pop_assum kall_tac
     \\ ‘0 < (mw2n ys * w2n d)’ by
      (qunabbrev_tac ‘d’
-      \\ full_simp_tac (srw_ss()) [DECIDE “0 < n <=> n <> 0:num”])
+      \\ full_simp_tac (srw_ss()) [DECIDE “0 < n ⇔ n ≠ 0:num”])
     \\ asm_simp_tac std_ss [DIV_LT_X]
     \\ qunabbrev_tac ‘xs1’
     \\ full_simp_tac (srw_ss()) [REVERSE_APPEND,APPEND,
@@ -3376,12 +3376,12 @@ Proof
 QED
 
 Theorem NEG_DIV_LEMMA[local]:
-  m <> 0 ==>
+  m ≠ 0 ⇒
     ((- & n) / & m = - (& (n DIV m + if n MOD m = 0 then 0 else 1)):int)
 Proof
-  strip_tac \\ ‘& m <> 0i’ by intLib.COOPER_TAC
+  strip_tac \\ ‘& m ≠ 0i’ by intLib.COOPER_TAC
   \\ asm_simp_tac (srw_ss()) []
-  \\ ‘0i < &m /\ (0 <= -&n <=> (n = 0))’ by intLib.COOPER_TAC
+  \\ ‘0i < &m ∧ (0 ≤ -&n ⇔ (n = 0))’ by intLib.COOPER_TAC
   \\ asm_simp_tac std_ss [int_div,EVAL “-0i”,NUM_OF_INT]
   \\ Cases_on ‘n = 0’ \\ full_simp_tac std_ss [] >-
    (‘0 < m’ by decide_tac
@@ -3392,21 +3392,21 @@ Proof
 QED
 
 Theorem NEG_DIV[local]:
-  m <> 0 ==>
-    (& n / & m         = (& (n DIV m)):int) /\
-    ((- & n) / & m     = - (& (n DIV m + if n MOD m = 0 then 0 else 1)):int) /\
-    (& n     / (- & m) = - (& (n DIV m + if n MOD m = 0 then 0 else 1)):int) /\
+  m ≠ 0 ⇒
+    (& n / & m         = (& (n DIV m)):int) ∧
+    ((- & n) / & m     = - (& (n DIV m + if n MOD m = 0 then 0 else 1)):int) ∧
+    (& n     / (- & m) = - (& (n DIV m + if n MOD m = 0 then 0 else 1)):int) ∧
     ((- & n) / (- & m) = (& (n DIV m):int))
 Proof
-  strip_tac \\ ‘& m <> 0i’ by intLib.COOPER_TAC
+  strip_tac \\ ‘& m ≠ 0i’ by intLib.COOPER_TAC
   \\ asm_simp_tac (srw_ss()) [NEG_DIV_LEMMA]
 QED
 
 Theorem NEG_MOD_LEMMA[local]:
-  m <> 0 ==>
+  m ≠ 0 ⇒
     (-&n % &m = &(if n MOD m = 0 then 0 else m - n MOD m))
 Proof
-  strip_tac \\ ‘& m <> 0i’ by intLib.COOPER_TAC
+  strip_tac \\ ‘& m ≠ 0i’ by intLib.COOPER_TAC
   \\ asm_simp_tac std_ss [int_mod,NEG_DIV_LEMMA]
   \\ Cases_on ‘n MOD m = 0’ \\ full_simp_tac std_ss []
   \\ full_simp_tac (srw_ss()) [integerTheory.INT_MUL_CALCULATE]
@@ -3419,21 +3419,21 @@ Proof
   \\ full_simp_tac std_ss []
   \\ ‘&(n - n MOD m + m) = &(n - n MOD m) + & m’ by full_simp_tac std_ss [integerTheory.INT_ADD_CALCULATE]
   \\ full_simp_tac std_ss []
-  \\ ‘n MOD m <= n’ by (imp_res_tac MOD_LESS_EQ \\ simp[])
-  \\ ‘n MOD m <= m’ by decide_tac
+  \\ ‘n MOD m ≤ n’ by (imp_res_tac MOD_LESS_EQ \\ simp[])
+  \\ ‘n MOD m ≤ m’ by decide_tac
   \\ full_simp_tac std_ss [GSYM integerTheory.INT_SUB]
   \\ qabbrev_tac ‘k = n MOD m’ \\ pop_assum kall_tac
   \\ intLib.COOPER_TAC
 QED
 
 Theorem NEG_MOD[local]:
-  m <> 0 ==>
-    (& n % & m         = (& (n MOD m)):int) /\
-    ((- & n) % & m     = &(if n MOD m = 0 then 0 else m - n MOD m)) /\
-    (& n     % (- & m) = - &(if n MOD m = 0 then 0 else m - n MOD m)) /\
+  m ≠ 0 ⇒
+    (& n % & m         = (& (n MOD m)):int) ∧
+    ((- & n) % & m     = &(if n MOD m = 0 then 0 else m - n MOD m)) ∧
+    (& n     % (- & m) = - &(if n MOD m = 0 then 0 else m - n MOD m)) ∧
     ((- & n) % (- & m) = - (& (n MOD m):int))
 Proof
-  strip_tac \\ ‘& m <> 0i’ by intLib.COOPER_TAC
+  strip_tac \\ ‘& m ≠ 0i’ by intLib.COOPER_TAC
   \\ asm_simp_tac (srw_ss()) [NEG_MOD_LEMMA]
 QED
 
@@ -3456,7 +3456,7 @@ Proof
 QED
 
 Theorem mw_subv_lemma[local]:
-  j <> 0 ==>
+  j ≠ 0 ⇒
     (mw_subv (n2mw (Num (ABS j))) (n2mw (Num (ABS i) MOD Num (ABS j))) =
      n2mw (Num (ABS j) - Num (ABS i) MOD Num (ABS j)))
 Proof
@@ -3474,14 +3474,14 @@ Proof
 QED
 
 Theorem n2mw_EQ_NIL[local]:
-  (n2mw n = []) <=> (n = 0)
+  (n2mw n = []) ⇔ (n = 0)
 Proof
   Cases_on ‘n’ >- EVAL_TAC \\ once_rewrite_tac [n2mw_def]
   \\ simp_tac std_ss [ADD1,NOT_CONS_NIL]
 QED
 
 Theorem mwi_divmod_thm:
-    ∀i j. j <> 0 ==>
+    ∀i j. j ≠ 0 ⇒
       (mwi_divmod (i2mw i) ((i2mw j):bool # 'a word list) =
          (T,i2mw (i / j),i2mw (i % j)))
 Proof
@@ -3489,7 +3489,7 @@ Proof
   \\ ‘(∃r1 r2 r3. mw_div (n2mw (Num (ABS i))) (n2mw (Num (ABS j))) =
                  (r1:'a word list,r2,r3))’
          by metis_tac [PAIR] \\ full_simp_tac std_ss [LET_DEF]
-  \\ ‘mw2n (n2mw (Num (ABS j))) <> 0’ by (full_simp_tac std_ss [mw2n_n2mw] \\ intLib.COOPER_TAC)
+  \\ ‘mw2n (n2mw (Num (ABS j))) ≠ 0’ by (full_simp_tac std_ss [mw2n_n2mw] \\ intLib.COOPER_TAC)
   \\ qspecl_then [‘n2mw (Num (ABS i))’,‘n2mw (Num (ABS j))’] mp_tac mw_div_thm
   \\ asm_rewrite_tac [] \\ simp_tac std_ss [] \\ strip_tac
   \\ full_simp_tac std_ss [mw2n_n2mw,n2mw_mw2n,mw_addv_lemma,
@@ -3518,26 +3518,26 @@ Proof
   simp_tac std_ss [num_to_dec_string_def,n2s_def]
   \\ simp_tac std_ss [Once numposrepTheory.n2l_def]
   \\ srw_tac [] [SNOC_APPEND]
-  >- (Cases_on ‘(n=0) \/ (n=1) \/ (n=2) \/ (n=3) \/ (n=4) \/
-                   (n=5) \/ (n=6) \/ (n=7) \/ (n=8) \/ (n=9)’
+  >- (Cases_on ‘(n=0) ∨ (n=1) ∨ (n=2) ∨ (n=3) ∨ (n=4) ∨
+                   (n=5) ∨ (n=6) ∨ (n=7) ∨ (n=8) ∨ (n=9)’
          \\ full_simp_tac std_ss [] \\ EVAL_TAC \\ ‘F’ by decide_tac)
   \\ ‘n MOD 10 < 10’ by full_simp_tac std_ss []
   \\ qabbrev_tac ‘k = n MOD 10’
-  >- (Cases_on ‘(k=0) \/ (k=1) \/ (k=2) \/ (k=3) \/ (k=4) \/
-                   (k=5) \/ (k=6) \/ (k=7) \/ (k=8) \/ (k=9)’
+  >- (Cases_on ‘(k=0) ∨ (k=1) ∨ (k=2) ∨ (k=3) ∨ (k=4) ∨
+                   (k=5) ∨ (k=6) ∨ (k=7) ∨ (k=8) ∨ (k=9)’
          \\ full_simp_tac std_ss [] \\ EVAL_TAC \\ ‘F’ by decide_tac)
 QED
 
 Definition mw_to_dec_def:
   mw_to_dec (xs:'a word list) =
-    if dimword (:'a) <= 10 then ([],F) else
+    if dimword (:'a) ≤ 10 then ([],F) else
       let (qs,r,c1) = mw_simple_div 0w (REVERSE xs) 10w in
       let qs = mw_fix (REVERSE qs) in
         if LENGTH qs = 0 then
           ([r + 48w],c1)
         else
           let (result,c2) = mw_to_dec qs in
-            (result ++ [r + 48w],c1 /\ c2)
+            (result ++ [r + 48w],c1 ∧ c2)
 Termination
   WF_REL_TAC ‘measure (mw2n)’ \\ rpt strip_tac
   \\ qpat_x_assum ‘(xx,yy) = zz’ (assume_tac o GSYM)
@@ -3560,7 +3560,7 @@ End
 
 Theorem mw_to_dec_thm:
     ∀(xs:'a word list).
-      10 < dimword (:'a) ==>
+      10 < dimword (:'a) ⇒
       (mw_to_dec xs = (MAP (n2w o ORD) (num_to_dec_string (mw2n xs)),T))
 Proof
   strip_tac \\ strip_assume_tac (SPEC_ALL k2mw_EXISTS)
@@ -3578,14 +3578,14 @@ Proof
   \\ full_simp_tac std_ss [PULL_FORALL,AND_IMP_INTRO]
   \\ full_simp_tac std_ss [mw_fix_NIL]
   \\ once_rewrite_tac [num_to_dec_string_unroll]
-  \\ ‘(k DIV 10 = 0) <=> k < 10’ by full_simp_tac std_ss [DIV_EQ_X,NOT_LESS]
+  \\ ‘(k DIV 10 = 0) ⇔ k < 10’ by full_simp_tac std_ss [DIV_EQ_X,NOT_LESS]
   \\ full_simp_tac std_ss []
   \\ Cases_on ‘k < 10’ \\ full_simp_tac std_ss [] >-
    (EVAL_TAC \\ ‘48 + k < 256’ by decide_tac
     \\ Cases_on ‘x2’ \\ full_simp_tac (srw_ss()) [SNOC,MAP,word_add_n2w]
     \\ full_simp_tac std_ss [AC ADD_COMM ADD_ASSOC])
   \\ qpat_x_assum ‘∀m. bbb’ (qspecl_then [‘k DIV 10’,‘(mw_fix (REVERSE x1))’] mp_tac)
-  \\ match_mp_tac (METIS_PROVE [] “b /\ (c ==> d) ==> ((b ==> c) ==> d)”)
+  \\ match_mp_tac (METIS_PROVE [] “b ∧ (c ⇒ d) ⇒ ((b ⇒ c) ⇒ d)”)
   \\ strip_tac >-
    (full_simp_tac std_ss [DIV_LT_X,NOT_LESS]
     \\ ‘0 < dimwords (LENGTH x1) (:'a)’ by full_simp_tac std_ss [ZERO_LT_dimwords]
@@ -3607,15 +3607,15 @@ Proof
 QED
 
 Theorem mwi_to_dec_thm:
-    10 < dimword (:'a) /\ ((xs = []) ==> ~s) /\ mw_ok xs ==>
+    10 < dimword (:'a) ∧ ((xs = []) ⇒ ¬s) ∧ mw_ok xs ⇒
     (mwi_to_dec (s,xs:'a word list) =
         (MAP (n2w o ORD) (int_to_str (mw2i (s,xs))),T))
 Proof
   simp_tac std_ss [mwi_to_dec_def,int_to_str_def,i2mw_def,LET_DEF] \\ strip_tac
-  \\ ‘mw2i (s,xs) < 0 <=> s’ by
+  \\ ‘mw2i (s,xs) < 0 ⇔ s’ by
    (Cases_on ‘xs = []’ \\ full_simp_tac std_ss [] >- EVAL_TAC
     \\ Cases_on ‘s’ \\ simp_tac std_ss [mw2i_def]
-    \\ ‘mw2n xs <> 0’ by
+    \\ ‘mw2n xs ≠ 0’ by
       (asm_simp_tac std_ss [GSYM mw_fix_NIL,mw_ok_mw_fix_ID])
     \\ intLib.COOPER_TAC)
   \\ full_simp_tac std_ss []
@@ -3635,30 +3635,30 @@ Datatype:
 End
 
 Definition int_op_def:
-  (int_op Add i j = i + j) /\
-  (int_op Sub i j = i - j) /\
-  (int_op Mul i j = i * j) /\
-  (int_op Div i j = i / j) /\
-  (int_op Mod i j = i % j) /\
-  (int_op Lt i j = if i < j then 1 else 0) /\
-  (int_op Eq i j = if i = j then 1 else 0:int) /\
+  (int_op Add i j = i + j) ∧
+  (int_op Sub i j = i - j) ∧
+  (int_op Mul i j = i * j) ∧
+  (int_op Div i j = i / j) ∧
+  (int_op Mod i j = i % j) ∧
+  (int_op Lt i j = if i < j then 1 else 0) ∧
+  (int_op Eq i j = if i = j then 1 else 0:int) ∧
   (int_op Dec i j = 0)
 End (* decimal representation returned separately *)
 
 Definition mwi_op_def:
-  (mwi_op Add s_xs t_ys = mwi_add s_xs t_ys) /\
-  (mwi_op Sub s_xs t_ys = mwi_sub s_xs t_ys) /\
-  (mwi_op Mul s_xs t_ys = mwi_mul s_xs t_ys) /\
-  (mwi_op Div s_xs t_ys = mwi_div s_xs t_ys) /\
-  (mwi_op Mod s_xs t_ys = mwi_mod s_xs t_ys) /\
-  (mwi_op Lt s_xs t_ys = i2mw (if mwi_lt s_xs t_ys then 1 else 0)) /\
-  (mwi_op Eq s_xs t_ys = i2mw (if mwi_eq s_xs t_ys then 1 else 0)) /\
+  (mwi_op Add s_xs t_ys = mwi_add s_xs t_ys) ∧
+  (mwi_op Sub s_xs t_ys = mwi_sub s_xs t_ys) ∧
+  (mwi_op Mul s_xs t_ys = mwi_mul s_xs t_ys) ∧
+  (mwi_op Div s_xs t_ys = mwi_div s_xs t_ys) ∧
+  (mwi_op Mod s_xs t_ys = mwi_mod s_xs t_ys) ∧
+  (mwi_op Lt s_xs t_ys = i2mw (if mwi_lt s_xs t_ys then 1 else 0)) ∧
+  (mwi_op Eq s_xs t_ys = i2mw (if mwi_eq s_xs t_ys then 1 else 0)) ∧
   (mwi_op Dec s_xs t_ys = (F,[]))
 End
 
 Theorem mwi_op_thm:
     ∀op i j.
-      ((op = Div) \/ (op = Mod) ==> j <> 0) ==>
+      ((op = Div) ∨ (op = Mod) ⇒ j ≠ 0) ⇒
       (mwi_op op (i2mw i) (i2mw j) = i2mw (int_op op i j))
 Proof
   Cases \\ full_simp_tac (srw_ss()) [int_op_def,mwi_op_def,
@@ -3666,14 +3666,14 @@ Proof
     mwi_eq_def,mwi_compare_thm,mwi_div_def,mwi_mod_def] \\ rpt strip_tac
   \\ simp_tac std_ss [EVAL “i2mw 0”]
   \\ Cases_on ‘i < j’ \\ full_simp_tac std_ss []
-  \\ ‘i <> j’ by intLib.COOPER_TAC \\ full_simp_tac std_ss []
+  \\ ‘i ≠ j’ by intLib.COOPER_TAC \\ full_simp_tac std_ss []
 QED
 
 
 (* extra *)
 
 Theorem LESS_EQ_LENGTH:
-    ∀xs n. n <= LENGTH xs ==> ∃xs1 xs2. (xs = xs1 ++ xs2) /\ (LENGTH xs1 = n)
+    ∀xs n. n ≤ LENGTH xs ⇒ ∃xs1 xs2. (xs = xs1 ++ xs2) ∧ (LENGTH xs1 = n)
 Proof
   Induct \\ full_simp_tac (srw_ss()) [LENGTH,LENGTH_NIL]
   \\ Cases_on ‘n’ \\ full_simp_tac (srw_ss()) [LENGTH_NIL]
@@ -3682,24 +3682,24 @@ Proof
 QED
 
 Theorem LENGTH_mw_add:
-    ∀xs1 ys c qs1 c1. (mw_add xs1 ys c = (qs1,c1)) ==> (LENGTH xs1 = LENGTH qs1)
+    ∀xs1 ys c qs1 c1. (mw_add xs1 ys c = (qs1,c1)) ⇒ (LENGTH xs1 = LENGTH qs1)
 Proof
   Induct \\ full_simp_tac std_ss [mw_add_def,LET_DEF,single_add_def]
   \\ CONV_TAC (DEPTH_CONV PairRules.PBETA_CONV) \\ rpt strip_tac
-  \\ qabbrev_tac ‘t = (dimword (:'a) <= w2n h + w2n (HD ys) + b2n c)’
+  \\ qabbrev_tac ‘t = (dimword (:'a) ≤ w2n h + w2n (HD ys) + b2n c)’
   \\ ‘∃x1 x2. mw_add xs1 (TL ys) t = (x1,x2)’ by metis_tac [PAIR]
   \\ res_tac \\ Cases_on ‘qs1’ \\ full_simp_tac (srw_ss()) []
 QED
 
 Theorem LENGTH_mw_fix_IMP:
-    (LENGTH xs = LENGTH ys) ==>
-    LENGTH (mw_fix xs) <= LENGTH ys
+    (LENGTH xs = LENGTH ys) ⇒
+    LENGTH (mw_fix xs) ≤ LENGTH ys
 Proof
   metis_tac [LENGTH_mw_fix]
 QED
 
 Theorem LENGTH_mw_subv:
-    ∀ys xs. LENGTH xs <= LENGTH ys ==> (LENGTH (mw_subv ys xs) <= LENGTH ys)
+    ∀ys xs. LENGTH xs ≤ LENGTH ys ⇒ (LENGTH (mw_subv ys xs) ≤ LENGTH ys)
 Proof
   rpt strip_tac \\ full_simp_tac std_ss [mw_subv_def,LET_DEF]
   \\ match_mp_tac LENGTH_mw_fix_IMP \\ imp_res_tac LESS_EQ_LENGTH
@@ -3708,20 +3708,20 @@ Proof
 QED
 
 Theorem mw_add_F:
-    ∀xs2. (mw_add xs2 (MAP (\x. 0x0w) xs2) F = (xs2,F))
+    ∀xs2. (mw_add xs2 (MAP (λx. 0x0w) xs2) F = (xs2,F))
 Proof
   Induct \\ full_simp_tac (srw_ss()) [mw_add_def,MAP,single_add_def,
     LET_DEF,b2w_def,b2n_def,GSYM NOT_LESS,w2n_lt]
 QED
 
 Theorem LENGTH_mw_addv:
-    LENGTH ys <= LENGTH xs ==>
-    LENGTH (mw_addv xs ys F) <= LENGTH xs + LENGTH ys
+    LENGTH ys ≤ LENGTH xs ⇒
+    LENGTH (mw_addv xs ys F) ≤ LENGTH xs + LENGTH ys
 Proof
   rpt strip_tac \\ imp_res_tac LESS_EQ_LENGTH
   \\ full_simp_tac std_ss [mw_addv_EQ_mw_add,LET_DEF]
   \\ ‘∃ts1 t1. mw_add xs1 ys F = (ts1,t1)’ by metis_tac [PAIR]
-  \\ ‘∃ts2 t2. mw_add xs2 (MAP (\x. 0x0w) xs2) t1 = (ts2,t2)’ by metis_tac [PAIR]
+  \\ ‘∃ts2 t2. mw_add xs2 (MAP (λx. 0x0w) xs2) t1 = (ts2,t2)’ by metis_tac [PAIR]
   \\ full_simp_tac std_ss []
   \\ Cases_on ‘ys’ \\ full_simp_tac std_ss [] >-
    (Cases_on ‘xs1’ \\ full_simp_tac std_ss [LENGTH,ADD1,mw_add_def]
@@ -3733,7 +3733,7 @@ QED
 
 Theorem LENGTH_mw_mul:
     ∀xs ys zs.
-      (LENGTH zs = LENGTH ys) ==>
+      (LENGTH zs = LENGTH ys) ⇒
       (LENGTH (mw_mul xs ys zs) = LENGTH xs + LENGTH ys)
 Proof
   Induct \\ full_simp_tac std_ss [mw_mul_def,LENGTH,LET_DEF]
@@ -3745,7 +3745,7 @@ Proof
 QED
 
 Theorem LESS_EQ_LENGTH_ALT:
-    ∀xs n. n <= LENGTH xs ==> ∃ys1 ys2. (xs = ys1 ++ ys2) /\ (LENGTH ys2 = n)
+    ∀xs n. n ≤ LENGTH xs ⇒ ∃ys1 ys2. (xs = ys1 ++ ys2) ∧ (LENGTH ys2 = n)
 Proof
   ho_match_mp_tac SNOC_INDUCT \\ rpt strip_tac
   \\ full_simp_tac std_ss [LENGTH,LENGTH_NIL,APPEND_NIL,LENGTH_SNOC]
@@ -3757,8 +3757,8 @@ QED
 
 Theorem LENGTH_mw_div_aux:
   ∀ts1 ts2 ys qs rs.
-    (mw_div_aux ts1 ts2 ys = (qs,rs)) /\ (LENGTH ts2 = LENGTH ys) ==>
-    (LENGTH rs = LENGTH ys) /\ (LENGTH qs = LENGTH ts1)
+    (mw_div_aux ts1 ts2 ys = (qs,rs)) ∧ (LENGTH ts2 = LENGTH ys) ⇒
+    (LENGTH rs = LENGTH ys) ∧ (LENGTH qs = LENGTH ts1)
 Proof
   ho_match_mp_tac SNOC_INDUCT \\ strip_tac
   >- (simp_tac std_ss [Once mw_div_aux_def])
@@ -3771,7 +3771,7 @@ Proof
   \\ Cases_on ‘mw_sub (x::ts2) (mw_mul_by_single q ys) T’
   \\ full_simp_tac std_ss []
   \\ imp_res_tac LENGTH_mw_sub
-  \\ ‘(q' = []) \/ ∃y ys2. q' = SNOC y ys2’ by metis_tac [SNOC_CASES]
+  \\ ‘(q' = []) ∨ ∃y ys2. q' = SNOC y ys2’ by metis_tac [SNOC_CASES]
   \\ full_simp_tac std_ss [LENGTH,ADD1,LENGTH_SNOC,FRONT_SNOC]
   \\ Cases_on ‘mw_div_aux ts1 ys2 ys’ \\ full_simp_tac std_ss []
   \\ once_rewrite_tac [EQ_SYM_EQ] \\ full_simp_tac std_ss [LENGTH,ADD1]
@@ -3783,7 +3783,7 @@ QED
 (* combined mul_by_single *)
 
 Definition mw_mul_by_single2_def:
-  (mw_mul_by_single2 x1 x2 [] k1 k2 = [k2]) /\
+  (mw_mul_by_single2 x1 x2 [] k1 k2 = [k2]) ∧
   (mw_mul_by_single2 x1 x2 (y::ys) k1 k2 =
      let (y1,k1) = single_mul_add x1 y k1 0w in
      let (y2,k2) = single_mul_add x2 y1 k2 0w in
@@ -3797,7 +3797,7 @@ Proof
 QED
 
 Theorem mw_mul_pass_NOT_NIL[local]:
-  ∀xs ys r x. mw_mul_pass x xs ys r <> []
+  ∀xs ys r x. mw_mul_pass x xs ys r ≠ []
 Proof
   Cases \\ simp_tac (srw_ss()) [mw_mul_pass_def,LET_DEF]
   \\ CONV_TAC (DEPTH_CONV PairRules.PBETA_CONV)
@@ -3829,7 +3829,7 @@ Theorem mw_mul_by_single2_thm =
 (* calc only top three results of mw_mul_pass *)
 
 Definition mw_mul_pass_top_def:
-  (mw_mul_pass_top x [] (k,k1,k2) = (k,k1,k2)) /\
+  (mw_mul_pass_top x [] (k,k1,k2) = (k,k1,k2)) ∧
   (mw_mul_pass_top x (y::ys) (k,k1,k2) =
      let (y1,k) = single_mul_add x y k 0w in
        mw_mul_pass_top x ys (k,y1,k1))
@@ -3864,7 +3864,7 @@ Theorem mw_mul_pass_top_lemma[local] =
   |> SIMP_RULE std_ss [GSYM k2mw_LENGTH_0,GSYM mw_mul_by_single_def];
 
 Theorem mw_mul_pass_top_thm:
-  1 < LENGTH ys ==>
+  1 < LENGTH ys ⇒
   (mw_mul_pass_top x ys (0w,0w,0w) =
    (LAST (mw_mul_by_single x ys),
     LAST (BUTLAST (mw_mul_by_single x ys)),
@@ -3876,12 +3876,12 @@ Proof
   \\ Cases_on ‘r’ \\ full_simp_tac std_ss [LET_DEF]
   \\ ‘2 < LENGTH (mw_mul_by_single x ys)’ by
        (full_simp_tac std_ss [LENGTH_mw_mul_by_single] \\ decide_tac)
-  \\ ‘(mw_mul_by_single x ys = []) \/
+  \\ ‘(mw_mul_by_single x ys = []) ∨
       ∃y ys2. mw_mul_by_single x ys = SNOC y ys2’ by metis_tac [SNOC_CASES]
   \\ full_simp_tac std_ss [LENGTH,LENGTH_SNOC,ADD1]
-  \\ ‘(ys2 = []) \/ ∃y3 ys3. ys2 = SNOC y3 ys3’ by metis_tac [SNOC_CASES]
+  \\ ‘(ys2 = []) ∨ ∃y3 ys3. ys2 = SNOC y3 ys3’ by metis_tac [SNOC_CASES]
   \\ full_simp_tac std_ss [LENGTH,LENGTH_SNOC,ADD1]
-  \\ ‘(ys3 = []) \/ ∃y4 ys4. ys3 = SNOC y4 ys4’ by metis_tac [SNOC_CASES]
+  \\ ‘(ys3 = []) ∨ ∃y4 ys4. ys3 = SNOC y4 ys4’ by metis_tac [SNOC_CASES]
   \\ full_simp_tac std_ss [LENGTH,LENGTH_SNOC,ADD1]
   \\ full_simp_tac bool_ss [REVERSE_SNOC,TAKE,LAST_SNOC,FRONT_SNOC,
         DECIDE “3 = SUC (SUC (SUC 0))”,APPEND,CONS_11]
@@ -3905,11 +3905,11 @@ QED
 
 Theorem mw_addv_CONS_NIL_T[local]:
   mw_addv (x::xs) [] T =
-      if x = ~0w then 0w::mw_addv xs [] T else (x+1w)::xs
+      if x = ¬0w then 0w::mw_addv xs [] T else (x+1w)::xs
 Proof
-  Cases_on ‘x = ~0x0w’
+  Cases_on ‘x = ¬0x0w’
   \\ asm_simp_tac std_ss [mw_addv_def,LET_DEF,
-       EVAL “single_add (~0x0w) (0x0w) T”]
+       EVAL “single_add (¬0x0w) (0x0w) T”]
   >- ( assume_tac ZERO_LT_dimword \\ simp[] )
   \\ ‘single_add x 0x0w T = (x+1w,F)’ by
    (Cases_on ‘x’ \\ full_simp_tac std_ss [single_add_def,word_add_n2w,b2w_def,
@@ -3937,14 +3937,14 @@ End
 
 Theorem num_div_loop_lemma[local]:
   ∀k i n m.
-    i < n * 2 ** k /\ 0 < n ==>
+    i < n * 2 ** k ∧ 0 < n ⇒
     (num_div_loop (k,n * 2 ** k,m,i) = (m * 2 ** k + i DIV n,i MOD n))
 Proof
   Induct
   \\ simp [Once num_div_loop_def,arithmeticTheory.LESS_DIV_EQ_ZERO]
   \\ rw [] \\ fs [EXP,ONCE_REWRITE_RULE [MULT_COMM] MULT_DIV]
   \\ fs [RIGHT_ADD_DISTRIB,MOD_SUB,DIV_SUB]
-  \\ qsuff_tac ‘2 ** k <= i DIV n’ >- decide_tac
+  \\ qsuff_tac ‘2 ** k ≤ i DIV n’ >- decide_tac
   \\ fs [X_LE_DIV]
 QED
 
@@ -3973,11 +3973,11 @@ End
 
 Theorem single_div_loop_thm[local]:
   ∀k ns m is t qs.
-    (single_div_loop (n2w k,ns,m,is) = (t,qs:'a word list)) /\
-    k < dimword (:'a) /\
-    k <= dimindex (:'a) /\ (w2n m < 2 ** (dimindex (:'a) - k)) /\
-    (LENGTH ns = 2) /\ (LENGTH is = 2) ==>
-    (num_div_loop (k,mw2n ns,w2n m,mw2n is) = (w2n t, mw2n qs)) /\
+    (single_div_loop (n2w k,ns,m,is) = (t,qs:'a word list)) ∧
+    k < dimword (:'a) ∧
+    k ≤ dimindex (:'a) ∧ (w2n m < 2 ** (dimindex (:'a) - k)) ∧
+    (LENGTH ns = 2) ∧ (LENGTH is = 2) ⇒
+    (num_div_loop (k,mw2n ns,w2n m,mw2n is) = (w2n t, mw2n qs)) ∧
     (LENGTH qs = 2)
 Proof
   Induct >- (fs [Once num_div_loop_def,Once single_div_loop_def])
@@ -4014,7 +4014,7 @@ Proof
    (imp_res_tac LENGTH_mw_sub \\ fs [LENGTH_mw_shift]
     \\ Cases_on ‘m’ \\ fs [WORD_MUL_LSL,word_mul_n2w,word_add_n2w]
     \\ fs [LESS_EQ_EXISTS,ENC] \\ rfs [dimword_def,EXP_ADD,ENC]
-    \\ sg ‘2 * n + 1 < 2 * (2 ** k * 2 ** p) /\
+    \\ sg ‘2 * n + 1 < 2 * (2 ** k * 2 ** p) ∧
         2 * n + 1 < 2 * 2 ** p’ \\ fs []
     \\ Cases_on ‘2 ** k’ \\ fs []
     \\ Cases_on ‘n'’ \\ fs [MULT_CLAUSES])
@@ -4033,14 +4033,14 @@ Proof
 QED
 
 Theorem mw2n_0:
-    (mw2n [] = 0) /\
+    (mw2n [] = 0) ∧
     (mw2n (0w::xs:'a word list) = dimword (:'a) * mw2n xs)
 Proof
   fs [mw2n_def]
 QED
 
 Theorem HD_eq_n2w_mw2n:
-    LENGTH xs <> 0 /\ mw2n xs < dimword (:'a) ==>
+    LENGTH xs ≠ 0 ∧ mw2n xs < dimword (:'a) ⇒
     (HD xs = n2w (mw2n (xs:'a word list)))
 Proof
   Cases_on ‘xs’ \\ fs [mw2n_def]
@@ -4057,7 +4057,7 @@ QED
 val _ = delsimps ["ZERO_LESS_MULT"]
 
 Theorem single_div_full_thm:
-  mw2n [x2;x1] < mw2n [0w;y] ==>
+  mw2n [x2;x1] < mw2n [0w;y] ⇒
     (single_div_full x1 x2 y = single_div x1 x2 y)
 Proof
   fs [single_div_full_def]
@@ -4066,7 +4066,7 @@ Proof
   \\ drule single_div_loop_thm \\ impl_tac
   >- (fs [] \\ fs [dimword_def,LESS_2_EXP])
   \\ rw [] \\ fs [mw2n_0]
-  \\ ‘y <> 0w’ by (Cases_on ‘y’ \\ fs [mw2n_def] \\ CCONTR_TAC \\ fs [])
+  \\ ‘y ≠ 0w’ by (Cases_on ‘y’ \\ fs [mw2n_def] \\ CCONTR_TAC \\ fs [])
   \\ ‘0 < mw2n [0w; y]’ by fs [mw2n_0]
   \\ fs [dimword_def]
   \\ imp_res_tac num_div_loop_thm

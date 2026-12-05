@@ -16,11 +16,11 @@ QED
 
 Definition int_bit_def:
   int_bit b (i:int) =
-    if i < 0 then ~(BIT b (Num (int_not i))) else BIT b (Num i)
+    if i < 0 then ¬(BIT b (Num (int_not i))) else BIT b (Num i)
 End
 
 Theorem int_bit_not:
-    !b i. int_bit b (int_not i) = ~(int_bit b i)
+    ∀b i. int_bit b (int_not i) = ¬(int_bit b i)
 Proof
   srw_tac [] [int_bit_def,int_not_not]
   \\ fs [int_not_def] \\ ‘F’ by intLib.COOPER_TAC
@@ -108,13 +108,13 @@ Proof
 QED
 
 Theorem bits_bitwise_NIL[local]:
-    !xs rest f. bits_bitwise f ([],F) (xs,rest) = (MAP (f F) xs,f F rest)
+    ∀xs rest f. bits_bitwise f ([],F) (xs,rest) = (MAP (f F) xs,f F rest)
 Proof
   Induct \\ fs [bits_bitwise_def,LET_DEF]
 QED
 
 Theorem int_not:
-  int_not = int_bitwise (\x y. ~y) 0
+  int_not = int_bitwise (λx y. ¬y) 0
 Proof
   fs [int_bitwise_def,FUN_EQ_THM,EVAL “bits_of_int 0”]
   \\ fs [bits_of_int_def] \\ srw_tac [] [bits_bitwise_NIL]
@@ -140,7 +140,7 @@ Definition int_shift_def:
 End
 
 Theorem int_not_lemma[local]:
-    !n. int_not (& n) < 0
+    ∀n. int_not (& n) < 0
 Proof
   fs [int_not_def] \\ intLib.COOPER_TAC
 QED
@@ -227,7 +227,7 @@ Theorem int_bit_xor =
   |> SIMP_CONV std_ss [int_xor_def,int_bit_bitwise] |> Q.GENL [‘j’,‘i’,‘n’];
 
 Theorem LAST_bits_of_num[local]:
-  ∀n. LENGTH (bits_of_num n) <> 0 ==>
+  ∀n. LENGTH (bits_of_num n) ≠ 0 ⇒
       EL (LENGTH (bits_of_num n) - 1) (bits_of_num n)
 Proof
   ho_match_mp_tac bits_of_num_ind
@@ -236,18 +236,18 @@ Proof
   \\ Cases_on ‘bits_of_num (n DIV 2)’ \\ fs []
   \\ Cases_on ‘n = 1’ \\ fs []
   \\ fs[Once bits_of_num_def]
-  \\ ‘~(n < 2)’ by decide_tac
+  \\ ‘¬(n < 2)’ by decide_tac
   \\ fs [DIV_EQ_X]
 QED
 
 Theorem int_not_lemma[local]:
-  (int_not (& n) <> & m) ∧ ((int_not i = int_not j) <=> (i = j))
+  (int_not (& n) ≠ & m) ∧ ((int_not i = int_not j) ⇔ (i = j))
 Proof
   fs [int_not_def] \\ COOPER_TAC
 QED
 
 Theorem int_of_bits_11_lemma[local]:
-  (int_of_bits (bits_of_int i) = int_of_bits (bits_of_int j)) <=>
+  (int_of_bits (bits_of_int i) = int_of_bits (bits_of_int j)) ⇔
   (bits_of_int i = bits_of_int j)
 Proof
   eq_tac \\ srw_tac [] [] \\ fs [bits_of_int_def]
@@ -256,18 +256,18 @@ Proof
 QED
 
 Theorem bits_of_int_LAST[local]:
-   ∀i bs r. (bits_of_int i = (bs,r)) ∧ (bs <> []) ==>
-            EL (LENGTH bs - 1) bs <> r
+   ∀i bs r. (bits_of_int i = (bs,r)) ∧ (bs ≠ []) ⇒
+            EL (LENGTH bs - 1) bs ≠ r
 Proof
   srw_tac [] [bits_of_int_def,EL_MAP,LENGTH_MAP]
   \\ fs [MAP_EQ_NIL] \\ full_simp_tac std_ss [GSYM LENGTH_NIL]
-  \\ imp_res_tac (DECIDE “n <> 0 ==> n - 1 < n:num”)
+  \\ imp_res_tac (DECIDE “n ≠ 0 ⇒ n - 1 < n:num”)
   \\ fs [bits_of_int_def,EL_MAP,LENGTH_MAP]
   \\ match_mp_tac LAST_bits_of_num \\ fs []
 QED
 
 Theorem int_bit_equiv:
-   ∀i j. (i = j) <=> !n. int_bit n i = int_bit n j
+   ∀i j. (i = j) ⇔ ∀n. int_bit n i = int_bit n j
 Proof
   once_rewrite_tac [GSYM int_of_bits_bits_of_int]
   \\ fs [int_bit_int_of_bits,int_of_bits_11_lemma]
@@ -275,7 +275,7 @@ Proof
   \\ fs [] \\ eq_tac \\ reverse (srw_tac [] [])
   \\ ‘r' = r’ by (pop_assum (qspec_then ‘LENGTH (q:bool list) +
                                            LENGTH (q':bool list)’ mp_tac)
-         \\ fs [DECIDE “~(m+n<n) ∧ ~(m+n<m:num)”])
+         \\ fs [DECIDE “¬(m+n<n) ∧ ¬(m+n<m:num)”])
   \\ srw_tac [] []
   \\ ‘LENGTH q' = LENGTH q’ suffices_by
   (strip_tac \\ fs [] \\ match_mp_tac LIST_EQ
@@ -283,8 +283,8 @@ Proof
          \\ first_x_assum (qspec_then ‘x’ mp_tac)
          \\ fs [])
   \\ CCONTR_TAC
-  \\ qmatch_assum_rename_tac ‘LENGTH bs2 <> LENGTH bs1’
-  \\ ‘LENGTH bs1 < LENGTH bs2 \/ LENGTH bs2 < LENGTH bs1’ by decide_tac
+  \\ qmatch_assum_rename_tac ‘LENGTH bs2 ≠ LENGTH bs1’
+  \\ ‘LENGTH bs1 < LENGTH bs2 ∨ LENGTH bs2 < LENGTH bs1’ by decide_tac
   \\ imp_res_tac bits_of_int_LAST
   >- (Cases_on ‘bs2 = []’ \\ fs [LENGTH]
     \\ first_x_assum (qspec_then ‘LENGTH (bs2:bool list) - 1’ mp_tac)
@@ -305,7 +305,7 @@ Proof
 QED
 
 Theorem int_bit_shift_left_lemma2[local]:
-  ∀b n i. b < n ==> ~int_bit b (int_shift_left n i)
+  ∀b n i. b < n ⇒ ¬int_bit b (int_shift_left n i)
 Proof
   fs [int_shift_left_def] \\ rpt strip_tac
   \\ Cases_on ‘bits_of_int i’
