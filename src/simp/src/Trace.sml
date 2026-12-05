@@ -1,6 +1,6 @@
 structure Trace :> Trace =
 struct
-open Feedback boolSyntax Rsyntax Abbrev;
+open Feedback Abbrev;
 
 val print_term = Lib.say o Parse.term_to_string
 val print_thm = Parse.print_thm
@@ -25,9 +25,16 @@ val say = Lib.say
            | MORE_CONTEXT of Thm.thm;
 
    val trace_hook : (int * action) Listener.t = Listener.new_listener()
-   fun trace x = ignore (Listener.call_listener trace_hook x)
+   fun trace x =
+       case Listener.listeners trace_hook of
+           [] => ()
+         | [(_, f)] =>
+             (* An interrupt can be raised immediately with one listener. *)
+             (f x
+              handle Portable.Interrupt => raise Portable.Interrupt | _ => ())
+         | _ => ignore (Listener.call_listener trace_hook x)
 
-val _ = HOLFlags.create_trace(
+val {get = trace_level, ...} = HOLFlags.create_trace(
       {group = "simplifier", name = "trace"},
       {max = 7, initial = 0}
     );
@@ -48,7 +55,8 @@ fun tty_trace (LZ_TEXT fs) = (say "  "; say (fs ()); say "\n")
     (say "  "; print_term tm; say " matches congruence rule "; print_thm thm; say "\n")
   | tty_trace (PRODUCE (tm,s,thm)) =
     (say "  "; print_term tm; say " via "; say s; say " simplifies to: ";
-     print_term (rhs (concl thm)) handle HOL_ERR _ => print_thm thm; say "\n")
+     print_term (boolSyntax.rhs (concl thm))
+       handle HOL_ERR _ => print_thm thm; say "\n")
   | tty_trace (IGNORE (s,thm)) =
     (say "  Ignoring "; say s; say " rewrite\n     "; print_thm thm; say "\n")
   | tty_trace (MORE_CONTEXT thm) =
@@ -61,7 +69,7 @@ fun fudge t = Time.+(t, Time.fromSeconds 10)
 
 val _ = Listener.add_listener trace_hook
         ("default",
-         (fn (n,a) => if n <= HOLFlags.current_trace "simplifier.trace" then
+         (fn (n,a) => if n <= trace_level () then
                         (say "[";
                          say ((Arbnum.toString o #usec o Portable.dest_time o
                                fudge)

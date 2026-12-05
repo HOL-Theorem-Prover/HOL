@@ -139,6 +139,17 @@ New features
 -   `listTheory.SUM_less_EVERY_less` bounds every element of a natural-number
     list by a strict upper bound on its sum.
 
+-   Simpsets can carry solvers, loopers and case splitting, in the style
+    of Isabelle's simplifier, and settings for side conditions and
+    permutative rewrites; see `simpLib.GEN_SIMP_TAC`,
+    `simpLib.add_unsafe_solver`, `simpLib.add_looper` and
+    `simpLib.split_ss`.  A simpset without them simplifies as before.
+    Also new: `simpLib.GEN_GLOBAL_SIMP_TAC` (assumptions simplified with
+    each other to a fixpoint), `simpLib.SIMP_CONV_CHILD_FIRST`
+    (subterms first), the markers `simpLib.Split` and `simpLib.ExclX`
+    (split rules and exclusions for one call), and `splitLib` (the
+    splitter on its own, and an optional `[split]` theorem attribute).
+
 -   Under Poly/ML, `Holmake` can keep a project's standard build
     products in a separate *artifact root*.  Set `objroot` in
     `holproject.toml`, pass `--objroot`, or set `HOLOBJROOT`:

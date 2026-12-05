@@ -224,16 +224,24 @@ val bool_ss = pure_ss ++ BOOL_ss ++ NOT_ss ++ CONG_ss ++ UNWIND_ss
 
 (* NESTED_COND from boolSimpsContextTheory *)
 
+(* The guard only needs the head and the first argument of each spine. *)
+fun head_first_arg tm =
+    let
+      fun first (pair as (f,_)) =
+          if is_comb f then first (Term.dest_comb f) else pair
+    in
+      first (Term.dest_comb tm)
+    end
+
 fun celim_rand_CONV tm = let
   val (Rator, Rand) = Term.dest_comb tm
-  val proceed = let
-    val (f, args) = strip_comb Rator
+  val proceed = not (is_comb Rator) orelse let
+    val (f, fg0) = head_first_arg Rator
   in
-    not (same_const f conditional) orelse null args orelse
+    not (same_const f conditional) orelse
     let
       fun dneg t = (dest_neg t, false) handle HOL_ERR _ => (t, true)
-      val fg0 = hd args
-      val xg0 = hd (#2 (strip_comb Rand))
+      val xg0 = if is_comb Rand then #2 (head_first_arg Rand) else raise Empty
       val (fg, fposp) = dneg fg0
       val (xg, xposp) = dneg xg0
     in

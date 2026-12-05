@@ -74,47 +74,58 @@ infix THEN THENC ##;
 
 fun WRAP_ERR x = STRUCT_WRAP "Unwind" x;
 
-(*-------------------------------------------------------------------
- * find_var_value
- *
- * Given a quantified variable $var$, and a list of possible restricting
- * terms, we return
- * a conjunct from the list of the form $(var = val)$ or $(val = var)$
- * or $var$ or $~var$.
- * If there is no such conjunct, then the function simply fails.  This
- * whole function would be a whole lot easier in Prolog.
- *
- * It is the [[check_var]] function which actually does the work.  It
- * takes a variable and a conjunct and returns a value for that variable
- * or fails.
- *
- *------------------------------------------------------------------------*)
+fun binop_view opr tm =
+  if is_comb tm then
+    let val (f,r) = dest_comb tm in
+      if is_comb f then
+        let val (c,l) = dest_comb f
+        in if same_const opr c then SOME (l,r) else NONE end
+      else NONE
+    end
+  else NONE
+  handle Interrupt => raise Interrupt | _ => NONE
 
-val false_tm = F
-val truth_tm = T
+val conj_view = binop_view conjunction
+val disj_view = binop_view disjunction
 
-fun check_var var conj =
-  if is_eq conj then let
-    val (arg1, arg2) = dest_eq conj in
-      if (op_mem aconv arg1 (free_vars arg2) orelse
-          op_mem aconv arg2 (free_vars arg1))
-      then
-         failwith "check_var - Duplicate values" else
-      if aconv arg1 var then arg2 else
-      if aconv arg2 var then arg1
-      else failwith "check_var - No value" end
-  else if is_neg conj andalso aconv (dest_neg conj) var then false_tm
-  else if aconv var conj then truth_tm
-  else failwith "check_var - No value";
+fun neg_view tm =
+  if is_comb tm then
+    let val (c,arg) = dest_comb tm
+    in if same_const negation c then SOME arg else NONE end
+  else NONE
+  handle Interrupt => raise Interrupt | _ => NONE
 
-fun find_var_value var =
-  let fun fvv [] = failwith "find_var_value - No value equality"
-        | fvv (c::cs) = (c, check_var var c) handle HOL_ERR _ => fvv cs;
-  in fvv
+(* Like dest_imp, treat negation as implication to F. *)
+fun imp_view tm =
+  case binop_view implication tm of
+    NONE => Option.map (fn arg => (arg,F)) (neg_view tm)
+  | result => result
+
+(* A restricting conjunct supplies a value that does not contain var. *)
+fun restricts var conj =
+  (case binop_view equality conj of
+    SOME (left,right) =>
+      if aconv var left then not (var_occurs var right)
+      else aconv var right andalso not (var_occurs var left)
+  | NONE =>
+      case neg_view conj of
+        SOME arg => aconv var arg orelse aconv var conj
+      | NONE => aconv var conj)
+  handle HOL_ERR _ => false
+
+fun find_conj pred tm =
+  let
+    fun seek [] = NONE
+      | seek (t :: rest) =
+          case conj_view t of
+              SOME (l,r) => seek (l :: r :: rest)
+            | NONE => if pred t then SOME t else seek rest
+  in
+    seek [tm]
   end
 
 (*-------------------------------------------------------------------
- * MOVE_EXISTS_RIGHT_CONV : conv
+ * MOVE_EXISTS_RIGHT_CONV : term list * term -> conv
  *
  * If we find that a quantified variable does have a value waiting for
  * it, then we need to move it rightwards as far as possible in the
@@ -123,9 +134,7 @@ fun find_var_value var =
  *
  *------------------------------------------------------------------------*)
 
-fun MOVE_EXISTS_RIGHT_CONV tm = let
-  val (vs, body) = strip_exists tm
-in
+fun MOVE_EXISTS_RIGHT_CONV (vs, body) tm =
   case vs of
     [] => failwith "MOVE_EXISTS_RIGHT_CONV"
   | [_] => ALL_CONV tm
@@ -148,7 +157,6 @@ in
                        (one_direction reordered_vars vs)
 
     end
-end
 
 fun MOVE_FORALL_RIGHT_CONV tm =
   if (is_forall tm) then
@@ -198,12 +206,33 @@ fun split_at f [] = raise failwith"split_at"
  * profile CONJ_TO_FRONT_CONV (--`(Q:num->bool) x`--,--`(x = 3)/\P x/\Q x`--);
  *------------------------------------------------------------------------*)
 
+(* Index the conjunct theorems while keeping the first representative
+   of each alpha-equivalence class, as CONJ_ACI does. *)
+fun indexed_conj_aci (left,right) =
+  let
+    fun collect (th, tab) =
+      case conj_view (concl th) of
+          NONE => Termtab.default (concl th, th) tab
+        | SOME _ => collect (CONJUNCT2 th, collect (CONJUNCT1 th, tab))
+    fun prove tab tm =
+      case conj_view tm of
+          SOME (l,r) => CONJ (prove tab l) (prove tab r)
+        | NONE => valOf (Termtab.lookup tab tm)
+    fun implication from to =
+      DISCH_ALL (prove (collect (ASSUME from, Termtab.empty)) to)
+  in
+    IMP_ANTISYM_RULE (implication left right) (implication right left)
+  end
+
 fun CONJ_TO_FRONT_CONV conj term =
     let val conjs = strip_conj term
         val (front,e,back) = split_at (term_eq conj) conjs
             handle HOL_ERR _ => failwith "CONJ_TO_FRONT_CONV"
         val rhs = list_mk_conj (e::(front @ back))
-    in CONJ_ACI (mk_eq(term,rhs))
+        val n = length conjs
+    in
+      if n >= 96 then indexed_conj_aci (term,rhs)
+      else CONJ_ACI (mk_eq(term,rhs))
     end;
 
 (*-------------------------------------------------------------------
@@ -240,31 +269,23 @@ fun CONJ_TO_FRONT_CONV conj term =
 
  *------------------------------------------------------------------------*)
 
-(* return a list of terms such that they would be
-   negated disjuncts in a strip_disj of the term, but allowing for the
-   possibility of implications as "encoded" forms of disjunctions. *)
-fun strip_univ_neg acc tm =
-  if is_conj tm then let
-    val (c1, c2) = dest_conj tm
+(* Search the negative positions of disjunctions and implications. *)
+fun find_univ pred tm =
+  let
+    fun seek [] = NONE
+      | seek (t :: rest) =
+          case disj_view t of
+              SOME (l,r) => seek (l :: r :: rest)
+            | NONE =>
+                case imp_view t of
+                    NONE => seek rest
+                  | SOME (h,c) =>
+                      case find_conj pred h of
+                          NONE => seek (c :: rest)
+                        | found => found
   in
-    strip_univ_neg (strip_univ_neg acc c2) c1
-  end else tm :: acc
-
-fun strip_univ_pos acc tm =
-  if is_disj tm then let
-    val (d1, d2) = dest_disj tm
-  in
-    strip_univ_pos (strip_univ_pos acc d2) d1
+    seek [tm]
   end
-  else if is_neg tm then strip_univ_neg acc (dest_neg tm)
-  else if is_imp tm then let
-    val (h,c) = dest_imp tm
-  in
-    strip_univ_neg (strip_univ_pos acc c) h
-  end
-  else acc
-
-val strip_univ = strip_univ_pos []
 
 (* elim_term returns a term option option with the following semantics:
      NONE          indicates that the et term wasn't found within tm at all
@@ -369,8 +390,8 @@ fun IMP_TO_FRONT_CONV ante tm =
         | NONE => mk_neg ante
       val dtm = QCONV disjunctify tm
       val dnewtm = SYM (QCONV disjunctify newtm)
-      val eq3 = AC_CONV(DISJ_ASSOC, DISJ_COMM)
-                   (mk_eq(rhs (concl dtm), lhs (concl dnewtm)))
+      val eq3 = AC_CONV (DISJ_ASSOC, DISJ_COMM)
+                   (mk_eq (rhs (concl dtm), lhs (concl dnewtm)))
       val eq4 = TRANS dtm (TRANS (EQT_ELIM eq3) dnewtm)
     in
       if is_neg newtm
@@ -501,10 +522,12 @@ fun ELIM_FORALL_CONV (var,conj) =
 
 fun UNWIND_EXISTS_CONV tm =
   let val (vars, body) = strip_exists tm
-  in if length vars = 0 then failwith "UNWIND_EXISTS_CONV: not applicable" else
-  let val (conj,value) = find_var_value (hd vars) (strip_conj body)
-      handle HOL_ERR _ => failwith "UNWIND_EXISTS_CONV: can't eliminate"
-  in (MOVE_EXISTS_RIGHT_CONV
+  in if null vars then failwith "UNWIND_EXISTS_CONV: not applicable" else
+  let val conj =
+        case find_conj (restricts (hd vars)) body of
+            SOME c => c
+          | NONE => failwith "UNWIND_EXISTS_CONV: can't eliminate"
+  in (MOVE_EXISTS_RIGHT_CONV (vars, body)
       THENC LAST_EXISTS_CONV (ELIM_EXISTS_CONV (hd vars,conj))) tm
   end
   end;
@@ -528,9 +551,11 @@ val UNWIND_EXISTS_RULE = CONV_RULE UNWIND_EXISTS_CONV
 
 fun UNWIND_FORALL_CONV tm =
   let val (vars, body) = strip_forall tm
-  in if length vars = 0 then failwith "UNWIND_FORALL_CONV: not applicable" else
-  let val (ant,value) = find_var_value (hd vars) (strip_univ body)
-      handle HOL_ERR _ => failwith "UNWIND_FORALL_CONV: no value to eliminate"
+  in if null vars then failwith "UNWIND_FORALL_CONV: not applicable" else
+  let val ant =
+        case find_univ (restricts (hd vars)) body of
+            SOME a => a
+          | NONE => failwith "UNWIND_FORALL_CONV: no value to eliminate"
   in (MOVE_FORALL_RIGHT_CONV
       THENC LAST_FORALL_CONV (ELIM_FORALL_CONV (hd vars,ant))) tm
   end

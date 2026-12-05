@@ -5,7 +5,8 @@ open Lib simpLib Satisfy Traverse;
 
 val SATISFY_REDUCER =
   let exception FACTDB of factdb;
-      fun get_db e = (raise e) handle FACTDB db => db
+      fun get_db (FACTDB db) = db
+        | get_db e = raise e
   in REDUCER
     {name=SOME"SATISFY",
      initial = FACTDB ([],[]),

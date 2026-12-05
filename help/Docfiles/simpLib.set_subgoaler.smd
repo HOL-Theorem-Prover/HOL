@@ -1,0 +1,37 @@
+>>__ load "simpLib";
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `set_subgoaler`
+
+``` hol4
+simpLib.set_subgoaler : Traverse.subgoaler ->
+  simpLib.simpset -> simpLib.simpset
+```
+
+------------------------------------------------------------------------
+
+Sets the procedure that simplifies side conditions.
+
+The subgoaler has type `Traverse.subgoaler`, that is
+`Traverse.simp_prover_ctxt -> term -> thm` (see
+`simpLib.add_unsafe_solver`). Given a side condition `c` of a
+conditional rewrite, it returns `|- c = c'`. If `c'` is `T`, `c` is
+proved; otherwise the unsafe solvers are tried on `c'`. Without a
+subgoaler, side conditions are simplified with the simpset itself.
+
+### Failure
+
+Never fails.
+
+### Example
+
+``` hol4
+>> fun arith_subgoaler _ c = EQT_INTRO (DECIDE c);
+>> simpLib.SIMP_CONV
+     (simpLib.set_subgoaler arith_subgoaler boolSimps.bool_ss)
+     [arithmeticTheory.LESS_MOD] “x MOD (x + 1)”;
+```
+
+### See also
+
+[`simpLib.add_unsafe_solver`](#simpLib.add_unsafe_solver),
+[`simpLib.set_cond_depth`](#simpLib.set_cond_depth).
