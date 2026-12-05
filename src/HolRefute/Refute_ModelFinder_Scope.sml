@@ -909,9 +909,10 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
          for completeness: the scope's specs do not exist yet, so nested
          data types and boxes are walked.  A box at its exact card over a
          bitword (a pair box of [num # bool]) is not complete: a pair
-         beyond the bitword has no atom.  A data type already on the walk
-         is assumed concrete and complete (a greatest fixed point), so
-         first-order recursion imposes no condition.  Demanding an exact
+         beyond the bitword has no atom.  A data type met again on the walk
+         has its fields assumed concrete and complete (a greatest fixed
+         point), though its exact card is still asked, so first-order
+         recursion imposes no condition of its own.  Demanding an exact
          cardinality of every field instead makes every recursive data
          type over an infinite type inconcrete, and [choose_reps_in_nut]
          then translates every positive equality on it to False: with
