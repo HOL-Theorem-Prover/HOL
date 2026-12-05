@@ -51,7 +51,7 @@ type replay_hole =
    display : replay_hole_display,
    origin : replay_hole_origin}
 
-type replay_sidecar = {holes : replay_hole list}
+type replay_sidecar = {holes : replay_hole list, completed : bool}
 
 type reconstruction =
   {bindings : (term * term) list,
@@ -182,6 +182,17 @@ fun register_term_postprocessor pattern postprocessor =
   Refute_Session.publish term_postprocessors
     (insert_postprocessor pattern postprocessor)
 
+fun rebuild_bottom_up f candidate =
+  f (if Term.is_abs candidate then
+       let val (variable, body) = Term.dest_abs candidate
+       in Term.mk_abs (variable, rebuild_bottom_up f body) end
+     else
+       case Lib.total Term.dest_comb candidate of
+           SOME (function, argument) =>
+             Term.mk_comb (rebuild_bottom_up f function,
+                           rebuild_bottom_up f argument)
+         | NONE => candidate)
+
 fun postprocess_term (snapshot : term_postprocessor_snapshot) term =
   let
     (* One entry per distinct type: [composed_postprocessor] runs a
@@ -201,16 +212,7 @@ fun postprocess_term (snapshot : term_postprocessor_snapshot) term =
       case postprocessor_for (Term.type_of candidate) of
           SOME postprocessor => postprocessor candidate
         | NONE => candidate
-    fun descend candidate =
-      apply
-        (if Term.is_abs candidate then
-           let val (variable, body) = Term.dest_abs candidate
-           in Term.mk_abs (variable, descend body) end
-         else
-           case Lib.total Term.dest_comb candidate of
-               SOME (function, argument) =>
-                 Term.mk_comb (descend function, descend argument)
-             | NONE => candidate)
+    val descend = rebuild_bottom_up apply
     (* A fast path only: Refute.sml registers built-in entries at load. *)
     val nothing_registered = null (#entries (#registry snapshot))
   in
@@ -1290,63 +1292,74 @@ fun make_display_fun domain_ty marker pairs =
     (combinSyntax.mk_K_1 (marker, domain_ty)) pairs
 
 (* fmap's synthetic rep is [key -> range option], so an [abs_fmap' f] atom
-   renders as an FUPDATE chain.  Only a [NONE] or [MFN.irrelevant_marker]
-   base and literal [NONE]/[SOME v] points are rendered; anything else is
-   declined, never guessed.  Dropping a [NONE] point is sound only if no
-   later point re-adds its key, so a duplicate key also declines; as in
-   [dedup_update_chain], keys carrying a display marker never collide.
-   Points keep [dest_display_fun]'s innermost-first order, so the
-   outermost update still wins. *)
-fun has_duplicate_key pairs =
-  let
-    val seen = Util.aconv_member
-  in
-    #1 (List.foldl
-      (fn ((key, _), (dup, prior)) =>
-         if MFN.contains_display_marker key then (dup, prior)
-         else (dup orelse seen key prior, key :: prior))
-      (false, []) pairs)
-  end
+   becomes an FUPDATE chain.  Only an [empty_base] and literal [NONE]/
+   [SOME v] points are rebuilt; anything else is declined, never guessed.
+   Dropping a [NONE] point is sound only if no later point re-adds its
+   key, so a duplicate key also declines; as in [dedup_update_chain],
+   keys with an [unspecified] part never collide.  The outermost update
+   still wins.  The display and the certification view differ only in
+   what an empty base and an unspecified key are. *)
+fun has_duplicate_key unspecified pairs =
+  #1 (List.foldl
+    (fn ((key, _), (dup, prior)) =>
+       if unspecified key then (dup, prior)
+       else (dup orelse Util.aconv_member key prior, key :: prior))
+    (false, []) pairs)
 
-fun fmap_atom_to_chain term =
+fun fmap_chain {empty_base, unspecified} term =
   (case HolKernel.strip_comb term of
       (constructor, [rep]) =>
         if MFH.raw_constructor_name constructor = "refute$abs_fmap'" then
-          (case Lib.total dest_display_fun rep of
-               SOME (marker, pairs) =>
-                 if Lib.can optionSyntax.dest_none marker orelse
-                    MFN.is_irrelevant_marker marker
-                 then
-                   let
-                     val (key_ty, option_ty) = Type.dom_rng (Term.type_of rep)
-                     val range_ty = optionSyntax.dest_option option_ty
-                     fun classify value =
-                       if Lib.can optionSyntax.dest_none value then SOME NONE
-                       else
-                         Option.map SOME (Lib.total optionSyntax.dest_some
-                           value)
-                     val classified =
-                       map (fn (key, value) => (key, classify value)) pairs
-                   in
-                     if has_duplicate_key pairs then term
-                     else if List.all (isSome o #2) classified then
-                       let
-                         fun binding (key, SOME (SOME v)) =
-                               SOME (pairSyntax.mk_pair (key, v))
-                           | binding (_, _) = NONE
-                         val bindings = List.mapPartial binding classified
-                       in
-                         finite_mapSyntax.list_mk_fupdate
-                           (finite_mapSyntax.mk_fempty (key_ty, range_ty),
-                            bindings)
-                       end
-                     else term
-                   end
-                 else term
-             | NONE => term)
+          let
+            val (updates, base) = combinSyntax.strip_update rep
+            val pairs = rev updates
+            val (key_ty, option_ty) = Type.dom_rng (Term.type_of rep)
+            val range_ty = optionSyntax.dest_option option_ty
+            fun classify value =
+              if Lib.can optionSyntax.dest_none value then SOME NONE
+              else Option.map SOME (Lib.total optionSyntax.dest_some value)
+            val classified =
+              map (fn (key, value) => (key, classify value)) pairs
+            fun binding (key, SOME (SOME v)) =
+                  SOME (pairSyntax.mk_pair (key, v))
+              | binding _ = NONE
+          in
+            if not (empty_base base) orelse
+               has_duplicate_key unspecified pairs orelse
+               not (List.all (isSome o #2) classified)
+            then term
+            else
+              finite_mapSyntax.list_mk_fupdate
+                (finite_mapSyntax.mk_fempty (key_ty, range_ty),
+                 List.mapPartial binding classified)
+          end
         else term
     | _ => term)
   handle HOL_ERR _ => term
+
+fun is_none_K base =
+  combinSyntax.is_K_1 base andalso
+  Lib.can optionSyntax.dest_none (combinSyntax.dest_K_1 base)
+
+val fmap_atom_to_chain = fmap_chain
+  {empty_base = fn base =>
+     is_none_K base orelse
+     (combinSyntax.is_K_1 base andalso
+      MFN.is_irrelevant_marker (combinSyntax.dest_K_1 base)),
+   unspecified = MFN.contains_display_marker}
+
+(* The certification view's finite maps, as literals the evaluator
+   computes with.  A rep's unspecified base, a function hole, is completed
+   with [NONE], the one completion that keeps the map finite; as with a
+   chosen hole, a wrong choice only leaves the model uncertified. *)
+val private_fmap_literals = rebuild_bottom_up (fmap_chain
+  {empty_base = fn base => MFN.is_replay_hole base orelse is_none_K base,
+   unspecified = fn key =>
+     List.exists MFN.is_replay_hole (Term.free_vars key)})
+
+fun has_literal_values ty =
+  not (MFH.is_codatatype ty orelse MFH.is_quot_type ty orelse
+       (MFH.is_typedef ty andalso not (finite_mapSyntax.is_fmap_ty ty)))
 
 (* fmap's typedef (synthetic_fmap_typedef, Refute_ModelFinder_HOL.sml)
    is itself unconditional, valid at every instance, so unlike the frac
@@ -1755,14 +1768,27 @@ fun reconstruction_terms
   List.concat (map (fn (left, _, right) => [left, right]) consts) @
   List.concat (map #2 types)
 
-fun sidecar_for holes reconstruction : replay_sidecar =
+fun sidecar_for holes (unconverted : reconstruction)
+      (reconstruction : reconstruction) : replay_sidecar =
   let
-    val frees = Refute_Util.distinct_terms
-      (List.concat (map Term.free_vars_lr
-        (reconstruction_terms reconstruction)))
+    fun occurring terms =
+      let
+        val frees = Refute_Util.distinct_terms
+          (List.concat (map Term.free_vars_lr terms))
+      in
+        List.filter (fn ({variable, ...} : replay_hole) =>
+          Util.aconv_member variable frees) holes
+      end
+    (* A function's base on a domain the scope covers is never looked up,
+       so removing it completes nothing. *)
+    fun completable ({bindings, ...} : reconstruction) =
+      length (List.filter (fn ({origin, ...} : replay_hole) =>
+          origin <> FunctionDefault)
+        (occurring (List.concat
+          (map (fn (left, right) => [left, right]) bindings))))
   in
-    {holes = List.filter (fn ({variable, ...} : replay_hole) =>
-       Util.aconv_member variable frees) holes}
+    {holes = occurring (reconstruction_terms reconstruction),
+     completed = completable unconverted > completable reconstruction}
   end
 
 fun reconstruct_both
@@ -1982,9 +2008,17 @@ fun reconstruct_both
       (left, operator, postprocess_term postprocessors value)
     fun process_type (ty, values, complete) =
       (ty, map (postprocess_term postprocessors) values, complete)
-    val certification = result cert_bindings cert_evals cert_skolems
-      cert_consts cert_types
-    val sidecar = sidecar_for (current_holes ()) certification
+    val literal = private_fmap_literals
+    fun literal_pair (key, value) = (key, literal value)
+    val certification = result (map literal_pair cert_bindings)
+      (map literal_pair cert_evals) (map literal_pair cert_skolems)
+      (map (fn (left, operator, value) => (left, operator, literal value))
+         cert_consts)
+      (map (fn (ty, values, complete) => (ty, map literal values, complete))
+         cert_types)
+    val sidecar = sidecar_for (current_holes ())
+      (result cert_bindings cert_evals cert_skolems cert_consts cert_types)
+      certification
   in
     {raw = result raw_bindings raw_evals raw_skolems raw_consts raw_types,
      certification = certification,
@@ -1994,7 +2028,8 @@ fun reconstruct_both
        (map process_skolem display_skolems)
        (map process_const display_consts)
        (map process_type raw_types),
-     replay_hints = rev replay_hints,
+     replay_hints = map (fn {value, provenance} =>
+       {value = literal value, provenance = provenance}) (rev replay_hints),
      replay_sidecar = sidecar,
      postprocessors = postprocessors}
   end
@@ -2033,7 +2068,7 @@ fun display_counterexample postprocessors
      model = SOME (model_report reconstructed), stats = #stats cex}
   end
 
-fun valid_replay_sidecar ({holes} : replay_sidecar) =
+fun valid_replay_sidecar ({holes, ...} : replay_sidecar) =
   let
     fun distinct eq values =
       let
@@ -2065,7 +2100,8 @@ fun bound_by declared value =
   List.all (fn free => Util.aconv_member free declared)
     (Term.free_vars_lr value)
 
-fun certification_env_with_holes (sidecar as {holes}) bindings =
+fun certification_env_with_holes (sidecar as {holes, ...} : replay_sidecar)
+      bindings =
   if valid_replay_sidecar sidecar then
     SOME (List.filter (bound_by (map #variable holes) o #2) bindings)
   else NONE
@@ -2097,10 +2133,11 @@ fun certification_hint_inputs types replay_hints frac_hints =
 (* Certification is deliberately performed on a private, monomorphic copy.
    A native goal type variable with scope cardinality k is transported to
    the static rf_k enum and its displayed fake atoms are transported to the
-   corresponding constructors.  The reconstructed model itself remains
+   corresponding constructors; one the scope gives no cardinality goes to
+   as many as the model has atoms of it.  The reconstructed model remains
    polymorphic, so none of these rf terms escape into model display. *)
 fun certification_copy scope types original eval_terms bindings replay_hints
-      (sidecar as {holes}) =
+      (sidecar as {holes, ...} : replay_sidecar) =
   let
     val (replay_hints, frac_hints, type_values) =
       certification_hint_inputs types replay_hints (frac_terms bindings)
@@ -2116,6 +2153,13 @@ fun certification_copy scope types original eval_terms bindings replay_hints
           SOME assignments =>
             AList.lookup (Lib.uncurry Util.same_type) assignments ty
         | NONE => NONE
+    val bound_vars = Term.free_varsl (map #1 bindings)
+    fun unscoped_atoms tyvar =
+      List.filter (fn v =>
+        Util.same_type (Term.type_of v) tyvar andalso
+        not (MFN.is_replay_hole v) andalso
+        not (Util.aconv_member v bound_vars))
+        (Term.free_varsl copied_terms)
     fun collect [] = SOME []
       | collect (tyvar :: rest) =
           (case (scope_card tyvar, collect rest) of
@@ -2123,6 +2167,10 @@ fun certification_copy scope types original eval_terms bindings replay_hints
                  if card >= 1 andalso card <= 6 then
                    SOME ((tyvar, card) :: rows)
                  else NONE
+             | (NONE, SOME rows) =>
+                 let val card = Int.max (1, length (unscoped_atoms tyvar))
+                 in if card <= 6 then SOME ((tyvar, card) :: rows) else NONE
+                 end
              | _ => NONE)
     fun optional_values copy declared values =
       List.mapPartial (fn value =>
@@ -2200,16 +2248,17 @@ fun certification_copy scope types original eval_terms bindings replay_hints
             let
               val theta = map (fn (tyvar, card) =>
                 {redex = tyvar, residue = Refute_Util.rf_type card}) rows
+              fun images card atoms =
+                ListPair.zip (atoms, map (rf_constructor card)
+                  (Portable.upto 1 card))
               fun atom_substitutions (tyvar, card) =
-                case List.find (fn (other, _, _) =>
-                    Util.same_type tyvar other) types of
-                    SOME (_, atoms, _) =>
-                      if length atoms = card then
-                        SOME (ListPair.mapEq (fn (atom, index) =>
-                          (atom, rf_constructor card index))
-                          (atoms, Portable.upto 1 card))
+                case (scope_card tyvar, List.find (fn (other, _, _) =>
+                    Util.same_type tyvar other) types) of
+                    (NONE, _) => SOME (images card (unscoped_atoms tyvar))
+                  | (SOME _, SOME (_, atoms, _)) =>
+                      if length atoms = card then SOME (images card atoms)
                       else NONE
-                  | NONE => NONE
+                  | (SOME _, NONE) => NONE
               fun collect_atoms [] = SOME []
                 | collect_atoms (row :: rest) =
                     (case (atom_substitutions row, collect_atoms rest) of
@@ -2253,7 +2302,9 @@ fun certification_copy scope types original eval_terms bindings replay_hints
                         ({id, variable, display, origin} : replay_hole) =>
                           {id = id, variable = copy_value variable,
                            display = display, origin = origin}) holes
-                      val copied_sidecar = {holes = copied_holes}
+                      val copied_sidecar =
+                        {holes = copied_holes,
+                         completed = #completed sidecar}
                     in
                       case certification_env_with_holes copied_sidecar env of
                           SOME filtered_env =>
@@ -2323,6 +2374,16 @@ fun certify {executable, original, eval_terms,
                  holes = holes,
                  policy = Refute_Cert_Model.default_policy 10000,
                  deadline = deadline}
+            (* A value the certification view chose itself (a finite map's
+               unspecified base) may be what made the goal true. *)
+            val replay =
+              case replay of
+                  Refute_Cert_Model.DiscardedByWholeFormulaEval =>
+                    if #completed replay_sidecar then
+                      Refute_Cert_Model.NoCertificate
+                        "chosen completion evaluated true"
+                    else replay
+                | _ => replay
             fun trace_candidates () =
               let
                 val candidates = #candidate_trace replay_diagnostics
@@ -2366,7 +2427,8 @@ fun certify {executable, original, eval_terms,
                    Int.toString (#completion_attempts replay_diagnostics) ^
                    ", holes={" ^
                    String.concatWith ", " (map row tallies) ^ "}" ^
-                   ", dropped=" ^ Int.toString dropped)
+                   ", dropped=" ^ Int.toString dropped ^
+                   ", completed=" ^ Bool.toString (#completed replay_sidecar))
               end
             val _ = if Refute_Core.Private.enabled 2 then trace_attempts ()
               else ()

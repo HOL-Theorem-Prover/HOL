@@ -935,9 +935,7 @@ fun run_instance deadline started (config : Refute_Core.config)
     val real_frees = free_variables [original]
     val executable = not (Option.isSome (#qc_gate instance)) andalso
       #falsify mf andalso
-      not (List.exists (fn ty =>
-        MFH.is_codatatype ty orelse MFH.is_quot_type ty orelse
-        MFH.is_typedef ty) all_types)
+      List.all MFM.has_literal_values all_types
     val genuine_formula = MFM.genuine_means_genuine
       {got_all_mono_user_axioms = got_all_mono_user_axioms,
        no_poly_user_axioms = no_poly_user_axioms,

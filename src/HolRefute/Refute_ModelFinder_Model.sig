@@ -32,7 +32,10 @@ signature Refute_ModelFinder_Model = sig
      display : replay_hole_display,
      origin : replay_hole_origin}
 
-  type replay_sidecar = {holes : replay_hole list}
+  (* [completed]: the certification view chose a value for an unspecified
+     part of a binding itself (a finite map's base), so a model whose
+     replay evaluates true is kept uncertified, not dropped. *)
+  type replay_sidecar = {holes : replay_hole list, completed : bool}
 
   type reconstruction =
     {bindings : (term * term) list,
@@ -59,6 +62,7 @@ signature Refute_ModelFinder_Model = sig
   val register_frac_replay : ((term * term) -> term option) -> unit
   (* Installed by default (see Refute.sml), valid at every fmap instance. *)
   val register_fmap_display : unit -> unit
+  val has_literal_values : hol_type -> bool
   (* Installed by default (see Refute.sml).  Idempotent, like
      [register_fmap_display]; valid at every function type. *)
   val register_function_display : unit -> unit

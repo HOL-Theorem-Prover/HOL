@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Seventeen deliberate reaches outside the [Refute] signature.  One is a
+(* Eighteen deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -85,7 +85,10 @@ local open byteTheory in end
    [unboxed_binders] and [check_boxed_binders]), on for every problem the
    selftest preprocesses and read by the box invariant's tests: that no
    bound variable is left with an unboxed function type cannot be seen in a
-   verdict. *)
+   verdict.  The eighteenth is [Refute_ModelFinder_Model.certify], called
+   by "a map completed by replay that evaluates true keeps the model":
+   whether a value replay chose itself made the goal true depends on the
+   solver's model, which no goal fixes. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -6915,8 +6918,7 @@ val _ = mf_test "Hilbert choice is guarded by scope" (fn () =>
   end)
 
 val _ = mf_test "finite maps have models" (fn () =>
-  refute mf flookup_goal |> cex_where (fn c => is_genuine c andalso
-                                                uncertified c) andalso
+  refute mf flookup_goal |> genuine_certified andalso
   refute mf_wide ``FLOOKUP (fm : bool |-> bool) x = SOME v ==> x IN FDOM fm``
     == NoCounterexample andalso
   refute mf ``FLOOKUP (fm : bool # bool |-> num) (T,T) = SOME 5``
@@ -6936,6 +6938,78 @@ val _ = mf_test "finite maps have models" (fn () =>
                   Term.aconv (boolSyntax.rhs (Thm.concl thm)) recorded
                 end) (#evals c)
           | _ => false)))
+
+(* A finite map inside another value, or inside a finite map, replays as
+   a literal too. *)
+val _ = mf_test "finite maps reach replay" (fn () =>
+  List.all (fn goal => refute mf goal |> cex_where (certifies goal))
+    [``!(l : (num |-> num) list). l <> [] ==> FDOM (HD l) = {}``,
+     ``!(fm : num |-> (num |-> num)). FDOM fm = {}``] andalso
+  List.all (sound_and_solved o refute mf_short)
+    [``!(fm : num |-> num) k v. FLOOKUP (fm |+ (k, v)) k = SOME v``,
+     ``!(fm : num |-> (num |-> num)) k.
+         k IN FDOM fm ==> ?m. FLOOKUP fm k = SOME m``])
+
+(* Replay empties a map's unspecified base, a choice of its own when the
+   scope leaves keys out; over [bool] every key has a row, so it is not. *)
+val _ = mf_test "only a map with keys outside the scope is completed by replay"
+  (fn () =>
+    let
+      fun completions goal =
+        let
+          val (_, text) = capture 2 (fn () =>
+            refute (mf |> upd_quiet false) goal)
+        in
+          List.mapPartial (fn line =>
+            if String.isSubstring "Refute model replay attempts: " line
+            then SOME (String.isSubstring "completed=true" line)
+            else NONE) (String.tokens (fn c => c = #"\n") text)
+        end
+      fun all_are value goal =
+        case completions goal of
+            [] => false
+          | flags => List.all (fn flag => flag = value) flags
+    in
+      all_are false ``FLOOKUP (fm : bool |-> num) T = SOME 5`` andalso
+      all_are true flookup_goal
+    end)
+
+(* ['a] occurs in no type the scope sizes, ['b] only inside the map's
+   range: both are certified at as many values as the model has atoms. *)
+val _ = mf_test "type variables the scope leaves out are certified" (fn () =>
+  refute mf ``!(m : num |-> 'b list) (e : 'a). K (FLOOKUP m 0 = NONE) e``
+  |> genuine_certified)
+
+(* The certification view completes an unspecified map with [FEMPTY]; if
+   that choice makes the goal true, the model stays, uncertified.  Without
+   a completion the same replay refutes the model. *)
+val _ = test "a map completed by replay that evaluates true keeps the model"
+  (fn () =>
+    let
+      val m = ``m : num |-> num``
+      val cex =
+        {backend = "kodkod", substrate = "kodkod", certainty = Genuine,
+         bindings = [], evals = [], cert = NONE, scope = SOME [],
+         model = NONE, stats = []}
+      val model =
+        {bindings = [(m, ``FEMPTY : num |-> num``)], evals = [],
+         skolems = [], consts = [], types = [], codatatypes_ok = true}
+      fun certify completed =
+        Refute_ModelFinder_Model.certify
+          {executable = true, original = ``FLOOKUP ^m 0 = NONE``,
+           eval_terms = [], reconstruction = model, certification = model,
+           replay_sidecar = {holes = [], completed = completed},
+           replay_hints = [], cex = cex, sound = true,
+           genuine_means_genuine = true, reasons = [], deadline = NONE}
+    in
+      (case certify true of
+           Refute_ModelFinder_Model.Keep c => is_genuine c andalso
+                                              uncertified c
+         | Refute_ModelFinder_Model.Drop => false) andalso
+      (case certify false of
+           Refute_ModelFinder_Model.Drop => true
+         | Refute_ModelFinder_Model.Keep _ => false)
+    end)
 
 val _ = mf_test "finite-map application off the domain is unspecified"
   (fn () =>
