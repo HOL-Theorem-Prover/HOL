@@ -278,7 +278,7 @@ Proof
          \\ fs [DECIDE “~(m+n<n) ∧ ~(m+n<m:num)”])
   \\ srw_tac [] []
   \\ ‘LENGTH q' = LENGTH q’ suffices_by
-  (strip_tac THEN fs [] \\ match_mp_tac LIST_EQ
+  (strip_tac \\ fs [] \\ match_mp_tac LIST_EQ
          \\ fs [] \\ rpt strip_tac
          \\ first_x_assum (mp_tac o Q.SPEC ‘x’)
          \\ fs [])
