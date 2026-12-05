@@ -128,8 +128,8 @@ fun split_thm_name th =
                  end)
   end
 
-(* Persistence owns its decoder, attribute and dispatcher entirely within
-   src/simp; the split algorithms only supply rule validation. *)
+(* ThmSetData persists the rules and provides the attribute; splitLib
+   supplies rule validation. *)
 fun enable_split_attribute () =
   SplitData.initialize {validate=ignore o is_asm_split}
 val exclude_split = SplitData.exclude
