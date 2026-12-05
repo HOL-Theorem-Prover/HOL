@@ -213,8 +213,9 @@ fun unproved_conditions (context : MFH.mf_context) =
 
 (* [deviation from upstream] The reasons a model is only Potential because
    a constant's equations are circular (MFH.note_circular_definition),
-   because a constant was sent with nothing to constrain it
-   (Refute_ModelFinder_Preproc), or because its user clauses may not cover
+   because a constant was sent with nothing to constrain it, or because a
+   definition's variable is boxed and misses values (both
+   Refute_ModelFinder_Preproc), or because its user clauses may not cover
    it (MFH.note_uncovered_clauses). *)
 fun underdetermined_reasons (context : MFH.mf_context) =
   map (fn constant => "equations of " ^ Parse.term_to_string constant ^
@@ -225,7 +226,12 @@ fun underdetermined_reasons (context : MFH.mf_context) =
     (rev (!(#unsent_constants context))) @
   map (fn {Name, ...} => "the user clauses of " ^ Name ^
                          " may not cover all its arguments")
-    (rev (!(#uncovered_constants context)))
+    (rev (!(#uncovered_constants context))) @
+  map (fn variable =>
+         "definition variable " ^ Parse.term_to_string variable ^
+         " is boxed and misses values of its slot: its definition leaves" ^
+         " the constant unconstrained there")
+    (rev (!(#boxed_definition_variables context)))
 
 fun none_true assignments =
   List.all (fn (_, value) => value <> SOME true) assignments
@@ -1035,9 +1041,9 @@ fun run_instance deadline started (config : Refute_Core.config)
            rel_table = #rel_table extension,
            bounds = bounds}
         (* [deviation from upstream] A constant whose equations do not
-           determine it (Refute_ModelFinder_HOL.note_circular_definition)
-           is free in the problem, so even a sound problem's model is only
-           Potential. *)
+           determine it (Refute_ModelFinder_HOL.note_circular_definition),
+           or determine it only on box atoms, is free in the problem, so
+           even a sound problem's model is only Potential. *)
         val underdetermined = underdetermined_reasons context
         val sound = not (#unsound extension) andalso null underdetermined
         val scope_has_codatatype =
@@ -1268,8 +1274,9 @@ fun run_instance deadline started (config : Refute_Core.config)
                        certification got stuck), so it is always reported,
                        never discarded for want of potential budget.  The
                        exception is a problem where a constant's equations
-                       are circular, its user clauses may not cover it, or
-                       it is sent with nothing to constrain it: that
+                       are circular, its user clauses may not cover it,
+                       it is sent with nothing to constrain it, or a
+                       definition's boxed variable misses values: that
                        constant is free, so its
                        uncertified models may be spurious and each spends
                        a [max_potential] slot, or is dropped when none is

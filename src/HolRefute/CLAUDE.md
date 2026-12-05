@@ -113,9 +113,10 @@ repository.
   92c24de7e, which did it as a budget.  `max_potential` bounds models whose
   *encoding* is unsound: those of liberal problems, and those of a problem
   where a constant's equations are circular (they leave it free), its
-  user clauses may not cover it, or it is sent with no definition,
-  specification or axiom, which
-  are Potential unless replay certifies them.  Every other model of a
+  user clauses may not cover it, it is sent with no definition,
+  specification or axiom, or a definition's boxed variable misses values
+  of its slot, which are Potential unless replay certifies them.  Every
+  other model of a
   sound problem is charged to `max_genuine` (QuasiGenuine spends neither).
 - Substrate selection: `Auto` falls through inapplicable substrates
   (NativeSML, then Compute); an explicitly selected substrate never falls

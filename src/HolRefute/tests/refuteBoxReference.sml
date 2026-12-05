@@ -176,7 +176,7 @@ struct
                polarity = Util.Neut orelse
                positive_existential polarity existential then
               MFH.box_type context MFH.InFunLHS old_ty
-            else old_ty
+            else MFH.box_type context MFH.InConstrArg old_ty
           val (variable', body', environment') =
             rebind environment variable new_ty body
           val transformed = recurse environment' polarity body'
@@ -327,7 +327,7 @@ struct
                    MFH.box_type context MFH.InPair variable_ty
                  else if MFH.is_fun_type variable_ty then
                    MFH.box_type context MFH.InFunLHS variable_ty
-                 else variable_ty)
+                 else MFH.box_type context MFH.InConstrArg variable_ty)
                 body
           in
             Term.mk_abs (variable', recurse environment' Util.Neut body')
@@ -356,7 +356,11 @@ struct
                      if def andalso
                         not (List.exists (Term.aconv candidate) shared)
                         andalso MFN.is_reserved_name name
-                     then candidate
+                     then
+                       if MFH.is_pair_type ty then
+                         Term.mk_var
+                           (name, MFH.box_type context MFH.InConstrArg ty)
+                       else candidate
                      else
                        Term.mk_var (name, MFH.box_type context MFH.InExpr ty)
                    end)

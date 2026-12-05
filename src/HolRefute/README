@@ -87,11 +87,14 @@ Verdicts and trust
   not.  A constant some sent axiom mentions is taken to be constrained by
   its axioms alone: one that also has a specification HOL did not store
   would get through.  Models are Potential too when user clauses sent for
-  a constant may not cover it (`refute_simp` below).  `max_potential`
-  bounds models of the unsound liberal problem and the uncertified models
-  of these three kinds.  Of the other models of a sound problem, a
-  Genuine one spends a `max_genuine` slot and a QuasiGenuine one is
-  reported without spending either budget.
+  a constant may not cover it (`refute_simp` below), and those of a
+  problem where a definition's variable is boxed at a type that misses
+  values of the defined constant's argument (only under a `boxes`
+  setting): the definition leaves the constant unconstrained on those
+  values.  `max_potential` bounds models of the unsound liberal problem
+  and the uncertified models of these four kinds.  Of the other models of
+  a sound problem, a Genuine one spends a `max_genuine` slot and a
+  QuasiGenuine one is reported without spending either budget.
   3948a7bed, 2db19131b and 92c24de7e required a certificate and were
   reverted.
 * A polymorphic goal never earns `NoCounterexample` on any engine; a

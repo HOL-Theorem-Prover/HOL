@@ -329,6 +329,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      (* the constants whose user clauses may not cover all their
         arguments *)
      uncovered_constants : KernelSig.kernelname list ref,
+     (* the definitions' variables whose box misses values of the slot they
+        are bound at (Refute_ModelFinder_Preproc) *)
+     boxed_definition_variables : term list ref,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
@@ -6544,7 +6547,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   val eta_counts = new_sharing_counts ()
 
   (* The box invariant: after preprocessing no
-     bound variable has a function type that is not boxed.  The pass over
+     bound variable has a function type that is not boxed, alone or inside
+     a pair.  The pass over
      the preprocessed terms counts the binders it looks at ([checked], each
      distinct abstraction of a term once) and those that break the rule
      ([unboxed]); with [strict_binder_check] set, as the selftests do, a
@@ -6615,7 +6619,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                let val (variable, body) = Term.dest_abs candidate
                in
                  binder_checked := !binder_checked + 1;
-                 if is_fun_type (Term.type_of variable) then
+                 if List.exists is_fun_type
+                      (factor_types (Term.type_of variable)) then
                    found := variable :: !found
                  else ();
                  walk body
@@ -8295,6 +8300,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        foreign_clauses = foreign_clauses,
        unsent_constants = ref [],
        uncovered_constants = ref [],
+       boxed_definition_variables = ref [],
        choice_empty_cache = ref (Redblackmap.mkDict Term.compare),
        choice_predicate_attempts = ref 0,
        prefix_origins = ref [],

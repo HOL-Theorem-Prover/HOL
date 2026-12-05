@@ -2356,6 +2356,37 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       fun is_wide_tuple ty =
         MFH.is_pair_type ty andalso
         length (MFH.factor_types ty) > Refute_Forl.max_arity 2
+      (* A pair binder keeps its functions boxed as a constructor argument
+         does.  A definition's quantifiers carry no guard, so a definition's
+         variable whose type misses values of the defined constant's
+         argument box (the two positions differ under a [boxes] setting)
+         leaves the constant free there: it is recorded, and a model of the
+         problem is at most Potential (Refute_ModelFinder's
+         [underdetermined_reasons]). *)
+      fun covers (var_ty, slot_ty) =
+        var_ty = slot_ty orelse
+        (MFH.is_pair_type var_ty andalso
+         (MFH.is_pair_type slot_ty orelse MFH.is_pairbox_type slot_ty) andalso
+         let
+           val (l1, r1) = pairSyntax.dest_prod var_ty
+           val (l2, r2) =
+             if MFH.is_pair_type slot_ty then pairSyntax.dest_prod slot_ty
+             else
+               let val args = MFH.boxed_type_args slot_ty
+               in (hd args, List.nth (args, 1)) end
+         in covers (l1, l2) andalso covers (r1, r2) end)
+      fun box_pair_binder def_binder variable ty =
+        let
+          val boxed = MFH.box_type context MFH.InConstrArg ty
+          val noted = #boxed_definition_variables context
+        in
+          if def_binder andalso boxed <> ty andalso
+             not (covers (boxed, MFH.box_type context MFH.InFunLHS ty))
+             andalso not (List.exists (Term.aconv variable) (!noted))
+          then noted := variable :: !noted
+          else ();
+          boxed
+        end
       fun type_size ty =
         if Type.is_vartype ty then 1
         else 1 + List.foldl (op +) 0
@@ -2395,7 +2426,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
              its polarity: a universal over a box below its exact card keeps
              the incomplete-type guard of [choose_reps_in_nut].  Other types
              keep the polarity rule: a boxed pair-typed universal is one box
-             atom that is never split. *)
+             atom that is never split.  Otherwise a pair stays flat, with
+             the functions inside it boxed. *)
           val new_ty =
             (* a wide tuple is boxed (see [is_wide_tuple]) *)
             if is_wide_tuple old_ty then
@@ -2403,7 +2435,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
             else if MFH.is_fun_type old_ty orelse
                boxes_by_polarity polarity existential then
               MFH.box_type context MFH.InFunLHS old_ty
-            else old_ty
+            else box_pair_binder def variable old_ty
           val (variable', body', environment') =
             rebind environment variable new_ty body
           val transformed = recurse environment' polarity body'
@@ -2576,7 +2608,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         else if Term.is_abs candidate then
           let
             val (variable, body) = Term.dest_abs candidate
-            (* A function-typed lambda binder is boxed like a quantifier's. *)
+            (* A lambda binder is boxed like a quantifier's. *)
             val variable_ty = Term.type_of variable
             val (variable', body', environment') =
               rebind environment variable
@@ -2585,7 +2617,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                    MFH.box_type context MFH.InPair variable_ty
                  else if MFH.is_fun_type variable_ty then
                    MFH.box_type context MFH.InFunLHS variable_ty
-                 else variable_ty)
+                 else MFH.box_type context MFH.InConstrArg variable_ty)
                 body
           in
             Term.mk_abs (variable', recurse environment' Util.Neut body')
@@ -2622,13 +2654,17 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                         unconstrained on that list.  Unboxed, it ranges over
                         every value of its type, and where the body needs a
                         box the coercion builds it, unknown when it is not
-                        in the scope.  A user-named one is the goal's own,
-                        brought in by specialization or an eval term, and no
-                        definition quantifies it. *)
+                        in the scope.  A function inside a pair is boxed (see
+                        [box_pair_binder]).  A user-named one is the goal's
+                        own, brought in by specialization or an eval term,
+                        and no definition quantifies it. *)
                      if def andalso
                         not (List.exists (Term.aconv candidate) shared)
                         andalso not (is_user_free candidate)
-                     then candidate
+                     then
+                       if MFH.is_pair_type ty then
+                         Term.mk_var (name, box_pair_binder true candidate ty)
+                       else candidate
                      else
                        Term.mk_var (name, MFH.box_type context MFH.InExpr ty)
                    end)

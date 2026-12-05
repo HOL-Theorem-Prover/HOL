@@ -4970,6 +4970,85 @@ val _ = mf_test "only sent equations close a definition cycle" (fn () =>
          not (List.exists (circular_reason "zoo_cyc_alias") cexs)
      | _ => false))
 
+(* A pair binder of a quantifier, a lambda or a definition stays flat with
+   each function in it boxed: at card 5, flat with [num -> num] and
+   [num -> num -> num] unboxed, it has 31 columns.  [UNCURRY]'s definition
+   binds the pair of the first goal, [MAP]'s the second's; a universal
+   under an implication's premise is not Skolemized.  The true goals over a
+   pair holding a function of capped domain have no sound model. *)
+local
+  val c5 = mf |> upd_card [(NONE, [5])]
+  val c2 = mf_short |> upd_card [(NONE, [2])]
+in
+val _ = mf_test "a pair binder holding functions keeps them boxed" (fn () =>
+  genuine_certified (refute c5
+    ``!(f : num -> num) (h : num -> num -> num) (n : num).
+        UNCURRY (\a (b, c). a c = b c c) (f, h, n)``) andalso
+  genuine_certified (refute c5
+    ``MAP (\p : (num -> bool) # num. FST p (SND p)) l = MAP (\p. T) l``)
+  andalso
+  genuine_certified (refute c5
+    ``!(p : (num -> num) # (num -> num -> num) # num).
+        FST p (SND (SND p)) = 0``) andalso
+  genuine_certified
+    (refute mf ``(\p : (num -> bool) # num. FST p 0) = (\p. T)``) andalso
+  genuine_certified (refute c5
+    ``(!(p : (num -> num) # (num -> num -> num) # num).
+         FST p (SND (SND p)) = FST p (SND (SND p))) ==> F``) andalso
+  List.all (no_sound_model c2)
+    [``(!(p : (num -> bool) # num). FST p (SND p)) ==> F``,
+     ``(((\n. n = 0 \/ n = 1), 0n) : (num -> bool) # num) <> ((\n. T), 0)``,
+     ``UNCURRY (\(f : num -> bool) n. f n) ((\n. n = 0 \/ n = 1), 2) = F``,
+     ``MAP (\p : (num -> bool) # num. FST p 0)
+          [((\n. n = 0 \/ n = 1), 0); ((\n. T), 1)] <>
+       MAP (\p. T) [((\n. n = 0 \/ n = 1), 0); ((\n. T), 1)]``])
+end
+
+(* With the curried function and its pair unboxed by [upd_box], a
+   definition's pair variable, boxed as a constructor argument, holds the
+   function's range boxed while the defined constant's argument keeps it
+   raw: the variable misses argument values, where the definition says
+   nothing.  A true goal gets no sound model, and through a lazy list,
+   where no replay runs, its model is Potential and names the variable; a
+   false goal is certified.  The setting leaves function binders unboxed on
+   purpose, so the binder check is off for these calls. *)
+local
+  val _ = TotalDefn.Define
+    `rf_cur_pair (p : (bool -> bool -> bool) # num) =
+       if SND p = 0 then FST p T T else rf_cur_pair (FST p, SND p - 1)`
+  val partial =
+    mf_short
+    |> upd_box [(SOME ``:bool -> bool -> bool``, SOME false),
+                (SOME ``:(bool -> bool -> bool) # num``, SOME false),
+                (NONE, NONE)]
+    |> upd_card [(NONE, [2])]
+  fun unchecked f =
+    let val strict = !Refute_ModelFinder_HOL.strict_binder_check
+    in
+      Portable.finally
+        (fn () => Refute_ModelFinder_HOL.strict_binder_check := strict)
+        (fn () => (Refute_ModelFinder_HOL.strict_binder_check := false;
+                   f ())) ()
+    end
+  fun boxed_reason (c : counterexample) =
+    case #certainty c of
+        Potential reasons =>
+          List.exists (String.isPrefix "definition variable p is boxed")
+            reasons andalso
+          not (List.exists (String.isSubstring "liberal") reasons)
+      | _ => false
+in
+val _ = mf_test "a definition's boxed variable that misses values is recorded"
+  (fn () => unchecked (fn () =>
+    no_sound_model partial
+      ``!(g : bool -> bool -> bool). rf_cur_pair (g, 0) = g T T`` andalso
+    cex_where boxed_reason (refute partial
+      ``!(g : bool -> bool -> bool) (l : num llist).
+          rf_cur_pair (g, 0) = g T T \/ LHD l = SOME 0``) andalso
+    genuine_certified (refute partial
+      ``!(g : bool -> bool -> bool). rf_cur_pair (g, 0) = g F T``)))
+end
+
 (* A registered induction theorem exempts a constant's own circular
    equations, and those refuteTheory ships, but not a circular user clause
    such as [zz_circ_f n = zz_circ_f (n - 1)]: it leaves [zz_circ_f] free.
@@ -6240,7 +6319,9 @@ in
       in
         raises andalso length (MFHb.unboxed_binders unboxed) = 1 andalso
         null (MFHb.unboxed_binders boxed) andalso
-        (MFHb.check_boxed_binders [boxed]; true)
+        (MFHb.check_boxed_binders [boxed]; true) andalso
+        length (MFHb.unboxed_binders ``\(p : (num -> num) # num). T``) = 1
+        andalso null (MFHb.unboxed_binders ``\(l : (num -> num) list). T``)
       end)
 
   (* [WFREC]'s clause closes over a variable of function type whose
@@ -6282,7 +6363,8 @@ in
 
   (* A closed stand-in over a pair with a function component: its coercion
      projects the pair, and late closure reduces the projections with the
-     redexes. *)
+     redexes.  [RESTRICT]'s own pair variables keep their higher-order
+     functions boxed, so nothing coerces them. *)
   val rf_pair_call_def = TotalDefn.Define
     `rf_pair_call (v : num -> (((num -> bool) -> bool) # num)) l =
        EVERY (\x. FST (v x) (\n. n = 0)) l`
@@ -6306,6 +6388,14 @@ in
          ``?r h. WFREC (r : (((num -> bool) -> bool) # (num # num)) ->
                           (((num -> bool) -> bool) # (num # num)) -> bool) h
                  ((\g. g 0), (0n, 0n)) = 1n``,
+         ``?r h. WFREC (r : ((((bool -> bool) -> bool) -> bool) # num) ->
+                          ((((bool -> bool) -> bool) -> bool) # num) -> bool)
+                   h ((\k. k (\b. T)), 0n) = 1n``,
+         ``?r h. WFREC
+                   (r : (((((num -> bool) -> bool) # num) -> bool) # num) ->
+                        (((((num -> bool) -> bool) # num) -> bool) # num) ->
+                        bool)
+                   h ((\q. FST q (\n. T)), 0n) = 1n``,
          ``?v. rf_order3_pair_call v [0n]``,
          ``?v. rf_pairfnpair_call v [0n]``,
          ``?v. rf_pair_call v [0n]``])
