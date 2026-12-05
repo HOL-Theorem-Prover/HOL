@@ -6522,9 +6522,13 @@ val _ = mf_test "a negated refute_simp clause keys on its head constant"
    clauses sent for the constant at its type count: a catch-all clause at
    [bool] leaves [zz_uc_p] capped at [one], a user [refute_psimp]
    restating a shipped [refute_simp] clause of [LHD] caps nothing, and
-   neither does a user clause for [LHD] at another type.  A variable
-   clause naming its own constant covers nothing, and a [refute_psimp]
-   set standing in for a specification is capped as a [refute_simp] set
+   neither does a user clause for [LHD] at another type.  A set mixing
+   variable and patterned clauses is capped whatever its variable clause
+   says: [zz_uc_m n = zz_uc_m n] names the constant itself, and
+   [zz_uc_f n = zz_uc_g n] reaches it through [zz_uc_g]'s clauses.  A
+   frac carrier's helper is capped also for variable clauses alone, which
+   the circularity check does not reach, and a [refute_psimp] set
+   standing in for a specification is capped as a [refute_simp] set
    is. *)
 local
   val _ = new_type ("zz_uc_q", 0)
@@ -6534,6 +6538,7 @@ local
   val _ = new_definition ("zz_uc_plus_def",
     ``zz_uc_plus (x : frac) (y : frac) = if zz_uc_h 0 x then x else y``)
   val step = prove (``!n x. ~zz_uc_h (SUC n) x``, simp [zz_uc_h_def])
+  val h_refl = prove (``!n x. zz_uc_h n x = zz_uc_h n x``, simp [])
   val zz_uc_p_def = new_definition ("zz_uc_p_def",
     ``zz_uc_p (n : num) (x : 'a) = (n = 0)``)
   val at_bool = prove (``!n (x : bool). zz_uc_p n x = (n = 0)``,
@@ -6546,6 +6551,15 @@ local
     ``zz_uc_m (n : num) = (n = 0)``)
   val m_refl = prove (``!n. zz_uc_m n = zz_uc_m n``, simp [])
   val m_step = prove (``!n. ~zz_uc_m (SUC n)``, simp [zz_uc_m_def])
+  val zz_uc_f_def = new_definition ("zz_uc_f_def",
+    ``zz_uc_f (n : num) = (n = 0)``)
+  val zz_uc_g_def = new_definition ("zz_uc_g_def",
+    ``zz_uc_g (n : num) = (n = 0)``)
+  val cycle =
+    [prove (``!n. zz_uc_f n = zz_uc_g n``, simp [zz_uc_f_def, zz_uc_g_def]),
+     prove (``!n. ~zz_uc_f (SUC n)``, simp [zz_uc_f_def]),
+     prove (``!n. zz_uc_g n = zz_uc_f n``, simp [zz_uc_f_def, zz_uc_g_def]),
+     prove (``!n. ~zz_uc_g (SUC n)``, simp [zz_uc_g_def])]
   val r_spec = new_specification ("zz_uc_r_spec", ["zz_uc_r"],
     prove (``?f. !n. ~f (SUC n : num)``, qexists_tac `\n. F` >> simp []))
   fun with_set set clauses f =
@@ -6571,15 +6585,20 @@ in
               [{original = {Thy = current_theory (), Name = "zz_uc_add"},
                 replacement =
                   {Thy = current_theory (), Name = "zz_uc_plus"}}]};
-         with_set Refute_Core.refute_simp [step] (fn () =>
-           refute card2 ``!a b : zz_uc_q. zz_uc_add a b = a``
-           |> cex_where (uncovered "zz_uc_h")))) andalso
+         List.all (fn clauses =>
+           with_set Refute_Core.refute_simp clauses (fn () =>
+             refute card2 ``!a b : zz_uc_q. zz_uc_add a b = a``
+             |> cex_where (uncovered "zz_uc_h")))
+           [[step], [h_refl]])) andalso
       with_set Refute_Core.refute_simp [at_bool, at_one] (fn () =>
         refute card2 ``zz_uc_p 0 () \/ ^lhd_goal``
         |> cex_where (uncovered "zz_uc_p")) andalso
       with_set Refute_Core.refute_simp [m_refl, m_step] (fn () =>
         refute card2 ``zz_uc_m 0 \/ ^lhd_goal``
         |> cex_where (uncovered "zz_uc_m")) andalso
+      with_set Refute_Core.refute_simp cycle (fn () =>
+        refute card2 ``zz_uc_f 0 \/ ^lhd_goal``
+        |> cex_where (uncovered "zz_uc_f")) andalso
       with_set Refute_Core.refute_psimp [r_spec] (fn () =>
         refute card2 ``zz_uc_r 0 \/ ^lhd_goal``
         |> cex_where (uncovered "zz_uc_r")) andalso

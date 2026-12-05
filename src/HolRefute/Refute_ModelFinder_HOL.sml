@@ -2488,20 +2488,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     then equations
     else (underdetermined := constant :: !underdetermined; equations)
 
-  fun term_mentions_const constant term =
-    List.exists (fn candidate =>
-      (Term.is_const candidate orelse Term.is_var candidate) andalso
-      same_key (original_const_key candidate)
-        (original_const_key constant)
-      handle HOL_ERR _ => false)
-      (HolKernel.find_terms (fn candidate =>
-         Term.is_const candidate orelse Term.is_var candidate) term)
-
-  (* User clauses replace the definition, so unless one of them takes only
-     distinct variables and defines the constant without naming it they may
-     leave the constant free on the arguments their patterns miss (a set of
-     variable clauses alone is note_circular_definition's).  An interim cap
-     until an uncovered argument is encoded as unknown. *)
+  (* User clauses replace the definition, so a set of them with a clause
+     not over distinct variables may leave the constant free on the
+     arguments its patterns miss.  A set of variable clauses alone is
+     note_circular_definition's, except for a constant retyped to a frac
+     carrier, which that check does not reach.  An interim cap until an
+     uncovered argument is encoded as unknown. *)
   fun note_uncovered_clauses ({uncovered_constants, ...} : mf_context)
         foreign constant entries =
     let
@@ -2510,13 +2502,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     in
       if List.exists (fn (entry, _) => List.exists (Term.aconv entry) foreign)
            entries andalso
-         not (List.all is_variable_equation equations) andalso
-         not (List.exists (fn equation =>
-                is_variable_equation equation andalso
-                not (term_mentions_const constant
-                       (boolSyntax.rhs (#2 (boolSyntax.strip_forall
-                                              equation)))))
-              equations) andalso
+         (not (Term.is_const constant) orelse
+          not (List.all is_variable_equation equations)) andalso
          not (List.exists (same_key key) (!uncovered_constants))
       then uncovered_constants := key :: !uncovered_constants
       else ();
@@ -2549,6 +2536,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                    psimps)
       | simps =>
           note_uncovered_clauses context (#1 foreign_clauses) constant simps)
+
+  fun term_mentions_const constant term =
+    List.exists (fn candidate =>
+      (Term.is_const candidate orelse Term.is_var candidate) andalso
+      same_key (original_const_key candidate)
+        (original_const_key constant)
+      handle HOL_ERR _ => false)
+      (HolKernel.find_terms (fn candidate =>
+         Term.is_const candidate orelse Term.is_var candidate) term)
 
   type intro_triple =
     {variables : term list, side : term list,
