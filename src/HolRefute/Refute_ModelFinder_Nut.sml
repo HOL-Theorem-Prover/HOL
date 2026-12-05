@@ -59,8 +59,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
 
   (* [SignedLess] is the signed order at a value-list carrier *)
   datatype op2 =
-    All | Exist | Or | And | Less | SignedLess | DefEq | Eq | Triad |
-    Composition | Apply | Lambda
+    All | Exist | Or | And | Less | SignedLess | DefEq | Eq | ExactEq |
+    Triad | Composition | Apply | Lambda
 
   datatype op3 = Let | If
 
@@ -142,6 +142,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     | string_for_op2 SignedLess = "SignedLess"
     | string_for_op2 DefEq = "DefEq"
     | string_for_op2 Eq = "Eq"
+    | string_for_op2 ExactEq = "ExactEq"
     | string_for_op2 Triad = "Triad"
     | string_for_op2 Composition = "Composition"
     | string_for_op2 Apply = "Apply"
@@ -1548,7 +1549,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       case operator of
           All => 0 | Exist => 1 | Or => 2 | And => 3 | Less => 4
         | SignedLess => 5 | DefEq => 6 | Eq => 7 | Triad => 8
-        | Composition => 9 | Apply => 10 | Lambda => 11
+        | Composition => 9 | Apply => 10 | Lambda => 11 | ExactEq => 12
 
     fun op3_rank Let = 0
       | op3_rank If = 1
@@ -2192,8 +2193,16 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                       | (false, true) => hybrid_case second'
                       | (false, false) => non_opt_case ()
                   else
+                    (* On a codatatype, one atom none of whose unfolding
+                       is inexact ([exact_common_for] in the Kodkod
+                       translation). *)
                     let val positive =
-                      Cst (False, ty, MFR.Formula Util.Pos)
+                      case MFS.data_type_spec (#data_types scope)
+                             (type_of first) of
+                          SOME {co = true, ...} =>
+                            Op2 (ExactEq, ty, MFR.Formula Util.Pos,
+                                 first', second')
+                        | _ => Cst (False, ty, MFR.Formula Util.Pos)
                     in
                       if polarity = Util.Neut then
                         triad positive (gsub definition Util.Neg candidate)

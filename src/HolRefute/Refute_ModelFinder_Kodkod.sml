@@ -1743,7 +1743,53 @@ fun signed_word_value width integer =
       KK.Sub (integer, KK.Num (2 * half)), integer)
   end
 
-fun kodkod_formula_from_nut offsets
+(* Positive [=] on a codatatype the scope leaves inconcrete: [common], the
+   atom both sides denote, holds one value when no atom reached from it
+   through the type's own fields is built by an inexact constructor, one
+   with a field that is neither the type itself nor a single-valued atom
+   (not a function, pair, box or data type).  Such an atom has one
+   unfolding, so a Tau loop of an itree has a sound model; a Vis loop over
+   [num] answers does not. *)
+fun exact_common_for
+      (kk as {kk_some, kk_join, kk_reflexive_closure, kk_union,
+              kk_difference, ...} : kodkod_constrs)
+      relation_table data_types ty common =
+  case MFS.data_type_spec data_types ty of
+      SOME {deep = true, constrs, ...} =>
+        let
+          fun is_self field_ty = Util.same_type field_ty ty
+          fun is_single_valued field_ty =
+            not (MFH.is_fun_type field_ty orelse
+                 MFH.is_pair_type field_ty orelse
+                 MFH.is_funbox_type field_ty orelse
+                 MFH.is_pairbox_type field_ty orelse
+                 Option.isSome (MFS.data_type_spec data_types field_ty))
+          val (exact, inexact) =
+            List.partition (fn const =>
+              List.all (fn field_ty =>
+                is_self field_ty orelse is_single_valued field_ty)
+                (MFH.constructor_arg_types const))
+              (map #const constrs)
+          val steps = List.mapPartial (fn ((_, step), target_ty) =>
+            if is_self target_ty then SOME step else NONE)
+            (maps (nfa_transitions_for_sel kk relation_table data_types)
+              (maps selector_names exact))
+          val inexact_atoms =
+            map (discriminator_rel_expr relation_table) inexact
+        in
+          if null inexact_atoms then kk_some common
+          else
+            let val bad = Util.fold1 kk_union inexact_atoms
+            in
+              kk_some (kk_difference common
+                (if null steps then bad
+                 else kk_join (kk_reflexive_closure
+                   (Util.fold1 kk_union steps)) bad))
+            end
+        end
+    | _ => KK.False
+
+fun kodkod_formula_from_nut offsets exact_common
       (kk as {kk_all, kk_exist, kk_formula_let, kk_formula_if, kk_or,
               kk_not, kk_iff, kk_implies, kk_and, kk_subset, kk_rel_eq, kk_no,
               kk_lone, kk_some, kk_rel_let, kk_rel_if, kk_union,
@@ -1854,6 +1900,9 @@ fun kodkod_formula_from_nut offsets
                               kk_subset (to_rep minimum_rep first)
                                 (to_rep minimum_rep second)
                           end)
+               | MFNT.Op2 (MFNT.ExactEq, _, _, first, second) =>
+                   exact_common (MFNT.type_of first)
+                     (kk_intersect (to_r first) (to_r second))
                | MFNT.Op2 (MFNT.Eq, _, _, first, second) =>
                    (case MFR.min_rep (MFNT.rep_of first)
                           (MFNT.rep_of second) of
@@ -3061,7 +3110,8 @@ fun atom_equation_for_nut offsets kk (nut, atom) =
     val equation = MFNT.Op2
       (MFNT.DefEq, Type.bool, MFR.Formula Util.Pos, dummy, nut)
   in
-    case kodkod_formula_from_nut offsets kk equation of
+    case kodkod_formula_from_nut offsets (fn _ => fn _ => KK.False) kk
+           equation of
         KK.RelEq (KK.RelReg _, relation) =>
           SOME (KK.RelEq (KK.Atom atom, relation))
       | _ => raise Util.BAD
@@ -3507,8 +3557,10 @@ fun assemble_variant_in
     val nondef_us = map (MFNT.rename_vars_in_nut pool rel_table) nondef_us
     val need_us = map (MFNT.rename_vars_in_nut pool rel_table) need_us
     val _ = Util.count_stage "variant formula"
-    val def_fs = map (kodkod_formula_from_nut offsets kk) def_us
-    val nondef_fs = map (kodkod_formula_from_nut offsets kk) nondef_us
+    val to_formula = kodkod_formula_from_nut offsets
+      (exact_common_for kk rel_table data_types) kk
+    val def_fs = map to_formula def_us
+    val nondef_fs = map to_formula nondef_us
     val formula = List.foldl (fn (formula, result) =>
       MFP.s_and result formula) KK.True (def_fs @ nondef_fs)
     val _ =

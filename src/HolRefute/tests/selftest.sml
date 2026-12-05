@@ -5728,6 +5728,51 @@ in
          | _ => false))
 end
 
+(* A [Vis] continuation over [num] makes [itreeTau] inconcrete: a [Vis]
+   atom stands for every continuation agreeing on the scope's numbers.
+   Positive [=] on it reads as one atom whose unfolding meets no such
+   constructor, so a [Tau] loop has a Genuine model and a [Vis] loop over
+   [num] answers does not.  Each true goal puts two values that differ only
+   past the scope's numbers (9) on one atom, at a [Ret] payload or behind
+   two [Tau]s. *)
+local
+  val _ = Define `
+    (zz_exact_closure 0 = itreeTau$Tau (itreeTau$Tau (itreeTau$Vis F
+       (\a:num. if a < 9 then itreeTau$Ret 0 else itreeTau$Ret 1)))
+       : (num, bool, num) itreeTau$itree) /\
+    (zz_exact_closure (SUC n) =
+       itreeTau$Tau (itreeTau$Tau (itreeTau$Vis F (\a. itreeTau$Ret 0))))`
+  val _ = Define `
+    (zz_exact_box 0 = itreeTau$Ret (\a:num. a < 9)
+       : (num, bool, num -> bool) itreeTau$itree) /\
+    (zz_exact_box (SUC n) = itreeTau$Ret (\a. T))`
+  val at_card_2 = upd_card [(NONE, [2])] mf
+  val wide = mf_wide |> upd_timeout 20.0
+  fun sound outcome =
+    never_genuine outcome andalso (potential outcome orelse solver_ran outcome)
+  val some_genuine = not o never_genuine
+in
+  val _ = mf_test "an exact atom of an inconcrete codatatype is one value"
+    (fn () =>
+      List.all (fn config => some_genuine (refute config
+          ``!t : (num, bool, num) itreeTau$itree. t <> itreeTau$Tau t``))
+        [wide, upd_card [(NONE, [1])] mf, at_card_2] andalso
+      List.all (some_genuine o refute wide)
+        [``!t : (num, bool, num) itreeTau$itree.
+             t <> itreeTau$Tau (itreeTau$Tau t)``,
+         ``!r (t : (num, bool, num) itreeTau$itree) u.
+             t = itreeTau$Tau t /\ u = itreeTau$Ret r ==> t = u``,
+         ``!e (t : (bool, bool, num) itreeTau$itree).
+             t <> itreeTau$Vis e (\a. t)``] andalso
+      List.all (fn config =>
+        List.all (sound o refute config)
+          [``zz_exact_closure 0 <> zz_exact_closure 1``,
+           ``zz_exact_box 0 <> zz_exact_box 1``])
+        [wide, at_card_2] andalso
+      sound (refute (wide |> upd_box [(NONE, SOME false)])
+        ``zz_exact_box 0 <> zz_exact_box 1``))
+end
+
 (* [abs] is a typedef's constructor and [rep] its selector, so the
    membership axiom alone makes each atom a value of the type; the inverse
    axioms are not sent (README, "Encodings").  Over an exact and an inexact
