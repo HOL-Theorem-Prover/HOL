@@ -161,13 +161,13 @@ exception Trivial
 
 (*build the clause/chain list *)
 fun parseTrace cl sva nr fname solver vc clauseth lfn proof =
-    let
-        val fin = sat_fileopen (if isSome proof then valOf proof
-                                else fname^"."^(getSolverName solver)^".proof")
-        val id = readTrace lfn cl sva vc clauseth fin 0
-        val _ = sat_fileclose fin
-     in SOME id end
-handle Io _ => NONE
+    let val path = case proof of
+                       SOME path => path
+                     | NONE => fname ^ "." ^ getSolverName solver ^ ".proof"
+    in SOME (dimacsTools.bracket_file (fn () => sat_fileopen path)
+               sat_fileclose (fn fin =>
+                 readTrace lfn cl sva vc clauseth fin 0)) end
+handle e as Io _ => if dimacsTools.is_interrupt e then raise e else NONE
 
 (*
 nr: number of root clauses
