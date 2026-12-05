@@ -86,7 +86,7 @@ sig
               term_ord : term * term -> order,
               relation : term * (term -> thm)} -> conv}
 
-  datatype reducer = REDUCER of {
+  type plain_reducer = {
          name : string option,
          initial: context,
          addcontext : context * thm list -> context,
@@ -96,6 +96,8 @@ sig
                  stack:term list,
                  relation : (term * (term -> thm))} -> conv
        }
+
+  datatype reducer = REDUCER of plain_reducer
     | CONTEXT_REDUCER of reducer_context_data
     | CONFIG_REDUCER of reducer_config_data
 
