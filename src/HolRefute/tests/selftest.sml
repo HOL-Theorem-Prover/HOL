@@ -1411,7 +1411,7 @@ val _ = test "a backend stopping at its own deadline reports it timed out"
    after it: this one waits 3 s off its 10 s clock, which moves its
    deadline by the wait, then runs until its limit interrupts it.  The
    limit is long enough that a slow machine reaches the wait before the
-   clock runs out. *)
+   clock runs out.  The wait is measured, since a sleep can end early. *)
 val _ = test "a backend's clock stops while it waits, and runs out after"
   (fn () =>
   let
@@ -1424,14 +1424,16 @@ val _ = test "a backend's clock stops while it waits, and runs out after"
           Refute_Core.search_context_for default_config "selftest-off-clock"
         val deadline = #deadline context ()
         val started = Time.now ()
-        val _ = Refute_Core.off_the_clock (fn () =>
-          OS.Process.sleep (Time.fromReal 3.0))
+        val slept = Refute_Core.off_the_clock (fn () =>
+          let val start = Time.now ()
+          in OS.Process.sleep (Time.fromReal 3.0); Time.- (Time.now (), start)
+          end)
       in
         (let
            val waited = Time.- (Time.now (), started)
            val shift = Time.- (#deadline context (), deadline)
          in
-           moved := (Time.>= (shift, Time.fromReal 3.0) andalso
+           moved := (Time.>= (shift, slept) andalso
                      Time.<= (shift, waited));
            OS.Process.sleep (Time.fromReal 30.0);
            Unknown ["no interrupt within 30 s"]
