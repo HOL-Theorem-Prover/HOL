@@ -4,6 +4,12 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
   type term = Term.term
 
   exception Stuck of string
+
+  (* A native [OWHILE] stops after as many iterations as Compute's
+     default step budget and the sample is stuck: whether a loop ends is
+     undecidable, and without a bound a sample whose loop doesn't end
+     would hold the search until its deadline. *)
+  val owhile_iterations = 1000000
   (* A position is the constructor-field path from the quantified root.
      Narrowing catches this precise sentinel and re-runs from scratch after
      refining that position; unrelated exceptions must remain unrelated. *)
@@ -11,6 +17,16 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
   exception Deadline
 
   fun lazy_hole position = Susp.delay (fn () => raise Hole position)
+
+  (* What generated code calls in place of a constant extraction found no
+     equations for: the sample is stuck. *)
+  fun unextractable name =
+    if Refute_Eval.hands_over () then raise Refute_Eval.HandOver name
+    else
+      (Refute_Eval.note_stuck_reason
+         ("native code has no equations for " ^ name ^
+          "; samples reaching it were stuck");
+       raise Stuck ("no equations for " ^ name))
 
   type reconstruction = unit -> term
   type generated_environment = (int * reconstruction) list
@@ -73,7 +89,6 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
      terms = Vector.fromList terms}
 
   val compiler_mutex = Mutex.mutex ()
-  val goal_compile_mutex = Mutex.mutex ()
 
   fun lock_interruptibly restore lock =
     Refute_Util.acquire_interruptibly restore (fn () => Mutex.trylock lock)
@@ -228,10 +243,15 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
   fun reconstruction_arg constructor_index argument_index rebuild () =
     constructor_argument constructor_index argument_index (rebuild ())
 
+  (* The scrutinee is evaluated with the definitions it reaches, as native
+     code ran: a constant only its theory defines stays folded under
+     [EVAL_CONV], and the constructor would not match. *)
   fun split_term constructor_index argument_index expression_index
       environment =
     constructor_argument constructor_index argument_index
-      (eval_term expression_index environment)
+      (boolSyntax.rhs (Thm.concl
+         (Refute_Cert.eval_rebuilding owhile_iterations
+            (instantiate (raw_term expression_index) environment))))
 
   fun pretty_string pretty =
     let
@@ -293,7 +313,8 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
     Thread_Attributes.uninterruptible
       (fn restore => fn () =>
         let
-          val _ = lock_interruptibly restore compiler_mutex
+          val _ = Refute_Core.off_the_clock (fn () =>
+            lock_interruptibly restore compiler_mutex)
           val installed = #installed (native_state ())
           val old_dispatch = !installed
           val _ = installed := NONE
@@ -366,13 +387,29 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
   fun run_before limit action =
     let val remaining = Time.- (limit, Time.now ())
     in
-      if positive_time remaining then Timeout.apply remaining action ()
+      if positive_time remaining then
+        Refute_ModelFinder_Util.apply_within_wall_time remaining action ()
       else raise Deadline
     end
 
-  fun compile_locked extract (config : Refute_Core.config) strategy problem =
+  val before_extract = ref (fn (_ : Refute_Eval.strategy) => ())
+
+  (* Extraction builds its state per call; only [compile_install] takes
+     [compiler_mutex].  Exhaustive's extraction waits, off its clock, for
+     random's, so the two don't share the cores random needs to check its
+     counterexample in time. *)
+  fun compile_problem extract (config : Refute_Core.config) strategy problem =
     let
-      val extracted = extract config strategy problem
+      fun extraction () = (!before_extract strategy;
+                           extract config strategy problem)
+      val extracted =
+        case strategy of
+            Refute_Eval.Random _ =>
+              Portable.finally (fn () => Refute_Core.settle_backend "random")
+                extraction ()
+          | Refute_Eval.Exhaustive =>
+              (Refute_Core.await_backend "random"; extraction ())
+          | Refute_Eval.Narrowing => extraction ()
     in
       case extracted of
           ExtractionFailed reasons => Refute_Eval.Inapplicable reasons
@@ -407,7 +444,8 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
               fun run input =
                 let
                   val limit = #deadline
-                    (Refute_Core.search_context_for config)
+                    (Refute_Core.search_context_for config
+                      (Refute_Eval.strategy_name strategy)) ()
                   fun invoke () = with_term_tables table (fn () =>
                     dispatch (#card input) (#genuine_only input)
                       (#size input) (#draws input) (!state))
@@ -461,27 +499,6 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
                Refute_Eval.Inapplicable [reason]
              end
 
-  fun compile_problem extract config strategy problem =
-    Thread_Attributes.uninterruptible
-      (fn restore => fn () =>
-        let
-          val _ = lock_interruptibly restore goal_compile_mutex
-          (* One restore type per [uninterruptible] call: the compilation
-             result travels through a slot, as in [with_term_tables]. *)
-          val slot = ref NONE
-          val result = Exn.capture
-            (restore (fn () =>
-              slot := SOME
-                (compile_locked extract config strategy problem))) ()
-          val _ = Mutex.unlock goal_compile_mutex
-          val _ = Exn.release result
-        in
-          case !slot of
-              SOME value => value
-            | NONE => raise Fail
-                "Refute_EvalSML.compile_problem: no value"
-        end) ()
-
   fun native_substrate {preflight, extract} : Refute_Eval.substrate =
     {name = "native", priority = 10,
      accepts = fn _ => true,
@@ -490,4 +507,11 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
 
   fun register_substrate dependencies =
     Refute_Eval.register_substrate (native_substrate dependencies)
+
+  structure Private = struct
+    val before_extract = before_extract
+    fun with_compiler_lock action =
+      (Mutex.lock compiler_mutex;
+       Portable.finally (fn () => Mutex.unlock compiler_mutex) action ())
+  end
 end

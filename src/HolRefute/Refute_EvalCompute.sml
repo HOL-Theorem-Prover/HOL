@@ -9,8 +9,57 @@ structure Refute_EvalCompute :> Refute_EvalCompute = struct
      (src/compute/src/equations.sml:185).  So nothing is caught here:
      every exception escaping evaluation is an evaluator defect and must
      reach the GaveUp handlers in [run] rather than be filed as a stuck
-     candidate.  Stuckness is read off the shape of tm' instead. *)
-  fun eval_rhs env tm = rhs_of (eval (instantiate env tm))
+     candidate.  Stuckness is read off the shape of tm' instead.  The one
+     exception caught is the step budget's own, below. *)
+
+  (* A candidate's evaluation stops after the search's [max_steps]
+     rewrite steps and leaves the candidate unevaluated, so the search
+     reads it as stuck.  A candidate computing a hash function by
+     rewriting ran for millions of steps without finishing while its terms
+     filled the heap; the evaluations seen deciding candidates take under
+     10,000 steps.  [computeLib.CBVn_CONV] can't bound it: it sets the
+     global [computeLib.stoppers] for the length of its call, which races
+     with backends evaluating on other threads, and its stopper only
+     refuses a rewrite, so the evaluation goes on with the others. *)
+  exception OutOfSteps
+
+  (* The [max_steps] of the search running on this thread, set by
+     [compile]'s runs, and the steps its current candidate has left *)
+  val step_budget : int Thread_Data.var = Thread_Data.var ()
+  val steps_left : int ref Thread_Data.var = Thread_Data.var ()
+
+  (* One stopper, put in [computeLib.stoppers] when this structure loads
+     and never replaced from here, counts the steps of a thread evaluating
+     under a budget and hands every other thread's to the stopper it found
+     there, so evaluation outside the search is unchanged.  A
+     [Lib.with_flag] on [computeLib.stoppers] elsewhere puts its own
+     stopper there for the length of its call: [CBVn_CONV]'s calls this
+     one, [RESTR_EVAL_CONV]'s doesn't, so while one of the latter runs on
+     another thread the steps go uncounted, and counting resumes once it
+     restores this stopper. *)
+  local
+    val previous = !computeLib.stoppers
+    fun stop head =
+      case Thread_Data.get steps_left of
+          SOME left =>
+            if !left <= 0 then raise OutOfSteps
+            else (left := !left - 1; false)
+        | NONE => (case previous of SOME f => f head | NONE => false)
+  in
+    val _ = computeLib.stoppers := SOME stop
+  end
+
+  fun eval_rhs env tm =
+    let
+      val instance = instantiate env tm
+      val budget =
+        case Thread_Data.get step_budget of
+            SOME steps => steps
+          | NONE => raise Fail "compute evaluation outside a search's run"
+    in
+      rhs_of (Thread_Data.setmp steps_left (SOME (ref budget)) eval instance)
+      handle OutOfSteps => instance
+    end
 
   datatype boolean_value = IsTrue | IsFalse | IsStuck
 
@@ -20,6 +69,37 @@ structure Refute_EvalCompute :> Refute_EvalCompute = struct
       else if Term.aconv value boolSyntax.F then IsFalse
       else IsStuck
     end
+
+  (* An evaluated smart-enumerator input is stuck when its type's values
+     are literals and constructor terms and it is neither, such as an
+     unreduced [HD []].  The constructors are a datatype's or a registered
+     family's (a finite map's [FEMPTY] and [FUPDATE]).  An input of
+     another type (a function, a set, a real) is never called stuck. *)
+  fun valued_type ty =
+    List.exists (fn other => ty = other)
+      [Type.bool, numSyntax.num, intSyntax.int_ty, stringSyntax.char_ty,
+       oneSyntax.one_ty] orelse
+    wordsSyntax.is_word_type ty orelse
+    Refute_Gen.is_family_type ty orelse
+    (case Refute_TypeBase.fetch ty of
+         SOME info => not (null (TypeBasePure.constructors_of info))
+       | NONE => false)
+
+  fun constructor_arguments tm =
+    case fully_applied_constructor tm of
+        SOME (_, arguments) => SOME arguments
+      | NONE =>
+          let val (head, arguments) = boolSyntax.strip_comb tm in
+            if Refute_Gen.is_family_constructor head then SOME arguments
+            else NONE
+          end
+
+  fun stuck_input tm =
+    valued_type (Term.type_of tm) andalso
+    not (Refute_EvalEnum.special_literal tm orelse
+         (case constructor_arguments tm of
+              SOME arguments => not (List.exists stuck_input arguments)
+            | NONE => false))
 
   fun numeric_terms Refute_Gen.Num size =
         List.tabulate (Int.max (0, size) + 1, numSyntax.term_of_int)
@@ -289,6 +369,15 @@ structure Refute_EvalCompute :> Refute_EvalCompute = struct
       fun dropped () =
         (candidates_generated := !candidates_generated + 1; Continue)
 
+      (* A smart enumerator's stuck input drops the sample and the
+         enumeration goes on, as on native, where building the input raises
+         [Stuck] before the enumerator is called.
+         The check sits before the call for that reason: applied to a stuck
+         input, the enumerator would not reduce to a list, which [run]
+         reports as GaveUp for the whole search, the right answer only for
+         an enumerator stuck on values. *)
+      fun stuck_inputs () = (complete := false; dropped ())
+
       fun candidate env genuine =
         let
           val found =
@@ -349,7 +438,8 @@ structure Refute_EvalCompute :> Refute_EvalCompute = struct
                        (* A smart Guard binds no outputs, so it is an
                           existence test: the continuation runs once, as on
                           the native substrate. *)
-                       if null (enum_values program inputs) then
+                       if List.exists stuck_input inputs then stuck_inputs ()
+                       else if null (enum_values program inputs) then
                          dropped ()
                        else visit env genuine cont
                      end
@@ -364,12 +454,15 @@ structure Refute_EvalCompute :> Refute_EvalCompute = struct
           | Enum {rel, mode, ins, outs, cont, ...} =>
               let
                 val program = enum_program_for programs rel mode
+                val inputs = List.map (eval_rhs env) ins
               in
-                each (enum_values program (List.map (eval_rhs env) ins))
-                  (fn values =>
-                    case match_enum_terms env outs values of
-                        SOME extended => visit extended genuine cont
-                      | NONE => dropped ())
+                if List.exists stuck_input inputs then stuck_inputs ()
+                else
+                  each (enum_values program inputs)
+                    (fn values =>
+                      case match_enum_terms env outs values of
+                          SOME extended => visit extended genuine cont
+                        | NONE => dropped ())
               end
           (* [fallback] is the native substrate's recovery from a raised
              Stuck; computeLib has no such signal (see [eval_rhs]), so the
@@ -795,12 +888,19 @@ structure Refute_EvalCompute :> Refute_EvalCompute = struct
                | reasons => Inapplicable reasons
            end)
           handle EnumInvalid reason => Inapplicable [reason]
+        fun budgeted build programs =
+          let val test : compiled_test = build programs in
+            {run = Thread_Data.setmp step_budget
+                     (SOME (#max_steps (#qc config))) (#run test),
+             close = #close test, max_chunk = #max_chunk test,
+             last_stats = #last_stats test}
+          end
       in
         ground_strategy strategy
           {exhaustive = fn () =>
-             attempt (exhaustive_compile config plans),
+             attempt (budgeted (exhaustive_compile config plans)),
            random = fn seed =>
-             attempt (fn _ => random_compile plans (ref seed))}
+             attempt (budgeted (fn _ => random_compile plans (ref seed)))}
       end)
 
   val compute_substrate : substrate =

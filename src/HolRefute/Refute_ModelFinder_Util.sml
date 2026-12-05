@@ -256,11 +256,103 @@ structure Refute_ModelFinder_Util :> Refute_ModelFinder_Util = struct
 
   fun plural_s_for_list values = if length values = 1 then "" else "s"
 
-  (* Timeout.apply lets a body beat an already-spent budget, so a
-     non-positive budget raises the deadline's own TIMEOUT up front. *)
+  (* [apply_within_budget budget work argument] runs [work argument] on the
+     calling thread, as Timeout.apply does, but stops it with TIMEOUT once
+     that thread has used [budget] of CPU time, so that a proof needing
+     milliseconds still gets them on a loaded machine.  Work that uses no
+     CPU (blocked on a lock, say) is stopped after [backstop_factor] times
+     [budget] of wall time, or never when that is past the largest time
+     Time can hold.
+
+     A watcher thread reads the caller's clock in wall slices of the CPU
+     budget left and interrupts the caller at most once, deciding under
+     [lock] against the caller having finished; the caller marks itself
+     finished with interrupts deferred, so no interrupt lands after the
+     call returns.  As in Timeout.apply, an interrupt this call didn't
+     send (an outer deadline's) is passed on, not turned into TIMEOUT.
+     The watcher is a thread of its own rather than an Event_Timer
+     request because a timer event cannot request another: the timer runs
+     its events under the lock [Event_Timer.request] takes.
+
+     A non-positive budget raises TIMEOUT up front, since the work could
+     otherwise beat an already-spent budget. *)
+  val backstop_factor = 20.0
+
+  datatype watch = Watching | Fired | Finished
+
   fun apply_within_budget budget work argument =
     if Time.<= (budget, Time.zeroTime) then raise Timeout.TIMEOUT budget
-    else Timeout.apply budget work argument
+    else
+      Thread_Attributes.with_attributes Thread_Attributes.no_interrupts
+        (fn caller_attributes =>
+          let
+            val caller = Thread.self ()
+            val started = Time.now ()
+            val limit = Time.toReal budget
+            val backstop =
+              SOME (Time.+ (started, Time.fromReal (backstop_factor * limit)))
+              handle Time.Time => NONE
+            fun reached now =
+              case backstop of SOME b => Time.>= (now, b) | NONE => false
+            val clock = Refute_ThreadClock.start ()
+            val lock = Mutex.mutex ()
+            val wake = ConditionVar.conditionVar ()
+            val state = ref Watching
+            (* with [lock] held *)
+            fun watch () =
+              if !state <> Watching then ()
+              else
+                let
+                  val left = limit - Refute_ThreadClock.seconds clock
+                  val now = Time.now ()
+                in
+                  if left <= 0.0 orelse reached now then
+                    (state := Fired;
+                     Standard_Thread.interrupt_unsynchronized caller)
+                  else
+                    let
+                      (* at least a tick, the clock's resolution *)
+                      val slice = Time.+ (now, Time.fromReal
+                        (Real.max (left, Refute_ThreadClock.tick)))
+                    in
+                      ignore (ConditionVar.waitUntil (wake, lock,
+                        case backstop of
+                            SOME b => if Time.< (slice, b) then slice else b
+                          | NONE => slice));
+                      watch ()
+                    end
+                end
+            fun watcher () = (Mutex.lock lock; watch (); Mutex.unlock lock)
+            val _ = Thread.fork (watcher,
+                      [Thread.InterruptState Thread.InterruptDefer])
+            val result =
+              Exn.capture (fn () =>
+                Thread_Attributes.with_attributes caller_attributes
+                  (fn _ => work argument)) ()
+            val _ = Mutex.lock lock
+            (* after the watcher's last decision, so that a TIMEOUT it sent
+               at the backstop reports at least the backstop *)
+            val stop = Time.now ()
+            val fired = !state = Fired
+            val _ = state := Finished
+            val _ = ConditionVar.signal wake
+            val _ = Mutex.unlock lock
+            val test = Exn.capture Thread_Attributes.expose_interrupt ()
+          in
+            if fired andalso
+               (Exn.is_interrupt_exn result orelse Exn.is_interrupt_exn test)
+            then raise Timeout.TIMEOUT (Time.- (stop, started))
+            else (Exn.release test; Exn.release result)
+          end)
+
+  (* [apply_within_wall_time time work argument] is Timeout.apply: it runs
+     [work argument] and stops it with TIMEOUT after [time] of wall time.
+     HolRefute's library code calls Timeout.apply only here; a backend's
+     own limit runs out on a clock in Refute_Core that a wait can stop.
+     Unlike [apply_within_budget], a non-positive [time] raises nothing up
+     front. *)
+  fun apply_within_wall_time time work argument =
+    Timeout.apply time work argument
 
   fun flip_polarity Pos = Neg
     | flip_polarity Neg = Pos
@@ -274,5 +366,59 @@ structure Refute_ModelFinder_Util :> Refute_ModelFinder_Util = struct
   val aconv_member = Refute_Util.aconv_member
   val distinct_terms = Refute_Util.distinct_terms
   val update_term = Refute_Util.update_term
+
+  (* *)
+  fun identity_memo f =
+    let
+      val last = ref NONE
+    in
+      fn argument =>
+        case !last of
+            SOME (previous, result) =>
+              if Portable.pointer_eq (previous, argument) then result
+              else
+                let val result = f argument
+                in last := SOME (argument, result); result end
+          | NONE =>
+              let val result = f argument
+              in last := SOME (argument, result); result end
+    end
+
+  (* *)
+  fun by_context compare f =
+    let
+      val state = ref NONE
+      fun table_for context =
+        case !state of
+            SOME (previous, table) =>
+              if Portable.pointer_eq (previous, context) then table
+              else fresh context
+          | NONE => fresh context
+      and fresh context =
+        let val table = ref (Redblackmap.mkDict compare)
+        in state := SOME (context, table); table end
+    in
+      fn context => fn key =>
+        let val table = table_for context
+        in
+          case Redblackmap.peek (!table, key) of
+              SOME result => result
+            | NONE =>
+                let val result = f context key
+                in table := Redblackmap.insert (!table, key, result); result
+                end
+        end
+    end
+
+  (* *)
+  val stage_counts = ref ([] : (string * int ref) list)
+  fun stage_count name =
+    case List.find (fn (other, _) => other = name) (!stage_counts) of
+        SOME (_, counter) => counter
+      | NONE =>
+          let val counter = ref 0
+          in stage_counts := (name, counter) :: !stage_counts; counter end
+  fun count_stage name =
+    let val counter = stage_count name in counter := !counter + 1 end
 
 end

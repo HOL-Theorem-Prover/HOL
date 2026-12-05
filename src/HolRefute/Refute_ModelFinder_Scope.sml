@@ -5,8 +5,13 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
   type term = Term.term
   type context = Refute_ModelFinder_HOL.mf_context
 
+  (* holdep records a dependency only from an [open] or a qualified name,
+     not from the right-hand side of a [structure Alias = Target]
+     binding; this empty [local open] makes it see the registry. *)
+  local open Refute_ModelFinder_Words in end
   structure MFH = Refute_ModelFinder_HOL
   structure Util = Refute_ModelFinder_Util
+  structure Words = Refute_ModelFinder_Words
 
   type constr_spec =
     {const : term,
@@ -67,64 +72,107 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
     MFH.is_iterator_type ty orelse MFH.is_integer_type ty orelse
     MFH.is_bit_type ty
 
-  fun data_type_spec (data_types : data_type_spec list) ty =
-    List.find (fn spec => Util.same_type (#typ spec) ty) data_types
+  (* The data types of a scope by type, and its
+     constructors by name and result type, as maps built once per list of
+     data types.  The first of equal entries wins, as in a list search. *)
+  val data_type_map = Util.identity_memo
+    (fn (data_types : data_type_spec list) =>
+      List.foldr (fn (spec, table) =>
+        Redblackmap.insert (table, #typ spec, spec))
+        (Redblackmap.mkDict Type.compare) data_types)
+
+  fun compare_constructor_keys ((left_name, left_ty), (right_name, right_ty)) =
+    case String.compare (left_name, right_name) of
+        EQUAL => Type.compare (left_ty, right_ty)
+      | order => order
+
+  val constr_map = Util.identity_memo
+    (fn (data_types : data_type_spec list) =>
+      List.foldr (fn (data_type, table) =>
+        List.foldr (fn (spec : constr_spec, table) =>
+          Redblackmap.insert
+            (table, (MFH.constructor_name (#const spec),
+                     MFH.constructor_result_type (#const spec)), spec))
+          table (#constrs data_type))
+        (Redblackmap.mkDict compare_constructor_keys) data_types)
+
+  fun data_type_spec data_types ty =
+    Redblackmap.peek (data_type_map data_types, ty)
+
+  fun find_constr_spec data_types name ty =
+    Redblackmap.peek (constr_map data_types, (name, ty))
 
   fun same_constructor left right =
     MFH.constructor_name left = MFH.constructor_name right andalso
     Util.same_type (MFH.constructor_result_type left)
       (MFH.constructor_result_type right)
 
-  fun constr_spec ([] : data_type_spec list) constructor =
-      raise err "constr_spec" "constructor has no scope specification"
-    | constr_spec (data_type :: data_types) constructor =
-      (case List.find (fn spec =>
-               same_constructor (#const spec) constructor)
-              (#constrs data_type) of
-           SOME spec => spec
-         | NONE => constr_spec data_types constructor)
+  fun constr_spec data_types constructor =
+    case find_constr_spec data_types (MFH.constructor_name constructor)
+           (MFH.constructor_result_type constructor) of
+        SOME spec => spec
+      | NONE =>
+          raise err "constr_spec" "constructor has no scope specification"
 
-  fun is_complete_type data_types facto ty =
+  (* Completeness and concreteness, with a data type's two flags looked
+     up by [data_flags]: the scope's specs, or, while those specs are
+     built, the data type walk. *)
+  fun complete_with (card_assigns, data_flags) facto ty =
     case Lib.total Type.dom_rng ty of
         SOME (domain, range) =>
-          is_concrete_type data_types facto domain andalso
-          is_complete_type data_types facto range
+          concrete_with (card_assigns, data_flags) facto domain andalso
+          complete_with (card_assigns, data_flags) facto range
       | NONE =>
           if MFH.is_pair_type ty then
             let val (left, right) = pairSyntax.dest_prod ty
             in
-              is_complete_type data_types facto left andalso
-              is_complete_type data_types facto right
+              complete_with (card_assigns, data_flags) facto left andalso
+              complete_with (card_assigns, data_flags) facto right
             end
           else if is_asymmetric_non_data_type ty orelse
                   MFH.is_bitword_type ty then
             false
+          (* A word type below its exact card
+             stands for a list of some of its values: incomplete. *)
+          else if MFH.is_word_fragment card_assigns ty then
+            false
           else
-            (case data_type_spec data_types ty of
-                 SOME spec => Util.fun_from_pair (#complete spec) facto
+            (case data_flags ty of
+                 SOME (complete, _) => complete facto
                | NONE => true)
-  and is_concrete_type data_types facto ty =
+  and concrete_with (card_assigns, data_flags) facto ty =
     case Lib.total Type.dom_rng ty of
         SOME (domain, range) =>
-          is_complete_type data_types facto domain andalso
-          is_concrete_type data_types facto range
+          complete_with (card_assigns, data_flags) facto domain andalso
+          concrete_with (card_assigns, data_flags) facto range
       | NONE =>
           if MFH.is_pair_type ty then
             let val (left, right) = pairSyntax.dest_prod ty
             in
-              is_concrete_type data_types facto left andalso
-              is_concrete_type data_types facto right
+              concrete_with (card_assigns, data_flags) facto left andalso
+              concrete_with (card_assigns, data_flags) facto right
             end
           else if MFH.is_bitword_type ty then
             true
           else
-            (case data_type_spec data_types ty of
-                 SOME spec => Util.fun_from_pair (#concrete spec) facto
+            (case data_flags ty of
+                 SOME (_, concrete) => concrete facto
                | NONE => true)
 
-  fun is_exact_type data_types facto ty =
-    is_complete_type data_types facto ty andalso
-    is_concrete_type data_types facto ty
+  fun scope_data_flags (scope : scope) ty =
+    Option.map (fn spec =>
+                  (Util.fun_from_pair (#complete spec),
+                   Util.fun_from_pair (#concrete spec)))
+      (data_type_spec (#data_types scope) ty)
+
+  fun is_complete_type (scope : scope) =
+    complete_with (#card_assigns scope, scope_data_flags scope)
+  fun is_concrete_type (scope : scope) =
+    concrete_with (#card_assigns scope, scope_data_flags scope)
+
+  fun is_exact_type (scope : scope) facto ty =
+    is_complete_type scope facto ty andalso
+    is_concrete_type scope facto ty
 
   fun offset_of_type (offsets, fallback) ty =
     Option.getOpt (Redblackmap.peek (offsets, ty), fallback)
@@ -135,12 +183,39 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
       handle HOL_ERR _ => ~1),
      offset_of_type ofs ty)
 
-  (* The widest word carrier of a scope, or 0 without one.  Word operations
-     are computed in Kodkod's integers, so this sets the integer width the
-     problem asks for. *)
+  (* The widest exact word carrier of a scope, or 0 without one.  An exact
+     carrier's operations are computed in Kodkod's integers, so this sets
+     the integer width the problem asks for.  A fragment carrier computes in
+     tables and needs no integers. *)
   fun max_word_width ({card_assigns, ...} : scope) =
     List.foldl Int.max 0
-      (List.mapPartial (MFH.word_dimension o #1) card_assigns)
+      (List.mapPartial (fn (ty, _) =>
+         if MFH.is_word_fragment card_assigns ty then NONE
+         else MFH.word_dimension ty) card_assigns)
+
+  (* The values of a fragment word carrier: the
+     two-sided ring neighbourhood of 0 and of the problem's literals of that
+     width, nearest first, as many as the card. *)
+  fun word_values ({hol_ctxt, card_assigns, ...} : scope) ty =
+    case MFH.carrier_width ty of
+        NONE => NONE
+      | SOME width =>
+          if not (MFH.is_word_fragment card_assigns ty) then NONE
+          else
+            let
+              val literals = List.filter (fn value => value <> 0)
+                (MFH.word_literals_of hol_ctxt ty)
+            in
+              SOME (Words.neighbourhood width (0 :: literals)
+                (MFH.card_of_type card_assigns ty))
+            end
+
+  fun word_value_index scope ty value =
+    case word_values scope ty of
+        NONE => NONE
+      | SOME values =>
+          Option.map #1 (List.find (fn (_, other) => other = value)
+            (Lib.mapi (fn index => fn other => (index, other)) values))
 
   fun same_card_assigns (left, right) =
     ListPair.allEq (fn ((left_ty, left_card),
@@ -256,25 +331,66 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
 
   fun bit_card bits = Int.min (max_bits, Int.max (1, bits))
 
-  (* A word carrier is exact and unsearched: width [w] means exactly [2^w]
-     atoms, atom [j] denoting [n2w j].  Materializing them is the whole
-     cost, so an oversized width refuses by name instead of being built. *)
+  (* The candidate cards of a word type, whose
+     atoms stand for a list of its values.  A row of [upd_card] naming the
+     type is taken as given (but no card exceeds the 2^width words there
+     are); otherwise the cards are the default window cut at 2^width, and
+     the exact carrier of 2^width atoms comes last where it fits the cap. *)
   val max_word_atoms = 1024
 
-  fun word_atom_count width =
-    if width <= 30 then Int.toString (Util.reasonable_power 2 width)
-    else "2^" ^ Int.toString width
-
-  fun word_card ty =
-    case MFH.word_dimension ty of
-        NONE => raise err "word_card" "not a word type"
+  fun word_cards cards_assigns ty =
+    case MFH.carrier_width ty of
+        NONE => raise err "word_cards" "not a word or char type"
       | SOME width =>
-          if width > 30 orelse
-             Util.reasonable_power 2 width > max_word_atoms then
-            raise Util.NOT_SUPPORTED
-              ("word width " ^ Int.toString width ^ " needs " ^
-               word_atom_count width ^ " atoms")
-          else Util.reasonable_power 2 width
+          let
+            val exact = if width <= 30 then Util.reasonable_power 2 width
+                        else Util.reasonable_power 2 30 + 1
+            fun explicit_row (SOME pattern, candidates) =
+                  if Util.same_type pattern ty then SOME candidates else NONE
+              | explicit_row _ = NONE
+            fun relaxed_row (SOME pattern, candidates) =
+                  if type_matches pattern ty then SOME candidates else NONE
+              | relaxed_row _ = NONE
+            fun distinct [] = []
+              | distinct (card :: rest) =
+                  card :: distinct (List.filter (fn other => other <> card)
+                                      rest)
+            fun cut cards =
+              distinct (map (fn card => Int.min (exact, Int.max (1, card)))
+                          cards)
+          in
+            case (case get_first explicit_row cards_assigns of
+                      SOME candidates => SOME candidates
+                    | NONE => get_first relaxed_row cards_assigns) of
+                SOME candidates => cut candidates
+              | NONE =>
+                  let
+                    val window = cut (lookup_type_ints_assign cards_assigns ty)
+                  in
+                    if width <= 30 andalso exact <= max_word_atoms andalso
+                       not (List.exists (fn card => card = exact) window)
+                    then window @ [exact]
+                    else window
+                  end
+          end
+
+  (* The candidate cards of a function box: the
+     window, with the box's exact card last where it is known and fits the
+     cap, unless a row of [upd_card] names the type. *)
+  fun box_cards context cards_assigns ty =
+    let
+      val window = lookup_type_ints_assign cards_assigns ty
+      val named = List.exists
+        (fn (SOME pattern, _) => type_matches pattern ty | _ => false)
+        cards_assigns
+      val exact = MFH.bounded_exact_card_of_type context []
+        (max_word_atoms + 1) 0 [] (MFH.unbox_type ty)
+    in
+      if named orelse exact < 1 orelse exact > max_word_atoms orelse
+         List.exists (fn card => card = exact) window
+      then window
+      else window @ [exact]
+    end
 
   fun block_for_type context binarize cards_assigns maxes_assigns
         iters_assigns bitss bisim_depths ty =
@@ -295,11 +411,12 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
       [(Card ty, lookup_type_ints_assign cards_assigns MFH.num_type)]
     else if ty = MFH.signed_bitword_type then
       [(Card ty, lookup_type_ints_assign cards_assigns MFH.int_type)]
-    else if MFH.is_word_type ty then
-      [(Card ty, [word_card ty])]
-    else if MFH.is_char_type ty then
-      (* Like a word carrier: exact, unsearched, atom [j] denoting [CHR j]. *)
-      [(Card ty, [MFH.char_card])]
+    else if MFH.is_word_type ty orelse MFH.is_char_type ty then
+      (* A word carrier, and [:char] as one of width 8: searched cards, the
+         exact carrier last. *)
+      [(Card ty, word_cards cards_assigns ty)]
+    else if MFH.is_funbox_type ty then
+      [(Card ty, box_cards context cards_assigns ty)]
     else
       (Card ty, lookup_type_ints_assign cards_assigns ty) ::
       (case MFH.binarized_and_boxed_data_type_constrs context binarize ty of
@@ -787,25 +904,38 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
       val num_self_recs = length (List.filter I self_recs)
       val num_non_self_recs = length self_recs - num_self_recs
       val self_rec = num_self_recs > 0
-      fun is_complete facto = exact_card facto ty
-      fun binder_types argument_ty =
-        #1 (boolSyntax.strip_fun argument_ty)
-      (* Concreteness asks whether each atom of the encoding denotes one
-         definite value, not whether the encoding covers the whole type --
-         that is [is_complete].  Only a function-typed constructor field can
-         merge two different values into one atom, and only when its domain
-         is inexactly represented, so a first-order field imposes no
-         condition.  Demanding an exact cardinality of every field instead
-         makes every recursive data type over an infinite type inconcrete,
-         and [choose_reps_in_nut] then translates every positive equality on
-         it to False: with [:num] capped, ``xs = [0]`` becomes unsatisfiable
-         and its counterexample is lost. *)
-      fun is_concrete facto =
-        MFH.is_bitword_type ty orelse
-        List.all (exact_card facto)
-          (List.concat (map binder_types
-            (List.concat
-              (map MFH.constructor_arg_types constructors))))
+      (* A data type's completeness and concreteness are [complete_with]
+         and [concrete_with] read over its fields, its exact card besides
+         for completeness: the scope's specs do not exist yet, so nested
+         data types and boxes are walked.  A box at its exact card over a
+         bitword (a pair box of [num # bool]) is not complete: a pair
+         beyond the bitword has no atom.  A data type met again on the walk
+         has its fields assumed concrete and complete (a greatest fixed
+         point), though its exact card is still asked, so first-order
+         recursion imposes no condition of its own.  Demanding an exact
+         cardinality of every field instead makes every recursive data
+         type over an infinite type inconcrete, and [choose_reps_in_nut]
+         then translates every positive equality on it to False: with
+         [:num] capped, ``xs = [0]`` becomes unsatisfiable and its
+         counterexample is lost. *)
+      fun flags assumed data_ty =
+        let
+          fun fields check facto =
+            Util.member_type data_ty assumed orelse
+            List.all
+              (check (card_assigns, walk_flags (data_ty :: assumed)) facto)
+              (List.concat (map MFH.constructor_arg_types
+                (MFH.binarized_and_boxed_data_type_constrs context binarize
+                   data_ty)))
+        in
+          (fn facto => exact_card facto data_ty andalso
+                       fields complete_with facto,
+           fields concrete_with)
+        end
+      and walk_flags assumed data_ty =
+        if MFH.is_data_type data_ty then SOME (flags assumed data_ty)
+        else NONE
+      val (is_complete, is_concrete) = flags [] ty
       val complete = Util.pair_from_fun is_complete
       val concrete = Util.pair_from_fun is_concrete
       fun sum_dom_cards maximum =

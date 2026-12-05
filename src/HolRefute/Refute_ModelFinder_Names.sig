@@ -5,6 +5,7 @@ signature Refute_ModelFinder_Names = sig
   val reserved_prefix : string
   val name_sep : string
   val numeral_prefix : string
+  val oversized_prefix : string
   val discr_prefix : string
   val lfp_iterator_prefix : string
   val gfp_iterator_prefix : string
@@ -26,9 +27,12 @@ signature Refute_ModelFinder_Names = sig
   val is_special_name : string -> bool
   val is_bound_var_name : string -> bool
   val is_cong_var_name : string -> bool
+  val is_atom_var_name : string -> bool
+  val mk_atom_var : int -> hol_type -> term
   val sel_no_from_name : string -> int
   val mk_reserved_var : string -> hol_type -> term
   val mk_numeral : int -> hol_type -> term
+  val mk_oversized : string -> hol_type -> term
   val mk_discriminator : string -> hol_type -> term
   val mk_iterator_zero : string -> hol_type -> term
   val mk_iterator_suc : string -> hol_type -> term
@@ -67,7 +71,14 @@ signature Refute_ModelFinder_Names = sig
   val fake_atom : int -> hol_type -> term
   val variable_name : term -> string
   val is_reserved_name : string -> bool
+  val generated_binder_prefix : string
+  val mk_generated_binder : string -> hol_type -> term
+  val is_generated_binder_name : string -> bool
   val reserved_frees : term -> term list
+  (* A subterm the finder reads by its scope: a reserved variable or
+     [refute$is_unknown], [refute$definite], [refute$sound_definite]. *)
+  val marker : term -> term option
+  val marker_name : term -> string
   val assert_user_goal : term -> unit
   val assert_no_reserved_in_theorem : string -> Thm.thm -> unit
   val rename_colliding_goal_vars :

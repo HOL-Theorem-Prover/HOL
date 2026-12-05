@@ -27,6 +27,11 @@ signature Refute_Config = sig
       size_mode : bound_mode,
       iterations : int,
       depth : int,
+      (* Rewrite steps one candidate's evaluation may take on the Compute
+         substrate before it stops and the candidate counts as stuck
+         (never as a counterexample or as exhausted).  At least 1;
+         default 1000000. *)
+      max_steps : int,
       finite_types : bool,
       finite_type_size : int,
       default_type : Type.hol_type list,
@@ -91,6 +96,8 @@ signature Refute_Config = sig
       debug : bool,
       overlord : bool,
       max_threads : int,
+      (* Maximum size of each file written by Kodkodi, in MiB. *)
+      max_file_size : int,
       tac_timeout : real,
       specialize : bool,
       box : (Type.hol_type option * bool option) list,
@@ -106,6 +113,8 @@ signature Refute_Config = sig
 
   type config =
     { timeout : real,
+      (* Per-backend limits, by name, in place of [timeout]. *)
+      backend_timeouts : (string * real) list,
       backends : string list option,
       sequential : bool,
       genuine_only : bool,
@@ -131,7 +140,12 @@ signature Refute_Config = sig
      call. *)
   val set_config : config -> unit
   val with_config : config -> ('a -> 'b) -> 'a -> 'b
+  (* Each backend's admission and its run have clocks of their own:
+     [upd_timeout] sets every backend's limit (clearing
+     [upd_backend_timeout]'s), [upd_backend_timeout name] one backend's.
+     Preprocessing has the longest limit of the backends a call selects. *)
   val upd_timeout : real -> config -> config
+  val upd_backend_timeout : string -> real -> config -> config
   val upd_sequential : bool -> config -> config
   val upd_genuine_only : bool -> config -> config
   val upd_abort_potential : bool -> config -> config
@@ -146,6 +160,7 @@ signature Refute_Config = sig
   val upd_iterative_size : int -> config -> config
   val upd_iterations : int -> config -> config
   val upd_depth : int -> config -> config
+  val upd_max_steps : int -> config -> config
   val upd_finite_types : bool -> config -> config
   val upd_finite_type_size : int -> config -> config
   (* Word widths tried for a type variable in a word's index position;
@@ -216,6 +231,8 @@ signature Refute_Config = sig
   val upd_debug : bool -> config -> config
   val upd_overlord : bool -> config -> config
   val upd_max_threads : int -> config -> config
+  (* Per-file disk limit in MiB; positive, default 1024. *)
+  val upd_max_file_size : int -> config -> config
   val upd_tac_timeout : real -> config -> config
   val upd_specialize : bool -> config -> config
   val upd_box :

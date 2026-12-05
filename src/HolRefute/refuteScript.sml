@@ -1,6 +1,6 @@
 Theory refute
 Ancestors
-  sorting words frac finite_map listRange
+  sorting words frac finite_map finite_set listRange llist path
 Libs
   EnumType
 
@@ -27,6 +27,11 @@ val _ = ThmSetData.export_list {settype = "refute_unfold", initial = []}
 val _ = new_constant ("unknown", ``:'a``)
 val _ = new_constant ("is_unknown", ``:'a -> bool``)
 val _ = new_constant ("safe_The", ``:('a -> bool) -> 'a``)
+(* [definite p] holds where [p] is definitely true in the model, read by
+   the problem's own mode; [sound_definite p] reads [p] soundly in the
+   liberal problem too.  The guard of a Hilbert choice. *)
+val _ = new_constant ("definite", ``:bool -> bool``)
+val _ = new_constant ("sound_definite", ``:bool -> bool``)
 
 (* CARD is a [new_specification] (pred_setScript.sml), pinned only at
    EMPTY and on FINITE INSERT -- past FINITE it is unconstrained, not 0,
@@ -36,20 +41,16 @@ val _ = new_constant ("safe_The", ``:('a -> bool) -> 'a``)
    [$@ xs. set xs = s /\ ALL_DISTINCT xs], the identical Hilbert-choice
    shape unfold_defs_in_term's [min$@] branch (Refute_ModelFinder_HOL.sml)
    guards on every occurrence: [$@ P] becomes
-   [if (?x. P x) then $@ P else unknown].  Where the model's scope is
-   large enough to contain a list witnessing s's enumeration -- which
-   the adaptive search reaches by growing, always eventually for a
-   literal, explicitly-enumerated set -- card' reads it and agrees with
-   CARD.  Below that scope -- as well as for an abstractly-quantified or
-   too-large set -- the guard reports [unknown] instead of an arbitrary
-   atom, so a divergence from CARD's true value can only ever weaken a
-   verdict, the same sound/unsound problem pair every [unknown]
-   occurrence gets (run_batch, Refute_ModelFinder.sml), never falsify a
-   true goal.  The guard also fires unconditionally on this shape, so
-   [choice_guard_inserted] is always set and no problem going through
-   these rows can ever certify [NoCounterexample]
-   (total_scope_search, Refute_ModelFinder.sml): the rows narrow a
-   search, they do not close one. *)
+   [if definite (P ($@ P)) \/ sound_definite (~?x. P x) then $@ P else
+   unknown].  Where the model's scope is large enough to contain a list
+   witnessing s's enumeration -- which the adaptive search reaches by
+   growing, always eventually for a literal, explicitly-enumerated set --
+   card' reads it and agrees with CARD.  Below that scope -- as well as
+   for an abstractly-quantified or too-large set -- the guard reports
+   [unknown] instead of an arbitrary atom, so a divergence from CARD's
+   true value can only ever weaken a verdict, the same sound/unsound
+   problem pair every [unknown] occurrence gets (run_batch,
+   Refute_ModelFinder.sml), never falsify a true goal. *)
 Definition card'_def:
   card' (s : 'a set) =
     if FINITE s then
@@ -164,7 +165,9 @@ Definition wfrec'_def:
     if WF R then wf_wfrec' R Fn x else unknown
 End
 
-Theorem Eps_psimp[refute_psimp]:
+(* Not a [refute_psimp] clause: each Hilbert choice is guarded where it
+   occurs (README, "Hilbert choice"). *)
+Theorem Eps_psimp:
   P x ==> ~P y ==> ($@ P = y) ==> ($@ P = x)
 Proof
   metis_tac [boolTheory.SELECT_AX]
@@ -235,6 +238,16 @@ Theorem list_drop_simp[refute_simp]:
 Proof
   Cases_on `n` >> Cases_on `xs` >> simp []
 QED
+
+(* These destructors and LUNFOLD are defined through their codatatype's
+   representation, which the codatatype encoding does not send; their
+   constructor clauses are what the model finder reads. *)
+Theorem llist_hd_simp[refute_simp] = llistTheory.LHD_THM
+Theorem llist_tl_simp[refute_simp] = llistTheory.LTL_THM
+Theorem llist_tl_hd_simp[refute_simp] =
+  CONJ llistTheory.LTL_HD_LNIL llistTheory.LTL_HD_LCONS
+Theorem llist_unfold_simp[refute_simp] = llistTheory.LUNFOLD
+Theorem path_first_simp[refute_simp] = pathTheory.first_thm
 
 (* Part 3: ordinary datatypes used by the boxing and binary-integer
    preprocessors.  Keeping these declarations static makes their TypeBase
@@ -486,6 +499,21 @@ Proof
   simp [listTheory.EXISTS_MEM]
 QED
 
+(* A quantifier over the members of [∅] is [T] or [F]: the finite-set
+   expansion in [Refute_Core] ends with these ([pred_setTheory]'s
+   [FORALL_IN_INSERT] and [EXISTS_IN_INSERT] take the [INSERT] steps). *)
+Theorem bounded_forall_in_empty:
+  (∀x. x ∈ ∅ ⇒ P x) ⇔ T
+Proof
+  simp []
+QED
+
+Theorem bounded_exists_in_empty:
+  (∃x. x ∈ ∅ ∧ P x) ⇔ F
+Proof
+  simp []
+QED
+
 (* Part 4 continued: offset intervals.  [[lo <= n /\ n < hi]] compiles to
    [[listRangeLHI]] ([[lo ..< hi]]), and [[lo <= n /\ n <= hi]] to
    [[listRangeINC]] ([[lo .. hi]]) -- its natural fit, so a non-strict
@@ -649,12 +677,10 @@ Theorem eval_cfun_compute[compute] = eval_cfun_def
    carries the same FINITE-guarded [unknown] escape as wf'_def, because
    FINITE over 'a's own type cannot be certified at every scope.
 
-   [synthetic_fmap_typedef] (Refute_ModelFinder_HOL.sml) consumes
-   [abs_fmap'_FLOOKUP]/[FLOOKUP_abs_fmap'] as the typedef's inverse
-   axioms; [register_typedef] cannot take this typedef, since its
-   representation differs from fmap_TY_DEF's.  [FLOOKUP_abs_fmap'] is a
-   biconditional because [guarded_inverse_axiom] matches that shape to
-   emit the [onto] axiom; both directions hold.  [is_fmap'_FLOOKUP] pins
+   [register_typedef] cannot take this typedef, since its representation
+   differs from fmap_TY_DEF's.  [abs_fmap'_FLOOKUP] and
+   [FLOOKUP_abs_fmap'] are its bijection laws, which the encoding does not
+   send (README, "Encodings").  [is_fmap'_FLOOKUP] pins
    [is_fmap'_def]'s statement, and [generic_fmap_typedef] checks at load
    that it matches the [pred (rep a)] term the module builds. *)
 Definition is_fmap'_def:
@@ -749,3 +775,36 @@ Theorem pair_eq_split:
 Proof
   Cases_on `p` >> simp [] >> metis_tac []
 QED
+
+(* Finite sets on the compute substrate are fEMPTY/fINSERT chains, as
+   generated (Refute_EvalFset).  The set operations finite_set lacks a
+   chain rule for, and the step deciding an equality between two
+   chains. *)
+Theorem fset_chain_fDELETE:
+  fDELETE a (fINSERT b s) =
+    if a = b then fDELETE a s else fINSERT b (fDELETE a s)
+Proof
+  rw [finite_setTheory.EXTENSION] >> metis_tac []
+QED
+
+Theorem fset_chain_fBIGUNION:
+  fBIGUNION fEMPTY = fEMPTY /\
+  fBIGUNION (fINSERT s ss) = fUNION s (fBIGUNION ss)
+Proof
+  rw [finite_setTheory.EXTENSION, finite_setTheory.IN_BIGUNION] >>
+  metis_tac []
+QED
+
+Theorem fset_chain_fset_ABS:
+  fset_ABS [] = fEMPTY /\
+  fset_ABS (h :: t) = fINSERT h (fset_ABS t)
+Proof
+  rw [finite_setTheory.EXTENSION, finite_setTheory.fIN_fset_ABS]
+QED
+
+Theorem fset_chain_eq:
+  fINSERT a s = t <=> fIN a t /\ fDELETE a s = fDELETE a t
+Proof
+  rw [finite_setTheory.EXTENSION] >> metis_tac []
+QED
+

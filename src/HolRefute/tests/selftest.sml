@@ -2,13 +2,14 @@
    API only.  Level 1 (default) runs in a few minutes; HOLSELFTESTLEVEL=2
    adds the substrate matrix and the model-finder acceptance corpus. *)
 
-open testutils
+open HolKernel Parse boolLib bossLib testutils
 open refuteTheory refuteTableZooTheory refuteUnusedTheory
 open Refute
 open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
+local open byteTheory in end
 
-(* Five deliberate reaches outside the [Refute] signature.  One is a
+(* Eighteen deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -20,11 +21,74 @@ local open Refute_Rat Refute_Real in end
    observer would be a second backend racing the first.  The fourth is
    [Refute_Cert.equality_portfolio], called by "a looping srw_ss
    conversion stops at the step limit": the bound is on one replay step, and
-   the only public observer of a looping step is the whole call's
-   deadline.  The fifth is [Refute_Cert_Model.certify_portfolio_detailed_rich],
-   called by "a failed case split goes on to the next candidate": the
-   order in which the model replay tries its candidates is not visible
-   through [Refute]. *)
+   the only public observer of a looping step is the backend's time
+   limit.  The fifth is [Refute_Cert_Model.certify_portfolio_detailed_rich],
+   called by "a failed case split goes on to the next candidate" and "hole
+   completions get search caps of their own": the order in which the model
+   replay tries its candidates, and the caps each attempt gets, are not
+   visible through [Refute].  The sixth is [Refute_Core.normal_conv], called by
+   "a constructor equation beside a binder equation is unwound": the
+   shape a goal is normalised to before the backends see it is not
+   visible through [Refute].  The seventh is
+   [Refute_ModelFinder_Util.apply_within_budget] with its clock
+   [Refute_ThreadClock], called by the model finder's inner-proof budget
+   tests: the budget is CPU time, which only a loaded machine would show
+   through [Refute].  The eighth is [Refute_Core.search_context_for],
+   called by the per-backend limit tests: through [Refute] a backend's
+   limit shows only as a timer winning a race with the backend.  The ninth is
+   [Refute_ModelFinder_Words], the word operation registry, whose rows
+   and table builder no public route reaches one at a time.  The tenth is
+   the boxing pass's hook [Refute_ModelFinder_Preproc.box_check], called by
+   "every boxing call of the selftest agrees with the unshared pass": that
+   the pass on shared terms computes what the unshared one did cannot be
+   observed through a verdict.  The eleventh is the lookups
+   the unfolding and the preprocessing consult ([Refute_ModelFinder_HOL]'s
+   context counters and swappable [lookups], [preprocess_check], and the
+   scanning reference in [refuteLookupReference.sml]): "how often a
+   registry is enumerated" is invisible in a verdict, and the old scanning
+   code is kept as the reference the indexed tables must agree with.
+   "preprocessing keeps a premised clause as a premised axiom" also uses
+   [preprocess_check], with the context's [simp_table] and
+   [Refute_ModelFinder_Preproc.preprocess_formulas]: the user clause
+   filter keeps every premised clause out of that table, so no public
+   route hands preprocessing one.
+   The twelfth is assembly's stages ([Refute_ModelFinder_Util]'s stage
+   counters, [Refute_ModelFinder_Kodkod.assembly_calls] and
+   [Refute_ModelFinder_Nut.exists_leaf]): that a stage ran once per
+   instance, scope or variant, and where the unknown-value scan stopped,
+   cannot be seen in a verdict.  The thirteenth is the
+   representation pass's DAG ([Refute_ModelFinder_Nut]'s cache, [share_nut]
+   and [expand_shared], and [Refute_ModelFinder_Kodkod.check_sharing] and
+   its counters): that equal results are one node and that the shared form
+   expands to the tree pass's output cannot be seen in a verdict.  The
+   fourteenth is a backend's clock: its wait off the clock
+   ([Refute_Core.off_the_clock]) and the deadline it moves
+   ([Refute_Core.search_context_for]), called by the stub backends of "a
+   backend's clock stops while it waits, and runs out after" and the test
+   after it, its wait for another backend ([Refute_Core.await_backend]),
+   called by "a backend's await of its own name returns at once", and the
+   compiler's lock
+   ([Refute_EvalSML.Private.with_compiler_lock]), held by "a backend's
+   wait for another's compile is off its clock" and "exhaustive's
+   extraction starts once random's ends": no selftest goal has a
+   compile slow enough to show a wait through [Refute].  The fifteenth
+   is [Refute_EvalSML.Private.before_extract], called by "exhaustive's
+   extraction waits for random's, off its clock" and "exhaustive's
+   extraction starts once random's ends": no selftest goal has an
+   extraction slow enough to show the order through [Refute].  The
+   sixteenth is the model finder's request to Kodkodi
+   ([Refute_Forl.with_backend]) and [Refute_ModelFinder_Kodkod.ground_size],
+   called by "a problem's conjuncts are sent cheapest first" and "ground
+   size counts each node once per grounding": the order of a problem's
+   conjuncts cannot be seen in a verdict.  The seventeenth is the box
+   invariant check ([Refute_ModelFinder_HOL]'s [strict_binder_check],
+   [unboxed_binders] and [check_boxed_binders]), on for every problem the
+   selftest preprocesses and read by the box invariant's tests: that no
+   bound variable is left with an unboxed function type cannot be seen in a
+   verdict.  The eighteenth is [Refute_ModelFinder_Model.certify], called
+   by "a map completed by replay that evaluates true keeps the model":
+   whether a value replay chose itself made the goal true depends on the
+   solver's model, which no goal fixes. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -53,16 +117,116 @@ val selftest_level =
 (* Harness                                                             *)
 (* ------------------------------------------------------------------- *)
 
+(* Keep call details until the test is checked; formatting them only on
+   failure keeps quiet/captured output unchanged. *)
+val refute_calls = Synchronized.var "selftest refute calls"
+  ([] : (unit -> string) list)
+
+fun certainty_text Genuine = "Genuine"
+  | certainty_text (QuasiGenuine reasons) =
+      "QuasiGenuine: " ^ String.concatWith "; " reasons
+  | certainty_text (Potential reasons) =
+      "Potential: " ^ String.concatWith "; " reasons
+
+fun witnesses_text kind witnesses =
+  kind ^ " " ^ Int.toString (length witnesses) ^ " [" ^
+  String.concatWith "; " (map (fn (c : counterexample) =>
+    #backend c ^ "/" ^ #substrate c ^ " " ^ certainty_text (#certainty c))
+    witnesses) ^ "]"
+
+fun outcome_text (Counterexample cs) = witnesses_text "Counterexample" cs
+  | outcome_text NoCounterexample = "NoCounterexample"
+  | outcome_text (Model cs) = witnesses_text "Model" cs
+  | outcome_text NoModel = "NoModel"
+  | outcome_text (Unknown reasons) =
+      "Unknown: " ^ String.concatWith "; " reasons
+
+fun record_refute_call api (assumptions, goal) describe action =
+  let
+    val started = Time.now ()
+    val finished = ref NONE
+    fun details () =
+      " " ^ api ^ ": " ^
+      String.concatWith ", " (map Parse.term_to_string assumptions) ^
+      " |- " ^ Parse.term_to_string goal ^ "\n    " ^
+      (case !finished of
+           NONE => "did not return"
+         | SOME (elapsed, result) =>
+             (case result of
+                  Exn.Res value => describe value
+                | Exn.Exn e => "raised: " ^ General.exnMessage e) ^
+             " (" ^ Time.toString elapsed ^ " s)")
+    (* Reserve the row before calling: a backend can call back into Refute. *)
+    val _ = Synchronized.change refute_calls (fn calls => details :: calls)
+    val result = Exn.capture action ()
+    val _ = finished := SOME (Time.- (Time.now (), started), result)
+  in
+    Exn.release result
+  end
+
+(* A call's details name the back ends, substrate and deadline it ran
+   with: an Unknown carries none of them. *)
+fun config_text (cfg : config) =
+  (case #backends cfg of
+       SOME backends => String.concatWith ", " backends
+     | NONE => "all back ends") ^ " on " ^
+  (case #substrate (#qc cfg) of
+       Auto => "Auto"
+     | Compute => "Compute"
+     | NativeSML => "NativeSML") ^ ", " ^
+  Real.fmt (StringCvt.FIX (SOME 1)) (#timeout cfg) ^ " s per backend" ^
+  String.concat (map (fn (name, value) =>
+    ", " ^ name ^ " " ^ Real.fmt (StringCvt.FIX (SOME 1)) value ^ " s")
+    (#backend_timeouts cfg))
+
+fun refute cfg goal =
+  record_refute_call ("refute (" ^ config_text cfg ^ ")") ([], goal)
+    outcome_text (fn () => Refute.refute cfg goal)
+fun refute_goal cfg goal =
+  record_refute_call ("refute_goal (" ^ config_text cfg ^ ")") goal
+    outcome_text (fn () => Refute.refute_goal cfg goal)
+fun refute_with updates goal =
+  record_refute_call "refute_with" ([], goal) outcome_text
+    (fn () => Refute.refute_with updates goal)
+fun quickcheck goal = record_refute_call "quickcheck" ([], goal) outcome_text
+  (fn () => Refute.quickcheck goal)
+fun try_refute cfg goal =
+  record_refute_call ("try_refute (" ^ config_text cfg ^ ")") goal
+  (fn NONE => "NONE (no counterexample returned)"
+    | SOME (backend, result) => "SOME " ^ backend ^ ": " ^ outcome_text result)
+  (fn () => Refute.try_refute cfg goal)
+
 fun check_result P =
   testutils.check_result (fn r =>
     P r handle Interrupt => raise Interrupt
              | e => (print ("\n  raised: " ^ General.exnMessage e ^ "\n");
                      false))
 
+(* CI shows only the end of the log, so the names of failed tests are
+   printed again there, each with the last call it made: the one whose
+   outcome failed the check, for a test that stops at its first failure *)
+val failed_tests = ref ([] : (string * string) list)
+
+fun test_msg name pred msg =
+  let val failures = !erc in
+    Synchronized.change refute_calls (K []);
+    tprint name;
+    require_msg (check_result pred) msg (fn () => ()) ();
+    if !erc > failures then
+      failed_tests :=
+        (name, case Synchronized.value refute_calls of
+                   details :: _ => "last call" ^ details ()
+                 | [] => "no refute call") :: !failed_tests
+    else ();
+    Synchronized.change refute_calls (K [])
+  end
+
 fun test name pred =
-  (tprint name;
-   require_msg (check_result pred) (fn () => name ^ " failed")
-     (fn () => ()) ())
+  test_msg name pred (fn () =>
+    name ^ " failed" ^ String.concat
+      (Portable.mapi (fn i => fn details =>
+         "\n  call " ^ Int.toString (i + 1) ^ details ())
+        (rev (Synchronized.value refute_calls))))
 
 fun section name = print ("\n== " ^ name ^ "\n")
 fun skip name why = (tprint name; print ("skipped: " ^ why ^ "\n"))
@@ -146,6 +310,7 @@ val genuine_uncertified = cex_where (fn c => is_genuine c andalso
 val potential = cex_where is_potential
 
 fun reasons_of (Unknown rs) = rs | reasons_of _ = []
+
 fun unknown_with needle outcome =
   is_unknown outcome andalso
   List.exists (String.isSubstring needle) (reasons_of outcome)
@@ -232,6 +397,76 @@ val kodkodi_configured =
 fun mf_test name pred =
   if kodkodi_configured then test name pred
   else skip name "kodkodi not configured"
+
+(* From here on every call of the boxing pass is compared with the unshared
+   implementation's (the reference module), after the pass that follows
+   boxing, so that every model-finder goal below checks the shared pass. *)
+(* Likewise every nut the representation pass chooses for a definition or
+   nondefinition is expanded from its shared form and compared with the tree
+   pass's. *)
+val _ = Refute_ModelFinder_Kodkod.check_sharing := true
+
+(* Every problem preprocessed from here on is
+   checked for the box invariant, and a violation raises. *)
+val _ = Refute_ModelFinder_HOL.strict_binder_check := true
+
+val box_compared = ref 0
+val box_disagreed = ref ([] : string list)
+val _ = Refute_ModelFinder_Preproc.box_check :=
+  (fn context => fn def => fn shared => fn input => fn output =>
+    let
+      val expected =
+        SOME (refuteBoxReference.reference_box context def shared input)
+                     handle Interrupt => raise Interrupt | _ => NONE
+      (* Both sides are simplified to a fixed point: the reference leaves the
+         beta redex of a coerced lambda binder (a function-typed [LET]
+         variable, say) that the shared pass reduces, and one simplification
+         pass does not reach a projection of the reduced term. *)
+      fun simplified term =
+        let val term' = Refute_ModelFinder_Preproc.after_boxing context term
+        in if Term.aconv term' term then term else simplified term' end
+    in
+      box_compared := !box_compared + 1;
+      if (case expected of
+              SOME e => Term.aconv (simplified e) (simplified output)
+            | NONE => false)
+      then ()
+      else box_disagreed := Parse.term_to_string input :: !box_disagreed
+    end)
+
+(* Every preprocessed problem from here on is
+   compared with the one the same problem gets when the unfolding asks its
+   questions about a constant the way it did before they were answered from
+   tables built once (the lookup reference module). *)
+val preprocess_compared = ref 0
+val preprocess_disagreed = ref ([] : string list)
+val _ = Refute_ModelFinder_Preproc.preprocess_check :=
+  (fn fresh => fn _ => fn negated => fn result =>
+    let
+      val reference = fresh ()
+      val _ = #lookups reference := refuteLookupReference.scanning reference
+      val expected =
+        SOME (Refute_ModelFinder_Preproc.preprocess_formulas
+                reference [] negated)
+        handle Interrupt => raise Interrupt | _ => NONE
+      fun same_terms (left, right) =
+        ListPair.allEq (fn (l, r) => Term.aconv l r) (left, right)
+    in
+      preprocess_compared := !preprocess_compared + 1;
+      if (case expected of
+              SOME (nondefs, defs, needs, mono, poly, binarize) =>
+                (case result of
+                     (nondefs', defs', needs', mono', poly', binarize') =>
+                       same_terms (nondefs, nondefs') andalso
+                       same_terms (defs, defs') andalso
+                       same_terms (needs, needs') andalso
+                       mono = mono' andalso poly = poly' andalso
+                       binarize = binarize')
+            | NONE => false)
+      then ()
+      else preprocess_disagreed :=
+             Parse.term_to_string negated :: !preprocess_disagreed
+    end)
 
 (* Registered stub backends: their [configured] flag is cleared after the
    test that uses them so they never join a later search. *)
@@ -474,7 +709,7 @@ val _ = mf_test "a tactic captured before export keeps the earlier context"
       fun holds expectation ctxt =
         accepted (fn () => ignore
           (REFUTE_CONFIG_TAC (cfg |> upd_expect expectation) goal ctxt))
-      val captured = holds ExpectGenuine earlier
+      val captured = holds ExpectPotential earlier
       val current = holds ExpectUnknown (Context.snapshot ()) orelse
         holds ExpectNone (Context.snapshot ())
       (* The live lookup prepared a replay cache; restore must remove it
@@ -482,7 +717,7 @@ val _ = mf_test "a tactic captured before export keeps the earlier context"
       val _ = Context.restore earlier
     in
       captured andalso current andalso
-      holds ExpectGenuine (Context.snapshot ())
+      holds ExpectPotential (Context.snapshot ())
     end))
 
 val _ = mf_test "re-exporting an earlier description replaces a later one"
@@ -563,15 +798,18 @@ val same_string_set : string list -> string list -> bool = Lib.set_eq
    declared but is not a computed parent -- [finite_map] already ancestors
    it, so HOL4's minimal-parent computation folds it in there.  [listRange]
    is one because the offset-interval rewrites are stated over
-   [listRangeLHI]/[listRangeINC]. *)
+   [listRangeLHI]/[listRangeINC], [finite_set] because the finite-set
+   chain theorems are stated over it, and [path] because the
+   model-finder clauses for [first] and the lazy-list destructors restate
+   its theorems and [llist]'s ([llist], like [sorting], is folded into a
+   parent's ancestry). *)
 fun refute_ancestry_is_exact () =
   same_string_set (Theory.parents "refute")
-    ["words", "frac", "finite_map", "listRange"]
+    ["words", "frac", "finite_map", "finite_set", "listRange", "path"]
 
-val _ = tprint "refuteTheory has exactly its declared parents"
-val _ = require_msg (check_result refute_ancestry_is_exact) (fn () =>
-  "refute parents: " ^ String.concatWith ", " (Theory.parents "refute"))
-  (fn () => ()) ()
+val _ = test_msg "refuteTheory has exactly its declared parents"
+  refute_ancestry_is_exact (fn () =>
+    "refute parents: " ^ String.concatWith ", " (Theory.parents "refute"))
 
 (* ------------------------------------------------------------------- *)
 (* Facade and tactics                                                  *)
@@ -813,12 +1051,14 @@ val _ = section "configuration"
 val _ = test "show_config prints every field" (fn () =>
   let
     val expected = String.concatWith "\n" [
-      "timeout = 10.0", "backends = NONE", "sequential = false",
+      "timeout = 10.0", "backend_timeouts = []",
+      "backends = NONE", "sequential = false",
       "genuine_only = false", "abort_potential = false", "quiet = true",
       "no_assms = false", "evals = 0 terms", "expect = NoExpectation",
       "max_counterexamples = 1", "tag = ", "widths = [1, 2, 3, 4]",
       "size = 10", "size_mode = IterativeDeepening", "iterations = 100",
-      "depth = 10", "finite_types = true", "finite_type_size = 3",
+      "depth = 10", "max_steps = 1000000", "finite_types = true",
+      "finite_type_size = 3",
       "default_type = :num", "instantiate = []", "substrate = Auto",
       "seed = NONE", "allow_existentials = true", "finite_functions = true",
       "certify = false", "smart_quantifier = true",
@@ -836,7 +1076,8 @@ val _ = test "show_config prints every field" (fn () =>
       "mf.atoms = [NONE => []]", "mf.format = [NONE => [1]]",
       "mf.show_types = false", "mf.show_skolems = true",
       "mf.show_consts = false", "mf.debug = false", "mf.overlord = false",
-      "mf.max_threads = 0", "mf.tac_timeout = 0.5", "mf.specialize = true",
+      "mf.max_threads = 0", "mf.max_file_size = 1024",
+      "mf.tac_timeout = 0.5", "mf.specialize = true",
       "mf.box = [NONE => NONE]", "mf.binary_ints = NONE",
       "mf.bits = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]",
       "mf.star_linear_preds = true",
@@ -878,6 +1119,10 @@ val _ = test "malformed updates are rejected with a message" (fn () =>
        "wf: row key must be a constant or variable; got: ZooLeaf 0"),
       (fn () => upd_iter [(leaf, [1])] default_config,
        "iter: row key must be a constant or variable; got: ZooLeaf 0"),
+      (fn () => upd_max_file_size 0 default_config,
+       "max_file_size: must be at least 1 MiB; got 0"),
+      (fn () => upd_max_file_size ~1 default_config,
+       "max_file_size: must be at least 1 MiB; got ~1"),
       (fn () => upd_max_genuine 0 default_config,
        "max_genuine: must be at least 1"),
       (fn () => upd_max_potential ~1 default_config,
@@ -1028,11 +1273,237 @@ val _ = test "admission is bounded by the timeout" (fn () =>
        run = fn _ => fn _ => Unknown ["ran"], render = NONE}
   in
     with_enabled [enabled] (fn () =>
-      refute (default_config |> quiet |> upd_timeout 0.05
+      refute (default_config |> quiet |> upd_timeout 0.3
                 |> only [RegisteredBackend "selftest-slow-admission"])
              ``q (!n : num. n = 0)``)
-    == Unknown ["selftest-slow-admission admission timed out",
-               "search timed out"]
+    == Unknown ["selftest-slow-admission admission timed out"]
+  end)
+
+(* No call-wide deadline: each backend's admission and its run have
+   clocks of their own.  The stubs read the clock their run was given,
+   so no verdict waits on a timer: a clock's start and its budget (from
+   its start to its deadline) are exact. *)
+fun run_clock cfg name =
+  let val context = Refute_Core.search_context_for cfg name
+  in (#started context, Time.- (#deadline context (), #started context)) end
+
+(* The slow backend's admission, and in sequential mode its run, end
+   before the other backend's run starts.  Under one deadline for the
+   call, the other's clock had started with the call (parallel) or held
+   half of what was left (sequential). *)
+val _ = test "a slow backend does not shorten another's limit" (fn () =>
+  let
+    val enabled = ref false
+    val admitted = ref (NONE : Time.time option)
+    val ran = ref (NONE : Time.time option)
+    val clock = ref (NONE : (Time.time * Time.time) option)
+    fun nap_until stamp =
+      (OS.Process.sleep (Time.fromReal 0.2); stamp := SOME (Time.now ()))
+    val _ = register_backend
+      {name = "selftest-clock-slow", family = OtherFamily, weight = ~70,
+       configured = fn () => !enabled,
+       requires = ExecutableGoalUnless (fn _ => fn _ =>
+         (nap_until admitted; true)),
+       input = MonoInstances, certainty_ceiling = fn _ => fn _ => Genuine,
+       run = fn _ => fn _ => (nap_until ran; Unknown ["slept"]),
+       render = NONE}
+    val _ = register_backend (stub "selftest-clock-fresh" ~71 enabled
+      (fn cfg => fn _ =>
+        (clock := SOME (run_clock cfg "selftest-clock-fresh"); Unknown [])))
+    val whole = Time.fromReal 45.0
+    (* The fresh backend's clock started after [stamp] (the slow
+       backend's admission or its run) and holds its whole limit. *)
+    fun fresh_clock_after stamp sequential =
+      (admitted := NONE; ran := NONE; clock := NONE;
+       ignore (refute (default_config |> quiet |> upd_timeout 60.0
+                         |> upd_backend_timeout "selftest-clock-fresh" 45.0
+                         |> upd_sequential sequential
+                         |> only [RegisteredBackend "selftest-clock-slow",
+                                  RegisteredBackend "selftest-clock-fresh"])
+                      ``q (!n : num. n = 0)``);
+       case (!stamp, !clock) of
+           (SOME stamped, SOME (started, budget)) =>
+             Time.>= (started, stamped) andalso budget = whole
+         | _ => false)
+  in
+    with_enabled [enabled] (fn () =>
+      fresh_clock_after admitted false andalso fresh_clock_after ran true)
+  end)
+
+(* The short backend waits on a variable nothing ever changes, so only
+   its timer ends it; the other answers at once under the shared limit.
+   That the timer holds the short backend's own limit is the clock test
+   above; no verdict reads the wall clock. *)
+val _ = test "a backend's own limit ends its run" (fn () =>
+  let
+    val enabled = ref false
+    val never = Synchronized.var "backend limit test" ()
+    val _ = register_backend (stub "selftest-limit-short" ~66 enabled
+      (fn _ => fn _ =>
+        (Synchronized.guarded_access never (fn _ => NONE);
+         Unknown ["returned"])))
+    val _ = register_backend (stub "selftest-limit-other" ~65 enabled
+      (fn _ => fn _ => Unknown ["answered"]))
+    fun outcome sequential =
+      refute (default_config |> quiet |> upd_timeout 600.0
+                |> upd_backend_timeout "selftest-limit-short" 3.0
+                |> upd_sequential sequential
+                |> only [RegisteredBackend "selftest-limit-short",
+                         RegisteredBackend "selftest-limit-other"])
+             ``T``
+    val expected =
+      Unknown ["selftest-limit-short: selftest-limit-short timed out",
+               "selftest-limit-other: answered"]
+  in
+    with_enabled [enabled] (fn () =>
+      outcome false == expected andalso outcome true == expected)
+  end)
+
+(* A backend that polls its clock and stops on its own at the deadline
+   ran out its limit as surely as one the timer interrupts.  This one
+   takes interrupts only where it handles them (synchronously, at its
+   test and its sleep), and returns once it has absorbed the timer's one
+   interrupt and its clock says the deadline has passed, so the call
+   always sees it return normally: "stopped" shows the reason is
+   run_backend's, not the timer handler's.  Its 2 s limit leaves the stub
+   time to turn interrupts synchronous before the timer fires; it gives
+   up waiting after 30 s, so a timer that never fires fails the test
+   instead of hanging it. *)
+val _ = test "a backend stopping at its own deadline reports it timed out"
+  (fn () =>
+  let
+    val enabled = ref false
+    fun wait_out cfg =
+      let
+        val attributes = Thread.getAttributes ()
+        val absorbed = ref false
+        val give_up = Time.+ (Time.now (), Time.fromReal 30.0)
+        fun wait () =
+          if !absorbed andalso
+             Refute_Core.search_expired cfg "selftest-limit-poll"
+          then "stopped"
+          else if Time.> (Time.now (), give_up) then
+            "no interrupt within 30 s"
+          else (((Thread.testInterrupt ();
+                  OS.Process.sleep (Time.fromReal 0.05))
+                 handle Interrupt => absorbed := true);
+                wait ())
+      in
+        Thread.setAttributes [Thread.InterruptState Thread.InterruptSynch];
+        Portable.finally (fn () => Thread.setAttributes attributes) wait ()
+      end
+    val _ = register_backend (stub "selftest-limit-poll" ~64 enabled
+      (fn cfg => fn _ => Unknown [wait_out cfg]))
+  in
+    with_enabled [enabled] (fn () =>
+      let
+        val outcome =
+          refute (default_config |> quiet |> upd_timeout 2.0
+                    |> only [RegisteredBackend "selftest-limit-poll"])
+                 ``T``
+      in
+        unknown_with "stopped" outcome andalso
+        unknown_with "selftest-limit-poll timed out" outcome
+      end)
+  end)
+
+(* A backend's clock stops while it waits for another's work and runs on
+   after it: this one waits 3 s off its 10 s clock, which moves its
+   deadline by the wait, then runs until its limit interrupts it.  The
+   limit is long enough that a slow machine reaches the wait before the
+   clock runs out. *)
+val _ = test "a backend's clock stops while it waits, and runs out after"
+  (fn () =>
+  let
+    val enabled = ref false
+    val moved = ref false
+    val interrupted = ref false
+    fun run _ _ =
+      let
+        val context =
+          Refute_Core.search_context_for default_config "selftest-off-clock"
+        val deadline = #deadline context ()
+        val started = Time.now ()
+        val _ = Refute_Core.off_the_clock (fn () =>
+          OS.Process.sleep (Time.fromReal 3.0))
+      in
+        (let
+           val waited = Time.- (Time.now (), started)
+           val shift = Time.- (#deadline context (), deadline)
+         in
+           moved := (Time.>= (shift, Time.fromReal 3.0) andalso
+                     Time.<= (shift, waited));
+           OS.Process.sleep (Time.fromReal 30.0);
+           Unknown ["no interrupt within 30 s"]
+         end)
+        handle Interrupt => (interrupted := true; raise Interrupt)
+      end
+    val _ = register_backend (stub "selftest-off-clock" ~68 enabled run)
+  in
+    with_enabled [enabled] (fn () =>
+      unknown_with "selftest-off-clock timed out"
+        (refute (default_config |> quiet |> upd_timeout 10.0
+                   |> only [RegisteredBackend "selftest-off-clock"]) ``T``)
+      andalso
+      (!moved andalso !interrupted orelse
+       (print ("moved " ^ Bool.toString (!moved) ^ ", interrupted " ^
+               Bool.toString (!interrupted) ^ "\n"); false)))
+  end)
+
+(* Interrupting the caller ends the waits off their clocks of backends
+   running in the call's pool: each wait would last 60 s, and their clocks
+   never run out while they last. *)
+val _ = test "interrupting the caller reaches backends waiting off their clocks"
+  (fn () =>
+  let
+    val enabled = ref false
+    val waiting = Synchronized.var "selftest waiting" (0, false)
+    val interrupted = Synchronized.var "selftest interrupted" 0
+    fun run _ _ =
+      (Refute_Core.off_the_clock (fn () =>
+         (Synchronized.change waiting (fn (n, ended) => (n + 1, ended));
+          OS.Process.sleep (Time.fromReal 60.0))
+         handle Interrupt =>
+           (Synchronized.change interrupted (fn n => n + 1);
+            raise Interrupt));
+       Unknown ["the wait ended"])
+    val _ = register_backend (stub "selftest-off-clock-wait" ~69 enabled run)
+    val _ = register_backend (stub "selftest-off-clock-wait-2" ~72 enabled run)
+    val cfg = default_config |> quiet |> upd_timeout 2.0
+      |> upd_sequential false
+      |> only [RegisteredBackend "selftest-off-clock-wait",
+               RegisteredBackend "selftest-off-clock-wait-2"]
+    val caller_result = ref false
+    fun call () =
+      Portable.finally
+        (fn () => Synchronized.change waiting (fn (n, _) => (n, true)))
+        (fn () => caller_result := ((ignore (refute cfg ``T``); false)
+                                    handle Interrupt => true)) ()
+  in
+    with_enabled [enabled] (fn () =>
+      let
+        val caller = Standard_Thread.fork
+          {name = "selftest caller", stack_limit = NONE, interrupts = false}
+          (fn () => Thread_Attributes.with_attributes
+            Thread_Attributes.private_interrupts (fn _ => call ()))
+        val both = Synchronized.guarded_access waiting
+          (fn (n, ended) =>
+             if n >= 2 orelse ended then SOME (n >= 2, (n, ended)) else NONE)
+        val _ = if both then Standard_Thread.interrupt_unsynchronized caller
+                else ()
+        val _ = Standard_Thread.join caller
+      in
+        both andalso !caller_result andalso
+        Synchronized.value interrupted = 2
+      end)
+  end)
+
+val _ = test "upd_timeout clears every backend's own limit" (fn () =>
+  let
+    val cfg = default_config |> upd_backend_timeout "selftest-limit-own" 0.5
+      |> upd_timeout 20.0
+  in
+    null (#backend_timeouts cfg) andalso Real.== (#timeout cfg, 20.0)
   end)
 
 val _ = test "admission errors are reported in registry order" (fn () =>
@@ -1057,6 +1528,52 @@ val _ = test "admission errors are reported in registry order" (fn () =>
         Unknown [alpha, beta] =>
           String.isSubstring "selftest-admission-alpha boom" alpha andalso
           String.isSubstring "selftest-admission-beta boom" beta
+      | _ => false
+  end)
+
+(* A backend's certainty ceiling is computed in its admission, on its
+   clock: a slow one costs only its own backend. *)
+val _ = test "a slow certainty ceiling excludes only its backend" (fn () =>
+  let
+    val enabled = ref false
+    val _ = register_backend
+      (with_ceiling (fn _ => fn _ =>
+         (OS.Process.sleep (Time.fromReal 5.0); Genuine))
+       (stub "selftest-ceiling-slow" ~63 enabled
+          (fn _ => fn _ => Unknown ["ran"])))
+    val _ = register_backend (stub "selftest-ceiling-fast" ~62 enabled
+      (fn _ => fn _ => Unknown ["ran"]))
+    fun outcome sequential =
+      refute (default_config |> quiet |> upd_timeout 10.0
+                |> upd_backend_timeout "selftest-ceiling-slow" 0.2
+                |> upd_sequential sequential
+                |> only [RegisteredBackend "selftest-ceiling-slow",
+                         RegisteredBackend "selftest-ceiling-fast"])
+             ``T``
+    val expected =
+      Unknown ["selftest-ceiling-slow admission timed out",
+               "selftest-ceiling-fast: ran"]
+  in
+    with_enabled [enabled] (fn () =>
+      outcome false == expected andalso outcome true == expected)
+  end)
+
+val _ = test "a raising certainty ceiling is its backend's admission error"
+  (fn () =>
+  let
+    val enabled = ref false
+    val _ = register_backend
+      (with_ceiling (fn _ => fn _ => raise Fail "ceiling boom")
+       (stub "selftest-ceiling-raises" ~61 enabled
+          (fn _ => fn _ => Unknown ["ran"])))
+  in
+    case with_enabled [enabled] (fn () =>
+      refute (default_config |> quiet |> upd_timeout 10.0
+                |> only [RegisteredBackend "selftest-ceiling-raises"])
+             ``T``) of
+        Unknown [reason] =>
+          String.isPrefix "selftest-ceiling-raises: " reason andalso
+          String.isSubstring "ceiling boom" reason
       | _ => false
   end)
 
@@ -1136,6 +1653,43 @@ val _ = test "interrupting the caller unwinds the backends" (fn () =>
       in
         !caller_result andalso !unwound = 2
       end)
+  end)
+
+(* A call that its caller's timeout ends with
+   [Thread.kill] leaves the output scope it held; the next call takes it
+   over instead of waiting on it for good.  The test has no wall-clock
+   bound: a regression in the second call makes it hang, not fail on a
+   loaded host. *)
+val _ = test "a call ended by Thread.kill does not block the next call" (fn ()
+  =>
+  let
+    val enabled = ref false
+    val started = ref false
+    val release = ref false
+    fun spin () =
+      if !release then ()
+      else (OS.Process.sleep (Time.fromMilliseconds 10); spin ())
+    fun run _ _ = (started := true; spin (); Unknown [])
+    val _ = register_backend (stub "selftest-killed-owner" ~76 enabled run)
+    val cfg = default_config |> quiet |> upd_sequential false
+      |> upd_timeout 60.0 |> only [RegisteredBackend "selftest-killed-owner"]
+    fun wait_started caller =
+      if !started orelse not (Thread.isActive caller) then ()
+      else (OS.Process.sleep (Time.fromMilliseconds 50); wait_started caller)
+  in
+    with_enabled [enabled] (fn () =>
+      Portable.finally (fn () => release := true) (fn () =>
+        let
+          val caller = Standard_Thread.fork
+            {name = "selftest killed caller", stack_limit = NONE,
+             interrupts = false}
+            (fn () => (ignore (refute cfg ``T``); ()) handle _ => ())
+          val _ = wait_started caller
+          val _ = Thread.kill caller
+        in
+          !started andalso
+          is_cex (refute (exhaustive |> upd_timeout 20.0) ``F``)
+        end) ())
   end)
 
 (* Racing: a Genuine answer is never cut off by an earlier weaker one, a
@@ -1365,6 +1919,194 @@ val _ = test "non-executable goals report the gate reason" (fn () =>
   andalso
   unknown_with "GSPEC" (refute (exhaustive |> upd_size 4)
                           ``!x : num. x IN {y | y < 3}``))
+
+(* A quantifier over the members of a set the goal spells out, directly
+   or through non-recursive definitions (an [if] or a case whose branches
+   are set literals or [{}], a predicate applied to a set literal,
+   [set l]), is finite: the gate expands it, under every Quickcheck back
+   end and substrate.  One over a set variable, [UNIV] or a recursively
+   defined set stays refused. *)
+local
+  val _ = new_definition ("rf_set_pair_def",
+    ``rf_set_pair (k : num) = {k; k + 1}``)
+  val _ = new_definition ("rf_set_foot_def",
+    ``rf_set_foot (b : bool) (d : (num # num # unit) option) =
+        if b then option_CASE d {} (\(p, q, u : unit). {p; q})
+        else rf_set_pair 7``)
+  val _ = new_definition ("rf_set_list_def",
+    ``rf_set_list (b : bool) (l : num list) = if b then set l else {0}``)
+  val _ = new_definition ("rf_set_sep_def",
+    ``rf_set_sep (st : num list) (s : num set) <=>
+        (!l r. l IN s /\ ~MEM l st /\ MEM r st ==> l + 1 <> r) /\
+        (!l l'. l IN s /\ l' IN s /\ ~MEM l st /\ ~MEM l' st /\ l <> l' ==>
+                l + 1 <> l')``)
+  val _ = Prim_rec.new_recursive_definition
+    {name = "rf_set_upto_def", rec_axiom = prim_recTheory.num_Axiom,
+     def = ``(rf_set_upto 0 = {0}) /\
+             (!n. rf_set_upto (SUC n) = (n + 1) INSERT rf_set_upto n)``}
+  val configs =
+    List.concat (map (fn backend =>
+      map (fn substrate =>
+        default_config |> only [backend] |> quiet |> upd_substrate substrate)
+        [NativeSML, Compute]) [Exhaustive, Random])
+  fun refuted_everywhere goal =
+    List.all (fn cfg =>
+      case refute cfg goal of
+          Counterexample (c :: _) => certifies goal c
+        | _ => false) configs
+  fun refused_everywhere reason goal =
+    List.all (fn cfg => unknown_with reason (refute cfg goal)) configs
+  val binder = "not executable: unexpanded binder"
+in
+  (* a literal, behind a guard and in both polarities; a set of sets;
+     [if], an option case with a pair pattern and [set l] behind
+     definitions; a case over literals; a predicate unfolded on a set
+     literal *)
+  val _ = test "quantifiers over a finite set are expanded" (fn () =>
+    List.all refuted_everywhere
+      [``!a b : num. (0 < a ==> !x. x IN {a; b} ==> x < 3) ==> a + b < 3``,
+       ``!a b : num. ?x. x IN {a; b} /\ 5 < x``,
+       ``!a : num. ?s. s IN {{a}; {5}} /\ 0 < a /\ ?x. x IN s /\ a < x``,
+       ``!b d. (!w. w IN rf_set_foot b d ==> w < 8) ==> ~b``,
+       ``!b l. (!w. w IN rf_set_list b l ==> w < 3) ==> ~b \/ l = []``,
+       ``!n : num. (!x. x IN (case n of 2 => {2} | _ => {3}) ==> x < 4) ==>
+                   n = 2``,
+       ``!a b. rf_set_sep [] {a; b}``])
+
+  (* narrowing searches the strict normal form; with an existential
+     left in its prefix, the certificate replays that normalization
+     ([Refute_Cert.normalize_to_pnf]) under the case tree that
+     exhausts it *)
+  val _ = test "narrowing refutes an expanded set quantifier, certified"
+    (fn () =>
+      List.all (fn goal =>
+        case refute narrowing goal of
+            Counterexample (c :: _) => is_genuine c andalso certifies goal c
+          | _ => false)
+        [``?y : rg_enum. !x. x IN {rx_enum_code y; 5} ==> x < 3``,
+         ``?y : rg_enum. ?s. s IN {{rx_enum_code y}; {5}} /\
+                             !x. x IN s ==> x = 3``,
+         ``?y : rg_enum. !w. w IN rf_set_pair (rx_enum_code y) ==> w < 1``,
+         ``?y : rg_enum. rf_set_sep [] {rx_enum_code y; rx_enum_code y + 1}``])
+
+  val _ = test "quantifiers over an unbounded set stay refused" (fn () =>
+    List.all (refused_everywhere binder)
+      [``!s : num set. ?x. x IN s /\ 3 < x``,
+       ``?x : num. x IN UNIV /\ 3 < x``,
+       ``!n. ?x. x IN rf_set_upto n /\ 3 < x``])
+end
+
+(* [&] builds integers as [{}] builds sets: the compset has no rules
+   keyed on it, yet a goal using it runs, on every Quickcheck back end and
+   substrate at level 2. *)
+val _ = test "the integer injection is executable" (fn () =>
+  let
+    val goal = ``!(n : num) (i : int). (i = &n) = (i = 0)``
+    val configs =
+      if selftest_level >= 2 then
+        [(Exhaustive, NativeSML), (Exhaustive, Compute),
+         (Random, NativeSML), (Random, Compute)]
+      else [(Exhaustive, NativeSML)]
+  in
+    List.all (fn (backend, substrate) =>
+      case refute (default_config |> only [backend] |> quiet
+                     |> upd_substrate substrate) goal of
+        Counterexample (c :: _) => certifies goal c
+      | _ => false) configs
+  end)
+
+(* Constants only their theories define
+   ([new_definition], [new_recursive_definition]: neither in [DefnBase]
+   nor in the compset), in the current theory or a loaded one, are
+   executable through those definitions, followed to what they call,
+   under every Quickcheck back end and substrate, with certified
+   counterexamples and the caller's compset unchanged.  A definition
+   reaching [ARB] stays refused, and a constant defined again evaluates
+   by its new definition. *)
+local
+  val _ = Datatype.Datatype
+    `rf_thy_pkg = <| rf_thy_exports : num list; rf_thy_size : num |>`
+  val _ = Datatype.Datatype `rf_thy_loc = RFThyA | RFThyB num`
+  val _ = new_definition ("rf_thy_inc_def", ``rf_thy_inc (x : num) = x + 1``)
+  val _ = new_definition ("rf_thy_twice_def",
+    ``rf_thy_twice (x : num) = rf_thy_inc x * 2``)
+  val _ = Prim_rec.new_recursive_definition
+    {name = "rf_thy_sum_def", rec_axiom = prim_recTheory.num_Axiom,
+     def = ``(rf_thy_sum 0 = 0) /\
+             (!n. rf_thy_sum (SUC n) = rf_thy_twice n + rf_thy_sum n)``}
+  val _ = Prim_rec.new_recursive_definition
+    {name = "rf_thy_slot_def", rec_axiom = TypeBase.axiom_of ``:rf_thy_loc``,
+     def = ``(rf_thy_slot RFThyA = rf_thy_twice 0) /\
+             (!k. rf_thy_slot (RFThyB k) = rf_thy_inc k)``}
+  val _ = new_definition ("rf_thy_package_def",
+    ``rf_thy_package = rf_thy_pkg [rf_thy_inc 1] 2``)
+  val _ = Datatype.Datatype
+    `rf_thy_tree = RFTLeaf num | RFTNode rf_thy_forest ;
+     rf_thy_forest = RFTNil | RFTCons rf_thy_tree rf_thy_forest`
+  (* one theorem defines both, each calling the other *)
+  val _ = Prim_rec.new_recursive_definition
+    {name = "rf_thy_tsize_def",
+     rec_axiom = TypeBase.axiom_of ``:rf_thy_tree``,
+     def = ``(rf_thy_tsize (RFTLeaf n) = n) /\
+             (rf_thy_tsize (RFTNode f) = rf_thy_fsize f + 1) /\
+             (rf_thy_fsize RFTNil = 0) /\
+             (rf_thy_fsize (RFTCons t f) = rf_thy_tsize t + rf_thy_fsize f)``}
+  (* one theorem defines both, and only the second calls the first: the
+     first is compiled without the second, which chooses *)
+  val _ = Prim_rec.new_recursive_definition
+    {name = "rf_thy_tleaf_def",
+     rec_axiom = TypeBase.axiom_of ``:rf_thy_tree``,
+     def = ``(rf_thy_tleaf (RFTLeaf n) = n) /\
+             (rf_thy_tleaf (RFTNode f) = 0) /\
+             (rf_thy_fbad RFTNil = @m : num. 0 < m) /\
+             (rf_thy_fbad (RFTCons t f) = rf_thy_tleaf t + rf_thy_fbad f)``}
+  val _ = new_definition ("rf_thy_opt_def",
+    ``rf_thy_opt (x : num) = SOME (x + 1)``)
+  val _ = new_definition ("rf_thy_arb_def",
+    ``rf_thy_arb (x : num) = x + ARB``)
+  val _ = new_definition ("rf_thy_small_def",
+    ``rf_thy_small (l : num list) <=> !x. MEM x l ==> x < 3``)
+  val configs =
+    List.concat (map (fn backend =>
+      map (fn substrate =>
+        default_config |> only [backend] |> quiet |> upd_substrate substrate)
+        [NativeSML, Compute]) [Exhaustive, Random])
+  fun refuted_everywhere goal =
+    List.all (fn cfg =>
+      case refute cfg goal of
+          Counterexample (c :: _) => certifies goal c
+        | _ => false) configs
+in
+  val _ = if selftest_level < 2 then () else
+    test "theory definitions outside the compset are executable" (fn () =>
+      let
+        fun keys () = map #1 (computeLib.listItems (computeLib.the_compset ()))
+        val initial = keys ()
+        val outside = not (List.exists (fn (name, _) => Lib.mem name
+          ["rf_thy_inc", "rf_thy_twice", "rf_thy_sum", "rf_thy_slot",
+           "rf_thy_package", "rf_thy_tsize", "rf_thy_arb", "rf_thy_small"])
+          initial)
+        val refuted = List.all refuted_everywhere
+          [``!x. rf_thy_inc x = 0``, ``!x. rf_thy_twice x < 5``,
+           ``!n. rf_thy_sum n < 3``, ``!l. rf_thy_slot l < 4``,
+           ``rf_thy_package.rf_thy_exports = []``, ``!l. rf_thy_small l``,
+           ``!t. rf_thy_tsize t < 3``, ``!t. rf_thy_tleaf t < 2``,
+           ``!x n. rf_thy_opt x = SOME n ==> n < 3``,
+           ``!x. zoo_thy_outer x < 9``]
+        val refused = List.all (fn cfg =>
+            refute cfg ``!x. rf_thy_arb x = 0``
+              == Unknown ["not executable: ARB"]) configs
+        val _ = new_definition ("rf_thy_again_def",
+          ``rf_thy_again (x : num) = x + 1``)
+        val first = refuted_everywhere ``!x. rf_thy_again x = 0``
+        val _ = new_definition ("rf_thy_again_again_def",
+          ``rf_thy_again (x : num) = x + 5``)
+        val again = refuted_everywhere ``!x. rf_thy_again x = x + 1``
+      in
+        outside andalso refuted andalso refused andalso first andalso
+        again andalso keys () = initial
+      end)
+end
 
 val _ = test "an any-goal backend still receives gated instances" (fn () =>
   let
@@ -1623,6 +2365,175 @@ in
                          (a, x + 1)) /\ a < 3``))
 end
 
+(* A binder fixed by the constructor equation and by another equation of
+   the matrix ([n = LENGTH xs]): proving the case split could unwind it
+   by the latter on one side only, and the proof failed, leaving the
+   constructor equation in place: the result must split on [a0] and
+   keep no equation on it.  Each shape is checked: either
+   orientation, an implication and a negation (under a disjunction, as
+   [normal_conv] strips the outer universals), binders the equation
+   leaves quantified, and nothing else. *)
+val _ = Datatype.Datatype `ubox = UBox num bool | UNone`
+
+val _ = test "a constructor equation beside a binder equation is unwound"
+  (fn () =>
+    let
+      val a0 = mk_var ("a0", ``:ubox``)
+      fun equation_on_a0 t =
+        is_eq t andalso (aconv (lhs t) a0 orelse aconv (rhs t) a0)
+      fun case_on_a0 t =
+        TypeBase.is_case t andalso aconv (#1 (TypeBase.strip_case t)) a0
+      fun unwound tm =
+        let
+          val normal = rhs (concl (Refute_Core.normal_conv tm))
+        in
+          not (can (find_term equation_on_a0) normal) andalso
+          can (find_term case_on_a0) normal
+        end
+      val goals =
+        [``?n b xs. a0 = UBox n b /\ a1 = SOME xs /\ n = LENGTH xs /\
+                    (b <=> NULL xs) /\ 0 < n``,
+         ``?n b xs. a0 = UBox n b /\ a1 = SOME xs /\ LENGTH xs = n /\
+                    (NULL xs <=> b) /\ 0 < n``,
+         ``c \/ !n b xs. a0 = UBox n b /\ a1 = SOME xs /\
+                         n = LENGTH xs /\ (b <=> NULL xs) ==> 0 < n``,
+         ``c \/ !n b xs. ~(a0 = UBox n b /\ a1 = SOME xs /\
+                           n = LENGTH xs /\ 0 < n)``,
+         ``?n b k. k < n /\ a0 = UBox n b /\ EVEN k``,
+         ``?n b. a0 = UBox n b``]
+    in
+      List.all unwound goals
+    end)
+
+val _ = Datatype.Datatype `rf_tri = RFTri num num num`
+
+(* A constructor argument that is a nested pattern, a binder-free term or
+   a repeated binder gets a case variable of its own and a test in the
+   branch, so the quantifier unwinds one constructor at a time; before,
+   only bare binders matched, the quantifier stayed, and exhaustive and
+   random search refused the goal as not executable.  The matrix of
+   shapes runs at level 2. *)
+local
+  val nested_goals =
+    [``!x : num. ?y. (if x = 0 then INR T else INL (x, [] : num list)) =
+                     INL (y, [])``,
+     ``!x : num. x = 1 \/
+                 !y. (if x = 0 then INR T else INL (x, [] : num list)) =
+                     INL (y, []) ==> y = 1``,
+     ``!x : num. ?a. (if x = 0 then NONE else SOME (x, x)) = SOME (a, 3)``,
+     ``!x : num. ?a. (if x = 0 then NONE else SOME (x, x + 1)) =
+                     SOME (a, a)``,
+     ``!x : num. ?a b rest. (if x = 0 then [] else [(x, x)]) =
+                            (a, b) :: rest``,
+     ``!x : num. ?y. INL (y, [] : num list) =
+                     (if x = 0 then INR T else INL (x, []))``,
+     ``!x : num. ?a b.
+         (if x = 0 then [] else [INL (x, []); INL (x, [])]) =
+         [INL (a, [] : num list); INL (b, []) : num # num list + bool]``,
+     ``!x : num. ?a. (if x = 0 then RFTri 0 1 2 else RFTri x x x) =
+                     RFTri a a a``,
+     ``!x : num. ?b a. (if x = 0 then INR T else INL (x + 1, x)) =
+                       INL (a, b) /\ a = b + 1``,
+     ``?a b. (e : num option list) = [SOME a; SOME b] /\ a < 3``]
+  fun cfg backend = qc |> upd_timeout 60.0 |> upd_sequential true
+    |> upd_seed (SOME 42) |> only [backend]
+in
+  val _ = if selftest_level < 2 then () else
+    test "a nested constructor pattern unwinds and is refuted"
+      (fn () =>
+        List.all (fn tm =>
+          genuine_certified (refute (cfg Exhaustive) tm) andalso
+          genuine_certified (refute (cfg Random) tm)) nested_goals)
+end
+
+(* A binder the unwinding leaves at the head of a case branch is lifted
+   out of the case, so the prefix stays prenex for narrowing, which
+   would unfold it to a choice; what the unwinding removes inside the
+   branch (a plain equation, a second constructor equation, a pair, a
+   nested pattern's test) is still removed there.  Before, a flat
+   match's leftover binders went outside the case, where a second
+   constructor equation on them was left unwound, and a nested match
+   with a leftover binder wasn't taken. *)
+local
+  fun has_quantifier tm =
+    is_forall tm orelse is_exists tm orelse
+    (is_abs tm andalso has_quantifier (body tm)) orelse
+    (is_comb tm andalso
+     (has_quantifier (rator tm) orelse has_quantifier (rand tm)))
+  fun quantifier_under_case tm =
+    if TypeBase.is_case tm then
+      List.exists (fn (_, branch) => has_quantifier branch orelse
+                                     quantifier_under_case branch)
+        (#2 (TypeBase.strip_case tm))
+    else if is_abs tm then quantifier_under_case (body tm)
+    else if is_comb tm then
+      quantifier_under_case (rator tm) orelse quantifier_under_case (rand tm)
+    else false
+  fun normal tm = rhs (concl (Refute_Core.normal_conv tm))
+  val goals =
+    [(* flat, a leftover binder, in each shape and either orientation *)
+     ``?w z zs. xs = z :: zs /\ f w = (y : num) /\
+                MAP (f : num -> num) zs = ys``,
+     ``c \/ !w z zs. xs = z :: zs /\ f w = (y : num) ==>
+                     MAP (f : num -> num) zs = ys``,
+     ``c \/ !z zs w. ~(xs = z :: zs /\ f w = (y : num) /\
+                       MAP (f : num -> num) zs = ys)``,
+     ``?w z zs. z :: zs = xs /\ f w = (y : num) /\
+                MAP (f : num -> num) zs = ys``,
+     (* two leftover binders *)
+     ``?v w z zs. xs = z :: zs /\ f v w = (y : num) /\
+                  MAP (g : num -> num) zs = ys``,
+     (* the goal's own quantifiers heading two branches *)
+     ``case (xs : num list) of [] => (?a. P a) | h :: t => ?b. Q b h``,
+     ``if c then (case (x : num option) of NONE => F | SOME w => P w)
+       else ?s (t : num). R (s : num) t``,
+     (* a binder shadowing the branch's own variable *)
+     ``case (xs : num list) of [] => F | h :: t => ?h. P h t``,
+     (* a second constructor equation fixes h2 t2, k is left *)
+     ``?h1 h2 t1 t2 k. (a0 : num list) = h1 :: t1 /\
+                       (a1 : num list) = h2 :: t2 /\ R h1 h2 k /\
+                       LIST_REL (R k) t1 t2``,
+     (* a second constructor equation mentions w without fixing it *)
+     ``?h1 t1 w. (a0 : num list) = h1 :: t1 /\
+                 (a1 : num option) = SOME (f w) /\ g w h1``,
+     (* a pair equation, and a plain one, unwind w in the branch *)
+     ``?h t w. (a0 : num list) = h :: t /\ (p : num # num) = (w, 3) /\
+               g w h``,
+     ``?w z zs. xs = z :: zs /\ w = z + 1 /\ f w = (y : num) /\
+                MAP (f : num -> num) zs = ys``,
+     (* overlapping later patterns *)
+     ``?h t n b d. (xs : num list) = h :: t /\ (u : ubox) = UBox n b /\
+                   (v : ubox) = UBox n d /\ P h t n b d``,
+     ``?h t a b. (xs : num list) = h :: t /\ (u : ubox) = UBox a b /\
+                 (v : ubox) = UBox a (Q a) /\ P h t a b``,
+     (* nested patterns: a leftover binder *)
+     ``?w y. (e : (num # num list) + bool) = INL (y, []) /\
+             R (w : num) (y : num)``,
+     ``c \/ !w y. ~((e : (num # num list) + bool) = INL (y, []) /\
+                    R (w : num) (y : num))``,
+     ``?w y. INL (y, []) = (e : (num # num list) + bool) /\
+             R (w : num) (y : num)``,
+     (* a plain equation between two binders of a nested pattern *)
+     ``?h x y z. (a : num list) = [h; x; y] /\
+                 (g : num -> num option) h = SOME z /\
+                 x = (f : num -> num) y /\ R h y (z : num)``]
+in
+  val _ = test "no quantifier is left under a case" (fn () =>
+    List.all (fn goal =>
+        let val result = normal goal
+        in
+          can (find_term TypeBase.is_case) result andalso
+          not (quantifier_under_case result)
+        end) goals)
+
+  val _ = test "narrowing refutes a goal with a binder the equation leaves"
+    (fn () =>
+      genuine_certified (refute (narrowing |> upd_sequential true)
+        ``(MAP (f : num -> num) xs = y :: ys) =
+          (?w z zs. xs = z :: zs /\ f w = y /\ MAP f zs = ys /\
+                    z = (z' : num))``))
+end
+
 (* ------------------------------------------------------------------- *)
 (* Random backend                                                      *)
 (* ------------------------------------------------------------------- *)
@@ -1704,12 +2615,41 @@ val _ = section "narrowing backend"
 
 val nar = narrowing |> upd_substrate NativeSML
 
+(* A true goal's narrowing search must run through its size: a search the
+   deadline ended, or one that gave up on part of the space, would leave
+   the goal unrefuted having covered nothing in particular.  A give-up only
+   adds its reason and the search goes on, so the size marker alone shows
+   neither; the reasons must be exactly the exhaustion and the size.  At
+   size 5 each such goal here takes under 0.2 s; one takes 2.6 s at
+   size 6. *)
+fun narrowing_ran_through size outcome =
+  outcome == Unknown ["narrowing: narrowing search exhausted",
+                      "narrowing: searched up to size " ^ Int.toString size]
+
+fun narrowed_through cfg goal =
+  narrowing_ran_through 5 (refute (cfg |> upd_size 5) goal)
+
 fun has_hole tm = String.isSubstring "_" (Parse.term_to_string tm)
 
 val _ = test "a ground hit is certified" (fn () =>
   refute (nar |> upd_size 1) ``(b : bool)`` |> single_cex_where (fn c =>
     #backend c = "narrowing" andalso #substrate c = "native" andalso
     certifies ``(b : bool)`` c andalso binding_is c ``b : bool`` ``F``))
+
+(* Narrowing's shapes are shared by depth and type: at size 10 this
+   type's shapes unfold to about 8^10 nodes.  Both extraction and the
+   compile of the generated program must see each shape once, or the call
+   never finishes. *)
+val _ = Datatype.Datatype
+  `rf_wide = RFWLeaf bool
+           | RFWNode rf_wide rf_wide rf_wide rf_wide
+                     rf_wide rf_wide rf_wide rf_wide`
+
+val _ = test "narrowing refutes over a wide datatype's shapes in time" (fn () =>
+  refute (nar |> upd_size 10) ``(t : rf_wide) <> RFWLeaf F``
+  |> single_cex_where (fn c =>
+    #backend c = "narrowing" andalso #substrate c = "native" andalso
+    certifies ``(t : rf_wide) <> RFWLeaf F`` c))
 
 val _ = test "a partial hit keeps its hole and is certified" (fn () =>
   let
@@ -1800,6 +2740,35 @@ val _ = test "an exhausted narrowing search is Unknown" (fn () =>
   unknown_with "narrowing search exhausted"
     (refute (nar |> upd_size 2) ``?xs : bool list. LENGTH xs = 3``))
 
+(* A quantifier behind a connective in a case branch reaches narrowing's
+   prefix: prenexing brings it to the branch's head and lifts it out of
+   the case.  Before, it stayed in the branch, where narrowing gets stuck
+   on a choice.  The second goal's case comes from unwinding; the third
+   is a case over literals, one [literal_case] over a lambda. *)
+local
+  val false_goals =
+    [``!xs. case oHD (xs : num list) of
+              NONE => T | SOME x => x < 3 ==> ?z. z < x``,
+     ``!f : bool -> num option.
+         (!b x. f b = SOME x ==> x < 3 ==> ?z. z < x) ==> f T = NONE``,
+     ``!n : num. case n of 0 => T | 1 => (n < 3 ==> ?z. z + n < 1) | _ => T``]
+  val true_goals =
+    [``!xs. case oHD (xs : num list) of
+              NONE => T | SOME x => x < 3 ==> ?z. x < z``,
+     ``!n : num. case n of 0 => T | 1 => (n < 3 ==> ?z. n < z) | _ => T``]
+in
+  val _ = test "narrowing refutes a quantifier behind a connective in a case"
+    (fn () =>
+      List.all (genuine_certified o
+                refute (nar |> upd_size 10 |> upd_sequential true))
+        false_goals andalso
+      List.all (fn goal =>
+          refute (nar |> upd_size 5) goal ==
+            Unknown ["narrowing: narrowing search exhausted",
+                     "narrowing: searched up to size 5"])
+        true_goals)
+end
+
 val _ = test "true existential goals never yield Genuine" (fn () =>
   let
     fun sound size goal =
@@ -1848,6 +2817,77 @@ val _ = test "partial function and product witnesses" (fn () =>
              [(_, v)] => not (null (#1 (combinSyntax.strip_update
                                           (pairSyntax.dest_pair v |> #1))))
            | _ => false))
+
+(* A bounded universal whose body keeps a binder is not made a list
+   search: [EVERY (\x. ?y. P x y) l] traps the existential where no
+   prenexing reaches it, and its extraction met [@]; so does [?!y]. *)
+val _ = test "an existential under a bounded implication is refuted"
+  (fn () =>
+    List.all (fn goal =>
+      List.all (fn cfg =>
+        refute cfg goal |> single_cex_where (fn c =>
+          is_genuine c andalso certifies goal c))
+        [narrowing, nar])
+      [``!x : num. x < 5 ==> ?y. y + 1 = x``,
+       ``!z : num. z = 3 ==> !x : num. x < 5 ==> ?y. y + 1 = x``,
+       ``!x : num. x < 5 ==> ?!y. y + 1 = x``,
+       ``!n : num. n < 5 ==> ?b : bool. if b then n = 0 else n = 1``,
+       ``!x : num. x < 5 ==> ?y : word8. w2n y + 1 = x``] andalso
+    List.all (fn goal =>
+      List.all (fn cfg => narrowed_through cfg goal) [narrowing, nar])
+      [``!x : num. 0 < x ==> ?y. y + 1 = x``,
+       ``!z : num. z = 3 ==> !x : num. x < 5 ==> 0 < x ==> ?y. y + 1 = x``,
+       ``!x : num. 0 < x ==> ?!y. y + 1 = x``,
+       ``!n : num. n < 5 ==> ?b : bool. if b then n < 3 else 2 < n``]
+    andalso
+    (* nested where no prefix strips it, a bounded universal whose body
+       has a binder over an enumerable type is a list search for
+       exhaustive search *)
+    let
+      val goal = ``!p : bool. p =
+        !n : num. n < 5 ==> ?b : bool. if b then n = 0 else n = 1``
+    in
+      refute exhaustive goal |> single_cex_where (fn c =>
+        is_genuine c andalso certifies goal c)
+    end)
+
+(* A record holding a function is finitized as a product of its fields,
+   so narrowing generates it, as a binder, as an existential, and as a
+   function's range or domain.  A field the search never looked at is
+   the irrelevant marker, a free variable named [_]. *)
+val _ = Datatype.Datatype
+  `rg_account = <| rg_nonce : num; rg_flag : bool;
+                   rg_store : rg_enum -> num |>`
+
+val _ = test "records with a function field are narrowed" (fn () =>
+  let
+    val nonce = ``!a : rg_account. a.rg_nonce = 0``
+    val store = ``!a : rg_account. a.rg_store RGRed = 0``
+    val ranged =
+      ``!f : rg_enum -> rg_account. (f RGRed).rg_store RGBlue = 0``
+    val exists = ``!x : num. x < 3 ==> ?a : rg_account. a.rg_nonce + 1 = x``
+    val domain = ``!(g : rg_account -> bool) a. g a``
+    val owner = ``!(own : rg_enum -> rg_account -> bool) a. own RGRed a``
+    val true_goals =
+      [``!a : rg_account. (a with rg_nonce := 1).rg_store = a.rg_store``,
+       ``!x : num. 0 < x ==> ?a : rg_account. a.rg_nonce + 1 = x``,
+       ``!(g : rg_account -> num) a b. a = b ==> g a = g b``]
+    fun irrelevant tm =
+      List.exists (fn v => #1 (Term.dest_var v) = "_") (Term.free_vars tm)
+    fun refuted cfg goal =
+      refute cfg goal |> single_cex_where (fn c =>
+        is_genuine c andalso certifies goal c)
+  in
+    List.all (fn cfg =>
+      (refute cfg nonce |> single_cex_where (fn c =>
+         is_genuine c andalso certifies nonce c andalso
+         (case #bindings c of [(_, v)] => irrelevant v | _ => false))) andalso
+      refuted cfg store andalso refuted cfg ranged andalso
+      refuted cfg exists andalso refuted cfg domain andalso
+      refuted cfg owner andalso
+      List.all (fn goal => narrowed_through cfg goal) true_goals)
+      [narrowing, nar]
+  end)
 
 val _ = test "function witnesses are updates and lambdas" (fn () =>
   refute (nar |> upd_size 2) ``(f : bool -> bool) F = f T``
@@ -1994,7 +3034,14 @@ val _ = section "finite maps"
 
 val flookup_goal = ``FLOOKUP (fm : num |-> num) 0 = SOME 0``
 
-val _ = test "finite sets ask for a generator" (fn () =>
+(* A type with a TypeBase entry but no constructors and no generator. *)
+val _ = new_type ("rf_opaque", 0)
+val rf_opaque_ty =
+  mk_thy_type {Thy = current_theory (), Tyop = "rf_opaque", Args = []}
+val _ = TypeBase.write [TypeBasePure.mk_nondatatype_info (rf_opaque_ty,
+          {nchotomy = NONE, induction = NONE, size = NONE, encode = NONE})]
+
+val _ = test "a constructorless type asks for a generator" (fn () =>
   let
     fun clean outcome =
       is_unknown outcome andalso not (null (reasons_of outcome)) andalso
@@ -2002,12 +3049,14 @@ val _ = test "finite sets ask for a generator" (fn () =>
         r <> "" andalso not (Char.isSpace (String.sub (r, 0))) andalso
         not (List.exists (fn bad => String.isSubstring bad r)
                ["Exception", "induction_of0", "Match"])) (reasons_of outcome)
-    val member = ``fIN (0 : num) (fs : num fset)``
+    val member = mk_comb (mk_var ("p", rf_opaque_ty --> bool),
+                          mk_var ("x", rf_opaque_ty))
   in
     List.all (fn outcome => clean outcome andalso
                             unknown_with "register a generator" outcome)
       [refute exhaustive member, refute narrowing member] andalso
-    clean (refute exhaustive ``(fs : num fset) = fEMPTY``)
+    clean (refute exhaustive (mk_eq (mk_var ("x", rf_opaque_ty),
+                                     mk_var ("y", rf_opaque_ty))))
   end)
 
 val _ = test "FLOOKUP on an empty map is refuted and certified" (fn () =>
@@ -2100,6 +3149,34 @@ val _ = test "an inductive premise is enumerated at depth" (fn () =>
            Unknown (r :: _) => r = "exhaustive: search space not exhausted"
          | _ => false)
     end))
+
+(* A smart enumerator's input that is stuck drops its sample on both
+   substrates and the enumeration goes on to a later counterexample:
+   [xs = []] comes first, in an enumerator's input (a number's and a
+   finite map's) and in a smart Guard's. *)
+local
+  val _ = IndDefLib.Hol_reln
+    `rf_enum_succ (0 : num) (0 : num) /\
+     (!n m. rf_enum_succ n m ==> rf_enum_succ (SUC n) (SUC m))`
+  val _ = IndDefLib.Hol_reln
+    `!fm n. (FLOOKUP fm (0 : num) = SOME (n : num)) ==> rf_enum_lookup fm n`
+  (* [rf_enum_succ] has no equations to certify by, so the samples
+     decide: a counterexample from a sample that wasn't stuck is
+     Genuine *)
+  fun refuted_on substrate goal =
+    case refute (exhaustive |> upd_substrate substrate |> upd_timeout 30.0)
+                 goal of
+      Counterexample (c :: _) => is_genuine c
+    | _ => false
+in
+  val _ = test "a stuck enumerator input drops only its sample" (fn () =>
+    List.all (fn substrate =>
+        refuted_on substrate ``rf_enum_succ (HD xs) y ==> y < 1`` andalso
+        refuted_on substrate ``rf_enum_lookup (HD ms) y ==> y < 1`` andalso
+        with_compset [zoo_sg_linear_compute] (fn () =>
+          refuted_on substrate ``zoo_sg_linear (HD xs) ==> xs = []``))
+      [NativeSML, Compute])
+end
 
 val _ = test "smart_generators false reports the gate" (fn () =>
   let
@@ -2243,6 +3320,112 @@ fun both_strategies cfg goal P =
 fun native_genuine (c : counterexample) =
   #substrate c = "native" andalso is_genuine c
 
+(* Exhaustive's extraction starts only once random's has ended, and the
+   wait is off its clock: random's extraction here outlasts random's 2 s
+   limit and exhaustive's 1.5 s, and exhaustive still finds the
+   counterexample. *)
+val _ = test "exhaustive's extraction waits for random's, off its clock"
+  (fn () =>
+  let
+    val random_done = Synchronized.var "random extraction done" false
+    val waited = Synchronized.var "exhaustive waited" false
+    fun hold (Refute_Eval.Random _) =
+          Portable.finally (fn () => Synchronized.change random_done (K true))
+            OS.Process.sleep (Time.fromReal 4.0)
+      | hold Refute_Eval.Exhaustive =
+          Synchronized.change waited (K (Synchronized.value random_done))
+      | hold _ = ()
+    val hook = Refute_EvalSML.Private.before_extract
+    val _ = hook := hold
+    val outcome =
+      Portable.finally (fn () => hook := (fn _ => ()))
+        (refute (default_config |> only [Exhaustive, Random] |> quiet
+                   |> upd_substrate NativeSML |> upd_sequential false
+                   |> upd_backend_timeout "random" 2.0
+                   |> upd_backend_timeout "exhaustive" 1.5)) arith
+  in
+    Synchronized.value waited andalso
+    cex_where (fn c => #backend c = "exhaustive" andalso native_genuine c
+                       andalso certifies arith c) outcome
+  end)
+
+(* Random's extraction ending, not its backend, lets exhaustive's start:
+   the compiler is held here until exhaustive's extraction starts (or
+   30 s pass), so random's backend can't end before it. *)
+val _ = test "exhaustive's extraction starts once random's ends"
+  (fn () =>
+  let
+    val holding = Synchronized.var "selftest compiler held" false
+    val held = Synchronized.var "selftest compiler taken" false
+    val random_done = Synchronized.var "random extraction done" false
+    val started = Synchronized.var "exhaustive started" (NONE : bool option)
+    val _ = Thread.fork (fn () =>
+      Refute_EvalSML.Private.with_compiler_lock (fn () =>
+        let val deadline = Time.+ (Time.now (), Time.fromReal 30.0)
+        in
+          Synchronized.change holding (K true);
+          Synchronized.change held (K true);
+          ignore (Synchronized.timed_access started (K (SOME deadline))
+            (fn NONE => NONE | some => SOME ((), some)));
+          Synchronized.change holding (K false)
+        end), [])
+    val _ = Synchronized.guarded_access held
+      (fn true => SOME ((), true) | false => NONE)
+    fun hold (Refute_Eval.Random _) =
+          Portable.finally (fn () => Synchronized.change random_done (K true))
+            OS.Process.sleep (Time.fromReal 1.0)
+      | hold Refute_Eval.Exhaustive =
+          Synchronized.change started (K (SOME
+            (Synchronized.value random_done andalso
+             Synchronized.value holding)))
+      | hold _ = ()
+    val hook = Refute_EvalSML.Private.before_extract
+    val _ = hook := hold
+    val outcome =
+      Portable.finally (fn () => hook := (fn _ => ()))
+        (refute (default_config |> only [Exhaustive, Random] |> quiet
+                   |> upd_substrate NativeSML |> upd_sequential false
+                   |> upd_timeout 3.0)) arith
+  in
+    Synchronized.value started = SOME true andalso genuine_certified outcome
+  end)
+
+(* A backend never waits for itself: one awaiting its own name would wait
+   off its clock until it ended. *)
+val _ = test "a backend's await of its own name returns at once"
+  (fn () =>
+  let
+    val enabled = ref false
+    fun run _ _ =
+      (Timeout.apply (Time.fromSeconds 30) Refute_Core.await_backend
+         "selftest-self-await";
+       Unknown ["the await returned"])
+    val _ = register_backend (stub "selftest-self-await" ~73 enabled run)
+  in
+    with_enabled [enabled] (fn () =>
+      unknown_with "the await returned"
+        (refute (default_config |> quiet |> upd_timeout 2.0
+                   |> only [RegisteredBackend "selftest-self-await"]) ``T``))
+  end)
+
+(* Another backend's compile is off a backend's clock: random waits here
+   5 s for the compiler, past its 3 s limit, and still finds the
+   counterexample. *)
+val _ = test "a backend's wait for another's compile is off its clock"
+  (fn () =>
+  let
+    val holding = Synchronized.var "selftest compiler held" false
+    val _ = Thread.fork (fn () =>
+      Refute_EvalSML.Private.with_compiler_lock (fn () =>
+        (Synchronized.change holding (K true);
+         OS.Process.sleep (Time.fromReal 5.0))), [])
+    val _ = Synchronized.guarded_access holding
+      (fn true => SOME ((), true) | false => NONE)
+  in
+    genuine_certified
+      (refute (random |> upd_substrate NativeSML |> upd_timeout 3.0) arith)
+  end)
+
 val _ = test "native handles MEM, option maps and compound updates" (fn () =>
   both_strategies (native |> upd_size 4)
     ``nub (xs : num list ++ ys) = nub xs ++ nub ys`` native_genuine andalso
@@ -2258,21 +3441,116 @@ val _ = test "native handles MEM, option maps and compound updates" (fn () =>
 (* Native exhaustive and random testing, and narrowing, all through
    extraction: a counterexample from each, certified. *)
 val native_small = native |> upd_size 3
-val narrowing_small = nar |> upd_timeout 3.0
 
 fun native_refuted goal =
   let
     fun certified c = native_genuine c andalso Option.isSome (#cert c)
   in
     both_strategies native_small goal certified andalso
-    refute narrowing_small goal |> cex_where certified
+    cex_where certified (refute nar goal)
   end
 
 fun native_not_refuted goal =
   not_refuted (refute (native_small |> only [Exhaustive]) goal) andalso
   not_refuted (refute (native_small |> only [Random] |> upd_seed (SOME 1))
-                 goal) andalso
-  not_refuted (refute narrowing_small goal)
+                      goal) andalso
+  narrowed_through nar goal
+
+(* Finite sets are fEMPTY/fINSERT chains: native code reads a set through
+   its elements, and the compset through chain rules (Refute_EvalFset), so
+   both substrates see the set and not the chain.  Narrowing refines a set
+   through the same constructors. *)
+val fset_cfg = exhaustive |> upd_size 3
+val fset_substrates = [(NativeSML, "native"), (Compute, "compute")]
+
+fun fset_refuted goal =
+  List.all (fn (substrate, name) =>
+    both_strategies (fset_cfg |> upd_substrate substrate) goal (fn c =>
+      #substrate c = name andalso is_genuine c andalso
+      Option.isSome (#cert c)))
+    fset_substrates andalso
+  refute nar goal |> cex_where (fn c =>
+    native_genuine c andalso Option.isSome (#cert c))
+
+(* A refusal or a timeout would leave a goal unrefuted too, so every back
+   end must report the search run through its sizes.  The true goals run
+   uncertified, as the finite-map equalities do: certification would
+   discard a wrong native answer and the search would go on, where
+   uncertified it surfaces as a counterexample.  A stuck Compute instance
+   is skipped rather than reported, so [fset_evaluates] shows separately
+   that the compset decides each operation on ground chains. *)
+fun fset_not_refuted goal =
+  let
+    fun searched outcome =
+      not_refuted outcome andalso unknown_with "searched up to size 2" outcome
+    val cfg = default_config |> quiet |> upd_size 2 |> upd_certify false
+  in
+    List.all (fn (substrate, _) =>
+      let val cfg = cfg |> upd_substrate substrate
+      in
+        searched (refute (cfg |> only [Exhaustive]) goal) andalso
+        searched (refute (cfg |> only [Random] |> upd_seed (SOME 1)
+                            |> upd_iterations 200) goal)
+      end)
+      fset_substrates andalso
+    narrowing_ran_through 2
+      (refute (cfg |> only [Narrowing] |> upd_substrate NativeSML) goal)
+  end
+
+fun fset_evaluates tm = aconv (rhs (concl (bossLib.EVAL tm))) T
+
+val _ = Datatype.Datatype `fs_box = FsNone | FsSome (num fset)`
+val _ = Datatype.Datatype `fs_rec = <| fs_tags : num fset; fs_count : num |>`
+
+val _ = test "finite sets are generated and refuted" (fn () =>
+  List.all fset_refuted
+    [``fIN 1 (s : num fset) ==> fIN 2 s``,
+     ``fIN 1w (s : word8 fset) ==> fIN 2w s``,
+     ``fEMPTY = (s : num fset)``,
+     ``fINSERT (x : num) s = s``,
+     ``fUNION (s : num fset) t = s``,
+     ``fDELETE (x : num) s = s``,
+     ``fIMAGE SUC (s : num fset) = s``,
+     ``fBIGUNION (ss : num fset fset) = fEMPTY``,
+     ``fset_ABS (l : num list) = fEMPTY``,
+     ``fset_ABS (l : string) = fEMPTY``,
+     ``fCARD (fINSERT (1 : num) s) = fCARD s + 1``,
+     ``(b = FsSome s) ==> fIN (1 : num) s``,
+     ``fIN 1 r.fs_tags ==> r.fs_count = fCARD r.fs_tags``,
+     (* fIMAGE, fUNION and fBIGUNION compare no elements of what they
+        read, so a set of functions is no reason to refuse them; only
+        SUC's image, 1, refutes this *)
+     ``fIN (x : num) (fIMAGE (\f. f 0)
+         (fBIGUNION (fINSERT (fUNION (fINSERT SUC fEMPTY)
+                                     (fINSERT (\n. n) fEMPTY)) fEMPTY))) ==>
+       x = 0``])
+
+val _ = test "the compset decides finite-set operations on chains" (fn () =>
+  List.all fset_evaluates
+    [``fIN (2 : num) (fINSERT 2 (fINSERT 1 fEMPTY))``,
+     ``~fIN (3 : num) (fINSERT 2 (fINSERT 1 fEMPTY))``,
+     ``fIN (3 : num) (fUNION (fINSERT 1 fEMPTY) (fINSERT 3 fEMPTY))``,
+     ``~fIN (1 : num) (fDELETE 1 (fINSERT 1 (fINSERT 2 (fINSERT 1 fEMPTY))))``,
+     ``fIN (2 : num) (fIMAGE SUC (fINSERT 1 fEMPTY))``,
+     ``fIN (2 : num) (fBIGUNION (fINSERT (fINSERT 1 fEMPTY)
+                                   (fINSERT (fINSERT 2 fEMPTY) fEMPTY)))``,
+     ``fIN (2 : num) (fset_ABS [1; 2])``,
+     ``fCARD (fINSERT (1 : num) (fINSERT 2 (fINSERT 1 fEMPTY))) = 2``,
+     ``fINSERT 1 (fINSERT 2 (fINSERT 1 fEMPTY)) =
+       fINSERT 2 (fINSERT 1 (fEMPTY : num fset))``,
+     ``fINSERT 1 (fINSERT 2 fEMPTY) <> fINSERT 1 (fEMPTY : num fset)``])
+
+val _ = test "finite-set operations leave true properties alone" (fn () =>
+  List.all fset_not_refuted
+    [``fIN (x : num) (fINSERT x s)``,
+     ``fIN (x : num) (fUNION s t) <=> fIN x s \/ fIN x t``,
+     ``fIN (y : num) s /\ y <> x ==> fIN y (fDELETE x s)``,
+     ``fIN (x : num) s ==> fIN (SUC x) (fIMAGE SUC s)``,
+     ``fIN (x : num) s /\ fIN s ss ==> fIN x (fBIGUNION ss)``,
+     ``fIN (x : num) (fset_ABS l) <=> MEM x l``,
+     ``fCARD (fINSERT (x : num) s) <= fCARD s + 1``,
+     ``fINSERT 1 (fINSERT 2 (s : num fset)) = fINSERT 2 (fINSERT 1 s)``,
+     ``fINSERT 1 (fINSERT 1 (s : num fset)) = fINSERT 1 s``])
 
 (* A let-bound local function reaches the extractor as the binding
    [f x y = e] whichever way it was written (pairSyntax's [dest_anylet]
@@ -2465,8 +3743,8 @@ fun fmap_searched goal =
   in
     searched (refute (uncertified |> only [Exhaustive]) goal) andalso
     searched (refute (uncertified |> only [Random] |> upd_seed (SOME 1))
-                goal) andalso
-    searched (refute (narrowing_small |> upd_certify false) goal)
+                     goal) andalso
+    narrowed_through (nar |> upd_certify false) goal
   end
 
 val _ = test "native finite-map equality is extensional" (fn () =>
@@ -2489,14 +3767,14 @@ fun set_refuted goal =
     fun certified c = native_genuine c andalso Option.isSome (#cert c)
   in
     both_strategies set_native goal certified andalso
-    refute narrowing_small goal |> cex_where certified
+    cex_where certified (refute nar goal)
   end
 
 fun set_not_refuted goal =
   not_refuted (refute (set_native |> only [Exhaustive]) goal) andalso
   not_refuted (refute (set_native |> only [Random] |> upd_seed (SOME 1))
-                 goal) andalso
-  not_refuted (refute narrowing_small goal)
+                      goal) andalso
+  narrowed_through nar goal
 
 val _ = test "sets and DRESTRICT are extracted" (fn () =>
   List.all set_refuted
@@ -2570,6 +3848,87 @@ val _ = test "word64 random draws agree across substrates" (fn () =>
           is_genuine a andalso is_genuine b andalso same_bindings a b
       | _ => false
   end)
+
+(* A premise [n = 0] (or [n = SUC m]) is bound, not split on: every
+   substrate computes a num as a numeral, never a constructor term, so a
+   [Split] on [0] could not be compiled to native code ("unknown
+   constructor num$0"). *)
+val _ = test "native code refutes a zero premise" (fn () =>
+  List.all (fn goal =>
+    List.all (fn (substrate, name) =>
+      List.all (fn cfg =>
+        refute (cfg |> upd_substrate substrate) goal
+        |> cex_where (fn c => #substrate c = name andalso is_genuine c
+                              andalso certifies goal c))
+        [exhaustive, random |> upd_seed (SOME 1)])
+      [(NativeSML, "native"), (Compute, "compute")])
+    [``(n : num) = 0 ==> F``, ``(n : num) = SUC m ==> F``,
+     ``(n : num) <> 0``, ``(if b then 1 else 0) = (0 : num) ==> b``])
+
+(* Native code compiles the word-width constants at a numeral index type as
+   the numbers they denote, a field [word_slice_alt] and the rotations at
+   any width, and a polymorphic record's constructor at the record's
+   instance.  Before, [dimindex_def] reached [CARD univ] and was declined,
+   the [FCP] definitions of [word_slice_alt], [word_ror] and [word_rol] had
+   no TypeBase information, and the record's generic constructor declared a
+   datatype over ['a]. *)
+local
+  fun native_certifies goal =
+    refute native goal
+    |> cex_where (fn c => native_genuine c andalso certifies goal c)
+  val _ = Datatype.Datatype
+    `rf_native_desc = <| rf_valid : 'a -> bool ; rf_width : num |>`
+  val _ = TotalDefn.Define
+    `rf_native_uint n = <| rf_valid := (\x : num. x < n) ; rf_width := n |>`
+  val _ = Datatype.Datatype
+    `rf_native_order = <| rf_a : num ; rf_b : num ; rf_c : bool |>`
+  (* record literals written out of declaration order, and one whose
+     outer update overrides an inner one *)
+  val _ = TotalDefn.Define
+    `rf_native_swap n = <| rf_b := 2 ; rf_a := n ; rf_c := T |>`
+  val _ = TotalDefn.Define
+    `rf_native_mixed n c = <| rf_c := c ; rf_b := 2 ; rf_a := n |>`
+  val _ = TotalDefn.Define
+    `rf_native_twice n = <| rf_a := n ; rf_b := 2 ; rf_c := T |> with rf_a := 3`
+in
+  val _ = test "native code evaluates word-width constants" (fn () =>
+    List.all native_certifies
+      [``x = fcp$dimindex (:256) ==> x <> 256``,
+       ``x = words$dimword (:160) ==> x <> 2 ** 160``,
+       ``x = words$INT_MIN (:8) ==> x <> 128``,
+       ``x = words$INT_MAX (:256) ==> x <> 2 ** 255 - 1``,
+       ``x = words$UINT_MAX (:8) ==> x <> 255``])
+  (* [word_slice_alt]'s bounds inside, past and at the width, each
+     counterexample the all-ones word, whose field an inclusive [h] would
+     get wrong; rotations by less than, more than and exactly the width *)
+  val _ = test "native code evaluates word_slice_alt and rotations" (fn () =>
+    List.all native_certifies
+      [``byte$word_slice_alt 7 2 (w : word12) <> 0x7Cw``,
+       ``byte$word_slice_alt 20 9 (w : word12) <> 0xE00w``,
+       ``byte$word_slice_alt 12 0 (w : word12) <> 0xFFFw``,
+       ``byte$word_slice_alt 3 3 (w : word12) <> 0w``,
+       ``w = 0xABCw ==> words$word_ror (w : word12) 4 <> 0xCABw``,
+       ``w = 0xABCw ==> words$word_ror (w : word12) 16 <> 0xCABw``,
+       ``w = 0xABCw ==> words$word_rol (w : word12) 4 <> 0xBCAw``,
+       ``w = 0xABCw ==> words$word_rol (w : word12) 12 <> 0xABCw``,
+       ``w = 0x0123456789ABCDEFw ==>
+         words$word_rol (w : word64) 8 <> 0x23456789ABCDEF01w``])
+  val _ = test "native code builds records at their instance and in order"
+    (fn () => List.all native_certifies
+      [``(rf_native_uint 256).rf_valid n ==> F``,
+       ``(rf_native_swap n).rf_a <> 1``,
+       ``(rf_native_mixed n c).rf_a <> 1``,
+       ``n = 5 ==> (rf_native_twice n).rf_a <> 3``])
+  (* A boolean primitive compiled to an infix comparison must stay one
+     operand when it heads a list cons. *)
+  val _ = test "native code conses a boolean comparison primitive"
+    (fn () => List.all native_certifies
+      [``HD (ODD n :: l) ==> F``,
+       ``HD (EVEN n :: l) ==> F``,
+       ``HD (word_lsb (w : word8) :: l) ==> F``,
+       ``HD (word_msb (w : word8) :: l) ==> F``,
+       ``HD (NULL (s : string) :: l) ==> F``])
+end
 
 (* Compute defines its enumerator programs inside the theory bracket, so
    the smart-generator goal is what actually drives the revert. *)
@@ -2669,8 +4028,11 @@ val _ = test "trace 2 reports selection and the race" (fn () =>
     val (_, selection) = capture 2 (fn () =>
       refute (exhaustive |> upd_size 2 |> upd_quiet false)
              ``(r : rg_record) = s``)
+    (* Slow forks: a back end is still unforked when the winner answers. *)
+    val slow_fork = SOME (fn () => OS.Process.sleep (Time.fromMilliseconds 20))
     val (outcome, race) = capture 2 (fn () =>
-      refute (default_config |> upd_size 0 |> upd_timeout 10.0) ``T``)
+      Lib.with_flag (ParList_Test.fork_hook, slow_fork)
+        (refute (default_config |> upd_size 0 |> upd_timeout 10.0)) ``T``)
   in
     List.all (fn needle => String.isSubstring needle selection)
       ["native is inapplicable: custom generator registered",
@@ -2683,6 +4045,184 @@ val _ = test "trace 2 reports selection and the race" (fn () =>
     (not kodkodi_configured orelse
      String.isSubstring "Refute backend started (weight 50): kodkod" race)
   end)
+
+(* A constant native code has no equations for ([CHOICE], [@]) doesn't
+   decline the problem: native code stubs it, a sample reaching the stub
+   is stuck as on compute, the search is incomplete, and its reasons name
+   the constant. *)
+local
+  val _ = TotalDefn.Define
+    `rf_stub_wrap (G : 'a -> bool) f s = OWHILE G f s`
+  val _ = TotalDefn.Define
+    `rf_stub_unreached b (s : bool set) = if b then F else CHOICE s`
+  val _ = TotalDefn.Define `rf_stub_pick (s : bool set) = CHOICE s`
+  val _ = TotalDefn.Define `rf_stub_second (x : bool) (y : bool) = y`
+  fun on substrate =
+    exhaustive |> upd_substrate substrate |> upd_timeout 10.0
+  fun stuck_on name =
+    "exhaustive: native code has no equations for " ^ name ^
+    "; samples reaching it were stuck"
+  (* The outcome, the candidate counts and the trace at level 2.  The
+     counts' "conclusions evaluated" leaves out samples stuck in the
+     conclusion; a premise stuck or false counts alike. *)
+  fun run_counted substrate goal =
+    let
+      val (outcome, text) = capture 2 (fn () =>
+        refute (on substrate |> upd_quiet false) goal)
+      val counts =
+        List.filter (String.isSubstring "exhaustive: candidates generated")
+          (String.tokens (fn c => c = #"\n") text)
+    in
+      (outcome, counts, text)
+    end
+  fun same_split goal =
+    let val native_counts = #2 (run_counted NativeSML goal)
+    in
+      not (null native_counts) andalso
+      native_counts = #2 (run_counted Compute goal)
+    end
+in
+  val _ = test "a stub no sample reaches leaves native as compute" (fn () =>
+    let
+      val goal = ``rf_stub_unreached T s ==> F``
+      val (native, native_counts, _) = run_counted NativeSML goal
+      val (compute, compute_counts, _) = run_counted Compute goal
+      val (auto, auto_counts, auto_text) = run_counted Auto goal
+    in
+      not (null native_counts) andalso
+      native == compute andalso native_counts = compute_counts andalso
+      auto == native andalso auto_counts = native_counts andalso
+      String.isSubstring "Refute substrate selection: selected native\n"
+        auto_text andalso
+      not (String.isSubstring "handed over" auto_text)
+    end)
+
+  (* Native code evaluates the unused argument and reaches [CHOICE];
+     compute leaves [CHOICE s] unreduced and decides the sample. *)
+  val _ = test "under Auto a sample reaching a stub hands over to compute"
+    (fn () =>
+      let val goal = ``rf_stub_second (rf_stub_pick s) b ==> F``
+      in
+        (case run_counted Auto goal of
+           (Counterexample (c :: _), _, text) =>
+             certifies goal c andalso
+             List.all (fn line => String.isSubstring line text)
+               ["Refute substrate selection: selected native\n",
+                "Refute substrate selection: native handed over at " ^
+                "pred_set$CHOICE (no equations)\n",
+                "Refute substrate selection: selected compute\n"]
+         | _ => false) andalso
+        unknown_with (stuck_on "pred_set$CHOICE")
+          (refute (on NativeSML) goal)
+      end)
+
+  (* In the second goal, stuck in the conclusion, conclusions evaluated
+     counts exactly the decided samples: [b = T] decides, [b = F] reaches
+     [CHOICE]. *)
+  val _ = test "samples reaching a stub are stuck as on compute" (fn () =>
+    let
+      val goal = ``b \/ rf_stub_pick s``
+      val numbers =
+        List.mapPartial Int.fromString o
+        String.tokens (not o Char.isDigit)
+    in
+      List.all (fn goal =>
+          case refute (on Compute) goal of
+            Unknown reasons =>
+              refute (on NativeSML) goal
+                == Unknown (reasons @ [stuck_on "pred_set$CHOICE"]) andalso
+              same_split goal
+          | _ => false)
+        [``b ==> rf_stub_pick s``, goal] andalso
+      (case run_counted NativeSML goal of
+         (Unknown _, [line], _) =>
+           (case numbers line of
+              [_, satisfied, evaluated] =>
+                0 < evaluated andalso evaluated < satisfied
+            | _ => false)
+       | _ => false)
+    end)
+
+  (* [F /\ x = F], [T \/ x = T] and [x ==> T = T] on native code as on
+     compute, whichever side is stuck *)
+  val _ = test "a connective decided by its other side isn't stuck"
+    (fn () =>
+      List.all (fn goal =>
+          List.all (fn substrate =>
+              case refute (on substrate) goal of
+                Counterexample (c :: _) => certifies goal c
+              | _ => false)
+            [NativeSML, Compute])
+        [``rf_stub_pick s /\ b``, ``(rf_stub_pick s \/ b) ==> c``,
+         ``(rf_stub_pick s ==> b) ==> c``])
+
+  (* Narrowing has no substrate to hand over to: [b = T] is stuck. *)
+  val _ = test "narrowing names the constant its samples were stuck on"
+    (fn () =>
+      let
+        val outcome = refute (nar |> upd_size 2 |> upd_timeout 30.0)
+                        ``b ==> rf_stub_pick s``
+      in
+        unknown_with "narrowing search exhausted" outcome andalso
+        unknown_with "native code has no equations for pred_set$CHOICE"
+          outcome
+      end)
+end
+
+(* [OWHILE] runs by [OWHILE_THM] on both substrates, written in the goal
+   or behind a definition, without a global compset rule, and a loop that
+   doesn't end leaves its sample stuck within the substrate's bound; the
+   limit is far above what reaching that bound takes. *)
+local
+  fun on substrate =
+    exhaustive |> upd_substrate substrate |> upd_timeout 600.0
+  fun refuted_on_both goal =
+    List.all (fn substrate =>
+        case refute (on substrate) goal of
+          Counterexample (c :: _) => certifies goal c
+        | _ => false)
+      [NativeSML, Compute]
+in
+  val _ = test "a loop runs by its unfolding" (fn () =>
+    refuted_on_both ``OWHILE (\n:num. n < 3) SUC 0 = SOME x ==> x = 2`` andalso
+    refuted_on_both ``rf_stub_wrap (G : bool -> bool) f s = SOME t ==> G t``
+    andalso
+    not (List.exists (fn ((name, _), transforms) =>
+                        name = "OWHILE" andalso not (null transforms))
+           (computeLib.listItems (computeLib.the_compset ()))))
+
+  (* [b = T] is stuck on both substrates.  Native code also decides it by
+     its strict [/\] beside the stuck loop; certification and the display
+     term then evaluate the same loop. *)
+  val _ = test "a loop that doesn't end leaves its sample stuck" (fn () =>
+    List.all (fn substrate =>
+        case refute (on substrate)
+               ``OWHILE (\n:num. b) SUC 0 = NONE ==> F`` of
+          Unknown reasons =>
+            List.exists (String.isSubstring "search space not exhausted")
+              reasons andalso
+            not (List.exists (String.isSubstring "timed out") reasons)
+        | _ => false)
+      [NativeSML, Compute] andalso
+    let
+      val goal = ``OWHILE (\n:num. b) SUC 0 <> NONE /\ ~b``
+      val config = on NativeSML |> upd_evals [``OWHILE (\n:num. b) SUC 0``]
+    in
+      case refute config goal of
+        Counterexample (c :: _) =>
+          certifies goal c andalso length (#evals c) = 1
+      | _ => false
+    end)
+
+  (* Native code ends this loop, and rebuilding [x] from it takes more
+     unfoldings than one certification evaluation runs; the counterexample
+     is found, certified or not. *)
+  val _ = if selftest_level < 2 then () else
+    test "a loop native code ends past the certification bound is found"
+      (fn () =>
+        is_cex (refute (on NativeSML)
+          ``OWHILE (\n:num. n < 150000) SUC 0 = SOME x ==> x < 150000``))
+end
 
 (* ------------------------------------------------------------------- *)
 (* Function-recursive datatypes                                        *)
@@ -2713,7 +4253,7 @@ val _ = test "random never claims NoCounterexample for itree" (fn () =>
     val outcome = refute cfg itree_true
   in
     unknown_with "random search exhausted" outcome andalso
-    not (unknown_with "search timed out" outcome) andalso
+    not (unknown_with "timed out" outcome) andalso
     ((ignore (refute (cfg |> upd_expect ExpectNone) itree_true); false)
      handle e as Feedback.HOL_ERR _ =>
        String.isSubstring "random search exhausted"
@@ -2863,6 +4403,14 @@ in
     (fn () => substrates (fn s =>
       refute (wide |> upd_substrate s |> only [Random]) wrap_goal
       |> cex_where (certified_at ``w : 256 word`` (top_word 256))))
+
+  (* At the sign bit, [w + 1w] is a big negative odd number, which an
+     arithmetic shift must round down.  Native code alone shifts with
+     [IntInf]; Compute rewrites by HOL's theorems. *)
+  val _ = test "256-bit arithmetic shift right rounds down" (fn () =>
+    not (is_cex (refute (wide |> upd_timeout 10.0 |> upd_substrate NativeSML
+                           |> only [Exhaustive] |> upd_certify false)
+      ``!w : 256 word. EVEN (w2n w) ==> (w + 1w) >> 1 = w >> 1``)))
 
   (* [word_msb] unfolds through [dimindex], which only Compute runs, so
      the substrate is left to the default choice. *)
@@ -3112,6 +4660,146 @@ val _ = test "print_unused_assms counts inconclusive probes" (fn () =>
 
 val _ = section "model finder"
 
+(* The model finder's own proofs (monotonicity, well-foundedness, the
+   fixpoint lemma) run under [tac_timeout] of the calling thread's CPU
+   time, so that a loaded machine doesn't change what they prove.  A call
+   returns its work's value, or raises TIMEOUT once the calling thread has
+   used the budget, to a tick, or [backstop_factor] times the budget of
+   wall time has passed.  The checks assert that contract, which holds
+   whatever the load: a thread kept from its CPU only moves a call from
+   one side of it to the other. *)
+(* reached only through the alias below (holdep) *)
+local open Refute_ThreadClock in end
+local
+  val within = Refute_ModelFinder_Util.apply_within_budget
+  val backstop_factor = Refute_ModelFinder_Util.backstop_factor
+  structure Clock = Refute_ThreadClock
+  fun seconds s = Time.fromReal s
+  fun idle s () = (OS.Process.sleep (seconds s); true)
+  fun spin n = spin (n + 1) : bool
+  fun spin_for s =
+    let
+      val clock = Clock.start ()
+      fun loop () = Clock.seconds clock >= s orelse loop ()
+    in
+      loop ()
+    end
+  fun times_out f =
+    (ignore (f ()); false) handle Timeout.TIMEOUT _ => true
+  (* waits on a condition nothing signals: only an interrupt ends it *)
+  fun block () : bool =
+    let
+      val lock = Mutex.mutex ()
+      val never = ConditionVar.conditionVar ()
+      fun wait () = (ConditionVar.wait (never, lock); wait ())
+    in
+      Mutex.lock lock; wait ()
+    end
+  datatype 'a outcome =
+      Returned of 'a
+    | Stopped of {used : real, elapsed : real}
+  (* [within] for [budget] seconds, with the CPU time the calling thread
+     used and the wall time TIMEOUT reports *)
+  fun run budget work x =
+    let val clock = Clock.start () in
+      Returned (within (seconds budget) work x)
+      handle Timeout.TIMEOUT t =>
+        Stopped {used = Clock.seconds clock, elapsed = Time.toReal t}
+    end
+  fun past_backstop budget elapsed = elapsed >= backstop_factor * budget
+  fun in_contract budget {used, elapsed} =
+    used >= budget - Clock.tick orelse past_backstop budget elapsed
+in
+(* Work that waits returns, unless the backstop stops it; work that
+   computes forever is stopped, and not before its budget unless the
+   backstop came first; and, on Linux, another thread computing twice the
+   budget is not charged to the clock [within] reads.  That clock is
+   started here and read from the other thread, as the watcher reads the
+   caller's, while this thread blocks rather than polls. *)
+val _ = test "an inner proof's budget is its thread's CPU time" (fn () =>
+  let
+    fun other_thread () =
+      let
+        val clock = Clock.start ()
+        val lock = Mutex.mutex ()
+        val spun = ConditionVar.conditionVar ()
+        val charged = ref NONE
+        fun spinner () =
+          (ignore (spin_for 0.1);
+           Mutex.lock lock;
+           charged := SOME (Clock.seconds clock);
+           ConditionVar.signal spun;
+           Mutex.unlock lock)
+        fun wait () =
+          case !charged of
+              SOME s => s
+            | NONE => (ConditionVar.wait (spun, lock); wait ())
+        val _ = Mutex.lock lock
+        val _ = Thread.fork (spinner, [])
+        val s = wait ()
+        val _ = Mutex.unlock lock
+      in
+        s < 0.05
+      end
+  in
+    (case run 0.05 (idle 0.3) () of
+         Returned b => b
+       | Stopped s => in_contract 0.05 s) andalso
+    (case run 0.2 spin 0 of
+         Returned _ => false
+       | Stopped s => in_contract 0.2 s) andalso
+    (not (OS.FileSys.access ("/proc/thread-self", [])) orelse
+     other_thread ())
+  end)
+
+(* Work that never ends by itself stops at the wall backstop (under a
+   budget of several ticks, which the CPU time the call uses before the
+   work blocks can't reach), and the largest budget [upd_tac_timeout]
+   accepts (the largest number of seconds Time can hold; its backstop, 20
+   times that, is past it) still runs its work. *)
+val _ = test "an inner proof that waits stops at the wall backstop" (fn () =>
+  let
+    fun representable s = (ignore (seconds s); true) handle Time.Time => false
+    (* until no real lies between [lo], representable, and [hi], not *)
+    fun narrow lo hi =
+      let val mid = (lo + hi) / 2.0 in
+        if mid <= lo orelse mid >= hi then lo
+        else if representable mid then narrow mid hi
+        else narrow lo mid
+      end
+    fun widen s =
+      if representable (2.0 * s) then widen (2.0 * s) else narrow s (2.0 * s)
+  in
+    (case run 0.05 block () of
+         Returned _ => false
+       | Stopped {elapsed, ...} => past_backstop 0.05 elapsed) andalso
+    within (seconds (widen 1.0)) (fn () => true) ()
+  end)
+
+(* An outer deadline that falls first stops the call and stays the outer
+   call's own, and no watcher interrupts after its call has returned:
+   interruptible work after many calls, some stopped, runs undisturbed. *)
+val _ = test "an inner proof's interrupts stay its own" (fn () =>
+  let
+    val finished = ref false
+    val outer_first =
+      times_out (fn () =>
+        Timeout.apply (seconds 0.2)
+          (fn () =>
+             (within (seconds 100.0) spin 0
+              handle Timeout.TIMEOUT _ => (finished := true; true))) ())
+    fun calls 0 = ()
+      | calls n =
+          (ignore (run 0.01 (fn () => true) ());
+           if n mod 10 = 0 then ignore (run 0.01 spin 0) else ();
+           calls (n - 1))
+  in
+    outer_first andalso not (!finished) andalso
+    ((calls 200; idle 0.2 () andalso spin_for 0.05)
+     handle Interrupt => false)
+  end)
+end
+
 val hand_gfp_and_def = TotalDefn.Define
   `hand_gfp_and = fixedPoint$gfp (\X (b:bool). b /\ X b)`
 val hand_lfp_or_def = TotalDefn.Define
@@ -3147,7 +4835,97 @@ val mf_num3 = mf |> upd_card [(SOME ``:num``, [3]), (NONE, [1])]
    to it, cheap. *)
 fun never_genuine (Counterexample cexs) = not (List.exists is_genuine cexs)
   | never_genuine _ = true
+
+(* A true goal's [never_genuine] holds vacuously if preprocessing gives up
+   or only the liberal problems give models, so the soundness tests also
+   need a model from a sound problem, or the solver to have finished a
+   problem and the search to have used its result. *)
+fun count_after label text =
+  let val (_, rest) = Substring.position label (Substring.full text)
+  in
+    if Substring.isEmpty rest then NONE
+    else Int.fromString (Substring.string
+           (Substring.takel Char.isDigit
+              (Substring.triml (String.size label) rest)))
+  end
+
+fun from_liberal (c : counterexample) =
+  case #certainty c of
+      Potential reasons =>
+        List.exists (String.isSubstring "liberal, unsound-by-design") reasons
+    | _ => false
+
+fun solver_ran (Counterexample cexs) = not (List.all from_liberal cexs)
+  | solver_ran NoCounterexample = true
+  | solver_ran outcome =
+      List.exists (fn reason =>
+        String.isSubstring "phase reached: solving" reason andalso
+        (case (count_after ", finished " reason,
+               count_after "finished but unused " reason) of
+             (SOME finished, SOME unused) => finished > unused
+           | _ => false)) (reasons_of outcome)
+
+fun sound_and_solved outcome = never_genuine outcome andalso solver_ran outcome
+(* A search that finished with no model, Potential ones discarded: replay
+   dropping a sound model it contradicts, or a timeout, ends otherwise. *)
+fun no_sound_model config goal =
+  case refute (upd_genuine_only true config) goal of
+      NoCounterexample => true
+    | outcome => bounds_clean outcome
 val mf_short = mf |> upd_timeout 10.0
+
+(* A model value holding an atom of a type the scope left abstract reaches
+   replay with the atom free: the witnesses below are [[[a1]]] and
+   [(2, [a1])], deeper than replay's blind search finds. *)
+val _ = mf_test "witnesses holding abstract atoms are certified" (fn () =>
+  List.all (fn goal => refute mf goal |> cex_where (certifies goal))
+    [``!(l:string list list list). ~(l <> [] /\ HD l <> [] /\
+                                      HD (HD l) <> [])``,
+     ``!(p:(num # string list) list).
+         ~(p <> [] /\ FST (HD p) = 2 /\ SND (HD p) <> [])``] andalso
+  List.all (sound_and_solved o refute mf_short)
+    [``!(l:string list list list). l <> [] /\ HD l <> [] /\
+         HD (HD l) <> [] ==> ?s. MEM s (HD (HD l))``,
+     ``!(p:(num # string list) list).
+         p <> [] /\ FST (HD p) = 2 /\ SND (HD p) <> [] ==>
+         0 < LENGTH (SND (HD p))``])
+
+(* Two abstract atoms that must differ: free, they don't refute the goal,
+   so the model stays Genuine without a certificate. *)
+val _ = mf_test "abstract atoms that must differ stay uncertified" (fn () =>
+  refute mf ``!(s:string) t. s = t`` |> cex_where model_genuine andalso
+  sound_and_solved (refute mf_short ``!(s:string) t. s = t ==> t = s``))
+
+(* The schematic attempt, with [h] free, spends all four candidates on
+   witnesses it can't decide; the completion [h := T] still gets four of
+   its own and refutes at [x = 1]. *)
+val _ = test "hole completions get search caps of their own" (fn () =>
+  let
+    val p = Refute_Cert_Model.default_policy 10000
+    val policy =
+      {total_fuel = #total_fuel p, max_generated_candidates = 4,
+       max_attempted_candidates = 4,
+       max_completion_candidates = #max_completion_candidates p,
+       max_completion_vectors = #max_completion_vectors p,
+       max_function_states = #max_function_states p,
+       max_constructor_depth = #max_constructor_depth p,
+       max_constructor_width = #max_constructor_width p,
+       max_constructor_size = #max_constructor_size p,
+       max_split_depth = #max_split_depth p,
+       max_case_branches = #max_case_branches p,
+       max_inductions = #max_inductions p,
+       max_leaf_rounds = #max_leaf_rounds p}
+    val goal = ``!f:num -> bool. !x. ~f x``
+  in
+    case #1 (Refute_Cert_Model.certify_portfolio_detailed_rich
+               {original = goal,
+                env = [(``f:num -> bool``, ``\n:num. n = 1 /\ h``)],
+                hints = [], holes = [``h:bool``], policy = policy,
+                deadline = SOME (Time.+ (Time.now (), Time.fromSeconds 60))})
+    of
+        Refute_Cert_Model.Certified th => aconv (concl th) (mk_neg goal)
+      | _ => false
+  end)
 
 val _ = mf_test "circular presentations are not definitions" (fn () =>
   refute mf_short
@@ -3186,6 +4964,979 @@ val _ = mf_test "only sent equations close a definition cycle" (fn () =>
          not (List.exists (circular_reason "zoo_cyc_alias") cexs)
      | _ => false))
 
+(* A registered induction theorem exempts a constant's own circular
+   equations, and those refuteTheory ships, but not a circular user clause
+   such as [zz_circ_f n = zz_circ_f (n - 1)]: it leaves [zz_circ_f] free.
+   The true goals go through an [fset], so no replay can drop a model. *)
+local
+  val zz_circ_f_def = TotalDefn.Define
+    `zz_circ_f (n : num) = if n = 0 then 0n else zz_circ_f (n - 1)`
+  val zz_circ_g_def = TotalDefn.Define
+    `zz_circ_g 0 = 0n /\ zz_circ_g (SUC 0) = zz_circ_g 0 /\
+     zz_circ_g (SUC (SUC n)) = zz_circ_g n`
+  val zz_circ_k_def = TotalDefn.Define
+    `zz_circ_k 0 = 1n /\ zz_circ_k (SUC n) = SUC (zz_circ_k n)`
+  val zz_circ_f_zero = prove (``!n. zz_circ_f n = 0``,
+    Induct >> ONCE_REWRITE_TAC [zz_circ_f_def] >> simp [])
+  val simps =
+    [prove (``!n. zz_circ_f n = zz_circ_f (n - 1)``, simp [zz_circ_f_zero]),
+     prove (``!n. zz_circ_g n = zz_circ_g 0``,
+            recInduct (#1 (valOf (DefnBase.lookup_indn ``zz_circ_g``))) >>
+            rw [zz_circ_g_def]),
+     prove (``!n. zz_circ_k n = n + 1``,
+            Induct >> simp [zz_circ_k_def])]
+  fun with_simps run =
+    let val saved = #getDB Refute_Core.refute_simp ()
+    in
+      Portable.finally
+        (fn () => #temp_setDB Refute_Core.refute_simp saved)
+        (fn () => (#temp_setDB Refute_Core.refute_simp (simps @ saved);
+                   run ()))
+        ()
+    end
+  val unreplayed = mf |> upd_timeout 20.0 |> upd_certify false
+  fun genuine goal = cex_where is_genuine (refute unreplayed goal)
+in
+  val _ = mf_test "a circular user clause is no definition" (fn () =>
+    genuine ``zz_circ_f 0 = 1`` andalso
+    with_simps (fn () =>
+      List.all (fn goal =>
+        let val outcome = refute unreplayed goal
+        in never_genuine outcome andalso solver_ran outcome end)
+        [``!s : num fset. zz_circ_f (fCARD s) = 0``,
+         ``!s : num fset. zz_circ_g (fCARD s) = 0``] andalso
+      List.all genuine
+        [``zz_circ_k 1 = 3``, ``LENGTH [1n; 2] = 3``,
+         ``TAKE 1 [1n; 2] = []``, ``DROP 1 [1n; 2] = []``]))
+end
+
+(* A constant sent with no definition, specification or axiom is free, yet
+   HOL may constrain it: a typedef's bijections, and the codatatype
+   destructors defined through them, made these true goals Genuine.  A bare
+   [new_constant] is capped too; a constant whose axiom is sent is not
+   reported unsent. *)
+local
+  val unreplayed = mf |> upd_timeout 20.0 |> upd_certify false
+  fun unsent name (c : counterexample) =
+    case #certainty c of
+        Potential reasons => List.exists (String.isSubstring
+          ("no definition or specification of " ^ name ^ " is sent"))
+          reasons
+      | _ => false
+  fun clean goal = sound_and_solved (refute unreplayed goal)
+  fun genuine goal = cex_where is_genuine (refute unreplayed goal)
+  fun at_level2 goals = if selftest_level >= 2 then goals else []
+in
+  val _ = mf_test "a constant sent with nothing is not Genuine" (fn () =>
+    List.all clean
+      [``!l : num llist. llist_abs (llist_rep l) = l``,
+       ``!t : num lbtree. lbtree_abs (lbtree_rep t) = t``,
+       ``!s : num + bool. ABS_sum (REP_sum s) = s``,
+       ``!n. ABS_num (REP_num n) = n``,
+       ``!f : num |-> bool. fmap_ABS (fmap_REP f) = f``] andalso
+    cex_where (unsent "REP_num")
+      (refute unreplayed ``!n. ABS_num (REP_num n) = n``) andalso
+    let
+      val _ = Theory.new_constant ("zz_unsent_bare", ``:num``)
+      val _ = Theory.new_constant ("zz_unsent_ax", ``:num``)
+      fun constant name =
+        prim_mk_const {Thy = current_theory (), Name = name}
+      val bare = constant "zz_unsent_bare"
+      val ax = constant "zz_unsent_ax"
+      val zero = numSyntax.zero_tm
+      fun take_out () = Theory.delete_binding "zz_unsent_axiom"
+      val _ = Theory.new_axiom ("zz_unsent_axiom",
+                numSyntax.mk_less (ax, numSyntax.term_of_int 2))
+      val with_axiom =
+        refute (unreplayed |> upd_user_axioms (SOME true)) (mk_eq (ax, zero))
+        handle e => (take_out (); raise e)
+      val _ = take_out ()
+    in
+      cex_where (unsent "zz_unsent_bare")
+        (refute unreplayed (mk_eq (bare, zero))) andalso
+      is_cex with_axiom andalso
+      not (cex_where (unsent "zz_unsent_ax") with_axiom)
+    end)
+
+  val _ = mf_test "codatatype destructors are read through constructors"
+    (fn () =>
+      List.all clean
+        [``!l : num llist. l <> LNIL ==> LHD l <> NONE``,
+         ``!l : num llist.
+             l <> LNIL ==> LCONS (THE (LHD l)) (THE (LTL l)) = l``,
+         ``!l : bool llist.
+             l <> LNIL ==> LCONS (THE (LHD l)) (THE (LTL l)) = l``,
+         ``!l : (num -> bool) llist.
+             l <> LNIL ==> LCONS (THE (LHD l)) (THE (LTL l)) = l``,
+         ``!l : (bool -> bool) llist.
+             l <> LNIL ==> LCONS (THE (LHD l)) (THE (LTL l)) = l``,
+         ``!h : num t. LTL_HD (LCONS h t) = SOME (t, h)``,
+         ``!x : num r : bool p. first (pcons x r p) = x``] andalso
+      List.all clean (at_level2
+        [``!l : ((num -> bool) # bool) llist.
+             l <> LNIL ==> LCONS (THE (LHD l)) (THE (LTL l)) = l``]) andalso
+      List.all genuine
+        [``!l : num llist. LHD l <> NONE``,
+         ``!l : num llist. l <> LNIL ==> LHD l = SOME 0``,
+         ``!l : num llist. l <> LNIL ==> LTL l = SOME LNIL``,
+         ``!l : num llist. LTL_HD l <> NONE``,
+         ``!l : bool llist. l <> LNIL ==> LCONS (THE (LHD l)) LNIL = l``,
+         ``!p : (num, bool) path. first p = 0``])
+end
+
+(* A user clause set acts only if all its theorems' clauses are
+   unconditional pattern equations; otherwise the definitions stand. *)
+local
+  val zz_neg_premise_def = TotalDefn.Define
+    `zz_neg_premise (g : num -> num) = g 1`
+  fun side name = TotalDefn.Define [QUOTE (name ^
+    " (n : num) = if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8")]
+  val zz_side_def = side "zz_side"
+  val zz_mixed_def = side "zz_mixed"
+  val zz_shifted_def = side "zz_shifted"
+  val zz_raw_psimp_side_def = new_definition ("zz_raw_psimp_side_def",
+    ``zz_raw_psimp_side (n : num) =
+        if n = 0 then 5 else if ?z : num. 1 < z then 7 else 8``)
+  val zz_split_def = TotalDefn.Define
+    `(zz_split 0 = 1n) /\ (zz_split (SUC n) = 2n)`
+  val zz_cnd_def = side "zz_cnd"
+  val zz_or_def = side "zz_or"
+  val zz_drop_def = side "zz_drop"
+  val zz_lit_def = side "zz_lit"
+  val zz_wlit_def = TotalDefn.Define
+    `zz_wlit (w : 'a word) = if w = 1w then 5n else 7`
+  val zz_eps_bad_def = side "zz_eps_bad"
+  val zz_across_def = side "zz_across"
+  val simps =
+    [prove (``!n. n = 0 ==> zz_side n = 5``, simp [zz_side_def]),
+     prove (``zz_mixed 0 = 5``, simp [zz_mixed_def]),
+     prove (``!n. ~(n = 0) ==> zz_mixed n = 7``,
+            rw [zz_mixed_def] >> metis_tac [DECIDE ``1 < 2n``]),
+     prove (``!n. zz_shifted (n + 1) = if ?z : num. 1 < z then 7 else 8``,
+            simp [zz_shifted_def]),
+     prove (``zz_split 0 = 1``, simp [zz_split_def]),
+     prove (``!n. zz_split (SUC n) = 2 /\ zz_split (SUC (SUC n)) = 2``,
+            simp [zz_split_def]),
+     prove (``zz_cnd 0 = 5 /\
+              !n. if n = 0 then zz_cnd n = 5 else zz_cnd n = 7``,
+            rw [zz_cnd_def] >> metis_tac [DECIDE ``1 < 2n``]),
+     prove (``zz_or 0 = 5``, simp [zz_or_def]),
+     prove (``!n. n = 0 \/ zz_or n = 7``,
+            rpt strip_tac >> Cases_on `n = 0` >> rw [zz_or_def] >>
+            metis_tac [DECIDE ``1 < 2n``]),
+     prove (``zz_drop 0 = 5 /\ !x : num. x = x``, simp [zz_drop_def]),
+     prove (``zz_lit 0 = 5 /\ zz_lit 1 = 7 /\
+              !n. zz_lit (SUC (SUC n)) = 7``,
+            rw [zz_lit_def] >> metis_tac [DECIDE ``1 < 2n``]),
+     prove (``zz_wlit (1w : 'a word) = 5``, simp [zz_wlit_def]),
+     prove (``zz_across 0 = 5``, simp [zz_across_def])]
+  val psimps =
+    [prove (``!n. n = 0 ==> zz_raw_psimp_side n = 5``,
+            simp [zz_raw_psimp_side_def]),
+     prove (``(!x : num. (@y. y = x) = x) /\
+              !n. n = 0 ==> zz_eps_bad n = 5``,
+            simp [zz_eps_bad_def]),
+     prove (``!n. ~(n = 0) ==>
+                  zz_across n = if ?z : num. 1 < z then 7 else 8``,
+            simp [zz_across_def])]
+  fun with_clauses run =
+    let
+      val saved_simps = #getDB Refute_Core.refute_simp ()
+      val saved_psimps = #getDB Refute_Core.refute_psimp ()
+    in
+      Portable.finally
+        (fn () => (#temp_setDB Refute_Core.refute_simp saved_simps;
+                   #temp_setDB Refute_Core.refute_psimp saved_psimps))
+        (fn () =>
+           (#temp_setDB Refute_Core.refute_simp (simps @ saved_simps);
+            #temp_setDB Refute_Core.refute_psimp (psimps @ saved_psimps);
+            run ()))
+        ()
+    end
+  val true_goals =
+    [``zz_side 1 = 7``,
+     ``zz_raw_psimp_side 1 = 7``,
+     ``zz_mixed 1 = 7``,
+     ``zz_shifted 0 = 5``,
+     ``zz_split 1 = 2``,
+     ``zz_cnd 1 = 7``,
+     ``zz_or 1 = 7``,
+     ``zz_drop 1 = 7``,
+     ``(@b : bool. b) = T``,
+     ``zz_across 1 = 7``]
+in
+  val _ = mf_test "conditional clauses are not definitions" (fn () =>
+    with_clauses (fn () =>
+      List.all (fn config =>
+        List.all (sound_and_solved o refute config) true_goals)
+        ((mf |> upd_certify false |> upd_timeout 20.0) ::
+         (if selftest_level >= 2 then
+            [mf |> upd_timeout 20.0, mf_num2 |> upd_timeout 20.0,
+             mf_num2 |> upd_certify false |> upd_timeout 20.0]
+          else []))))
+  (* [zz_split]'s clauses are split and used; literals are patterns, so
+     [zz_lit] and [zz_wlit] are not reported either. *)
+  val _ = mf_test
+    "each clause a rejected set leaves out is reported once, and no other"
+    (fn () => with_clauses (fn () =>
+      let
+        val goal = ``zz_mixed 1 = 7``
+        val loud = mf |> upd_quiet false |> upd_timeout 5.0
+        val _ = refute (mf |> upd_timeout 5.0) goal
+        val (_, first) = capture 1 (fn () => refute loud goal)
+        val (_, second) = capture 1 (fn () => refute loud goal)
+        fun says text reason = String.isSubstring
+          ("refute_simp clause of zz_mixed is not used: " ^ reason) text
+      in
+        says first "another clause of its theorem" andalso
+        says first "not an unconditional" andalso
+        length (List.filter (String.isSubstring
+                  "refute_simp clause of zz_mixed is not used")
+                  (String.tokens (fn c => c = #"\n") first)) = 2 andalso
+        not (String.isSubstring "zz_mixed is not used" second) andalso
+        String.isSubstring "refute_simp clause of zz_cnd is not used" first
+        andalso not (String.isSubstring "zz_split is not used" first)
+        andalso not (String.isSubstring "zz_lit is not used" first)
+        andalso length (List.filter (String.isSubstring
+                  "refute_simp clause is not used: no constant to key it on")
+                  (String.tokens (fn c => c = #"\n") first)) = 1
+        andalso not (String.isSubstring "zz_wlit is not used" first)
+      end))
+  (* The clause filter above keeps premised user clauses out, so this one
+     is put in the simp table straight away, under the specialization of
+     [zz_neg_premise] at [\n. n]. *)
+  val _ = mf_test "preprocessing keeps a premised clause as a premised axiom"
+    (fn () =>
+      let
+        val premised = ``!g x. ~(x = 0n) ==> zz_neg_premise g = g 1``
+        val result = ref (NONE : (term list * term list) option)
+        val saved = !Refute_ModelFinder_Preproc.preprocess_check
+        fun hook fresh _ negated _ =
+          if isSome (!result) then ()
+          else
+            let
+              val context = fresh ()
+              val table = #simp_table context
+              val _ = table := KNametab.update
+                (Refute_ModelFinder_HOL.const_key ``zz_neg_premise``,
+                 [premised]) (!table)
+              val (nondefs, defs, _, _, _, _) =
+                Refute_ModelFinder_Preproc.preprocess_formulas context []
+                  negated
+            in
+              result := SOME (nondefs, defs)
+            end
+        val _ = Refute_ModelFinder_Preproc.preprocess_check := hook
+        val _ = Portable.finally
+          (fn () => Refute_ModelFinder_Preproc.preprocess_check := saved)
+          (fn () => refute (mf_num2 |> upd_timeout 10.0)
+                      ``zz_neg_premise (\n. n) = 1``) ()
+        fun body term = #2 (boolSyntax.strip_forall term)
+        fun negated_premise term =
+          boolSyntax.is_imp_only (body term) andalso
+          boolSyntax.is_neg (#1 (boolSyntax.dest_imp_only (body term))) andalso
+          boolSyntax.is_eq
+            (boolSyntax.dest_neg (#1 (boolSyntax.dest_imp_only (body term))))
+      in
+        case !result of
+            SOME (nondefs, defs) =>
+              not (List.exists (boolSyntax.is_imp_only o body) defs) andalso
+              List.exists negated_premise nondefs
+          | NONE => false
+      end)
+  val _ = mf_test "false goals about conditional clauses are refuted"
+    (fn () => with_clauses (fn () =>
+      genuine (refute mf_num3 ``zz_side 1 = 8``)))
+end
+
+(* Taking [$@ P = SOME n] apart left the constructor test with an unguarded
+   [$@ P], free at a scope with no atom for [SOME n]. *)
+val _ = mf_test "a choice of a constructed value keeps its guard" (fn () =>
+  List.all (fn cfg => List.all (never_genuine o refute cfg)
+    [``!n. ($@ (\x. x = SOME (n:num))) = SOME n``,
+     ``!n:num. ($@ (\l. l = [n; n])) = [n; n]``,
+     ``!n t. ($@ (\l. l = (n:num) :: t)) = n :: t``,
+     ``($@ (\l. l = [1n; 2])) = [1; 2]``])
+    [mf_wide |> upd_timeout 10.0, mf_short |> upd_card [(NONE, [1, 2, 3, 4])],
+     mf_num2 |> upd_timeout 10.0, mf_num3 |> upd_timeout 10.0] andalso
+  genuine_certified (refute mf ``!n. ($@ (\x. x = SOME (n:num))) = SOME 0``))
+
+(* A typedef's membership axiom [!a. P (rep a)] omits the guard of [a]
+   alone: as a definition it omitted those of [P]'s quantifiers too, and
+   read an equality of [P] as a definitional one, and true goals came back
+   Genuine, or a false one only Potential.  Per type: its predicate, true
+   goals and false goals.  The spurious models needed two nums, and two
+   elements for [!a b. a = b]: [card2] searches that scope to the end. *)
+local
+  val membership
+        : (string * term * term quotation list * term quotation list) list =
+    [("zz_td_or", ``\x:num. x = 0 \/ !n:num. n < 2``,
+      [`!a. zz_td_or_rep a = 0`, `!a b : zz_td_or. a = b`],
+      [`!a. zz_td_or_rep a = 1`]),
+     ("zz_td_imp", ``\x:num. x = 0 ==> !n:num. n < 2``,
+      [`!a. ~(zz_td_imp_rep a = 0)`], [`!a. zz_td_imp_rep a = 1`]),
+     ("zz_td_opt", ``\x:num. (x + 1) + 0 = 1``,
+      [`!a. zz_td_opt_rep a = 0`], [`!a. zz_td_opt_rep a = 1`])]
+  val _ = List.app (fn (name, predicate, _, _) =>
+    ignore (define_new_type_bijections
+      {name = name ^ "_bij", ABS = name ^ "_abs", REP = name ^ "_rep",
+       tyax = new_type_definition (name,
+         prove (mk_exists (``x : num``, mk_comb (predicate, ``x : num``)),
+                BETA_TAC >>
+                FIRST (map (fn w => EXISTS_TAC w >> DECIDE_TAC)
+                                    [``0n``, ``1n``])))})) membership
+in
+  val _ = mf_test "a typedef's predicate keeps its quantifiers' guards"
+    (fn () =>
+      let
+        val config = mf_short
+        val card2 = mf |> upd_card [(SOME ``:num``, [2]), (NONE, [2])]
+                       |> upd_timeout 20.0
+        fun sound goal =
+          never_genuine (refute config (Term goal)) andalso
+          no_sound_model card2 (Term goal)
+      in
+        List.all (fn (_, _, true_goals, false_goals) =>
+          List.all sound true_goals andalso
+          List.all (not o never_genuine o refute config o Term)
+            false_goals) membership
+      end)
+end
+
+(* Every occurrence of [$@ P], bare ones eta-expanded, is guarded by
+   [definite (P c) \/ sound_definite (~?x.  P x)], whose emptiness half is
+   read soundly in both problems; the guard reads its argument as an
+   ordinary formula, also where a definition reads [$@]. *)
+local
+  val _ = new_definition ("zz_eps_c_def", ``zz_eps_c = @n:num. 5 < n``)
+  val _ = new_definition ("zz_eps_h_def",
+    ``zz_eps_h (n : num) <=> n < @m. n < m``)
+  val _ = TotalDefn.Define
+    `(zz_eps_g [] = T) /\
+     (zz_eps_g ((n : num) :: ns) = (n < (@m. n < m) /\ zz_eps_g ns))`
+in
+  val _ = mf_test "a choice is guarded wherever it occurs" (fn () =>
+    List.all (never_genuine o refute mf_short)
+      [``(@n. n < 2) = (@n : num. n <= 1)``,
+       ``!P : num -> bool. P 0 ==> P ($@ P)``, ``5 < zz_eps_c``,
+       ``@b : bool. b /\ ?n : num. 0 < n``,
+       ``EVERY (\n : num. 5 < n)
+           (MAP ($@ : (num -> bool) -> num) [\n. 5 < n])``,
+       ``!n : num. n < @m. n < m``, ``!n. zz_eps_h n``, ``!l. zz_eps_g l``]
+      andalso
+    List.all (genuine o refute mf)
+      [``zz_eps_c < 5``, ``~(@b : bool. b /\ ?n : num. 0 < n)``,
+       ``!n : num. n < @m. m < 2``])
+
+  (* No witness among the atoms is no empty predicate, in either problem:
+     no model below the card that holds the witness. *)
+  val _ = mf_test "a choice without a witness atom is unknown" (fn () =>
+    let val unary = mf |> upd_binary_ints (SOME false)
+                       |> upd_max_potential 1
+    in
+      bounds_clean (refute (unary |> upd_card [(NONE, [1, 2, 3, 4, 5])])
+                      ``(@j : num. j = 5) <> 5``) andalso
+      genuine (refute unary ``(@j : num. j = 5) <> 5``) andalso
+      bounds_clean (refute mf_short
+        ``(@n : num. n < 0) = x /\ (@n : num. n < 0) = y ==> x = y``)
+    end)
+end
+
+(* A predicate boxed as a function atom, here a list element, is a table
+   over its domain's atoms only: applied to a value with no atom it is
+   unknown, not false.  Read as false, the guard of [?x.  P x] made [\n. 5 <
+   n] empty at two nums. *)
+val _ = mf_test "a function box is unknown off its atoms" (fn () =>
+  List.all (never_genuine o refute mf_short)
+    [``EVERY (\P : num -> bool. ?x. P x) [\n. 5 < n]``,
+     ``EVERY I (MAP (\P : num -> bool. ?x. P x) [\n. 5 < n])``,
+     ``EVERY (\P : num -> bool. ~!x. ~P x) [\n. 5 < n]``] andalso
+  genuine
+    (refute mf ``~EVERY I (MAP (\P : num -> bool. ?x. P x) [\n. 5 < n])``))
+
+(* A user goal cannot mark a quantifier as one over atoms: a binder with
+   an atom variable's name is refused. *)
+val _ = mf_test "a goal binding an atom variable is refused" (fn () =>
+  let val n = mk_var ("refute$atom0$", ``:num``)
+  in
+    List.all (fn goal =>
+      unknown_with "reserved variable in user goal" (refute mf_short goal))
+      [mk_exists (n, ``5 < ^n``), mk_forall (n, ``^n < 5``)]
+  end)
+
+(* [is_unknown] and [definite] are read relative to the scope, not by
+   their HOL meaning: a goal naming one is refused, and a definition
+   through one is a refused fact. *)
+local
+  val _ = new_definition ("zz_mk_u_def",
+    ``zz_mk_u (x : num) = refute$is_unknown (x + 1 - 1)``)
+  val _ = new_definition ("zz_mk_u2_def",
+    ``zz_mk_u2 (x : num) = refute$is_unknown x``)
+  val _ = new_definition ("zz_mk_d_def",
+    ``zz_mk_d (x : num) = refute$definite (x < x + 1)``)
+  val _ = new_definition ("zz_mk_d2_def",
+    ``zz_mk_d2 (x : num) = refute$definite T``)
+in
+  val _ = mf_test "a scope-relative marker is no HOL fact" (fn () =>
+    List.all (unknown_with "scope-relative marker in user goal" o
+              refute mf_short)
+      [``refute$is_unknown (0 : num) = refute$is_unknown (SUC 0 - 1)``,
+       ``refute$definite T = refute$definite (!n : num. n < n + 1)``]
+    andalso
+    List.all (unknown_with "refused fact (marker" o refute mf_short)
+      [``!x. zz_mk_u x = zz_mk_u2 x``, ``!x. zz_mk_d x = zz_mk_d2 x``])
+end
+
+(* A theorem the finder did not build is user input, as a goal is: one
+   that binds a variable with the finder's reserved prefix (an atom
+   variable's quantifier ranges over the atoms only), or names a marker,
+   is a refused fact.  One per way a user statement enters: a typedef
+   predicate, a definition, an inductive rule, a quotient relation, a user
+   clause replacing a definition and a definition reached through a frac
+   carrier (the marker in a definition: "a scope-relative marker is no HOL
+   fact"). *)
+local
+  val atom = mk_var ("refute$atom0$", ``:num``)
+  val forged = mk_forall (atom, ``^atom < 2``)
+  val no_forged =
+    prove (mk_eq (forged, F), simp [] >> qexists_tac `2` >> simp [])
+  val marked = ``refute$is_unknown (x + 1 - 1 : num) <> refute$is_unknown x``
+  fun typedef name body =
+    define_new_type_bijections
+      {name = name ^ "_bij", ABS = name ^ "_abs", REP = name ^ "_rep",
+       tyax = new_type_definition (name,
+         prove (mk_exists (``x : num``, mk_comb (mk_abs (``x : num``,
+                  mk_disj (``x = 0n``, body)), ``x : num``)),
+                qexists_tac `0` >> simp []))}
+  val _ = typedef "zz_fa" forged
+  val _ = typedef "zz_fu" marked
+  val _ = new_definition ("zz_fd_def",
+    mk_eq (``zz_fd (x : num) : bool``, mk_disj (``x = 0n``, forged)))
+  val _ = IndDefLib.Hol_reln `!x : num. (x = 0 \/ ^forged) ==> zz_ir x`
+  val _ = IndDefLib.Hol_reln `!x : num. (x = 0 \/ ^marked) ==> zz_im x`
+  (* the relation inline, so the registration's own theorem carries it *)
+  fun quotient name body extra =
+    let
+      val relation = list_mk_abs ([``x : num``, ``y : num``],
+        mk_disj (``x = y : num``, mk_conj (``x <= 1 /\ y <= 1``, body)))
+      fun constant suffix =
+        prim_mk_const {Thy = current_theory (), Name = name ^ suffix}
+      val equivalence = prove
+        (``!x y. ^relation x y = (^relation x = ^relation y)``,
+         simp (FUN_EQ_THM :: extra) >> rpt gen_tac >> eq_tac >> simp [] >>
+         disch_then (qspec_then `x` mp_tac) >> simp [])
+    in
+      quotient.define_quotient_type name (name ^ "_abs") (name ^ "_rep")
+        equivalence;
+      register_quotient
+        {qty = mk_type (name, []), rty = ``:num``, abs = constant "_abs",
+         rep = constant "_rep", equiv_thm = equivalence}
+    end
+  val _ = quotient "zz_qf" forged [no_forged]
+  val _ = quotient "zz_qm" marked []
+  (* reached only retyped to a caller's frac carrier *)
+  val _ = new_type ("zz_fq", 0)
+  val _ = new_constant ("zz_fq_add", ``:zz_fq -> zz_fq -> zz_fq``)
+  val _ = new_definition ("zz_fg_def",
+    mk_eq (``zz_fg (x : frac) : bool``, forged))
+  val _ = new_definition ("zz_fplus_def",
+    ``zz_fplus (x : frac) (y : frac) = if zz_fg x then x else y``)
+  fun with_frac_carrier f =
+    registration_context (fn () =>
+      (register_frac_type
+         {tyop = {Thy = current_theory (), Tyop = "zz_fq"},
+          ersatz =
+            [{original = {Thy = current_theory (), Name = "zz_fq_add"},
+              replacement = {Thy = current_theory (), Name = "zz_fplus"}}]};
+       f ()))
+  val zz_us_def = new_definition ("zz_us_def", ``zz_us (x : num) <=> x = 0``)
+  fun clause body =
+    prove (``!x. zz_us x <=> x = 0 \/ ^body``, rw [zz_us_def, no_forged])
+  fun with_clause body f =
+    let val saved = #getDB Refute_Core.refute_simp ()
+    in
+      Portable.finally (fn () => #temp_setDB Refute_Core.refute_simp saved)
+        (fn () => (#temp_setDB Refute_Core.refute_simp
+                     (clause body :: saved); f ())) ()
+    end
+in
+  val _ = mf_test "a forged reserved name or marker in user input is refused"
+    (fn () =>
+      let
+        val card2 = mf |> upd_card [(SOME ``:num``, [2]), (NONE, [2])]
+                       |> upd_timeout 20.0
+        fun refusal reason =
+          String.isSubstring "refused fact (marker" reason
+        fun marker_refused (Unknown reasons) = List.exists refusal reasons
+          | marker_refused _ = false
+        fun mentions_refusal (Counterexample cs) =
+              List.exists (fn (c : counterexample) =>
+                case #certainty c of
+                    Potential reasons => List.exists refusal reasons
+                  | _ => false) cs
+          | mentions_refusal outcome = marker_refused outcome
+        fun refused config goal = marker_refused (refute config goal)
+        fun sound goal = refused mf_short goal andalso refused card2 goal
+        val specialized =
+          refute mf_short ``?l. EVERY (\x. x < (n : num)) l /\ LENGTH l > 1``
+      in
+        List.all sound
+          [``!a. zz_fa_rep a = 0``, ``!a. zz_fu_rep a = 0``,
+           ``!x. zz_fd x ==> x = 0``, ``!x. zz_ir x ==> x = 0``,
+           ``!x. zz_im x ==> x = 0``, ``zz_qf_abs 0 <> zz_qf_abs 1``,
+           ``zz_qm_abs 0 <> zz_qm_abs 1``] andalso
+        List.all (fn body =>
+          with_clause body (fn () => sound ``!x. zz_us x ==> x = 0``))
+          [forged, marked] andalso
+        with_frac_carrier (fn () => sound ``!a b. zz_fq_add a b = b``) andalso
+        genuine (refute mf_short ``!a. zz_td_or_rep a = 1``) andalso
+        (* the finder's own names in an equation it specialized; only the
+           liberal problem has a model of this goal *)
+        cex_where (K true) specialized andalso
+        not (mentions_refusal specialized)
+      end)
+end
+
+(* The typedef membership, quotient and bisimulation axioms quantify over
+   atoms only (README, "Encodings"); a quantifier or an equality of the
+   predicate or relation they mention keeps its ordinary reading.  Per kind, a true goal
+   and a false one, whose genuine model may follow a liberal one. *)
+local
+  val _ = define_new_type_bijections
+    {name = "zz_ti_bij", ABS = "zz_ti_abs", REP = "zz_ti_rep",
+     tyax = new_type_definition ("zz_ti",
+       prove (``?x : num. (\x. x = 0 \/ !n : num. n < 2) x``,
+              qexists_tac `0` >> simp []))}
+  val zz_q_rel_def = new_definition ("zz_q_rel_def",
+    ``zz_q_rel (x : num) y <=>
+        x = y \/ (?k : num. 5 < k) /\ x <= 1 /\ y <= 1``)
+  val zz_q_equiv = prove
+    (``!x y. zz_q_rel x y = (zz_q_rel x = zz_q_rel y)``,
+     rw [zz_q_rel_def, FUN_EQ_THM] >>
+     `?k : num. 5 < k` by (qexists_tac `6` >> simp []) >>
+     simp [] >> eq_tac >> rw [] >> fs [] >>
+     metis_tac [DECIDE ``x : num <= x``])
+  val _ = quotient.define_quotient_type "zz_q" "zz_q_abs" "zz_q_rep"
+    zz_q_equiv
+  val _ = register_quotient
+    {qty = ``:zz_q``, rty = ``:num``, abs = ``zz_q_abs``,
+     rep = ``zz_q_rep``, equiv_thm = zz_q_equiv}
+  (* a representation type that is not concrete, and a relation the
+     scope can't settle *)
+  val zz_qn_rel_def = new_definition ("zz_qn_rel_def",
+    ``zz_qn_rel (f : num -> bool) (g : num -> bool) <=> !n. f n <=> g n``)
+  val zz_qn_eq = prove
+    (``zz_qn_rel = $=``, simp [FUN_EQ_THM, zz_qn_rel_def])
+  val zz_qn_equiv = prove
+    (``!x y : num -> bool. zz_qn_rel x y = (zz_qn_rel x = zz_qn_rel y)``,
+     simp [zz_qn_eq] >> rpt gen_tac >> eq_tac >> rw [] >>
+     pop_assum (mp_tac o C AP_THM ``x : num -> bool``) >> simp [])
+  val _ = quotient.define_quotient_type "zz_qn" "zz_qn_abs" "zz_qn_rep"
+    zz_qn_equiv
+  val _ = register_quotient
+    {qty = ``:zz_qn``, rty = ``:num -> bool``, abs = ``zz_qn_abs``,
+     rep = ``zz_qn_rep``, equiv_thm = zz_qn_equiv}
+  val kinds =
+    [(``zz_ti_rep (zz_ti_abs 0) = 0``, ``zz_ti_rep (zz_ti_abs 0) = 1``),
+     (``zz_q_abs 0 = zz_q_abs 1``, ``zz_q_abs 2 = zz_q_abs 3``),
+     (``zz_qn_abs (\n. n = 0 \/ n <> 0) = zz_qn_abs (\n. T)``,
+      ``zz_qn_abs (\n. T) = zz_qn_abs (\n. F)``),
+     (``(xs = llist$LCONS (a : num) xs /\ ys = llist$LCONS a ys) ==>
+        xs = ys``,
+      ``(xs = llist$LCONS (0 : num) xs /\ ys = llist$LCONS 1 ys) ==>
+        xs = ys``)]
+in
+  val _ = mf_test "encoding axioms quantify over atoms only" (fn () =>
+    List.all (fn (true_goal, false_goal) =>
+      never_genuine (refute mf_short true_goal) andalso
+      not (never_genuine (refute mf false_goal))) kinds)
+end
+
+(* A value built from an atom's own selectors is that atom, and a
+   quotient's classes stay apart, over representation types that are
+   functions.  Each true goal reaches the solver, is never Genuine, and
+   leaves no finished model unused at the deadline. *)
+local
+  fun quotient name rty relation =
+    let
+      val definition = new_definition (name ^ "_rel_def", relation)
+      val rel = #1 (strip_comb (lhs (#2 (strip_forall (concl definition)))))
+      val equiv = prove (``!x y. ^rel x y = (^rel x = ^rel y)``,
+        simp [FUN_EQ_THM, definition] >> rpt gen_tac >> eq_tac >> rw [] >>
+        TRY (first_x_assum (qspec_then `y` mp_tac) >> simp [] >> NO_TAC) >>
+        metis_tac [])
+      val _ = quotient.define_quotient_type name (name ^ "_abs")
+        (name ^ "_rep") equiv
+    in
+      register_quotient
+        {qty = mk_type (name, []), rty = rty,
+         abs = prim_mk_const {Thy = current_theory (), Name = name ^ "_abs"},
+         rep = prim_mk_const {Thy = current_theory (), Name = name ^ "_rep"},
+         equiv_thm = equiv}
+    end
+  val _ = quotient "zz_qf0" ``:num -> bool``
+    ``zz_qf0_rel (f : num -> bool) (g : num -> bool) <=> (f 0 <=> g 0)``
+  val _ = quotient "zz_qev" ``:num``
+    ``zz_qev_rel (m : num) (n : num) <=> (EVEN m <=> EVEN n)``
+  val _ = Datatype.Datatype `zz_rtn = ZzRtN (num -> bool)`
+  val _ = Define `zz_rtn_sel (ZzRtN f) = f`
+  val _ = Datatype.Datatype `zz_rp = ZzRp ((num -> bool) # num)`
+  val _ = Define `zz_rp_sel (ZzRp p) = p`
+  val _ = Datatype.Datatype
+    `zz_rrn = <| zz_rrn_f : num -> bool; zz_rrn_b : bool |>`
+  val _ = define_new_type_bijections
+    {name = "zz_rtdn_bij", ABS = "zz_rtdn_abs", REP = "zz_rtdn_rep",
+     tyax = new_type_definition ("zz_rtdn",
+       prove (``?x : num -> bool. (\x. T) x``, simp []))}
+  fun never_wrong goal =
+    let val outcome = refute mf_short goal
+    in
+      never_genuine outcome andalso solver_ran outcome andalso
+      (not (is_unknown outcome) orelse
+       unknown_with "finished but unused 0;" outcome)
+    end
+  fun at_level2 goals = if selftest_level >= 2 then goals else []
+in
+  val _ = mf_test "a quotient over functions keeps its classes apart" (fn () =>
+    List.all (genuine o refute mf)
+      (``!a b : zz_qf0. a = b`` ::
+       at_level2
+         [``zz_qf0_rep (zz_qf0_abs (\n. T)) 0 <=> F``,
+          ``!a b : zz_qn. a = b``]) andalso
+    List.all never_wrong
+      (``!a b c : zz_qf0. a = b \/ b = c \/ a = c`` ::
+       at_level2
+         [``!f g. (f 0 <=> g 0) ==> zz_qf0_abs f = zz_qf0_abs g``,
+          ``!f g. zz_qf0_abs f = zz_qf0_abs g ==> (f 0 <=> g 0)``,
+          ``!a b : zz_qn. (!n. zz_qn_rep a n <=> zz_qn_rep b n) ==> a = b``]))
+  val _ = mf_test "a constructor of an atom's selectors is that atom" (fn () =>
+    List.all (fn (true_goal, false_goal) =>
+      never_wrong true_goal andalso genuine (refute mf false_goal))
+      ((``!t. ZzRtN (zz_rtn_sel t) = t``,
+        ``!t. ZzRtN (zz_rtn_sel t) = ZzRtN (\n. T)``) ::
+       at_level2
+         [(``!t. ZzRp (zz_rp_sel t) = t``,
+           ``!t. ZzRp (zz_rp_sel t) = ZzRp ((\n. T), 0)``),
+          (``!r. <| zz_rrn_f := r.zz_rrn_f; zz_rrn_b := r.zz_rrn_b |> = r``,
+           ``!r. <| zz_rrn_f := r.zz_rrn_f; zz_rrn_b := T |> = r``),
+          (``!a. zz_rtdn_abs (zz_rtdn_rep a) = a``,
+           ``!a. zz_rtdn_abs (zz_rtdn_rep a) = zz_rtdn_abs (\n. T)``),
+          (``!a. zz_qf0_abs (zz_qf0_rep a) = a``,
+           ``!a. zz_qf0_abs (zz_qf0_rep a) = zz_qf0_abs (\n. T)``),
+          (``!a. zz_qn_abs (zz_qn_rep a) = a``,
+           ``!a. zz_qn_abs (zz_qn_rep a) = zz_qn_abs (\n. T)``),
+          (``!a. zz_qev_abs (zz_qev_rep a) = a``,
+           ``!a. zz_qev_abs (zz_qev_rep a) = zz_qev_abs 0``)]))
+  val _ = mf_test "a function field the goal doesn't read is no model hole"
+    (fn () => genuine_certified (refute mf ``!r. r.zz_rrn_b``))
+  val _ = mf_test "with boxing off, constructor fields are not boxed" (fn () =>
+    let val unboxed = mf |> upd_box [(SOME ``:bool -> bool``, SOME false)]
+    in
+      genuine (refute unboxed ``!t. ZzRtN (zz_rtn_sel t) = ZzRtN (\n. T)``)
+      andalso genuine_certified (refute unboxed ``!r. r.zz_rrn_f 0``)
+    end)
+end
+
+(* Two values whose functions over [num] agree on the scope's numbers but
+   not beyond are different, however deeply the function sits in the
+   value: their disequality is never Genuine, at the default scopes and at
+   card 2, with [num] unary or binary.  So are two functions over a pair
+   holding [num], boxed or not: a box of [num # bool] at its exact card is
+   not complete.  A [num -> bool] box with one atom per function on the
+   scope's numbers is, and the equation over it has a Genuine model.  Over
+   [bool -> bool] the same shape is concrete, and its equation has a
+   Genuine model. *)
+local
+  val _ = Datatype.Datatype `zz_ncd = ZzNcD (('a -> bool) option) | ZzNcE`
+  val _ = Datatype.Datatype `zz_ncp = ZzNcP ((('a -> bool) # num) option)`
+  val _ = Datatype.Datatype `zz_ncr = ZzNcR (bool -> ('a -> bool) option)`
+  val _ = define_new_type_bijections
+    {name = "zz_nct_bij", ABS = "zz_nct_abs", REP = "zz_nct_rep",
+     tyax = new_type_definition ("zz_nct",
+       prove (``?x : ('a -> bool) option. (\x. T) x``, simp []))}
+  val zz_ncq_rel = new_definition ("zz_ncq_rel_def",
+    ``zz_ncq_rel (x : ('a -> bool) option) y <=> (x = y)``)
+  val zz_ncq_equiv =
+    prove (``!x y. zz_ncq_rel x y = (zz_ncq_rel x = zz_ncq_rel y)``,
+           rw [FUN_EQ_THM, zz_ncq_rel] >> eq_tac >> rw [])
+  val _ = quotient.define_quotient_type "zz_ncq" "zz_ncq_abs" "zz_ncq_rep"
+    zz_ncq_equiv
+  val _ = register_quotient
+    {qty = ``:'a zz_ncq``, rty = ``:('a -> bool) option``,
+     abs = ``zz_ncq_abs``, rep = ``zz_ncq_rep``, equiv_thm = zz_ncq_equiv}
+  (* [name 0 <> name 1], with [name 0 = mk lo] and [name 1 = mk hi]. *)
+  fun differ name mk (lo, hi) =
+    let
+      val c = mk_var (name, numSyntax.num --> type_of (mk lo))
+      val th = Define `^c n = if n = 0 then ^(mk lo) else ^(mk hi)`
+      val k = rator (lhs (concl (SPEC_ALL th)))
+    in
+      mk_neg (mk_eq (mk_comb (k, numSyntax.zero_tm),
+                     mk_comb (k, numSyntax.term_of_int 1)))
+    end
+  fun bool_ret t =
+    Term.inst (map (fn v => v |-> bool) (type_vars_in_term t)) t
+  val binaries = [upd_binary_ints (SOME true), upd_binary_ints (SOME false)]
+  val box_card_4 = upd_card [(SOME ``:num``, [2]), (NONE, [4])]
+  fun llist_of f = ``LCONS (SOME (SOME ^f)) LNIL``
+  fun one_value_with name mk extra inexact exact =
+    let
+      val true_goal = differ ("zz_ncn_" ^ name) mk inexact
+      val same = dest_neg (differ ("zz_ncb_" ^ name) mk exact)
+    in
+      List.all (fn binary =>
+        List.all (fn update =>
+          let val outcome = refute (binary (update mf_short)) true_goal
+          in
+            never_genuine outcome andalso
+            (potential outcome orelse solver_ran outcome)
+          end)
+          (I :: upd_card [(NONE, [2])] :: extra) andalso
+        (case refute (binary mf |> upd_falsify false) same of
+             Model models => List.exists is_genuine models
+           | _ => false)) binaries
+    end
+  fun one_value (name, mk) =
+    one_value_with name mk []
+      (``\a:num. a < 9``, ``\a:num. T``)
+      (``\a:bool. a \/ ~a``, ``\a:bool. T``)
+  val shapes =
+    [("datatype", fn f => ``ZzNcD (SOME ^f)``),
+     ("llist", llist_of)] @
+    (if selftest_level >= 2 then
+       [("pair", fn f => ``ZzNcP (SOME (^f, 0))``),
+        ("field_range", fn f => ``ZzNcR (\b. SOME ^f)``),
+        ("list", fn f => ``[SOME (SOME ^f)]``),
+        ("itree", fn f => bool_ret ``itreeTau$Ret (SOME (SOME ^f))``),
+        ("typedef", fn f => ``zz_nct_abs (SOME ^f)``),
+        ("quotient", fn f => ``zz_ncq_abs (SOME ^f)``)]
+     else [])
+in
+  val _ = mf_test "one atom never stands for two nested functions" (fn () =>
+    List.all one_value shapes)
+  val _ = mf_test "one atom never stands for two functions over a box"
+    (fn () =>
+      one_value_with "pair_domain" llist_of
+        [box_card_4 o upd_box [(SOME ``:num # bool``, SOME true)]]
+        (``\(a:num, b:bool). a < 9``, ``\(a:num, b:bool). T``)
+        (``\(a:bool, b:bool). a \/ ~a``, ``\(a:bool, b:bool). T``) andalso
+      (case refute (mf |> upd_binary_ints (SOME true) |> box_card_4
+                       |> upd_falsify false)
+              (dest_neg (differ "zz_ncc_function_domain" llist_of
+                 (``\g:num -> bool. g 0 \/ ~g 0``, ``\g:num -> bool. T``))) of
+           Model models => List.exists is_genuine models
+         | _ => false))
+end
+
+(* A [Vis] continuation over [num] makes [itreeTau] inconcrete: a [Vis]
+   atom stands for every continuation agreeing on the scope's numbers.
+   Positive [=] on it reads as one atom whose unfolding meets no such
+   constructor, so a [Tau] loop has a Genuine model and a [Vis] loop over
+   [num] answers does not.  Each true goal puts two values that differ only
+   past the scope's numbers (9) on one atom, at a [Ret] payload or behind
+   two [Tau]s. *)
+local
+  val _ = Define `
+    (zz_exact_closure 0 = itreeTau$Tau (itreeTau$Tau (itreeTau$Vis F
+       (\a:num. if a < 9 then itreeTau$Ret 0 else itreeTau$Ret 1)))
+       : (num, bool, num) itreeTau$itree) /\
+    (zz_exact_closure (SUC n) =
+       itreeTau$Tau (itreeTau$Tau (itreeTau$Vis F (\a. itreeTau$Ret 0))))`
+  val _ = Define `
+    (zz_exact_box 0 = itreeTau$Ret (\a:num. a < 9)
+       : (num, bool, num -> bool) itreeTau$itree) /\
+    (zz_exact_box (SUC n) = itreeTau$Ret (\a. T))`
+  val at_card_2 = upd_card [(NONE, [2])] mf
+  val wide = mf_wide |> upd_timeout 20.0
+  fun sound outcome =
+    never_genuine outcome andalso (potential outcome orelse solver_ran outcome)
+  val some_genuine = not o never_genuine
+in
+  val _ = mf_test "an exact atom of an inconcrete codatatype is one value"
+    (fn () =>
+      some_genuine (refute wide
+        ``!t : (num, bool, num) itreeTau$itree. t <> itreeTau$Tau t``) andalso
+      List.all (sound o refute wide)
+        [``zz_exact_closure 0 <> zz_exact_closure 1``,
+         ``zz_exact_box 0 <> zz_exact_box 1``] andalso
+      (selftest_level < 2 orelse
+       List.all (fn config => some_genuine (refute config
+           ``!t : (num, bool, num) itreeTau$itree. t <> itreeTau$Tau t``))
+         [upd_card [(NONE, [1])] mf, at_card_2] andalso
+       List.all (some_genuine o refute wide)
+         [``!t : (num, bool, num) itreeTau$itree.
+              t <> itreeTau$Tau (itreeTau$Tau t)``,
+          ``!r (t : (num, bool, num) itreeTau$itree) u.
+              t = itreeTau$Tau t /\ u = itreeTau$Ret r ==> t = u``,
+          ``!e (t : (bool, bool, num) itreeTau$itree).
+              t <> itreeTau$Vis e (\a. t)``] andalso
+       List.all (sound o refute at_card_2)
+         [``zz_exact_closure 0 <> zz_exact_closure 1``,
+          ``zz_exact_box 0 <> zz_exact_box 1``] andalso
+       sound (refute (wide |> upd_box [(NONE, SOME false)])
+         ``zz_exact_box 0 <> zz_exact_box 1``)))
+end
+
+(* [abs] is a typedef's constructor and [rep] its selector, so the
+   membership axiom alone makes each atom a value of the type; the inverse
+   axioms are not sent (README, "Encodings").  Over an exact and an inexact
+   representation type. *)
+local
+  val _ = define_new_type_bijections
+    {name = "zz_t3_bij", ABS = "zz_t3_abs", REP = "zz_t3_rep",
+     tyax = new_type_definition ("zz_t3",
+       prove (``?x : bool # bool. (\p. p <> (T, T)) x``,
+              qexists_tac `(F, F)` >> simp []))}
+  val _ = define_new_type_bijections
+    {name = "zz_te_bij", ABS = "zz_te_abs", REP = "zz_te_rep",
+     tyax = new_type_definition ("zz_te",
+       prove (``?x : num. EVEN x``, qexists_tac `0` >> simp []))}
+in
+  val _ = mf_test "a typedef needs no inverse axioms" (fn () =>
+    List.all (never_genuine o refute mf_short)
+      [``!a. zz_t3_abs (zz_t3_rep a) = a``,
+       ``!r. r <> (T, T) ==> zz_t3_rep (zz_t3_abs r) = r``,
+       ``?a b c : zz_t3. a <> b /\ b <> c /\ a <> c``,
+       ``!a. zz_te_abs (zz_te_rep a) = a``,
+       ``!r. EVEN r ==> zz_te_rep (zz_te_abs r) = r``] andalso
+    List.all (genuine o refute mf)
+      [``!f : num |-> num. FLOOKUP f 1 = NONE``,
+       ``!f : num |-> num. FLOOKUP (f |+ (1, 2)) 1 = SOME 3``])
+end
+
+(* Two atoms bisimilar to the iterator's depth are one atom.  With a finite
+   answer type the itree is concrete, so [t = u] reads as identity of
+   atoms; a continuation is compared pointwise, which forces two loops
+   through distinct atoms together. *)
+val _ = mf_test "bisimilar atoms are one value" (fn () =>
+  let
+    fun loops ty = ``!e (t : (^(ty_antiq ty), num, num) itree$itree) u.
+      t = itree$Vis e (\b. t) /\ u = itree$Vis e (\b. u) ==> t = u``
+  in
+    List.all (never_genuine o refute mf_short)
+      [loops ``:bool``, loops ``:unit``,
+       ``!e (t : (bool, num, num) itree$itree) u.
+           t = itree$Vis e (\b. u) /\ u = itree$Vis e (\b. t) ==> t = u``,
+       ``!e (t : (bool, num, num) itree$itree) u.
+           t = itree$Vis e (\b. if b then t else itree$Ret 0) /\
+           u = itree$Vis e (\b. if b then u else itree$Ret 0) ==> t = u``,
+       ``!e (k1 : num -> (num, num, num) itree$itree) k2.
+           (!n. k1 n = k2 n) ==> itree$Vis e k1 = itree$Vis e k2``,
+       ``!a (t : bool ltree$ltree) u.
+           t = ltree$Branch a [|t|] /\ u = ltree$Branch a [|u|] ==>
+           t = u``] andalso
+    List.all (genuine o refute mf)
+      [``!e (t : (bool, num, num) itree$itree) u.
+           t = itree$Vis e (\b. if b then t else itree$Ret 0) /\
+           u = itree$Vis e (\b. if b then u else itree$Ret 1) ==> t = u``,
+       ``!t : (num, num, num) itree$itree. ?r. t = itree$Ret r``,
+       ``!l : num llist. LFINITE l``,
+       ``!l : (bool, num, num) itree$itree option llist. LFINITE l``,
+       ``!t : bool ltree$ltree. ?a. t = ltree$Branch a LNIL``]
+  end)
+
+(* The bisimulation compares a field by [=] unless its type is a
+   codatatype or a function into one.  [=] is exact unless the type being
+   axiomatized is reachable from the field's type (through type arguments,
+   constructor fields and typedef representations): then two atoms with
+   the same unfolding stay apart.  No built-in codatatype has such a field
+   (README, "Encodings"). *)
+val _ = test "no field a bisimulation compares by = reaches its own type"
+  (fn () =>
+    let
+      val context = Refute_ModelFinder_HOL.make_context (#mf mf) []
+      fun accepted ty =
+        (Refute_ModelFinder_HOL.codatatype_bisim_axioms context ty; true)
+        handle Refute_ModelFinder_Util.NOT_SUPPORTED _ => false
+    in
+      List.all accepted
+        [``:bool ltree$ltree``, ``:bool ltree$ltree llist``,
+         ``:(bool, num, num) itree$itree option llist``,
+         ``:(bool, num, num) itree$itree``,
+         ``:(bool, num, num) itreeTau$itree``, ``:num lbtree$lbtree``,
+         ``:(num, bool) path``, ``:num llist llist``]
+    end)
+
+val _ = Datatype.Datatype `zz_cyc = zz_cyc_c (zz_cyc option) | zz_cyc_n`
+val _ = mf_test "a field compared by = that reaches its own type declines"
+  (fn () => registration_context (fn () =>
+    (register_codatatype
+       {tyop = {Thy = current_theory (), Tyop = "zz_cyc"},
+        case_const = ``zz_cyc_CASE``,
+        constructors = [``zz_cyc_c``, ``zz_cyc_n``], witness = NONE};
+     case refute mf_short ``!x : zz_cyc. x = zz_cyc_n`` of
+         Unknown reasons => List.exists (String.isSubstring
+           "reaches it other than as a codatatype") reasons
+       | _ => false)))
+
+(* A specialization congruence put the other specialization's fixed
+   [zz_cong_partial NONE] on a definition's left side, where an argument
+   with no value makes it hold vacuously. *)
+local
+  val _ = TotalDefn.Define `zz_cong_partial (SOME (n : num)) = T`
+  val _ = TotalDefn.Define
+    `zz_cong (x : bool) (y : bool) (SOME (k : num)) = 0n`
+in
+  val _ = mf_test "a congruence relates a fixed term that has no value"
+    (fn () =>
+      List.all (never_genuine o refute mf_short)
+        [``?u : num. ?v : num. (v = 0) /\
+             zz_cong (zz_cong_partial NONE) (v = 0) NONE =
+             zz_cong (u = 0) T NONE``,
+         ``?u : num. ?v : num. (v = 0) /\
+             zz_cong (v = 0) (zz_cong_partial NONE) NONE =
+             zz_cong T (u = 0) NONE``] andalso
+      genuine (refute mf_short
+        ``!u : num. ?v : num. (v = 0) /\
+             zz_cong (zz_cong_partial NONE) (v = 0) NONE =
+             zz_cong (u = 0) T NONE``))
+end
+
+(* A specialized copy took every call of its constant in its clause for
+   its own, also one that came in through the fixed argument with another
+   argument there, and a bare one short of the fixed position stopped
+   preprocessing. *)
+local
+  val _ = TotalDefn.Define
+    `zz_cap_it2 f (n : num) =
+       if n = 0 then 0n else f n (zz_cap_it2 f (n - 1))`
+  val unreplayed = mf |> upd_certify false |> upd_binary_ints (SOME false)
+    |> upd_card [(NONE, [1, 2, 3, 4])] |> upd_timeout 30.0
+  fun capture value =
+    ``WFREC (\a b : bool. F)
+        (\k x. if (!r h. WFREC r h x = 0n) then 0n else 1) T <> ^value``
+in
+  val _ = mf_test "a specialized copy keeps calls with other fixed arguments"
+    (fn () =>
+      sound_and_solved (refute unreplayed (capture ``0n``)) andalso
+      genuine (refute unreplayed (capture ``1n``)) andalso
+      let
+        val outcome = refute unreplayed
+          ``zz_cap_it2 (\n m. if EVERY (\h. h (\a b. 0) (n - 1) = 0)
+              [zz_cap_it2] then 0 else 1) 2 = 0``
+      in
+        if is_unknown outcome then
+          unknown_with "phase reached: " outcome andalso
+          not (unknown_with "phase reached: preprocessing" outcome)
+        else never_genuine outcome
+      end)
+end
+
+(* [set] is read like any other constant, unknown where its clause can't
+   decide it.  Forced total, its clause for [h :: t] through the
+   specialized [INSERT] was false wherever the box of [(h, x)] had no atom,
+   so a list of two elements had no model in any scope. *)
+local
+  val unreplayed = mf |> upd_certify false
+in
+  val _ = mf_test "set of a list is not forced total" (fn () =>
+    List.all (genuine o refute mf)
+      [``set [1n; 2] = {2n}``, ``1n IN set [1n; 2] ==> F``] andalso
+    List.all (sound_and_solved o refute unreplayed)
+      [``set [1n; 2] = {1; 2}``, ``1n IN set [1n; 2]``,
+       ``~(3n IN set [1n; 2])``, ``!x : num l. MEM x l ==> x IN set l``])
+end
+
 (* A definition's own pattern variable over a pair type stays unboxed: boxed,
    it ranged over the box atoms only, and with none in scope [MAP f (h::t)]
    or [EVERY P (h::t)] matched no list of flat tuples. *)
@@ -3212,13 +5963,29 @@ val _ = mf_test "pair patterns in definitions cover unboxed tuples" (fn () =>
      ``EVERY (\kv : 'a # num # num. 1 <= SND (SND kv)) l ==>
        1 <= FST (case ALOOKUP l k of NONE => (1, 1) | SOME p => p)``])
 
+(* MAP's clause reads a list element of function type, which the scope may
+   represent by no box atom, through the coercion to the box: unknown there,
+   never a clause that constrains nothing. *)
+val _ = mf_test "MAP over functions no box atom represents" (fn () =>
+  let
+    val small = mf |> upd_certify false
+      |> upd_card [(SOME ``:num``, [2]), (NONE, [2])]
+  in
+    List.all (sound_and_solved o refute small)
+      [``!(f : (num -> bool) -> num) g. MAP f [g] <> []``,
+       ``!(f : (num -> bool) -> num) g. MAP f [g] = [f g]``] andalso
+    List.all (genuine o refute small)
+      [``!(f : (num -> bool) -> num) g. MAP f [g] <> [f g]``,
+       ``!(f : (num -> bool) -> num) g. MAP f [g] = []``]
+  end)
+
 val _ = mf_test "unregistered typedefs are reported before solving" (fn () =>
   List.all (fn goal =>
     case refute (mf |> upd_timeout 2.0) goal of
-        Unknown [reason] =>
-          String.isSuffix
+        Unknown reasons =>
+          List.exists (String.isSuffix
             "unregistered typedef zoo_unharvested: register with \
-            \Refute.register_typedef" reason
+            \Refute.register_typedef") reasons
       | _ => false)
     [``zoo_unharvested_abs 0 = (x : zoo_unharvested)``,
      ``zoo_unharvested_wrapper T 0 = (x : zoo_unharvested)``])
@@ -3228,8 +5995,9 @@ val _ = mf_test "kodkod refutes and certifies a numeric goal" (fn () =>
     kodkod_genuine c andalso #substrate c = "kodkod" andalso
     Option.isSome (#cert c)))
 
-(* A four-column relation cannot fit a 256-atom universe. Both sound
-   and liberal assembly reject it. *)
+(* A four-column relation cannot fit a 256-atom universe. The scope is
+   rejected once, before either its sound or its liberal problem is
+   assembled. *)
 val arity_goal = ``(r : 'a -> 'a -> 'a -> 'a -> bool) a b c d``
 val arity_config = mf |> upd_mono [(NONE, SOME false)]
 
@@ -3237,8 +6005,8 @@ val _ = mf_test "exhausted arity rejections retain one counted reason"
   (fn () =>
     case refute (arity_config |> upd_card [(NONE, [256])]) arity_goal of
         Unknown reasons =>
-          (case List.filter (String.isSubstring "problems rejected:") reasons of
-               [reason] => String.isSubstring "2 problems rejected:" reason
+          (case List.filter (String.isSubstring "problem rejected:") reasons of
+               [reason] => String.isSubstring "1 problem rejected:" reason
                  andalso String.isSubstring "arity 4" reason
                  andalso String.isSubstring "universe of size 256" reason
              | _ => false)
@@ -3262,7 +6030,7 @@ val _ = mf_test "assembly rejections survive solver setup exceptions"
           val result = refute cfg arity_goal
         in
           unknown_with "SysErr" result andalso
-          unknown_with "2 problems rejected:" result andalso
+          unknown_with "1 problem rejected:" result andalso
           unknown_with "arity 4" result
         end
     in
@@ -3287,9 +6055,466 @@ val _ = mf_test "adaptive arity rejections survive interrupted display"
         arity_goal
     in
       !entered andalso unknown_with "timed out" result andalso
-      unknown_with "2 problems rejected:" result andalso
-      unknown_with "arity 4" result andalso
-      unknown_with "universe of size 256" result
+      unknown_with "1 problem rejected: arity 4" result andalso
+      unknown_with "problems rejected: cardinalities no smaller than \
+        \those of a scope that was rejected: arity 4" result andalso
+      unknown_with "too large for a universe of size" result
+    end))
+
+(* Every [Unknown] of the model finder names the phase it reached and its
+   counts, first among its reasons. *)
+fun progress_reason_of outcome =
+  List.find (String.isSubstring "phase reached: ") (reasons_of outcome)
+
+fun progress_has needles outcome =
+  case progress_reason_of outcome of
+      SOME reason => List.all (fn needle =>
+        String.isSubstring needle reason) needles
+    | NONE => false
+
+(* A scope that cannot fit is rejected, once,
+   before either of its problems is assembled. *)
+local
+  structure MFK = Refute_ModelFinder_Kodkod
+  fun assembled cfg =
+    let
+      val previous = !MFK.assembly_calls
+      val result = refute cfg arity_goal
+    in
+      (result, !MFK.assembly_calls - previous)
+    end
+  fun rejected_count n outcome =
+    outcome |> cex_where (fn c =>
+      List.exists (fn (key, value) =>
+        key = "problems_rejected" andalso value = n) (#stats c))
+in
+  val _ = mf_test "a scope that cannot fit is rejected before it is assembled"
+    (fn () =>
+      let
+        val (_, fitting) = assembled (arity_config |> upd_card [(NONE, [2])])
+        val (both, calls) =
+          assembled (arity_config |> upd_card [(NONE, [2, 256])])
+      in
+        fitting > 0 andalso calls = fitting andalso rejected_count 1 both
+      end)
+
+  val bound_goal =
+    ``(!(g : 'a -> 'a -> 'a -> bool). g x y z) ==>
+      (h : 'a -> 'a -> 'a -> bool) x y z``
+
+  (* A bound variable of function type that comes
+     from the goal is a box atom, whatever its quantifier or polarity: the
+     goal's three-argument binders, 64 columns at card 4, reach the solver
+     instead of being rejected. *)
+  fun level2_test name pred =
+    if selftest_level >= 2 then mf_test name pred else ()
+  fun reaches_solver outcome =
+    cex_where (fn c =>
+      List.exists (fn (key, value) =>
+        key = "kodkod_calls" andalso value > 0) (#stats c) andalso
+      List.exists (fn (key, value) =>
+        key = "problems_rejected" andalso value = 0) (#stats c)) outcome
+  val _ = level2_test
+    "a universal over a function-typed binder reaches the solver"
+    (fn () =>
+      reaches_solver
+        (refute (arity_config |> upd_card [(NONE, [4])]) bound_goal))
+
+  (* A bound variable of a tuple type with more
+     leaves than a relation has columns (31 booleans: arity 31, past the 30
+     of a universe of 2) is boxed, whatever its quantifier or polarity, and
+     the goals reach the solver instead of being rejected as "arity 31 of
+     source bound variable". *)
+  local
+    val wide_ty = pairSyntax.list_mk_prod
+      (List.tabulate (31, fn _ => Type.bool))
+    val wide_p = Term.mk_var ("p", wide_ty)
+    val wide_q = Term.mk_var ("q", wide_ty)
+    val wide_f = Term.mk_var ("f", Type.-->(wide_ty, Type.bool))
+    val wide_fp = Term.mk_comb (wide_f, wide_p)
+    val wide_fq = Term.mk_comb (wide_f, wide_q)
+  in
+    val u_wide_goal =
+      boolSyntax.mk_imp (boolSyntax.mk_forall (wide_p, wide_fp), wide_fq)
+  end
+  fun wide_binder_test name goal =
+    level2_test name (fn () =>
+      let val outcome = refute (arity_config |> upd_card [(NONE, [2])]) goal
+      in
+        reaches_solver outcome andalso
+        not (unknown_with "source bound variable" outcome)
+      end)
+  val _ = wide_binder_test
+    "a universal over a wide tuple-typed binder reaches the solver"
+    u_wide_goal
+
+  (* A successor relation is keyed by its atom
+     sequence, whatever its offset: [suc_tree] sits after the 50 atoms of
+     [suc_chain], at offset 50, where the arithmetic key of upstream refused
+     the problem ("too large cardinality (50)").  The scope is assembled and
+     solved. *)
+  val _ = Datatype.Datatype `suc_chain = SucEnd | SucLink suc_chain`
+  val _ = Datatype.Datatype `suc_tree = SucLeaf | SucNode suc_tree suc_tree`
+  val high_offset_goal =
+    ``(!t : suc_chain. t = SucEnd) /\ (!t : suc_tree. t = SucLeaf)``
+  val _ = mf_test
+    "a successor relation at an atom offset above 49 is assembled and solved"
+    (fn () =>
+      let
+        val result = refute (arity_config
+          |> upd_card [(SOME ``:suc_chain``, [50]), (SOME ``:suc_tree``, [8])])
+          high_offset_goal
+      in
+        reaches_solver result andalso
+        not (unknown_with "squeeze" result)
+      end)
+
+  (* A universal over a box below its exact card (the four functions of
+     bool, so card 4) keeps the incomplete-type guard: the one function
+     of a box of card 1 may equal the identity, but that is no genuine
+     counterexample to the goal, which holds; only the exact card concludes
+     that there is none. *)
+  val box_guard_goal = ``(!(g : bool -> bool). g = I) ==> F``
+  val _ = level2_test
+    "a universal over a box below its exact card\
+    \ keeps the incomplete-type guard"
+    (fn () =>
+      let
+        val box_ty = ``:(bool, bool) refute$funbox``
+        fun run n = refute (arity_config
+          |> upd_card [(SOME box_ty, [n]), (NONE, [2])]) box_guard_goal
+      in
+        potential (run 1) andalso
+        List.all (fn n => not (genuine (run n)) andalso
+                          not (run n == NoCounterexample)) [1, 2, 3] andalso
+        run 4 == NoCounterexample
+      end)
+
+  (* The binders that preprocessing makes get the
+     rule the goal's binders get: after preprocessing no bound variable has
+     an unboxed function type.  [preprocessed] is what a goal's terms are
+     after it, the invariant being asserted off so that a violation can be
+     read instead of ending the call. *)
+  val _ = Datatype.Datatype `bx_fun = BxFun (num -> num) | BxOther`
+  structure MFHb = Refute_ModelFinder_HOL
+  fun preprocessed goal =
+    let
+      val captured = ref ([] : term list)
+      val saved = !Refute_ModelFinder_Preproc.preprocess_check
+      val strict = !MFHb.strict_binder_check
+      val _ = Refute_ModelFinder_Preproc.preprocess_check :=
+        (fn fresh => fn context => fn negated => fn result =>
+          ((case result of
+                (nondefs, defs, needs, _, _, _) =>
+                  captured := nondefs @ defs @ needs);
+           saved fresh context negated result))
+      val _ = MFHb.strict_binder_check := false
+    in
+      Portable.finally
+        (fn () => (Refute_ModelFinder_Preproc.preprocess_check := saved;
+                   MFHb.strict_binder_check := strict))
+        (fn () => (refute (arity_config |> upd_card [(NONE, [2])]) goal;
+                   !captured)) ()
+    end
+  fun unboxed_in terms = List.concat (map MFHb.unboxed_binders terms)
+
+  val _ = level2_test
+    "the box invariant check fires on a hand-built term with an unboxed binder"
+    (fn () =>
+      let
+        val unboxed = ``\(f : num -> num). f 0 = 0``
+        val boxed = Term.mk_abs
+          (Term.mk_var ("f", ``:(num, num) refute$funbox``),
+           boolSyntax.T)
+        val strict = !MFHb.strict_binder_check
+        val raises = (MFHb.strict_binder_check := true;
+                      (MFHb.check_boxed_binders [unboxed]; false)
+                      handle HOL_ERR _ => true)
+        val _ = MFHb.strict_binder_check := strict
+      in
+        raises andalso length (MFHb.unboxed_binders unboxed) = 1 andalso
+        null (MFHb.unboxed_binders boxed) andalso
+        (MFHb.check_boxed_binders [boxed]; true)
+      end)
+
+  (* [WFREC]'s clause closes over a variable of function type whose
+     coercion from the box is an abstraction over the unboxed domain; each
+     full application of it is reduced. *)
+  val _ = level2_test
+    "a closed function variable applied in full leaves no unboxed binder"
+    (fn () =>
+      List.all (fn goal =>
+        let val terms = preprocessed goal
+        in not (null terms) andalso null (unboxed_in terms) end)
+        [``?r h. WFREC (r : bool -> bool -> bool) h T = 1n``,
+         ``WFREC (\a b : bool. F)
+             (\k x. if (!h. WFREC (\a b. F) h x = 0n) then 0n else 1) T
+           <> 0``])
+
+  (* Over a function-typed domain the goal's own variables reach the
+     definitions, through specialization and an equation's eval terms, and
+     the coercion of a closed variable composes through a nested box. *)
+  val _ = level2_test
+    "goal variables in definitions and nested coercions leave no unboxed\
+    \ binder"
+    (fn () =>
+      List.all (fn goal =>
+        let val terms = preprocessed goal
+        in not (null terms) andalso null (unboxed_in terms) end)
+        [``WFREC (r : (num -> bool) -> (num -> bool) -> bool) h (\n. T)
+           = 1n``,
+         ``!r h. WFREC (r : (num -> bool) -> (num -> bool) -> bool) h
+                   (\n. T) = 1n``,
+         ``?r h. WFREC (r : (num -> bool) -> (num -> bool) -> bool) h
+                   (\n. T) = 1n``,
+         ``WFREC (\(a : num -> bool) b. F)
+             (\k x. if (!h. WFREC (\a b. F) h x = 0n) then 0n else 1)
+             (\n. T) <> 0``,
+         ``?r h. WFREC (r : ((bool -> bool) -> bool) ->
+                          ((bool -> bool) -> bool) -> bool) h (\f. T)
+                 = 1n``])
+
+  (* A constructor or built-in taking a function, with no argument: the
+     encoder would expand it over a binder of the signature's own, unboxed
+     type.  Preprocessing expands it first, so that its binder is boxed. *)
+  fun bare_in name terms =
+    let
+      fun walk candidate =
+        if Term.is_comb candidate then
+          let val (head, arguments) = HolKernel.strip_comb candidate
+          in (if Term.is_const head then false else walk head) orelse
+             List.exists walk arguments
+          end
+        else if Term.is_abs candidate then
+          walk (#2 (Term.dest_abs candidate))
+        else Term.is_const candidate andalso
+             #Name (Term.dest_thy_const candidate) = name
+    in List.exists walk terms end
+  val _ = level2_test
+    "a built-in taking a relation, with no argument, is eta-expanded\
+    \ over a boxed binder"
+    (fn () =>
+      let
+        val terms = preprocessed
+          ``(COND b (TC : (num -> num -> bool) -> num -> num -> bool) (K R))
+              P s t = R s t``
+      in
+        not (null terms) andalso null (unboxed_in terms) andalso
+        not (bare_in "TC" terms)
+      end)
+
+end
+
+(* Kodkod refuses a matrix past the tuple limit,
+   whatever the relations of the problem; the expressions of the formula
+   are held to the limit too.  72 atoms and 6 columns is the capacity
+   139314069504 Kodkodi reported. *)
+local
+  structure MFK = Refute_ModelFinder_Kodkod
+  structure F = Refute_Forl
+  val names = [((3, 0), "a"), ((3, 1), "b")]
+  val a = F.Rel (3, 0)
+  val b = F.Rel (3, 1)
+  fun message_for universe formula =
+    (MFK.check_expression_arities names universe formula; NONE)
+    handle Refute_ModelFinder_Util.TOO_LARGE (_, message) => SOME message
+in
+  val _ = test
+    "an expression past the tuple limit is rejected naming its relations"
+    (fn () =>
+      case message_for 72 (F.No (F.Product (a, b))) of
+          SOME message =>
+            List.all (fn needle => String.isSubstring needle message)
+              ["arity 6 of a Kodkod expression over \"a\", \"b\"",
+               "universe of size 72", "(limit: arity 5)"]
+        | NONE => false)
+
+end
+
+(* Kodkod translates a conjunction in the order sent and stops only after a
+   false conjunct, so a cheap false one sent after an expensive definition
+   still pays for the definition's whole circuit. *)
+local
+  structure MFK = Refute_ModelFinder_Kodkod
+  structure F = Refute_Forl
+  fun conjuncts (F.And (left, right)) = conjuncts left @ conjuncts right
+    | conjuncts formula = [formula]
+  fun increasing (first :: (rest as second :: _)) =
+        IntInf.<= (first, second) andalso increasing rest
+    | increasing _ = true
+in
+  val _ = mf_test "a problem's conjuncts are sent cheapest first"
+    (fn () =>
+      let
+        val sent = ref []
+        fun capture (request : F.request) =
+          (sent := !sent @ #problems request; F.kodkodi_session request)
+        val _ = F.with_backend capture (fn () =>
+          refute (mf |> upd_card [(NONE, [4])] |> upd_timeout 60.0)
+            ``!(xs : (num # num) list) (a : num). MEM (a, a) xs``)
+        val sizes = map (fn ({univ_card, formula, ...} : F.problem) =>
+          map (MFK.ground_size univ_card) (conjuncts formula)) (!sent)
+      in
+        not (null sizes) andalso List.all increasing sizes
+      end)
+  val _ = test "ground size counts each node once per grounding" (fn () =>
+    map (MFK.ground_size 4)
+      [F.All ([F.DeclOne ((1, 0), F.AtomSeq (1, 0))],
+              F.RelEq (F.Rel (1, 0), F.Rel (1, 1))),
+       F.All ([F.DeclOne ((1, 0), F.AtomSeq (3, 0)),
+               F.DeclOne ((1, 1), F.Rel (1, 2))],
+              F.Subset (F.Var (1, 0), F.Var (1, 1))),
+       F.FormulaLet ([F.AssignFormulaReg (0, F.Not F.True)], F.FormulaReg 0)]
+    = map IntInf.fromInt [5, 41, 4])
+end
+
+(* The work of assembly that does not depend on the
+   scope is done once per instance, what the sound and the liberal problem of
+   a scope share once per scope, and only the choice of representations and
+   the formula once per variant. *)
+local
+  structure MFK = Refute_ModelFinder_Kodkod
+  structure Util = Refute_ModelFinder_Util
+  fun counts names = map (fn name => !(Util.stage_count name)) names
+  val instance_stages = ["expected constructors", "selector names"]
+  val scope_stages = ["representations", "renaming", "plain relations",
+                      "datatype axioms"]
+  val variant_stages = ["variant representations", "variant formula"]
+  val goal = ``!(xs : bool list) (n : num).
+                 LENGTH (APPEND xs [T]) = SUC (LENGTH xs) /\ ~(SUC n = 0)``
+  fun staged binary cards =
+    let
+      val before = counts (instance_stages @ scope_stages @ variant_stages)
+      val calls = !MFK.assembly_calls
+      val result = refute (mf |> upd_card [(NONE, cards)]
+                              |> upd_binary_ints (if binary then SOME true
+                                                  else NONE)
+                              |> upd_timeout 120.0) goal
+      val after = counts (instance_stages @ scope_stages @ variant_stages)
+      val delta = ListPair.map op- (after, before)
+      val n = length instance_stages
+      val m = length scope_stages
+    in
+      (result, !MFK.assembly_calls - calls, List.take (delta, n),
+       List.take (List.drop (delta, n), m), List.drop (delta, n + m))
+    end
+in
+  (* Two scopes with a sound and a liberal problem each: four problems, two
+     scope stages, and the scope-independent stages as for one scope. *)
+  val _ = mf_test "assembly does each stage once per instance, scope or variant"
+    (fn () =>
+      let
+        val (_, one_calls, one_instance, _, _) = staged false [2]
+        val (_, calls, instance, scope, variant) = staged false [2, 3]
+      in
+        one_calls = 2 andalso calls = 4 andalso instance = one_instance andalso
+        List.exists (fn n => n > 0) instance andalso
+        List.all (fn n => n = 2) scope andalso
+        List.all (fn n => n = calls) variant
+      end)
+
+end
+
+(* The representation pass works on a DAG of
+   canonical nuts, so that the guard of a quantifier and the triad of an
+   optional formula, which each use their operand twice, cost what the
+   distinct work costs; [share_nut] puts the DAG into a tree with let
+   bindings, which Kodkodi's registers carry to the problem. *)
+local
+  structure MFNT = Refute_ModelFinder_Nut
+  structure MFR = Refute_ModelFinder_Rep
+  structure Util = Refute_ModelFinder_Util
+  val bool_ty = ``:bool``
+  val neut = MFR.Formula Util.Neut
+  val truth = MFNT.Cst (MFNT.True, bool_ty, neut)
+  fun not_ nut = MFNT.Op1 (MFNT.Not, bool_ty, neut, nut)
+  fun and_ left right = MFNT.Op2 (MFNT.And, bool_ty, neut, left, right)
+  (* A chain whose every level holds the level below twice: a tree of
+     3 * 2^n - 2 nodes over 2n + 1 distinct ones. *)
+  fun chain 0 = truth
+    | chain n = let val below = chain (n - 1) in and_ below (not_ below) end
+  val big = chain 60
+  val small_chain = chain 8
+  fun lets nut =
+    case nut of
+        MFNT.Op3 (MFNT.Let, _, _, _, value, body) => 1 + lets value + lets body
+      | MFNT.Op1 (_, _, _, first) => lets first
+      | MFNT.Op2 (_, _, _, first, second) => lets first + lets second
+      | MFNT.Op3 (_, _, _, first, second, third) =>
+          lets first + lets second + lets third
+      | _ => 0
+  fun size nut =
+    case nut of
+        MFNT.Op1 (_, _, _, first) => 1 + size first
+      | MFNT.Op2 (_, _, _, first, second) => 1 + size first + size second
+      | MFNT.Op3 (_, _, _, first, second, third) =>
+          1 + size first + size second + size third
+      | _ => 1
+in
+  val _ = test "a DAG of repeated operands is shared as let bindings"
+    (fn () =>
+      let
+        val cache = MFNT.new_cache ()
+        val (distinct, tree) = MFNT.dag_size cache big
+        val shared = MFNT.share_nut cache big
+        val small = MFNT.share_nut (MFNT.new_cache ()) small_chain
+      in
+        distinct = 121 andalso tree = 3 * IntInf.pow (2, 60) - 2 andalso
+        lets shared = 59 andalso size shared < 1000 andalso
+        lets small = 7 andalso MFNT.expand_shared small = small_chain
+      end)
+
+end
+
+local
+  structure MFNT = Refute_ModelFinder_Nut
+  structure MFR = Refute_ModelFinder_Rep
+  val bool_ty = ``:bool``
+  fun leaf constant = MFNT.Cst (constant, bool_ty, MFR.Any)
+  fun unknown_value nut =
+    case nut of
+        MFNT.Cst (MFNT.Unknown, _, MFR.Formula _) => false
+      | MFNT.Cst (MFNT.Unknown, _, _) => true
+      | _ => false
+  (* The leaves the scan looked at, with the answer. *)
+  fun scan nut =
+    let
+      val visited = ref 0
+      val found = MFNT.exists_leaf
+        (fn item => (visited := !visited + 1; unknown_value item)) nut
+    in (found, !visited) end
+  fun conjunction [] = leaf MFNT.True
+    | conjunction (first :: rest) =
+        MFNT.Op2 (MFNT.And, bool_ty, MFR.Formula Refute_ModelFinder_Util.Neut,
+                  first, conjunction rest)
+  val unknown = leaf MFNT.Unknown
+  val others = List.tabulate (50, fn _ => leaf MFNT.False)
+in
+  val _ = test "the unknown-value scan stops at the first unknown"
+    (fn () =>
+      scan (conjunction (unknown :: others)) = (true, 1) andalso
+      scan (conjunction (others @ [unknown])) = (true, 51) andalso
+      scan (conjunction others) = (false, 51))
+
+end
+
+(* The postprocessor blocks while the first model is displayed, so the
+   deadline always arrives in the certification phase, with the one sound
+   problem offered and finished. *)
+val _ = mf_test "a goal stopped by its deadline names the phase and counts"
+  (fn () => registration_context (fn () =>
+    let
+      val never = Synchronized.var "progress deadline test" ()
+      fun display tm =
+        (Synchronized.guarded_access never (fn _ => NONE); tm)
+      val _ = register_term_postprocessor ``:'a`` display
+      val result = refute
+        (arity_config |> upd_card [(NONE, [2])] |> upd_timeout 10.0)
+        arity_goal
+    in
+      unknown_with "timed out" result andalso
+      progress_has ["phase reached: certification",
+                    "problems offered 1, finished 1"] result
     end))
 
 val _ = mf_test "rejected scopes do not hide a genuine counterexample"
@@ -3301,8 +6526,8 @@ val _ = mf_test "rejected scopes do not hide a genuine counterexample"
     in
       result |> cex_where (fn c => kodkod_genuine c andalso
         List.exists (fn (key, value) =>
-          key = "problems_rejected" andalso value = 2) (#stats c))
-      andalso String.isSubstring "2 problems rejected:" text
+          key = "problems_rejected" andalso value = 1) (#stats c))
+      andalso String.isSubstring "1 problem rejected:" text
       andalso String.isSubstring "arity 4" text
     end)
 
@@ -3329,7 +6554,7 @@ val _ = mf_test "published counterexamples retain rejection stats on timeout"
       fun witnesses (Counterexample cs) = cs | witnesses _ = []
       fun counted (c : counterexample) =
         List.exists (fn (key, value) =>
-          key = "problems_rejected" andalso value = 2) (#stats c)
+          key = "problems_rejected" andalso value = 1) (#stats c)
       val normal = witnesses (refute cfg goal)
       (* Block the final display callback of the second model, after the
          first witness is published. Only the outer timer can end this run. *)
@@ -3343,15 +6568,121 @@ val _ = mf_test "published counterexamples retain rejection stats on timeout"
 
 
 (* [zoo_simp_neg]'s negated [refute_simp] clause restates it, replacing the
-   DefnBase equations, so [zoo_simp_neg 0] is unconstrained and models of
-   this true goal are found and then discarded.  Keyed on [bool$~] instead
+   DefnBase equations, so [zoo_simp_neg 0] is unconstrained: the clause
+   covers only [SUC n], and models of this true goal are Potential and
+   then discarded, leaving it Unknown.  With a lazy list in scope nothing
+   is replayed and the Potential model stands.  Keyed on [bool$~] instead
    the restatement goes unrecognised, the definition survives, and the goal
    reduces to [0 = 0] -- [NoCounterexample], which is what this pin
    excludes.  One card keeps the search under a second, so the answer here
    is never a timeout. *)
 val _ = mf_test "a negated refute_simp clause keys on its head constant"
-  (fn () => unknown_with "discarded"
-              (refute (mf |> upd_card [(NONE, [2])]) ``zoo_simp_neg 0``))
+  (fn () =>
+    let
+      val card2 = mf |> upd_card [(NONE, [2])]
+      fun uncovered (c : counterexample) =
+        case #certainty c of
+            Potential reasons => List.exists (String.isSubstring
+              "user clauses of zoo_simp_neg may not cover") reasons
+          | _ => false
+    in
+      (case refute card2 ``zoo_simp_neg 0`` of
+           Unknown _ => true
+         | _ => false) andalso
+      cex_where uncovered
+        (refute card2 ``zoo_simp_neg 0 \/ LHD (l : num llist) = SOME 0``)
+    end)
+
+(* A user clause set that misses arguments caps its constant's models
+   also where the constant is reached retyped to a frac carrier.  Only the
+   clauses sent for the constant at its type count: a catch-all clause at
+   [bool] leaves [zz_uc_p] capped at [one], a user [refute_psimp]
+   restating a shipped [refute_simp] clause of [LHD] caps nothing, and
+   neither does a user clause for [LHD] at another type.  A set mixing
+   variable and patterned clauses is capped whatever its variable clause
+   says: [zz_uc_m n = zz_uc_m n] names the constant itself, and
+   [zz_uc_f n = zz_uc_g n] reaches it through [zz_uc_g]'s clauses.  A
+   frac carrier's helper is capped also for variable clauses alone, which
+   the circularity check does not reach, and a [refute_psimp] set
+   standing in for a specification is capped as a [refute_simp] set
+   is. *)
+local
+  val _ = new_type ("zz_uc_q", 0)
+  val _ = new_constant ("zz_uc_add", ``:zz_uc_q -> zz_uc_q -> zz_uc_q``)
+  val zz_uc_h_def = new_definition ("zz_uc_h_def",
+    ``zz_uc_h (n : num) (x : frac) = (n = 0)``)
+  val _ = new_definition ("zz_uc_plus_def",
+    ``zz_uc_plus (x : frac) (y : frac) = if zz_uc_h 0 x then x else y``)
+  val step = prove (``!n x. ~zz_uc_h (SUC n) x``, simp [zz_uc_h_def])
+  val h_refl = prove (``!n x. zz_uc_h n x = zz_uc_h n x``, simp [])
+  val zz_uc_p_def = new_definition ("zz_uc_p_def",
+    ``zz_uc_p (n : num) (x : 'a) = (n = 0)``)
+  val at_bool = prove (``!n (x : bool). zz_uc_p n x = (n = 0)``,
+                       simp [zz_uc_p_def])
+  val at_one = prove (``!n (x : one). ~zz_uc_p (SUC n) x``,
+                      simp [zz_uc_p_def])
+  val lhd_bool = prove (``!h t. LHD (LCONS h t : bool llist) = SOME h``,
+                        simp [])
+  val zz_uc_m_def = new_definition ("zz_uc_m_def",
+    ``zz_uc_m (n : num) = (n = 0)``)
+  val m_refl = prove (``!n. zz_uc_m n = zz_uc_m n``, simp [])
+  val m_step = prove (``!n. ~zz_uc_m (SUC n)``, simp [zz_uc_m_def])
+  val zz_uc_f_def = new_definition ("zz_uc_f_def",
+    ``zz_uc_f (n : num) = (n = 0)``)
+  val zz_uc_g_def = new_definition ("zz_uc_g_def",
+    ``zz_uc_g (n : num) = (n = 0)``)
+  val cycle =
+    [prove (``!n. zz_uc_f n = zz_uc_g n``, simp [zz_uc_f_def, zz_uc_g_def]),
+     prove (``!n. ~zz_uc_f (SUC n)``, simp [zz_uc_f_def]),
+     prove (``!n. zz_uc_g n = zz_uc_f n``, simp [zz_uc_f_def, zz_uc_g_def]),
+     prove (``!n. ~zz_uc_g (SUC n)``, simp [zz_uc_g_def])]
+  val r_spec = new_specification ("zz_uc_r_spec", ["zz_uc_r"],
+    prove (``?f. !n. ~f (SUC n : num)``, qexists_tac `\n. F` >> simp []))
+  fun with_set set clauses f =
+    let val saved = #getDB set ()
+    in
+      Portable.finally (fn () => #temp_setDB set saved)
+        (fn () => (#temp_setDB set (clauses @ saved); f ())) ()
+    end
+  val lhd_goal = ``LHD (l : num llist) = SOME 0``
+  fun uncovered name (c : counterexample) =
+    case #certainty c of
+        Potential reasons => List.exists (String.isSubstring
+          ("user clauses of " ^ name ^ " may not cover")) reasons
+      | _ => false
+  val card2 = mf |> upd_card [(NONE, [2])]
+in
+  val _ = mf_test "user clauses that miss arguments cap a frac carrier"
+    (fn () =>
+      registration_context (fn () =>
+        (register_frac_type
+           {tyop = {Thy = current_theory (), Tyop = "zz_uc_q"},
+            ersatz =
+              [{original = {Thy = current_theory (), Name = "zz_uc_add"},
+                replacement =
+                  {Thy = current_theory (), Name = "zz_uc_plus"}}]};
+         List.all (fn clauses =>
+           with_set Refute_Core.refute_simp clauses (fn () =>
+             refute card2 ``!a b : zz_uc_q. zz_uc_add a b = a``
+             |> cex_where (uncovered "zz_uc_h")))
+           [[step], [h_refl]])) andalso
+      with_set Refute_Core.refute_simp [at_bool, at_one] (fn () =>
+        refute card2 ``zz_uc_p 0 () \/ ^lhd_goal``
+        |> cex_where (uncovered "zz_uc_p")) andalso
+      with_set Refute_Core.refute_simp [m_refl, m_step] (fn () =>
+        refute card2 ``zz_uc_m 0 \/ ^lhd_goal``
+        |> cex_where (uncovered "zz_uc_m")) andalso
+      with_set Refute_Core.refute_simp cycle (fn () =>
+        refute card2 ``zz_uc_f 0 \/ ^lhd_goal``
+        |> cex_where (uncovered "zz_uc_f")) andalso
+      with_set Refute_Core.refute_psimp [r_spec] (fn () =>
+        refute card2 ``zz_uc_r 0 \/ ^lhd_goal``
+        |> cex_where (uncovered "zz_uc_r")) andalso
+      with_set Refute_Core.refute_psimp [CONJUNCT1 llistTheory.LHD_THM]
+        (fn () => refute card2 lhd_goal |> genuine) andalso
+      with_set Refute_Core.refute_simp [lhd_bool]
+        (fn () => refute card2 lhd_goal |> genuine))
+end
 
 (* Kodkodi writes an external SAT solver's CNF file itself and never
    deletes it, so nothing may be left where the user started HOL. *)
@@ -3484,6 +6815,32 @@ val _ = mf_test "a cases theorem hiding recursion behind a definition"
   (fn () => List.all (fn tm => not (refute mf_num3 tm |> cex_where is_genuine))
               [``zoo_hid 0``, ``zoo_hid2 0``, ``~zoo_hidnw 0``])
 
+(* A user clause sent as a definition hides the recursion of a predicate
+   whose rule names the clause's constant: the predicate is declined where
+   the clause unrolls it, as everywhere else. *)
+local
+  val zz_ufp_f_def = TotalDefn.Define `zz_ufp_f (n : num) = F`
+  val (_, _, zz_ufp_p_cases) =
+    IndDefLib.Hol_reln `!n. zz_ufp_f n ==> zz_ufp_p (n : num)`
+  val clause = prove (``!n. zz_ufp_f n = zz_ufp_p n``,
+                      simp [zz_ufp_p_cases, zz_ufp_f_def])
+  fun declined goal =
+    let
+      val saved = #getDB Refute_Core.refute_simp ()
+      val outcome = Portable.finally
+        (fn () => #temp_setDB Refute_Core.refute_simp saved)
+        (fn () =>
+           (#temp_setDB Refute_Core.refute_simp (clause :: saved);
+            refute mf_unreplayed goal)) ()
+    in
+      unknown_with "zz_ufp_p has no usable registered" outcome andalso
+      not (unknown_with "Exception raised" outcome)
+    end
+in
+  val _ = mf_test "a user clause hiding recursion declines the predicate"
+    (fn () => declined ``~zz_ufp_f 0`` andalso declined ``zz_ufp_f 0``)
+end
+
 val _ = mf_test "an unrolling of non-monotone cases is not Genuine"
   (fn () =>
     refute mf_num3 ``~zoo_rb_nm 1``
@@ -3504,6 +6861,17 @@ val _ = mf_test "hand-rolled fixed points are recognised" (fn () =>
     val cfg = mf |> upd_timeout 60.0
     fun refuted goal = genuine (refute cfg goal)
     fun holds goal = refute cfg goal == NoCounterexample
+    (* A fixed point's predicate argument is a box
+       whose card is searched: it is exact, so that "no counterexample" can
+       be concluded, only where it is given as the 2^2 functions of bool. *)
+    val noise_cfg = cfg |> upd_card
+      [(SOME ``:(bool, bool) refute$funbox``, [4]),
+       (NONE, List.tabulate (10, fn i => i + 1))]
+    fun noise_holds goal = refute noise_cfg goal == NoCounterexample
+    (* A box below its exact card first gives an unconfirmed candidate; the
+       genuine model follows it. *)
+    fun some_genuine (Counterexample cs) = List.exists is_genuine cs
+      | some_genuine _ = false
     val (_, text) = capture 2 (fn () => refute (cfg |> upd_quiet false)
                                                ``~ hand_lfp_noise F``)
   in
@@ -3514,8 +6882,9 @@ val _ = mf_test "hand-rolled fixed points are recognised" (fn () =>
     holds ``poly_lfp_top ((T, F) : bool # bool)`` andalso
     refuted ``poly_lfp_top T ==> ~ poly_lfp_top ((T, F) : bool # bool)``
     andalso
-    holds ``hand_lfp_noise F`` andalso holds ``!x. hand_lfp_noise x`` andalso
-    refuted ``~ hand_lfp_noise F`` andalso
+    noise_holds ``hand_lfp_noise F`` andalso
+    noise_holds ``!x. hand_lfp_noise x`` andalso
+    some_genuine (refute cfg ``~ hand_lfp_noise F``) andalso
     String.isSubstring "monoton" text andalso
     String.isSubstring "hand_lfp_noise" text
   end)
@@ -3542,21 +6911,12 @@ val _ = mf_test "word operations are encoded" (fn () =>
      ``(4w : 3 word) < 0w ==> F``, ``(w : 3 word) && 0w <> 0w``,
      ``(w : 3 word) << 5 <> 0w``, ``w2n (7w : 3 word) <> 7``])
 
-val _ = mf_test "unencoded word operations are refused by name" (fn () =>
-  unknown_with "word operation words$w2w is not encoded"
-    (refute word_cfg ``w2w (w : 3 word) = (0w : 4 word)``) andalso
-  unknown_with "word operation words$word_rol is not encoded"
-    (refute word_cfg ``(w : 3 word) #<< 1 = w``) andalso
-  unknown_with "word operations are not encoded with binary integers"
-    (refute (word_cfg |> upd_binary_ints (SOME true) |> upd_bits [4])
-            ``(w : 3 word) * 2w <> w + w``))
-
 val carrier = default_config |> quiet |> only [ModelFinder]
   |> upd_timeout 60.0 |> upd_max_threads 1
 
-val _ = mf_test "chars are an exact carrier of 256 literals" (fn () =>
+val _ = mf_test "chars are refuted, and proved on the exact carrier" (fn () =>
   refute carrier ``(c : char) = c'`` |> cex_where (fn c =>
-    scope_of c ``:char`` = SOME 256 andalso scope_of c ``:num`` = NONE andalso
+    (case scope_of c ``:char`` of SOME k => k < 256 | NONE => false) andalso
     not (null (#bindings c)) andalso
     List.all (fn (_, v) => String.isPrefix "#\"" (Parse.term_to_string v))
       (#bindings c)) andalso
@@ -3579,9 +6939,17 @@ val _ = mf_test "typedefs over num are refuted" (fn () =>
            String.isSubstring "zoo_three_abs" text andalso
            not (String.isSubstring "refute$" text)
          end) (#bindings c)) andalso
-  bounds_clean (refute (carrier |> upd_binary_ints (SOME true)
-                          |> upd_card [(SOME ``:num``, [3]), (NONE, [3])])
-                       ``(a : zoo_three) = b``))
+  (* The bound 3 is above the three-valued
+     carrier, so it compares above every value there and the typedef's
+     membership holds of them: a model, not an unknown. *)
+  refute (carrier |> upd_binary_ints (SOME true)
+            |> upd_card [(SOME ``:num``, [3]), (NONE, [3])])
+         ``(a : zoo_three) = b``
+  |> cex_where (fn c =>
+       kodkod_genuine c andalso not (null (#bindings c)) andalso
+       List.all (fn (_, v) =>
+         String.isSubstring "zoo_three_abs" (Parse.term_to_string v))
+         (#bindings c)))
 
 val _ = mf_test "a typedef stated as two halves is harvested" (fn () =>
   refute carrier ``(a : refute_harvest_split) = b`` |> cex_where kodkod_genuine
@@ -3738,8 +7106,7 @@ val _ = mf_test "Hilbert choice is guarded by scope" (fn () =>
   end)
 
 val _ = mf_test "finite maps have models" (fn () =>
-  refute mf flookup_goal |> cex_where (fn c => is_genuine c andalso
-                                                uncertified c) andalso
+  refute mf flookup_goal |> genuine_certified andalso
   refute mf_wide ``FLOOKUP (fm : bool |-> bool) x = SOME v ==> x IN FDOM fm``
     == NoCounterexample andalso
   refute mf ``FLOOKUP (fm : bool # bool |-> num) (T,T) = SOME 5``
@@ -3759,6 +7126,78 @@ val _ = mf_test "finite maps have models" (fn () =>
                   Term.aconv (boolSyntax.rhs (Thm.concl thm)) recorded
                 end) (#evals c)
           | _ => false)))
+
+(* A finite map inside another value, or inside a finite map, replays as
+   a literal too. *)
+val _ = mf_test "finite maps reach replay" (fn () =>
+  List.all (fn goal => refute mf goal |> cex_where (certifies goal))
+    [``!(l : (num |-> num) list). l <> [] ==> FDOM (HD l) = {}``,
+     ``!(fm : num |-> (num |-> num)). FDOM fm = {}``] andalso
+  List.all (sound_and_solved o refute (mf_short |> upd_card [(NONE, [3])]))
+    [``!(fm : num |-> num) k v. FLOOKUP (fm |+ (k, v)) k = SOME v``,
+     ``!(fm : num |-> (num |-> num)) k.
+         k IN FDOM fm ==> ?m. FLOOKUP fm k = SOME m``])
+
+(* Replay empties a map's unspecified base, a choice of its own when the
+   scope leaves keys out; over [bool] every key has a row, so it is not. *)
+val _ = mf_test "only a map with keys outside the scope is completed by replay"
+  (fn () =>
+    let
+      fun completions goal =
+        let
+          val (_, text) = capture 2 (fn () =>
+            refute (mf |> upd_quiet false) goal)
+        in
+          List.mapPartial (fn line =>
+            if String.isSubstring "Refute model replay attempts: " line
+            then SOME (String.isSubstring "completed=true" line)
+            else NONE) (String.tokens (fn c => c = #"\n") text)
+        end
+      fun all_are value goal =
+        case completions goal of
+            [] => false
+          | flags => List.all (fn flag => flag = value) flags
+    in
+      all_are false ``FLOOKUP (fm : bool |-> num) T = SOME 5`` andalso
+      all_are true flookup_goal
+    end)
+
+(* ['a] occurs in no type the scope sizes, ['b] only inside the map's
+   range: both are certified at as many values as the model has atoms. *)
+val _ = mf_test "type variables the scope leaves out are certified" (fn () =>
+  refute mf ``!(m : num |-> 'b list) (e : 'a). K (FLOOKUP m 0 = NONE) e``
+  |> genuine_certified)
+
+(* The certification view completes an unspecified map with [FEMPTY]; if
+   that choice makes the goal true, the model stays, uncertified.  Without
+   a completion the same replay refutes the model. *)
+val _ = test "a map completed by replay that evaluates true keeps the model"
+  (fn () =>
+    let
+      val m = ``m : num |-> num``
+      val cex =
+        {backend = "kodkod", substrate = "kodkod", certainty = Genuine,
+         bindings = [], evals = [], cert = NONE, scope = SOME [],
+         model = NONE, stats = []}
+      val model =
+        {bindings = [(m, ``FEMPTY : num |-> num``)], evals = [],
+         skolems = [], consts = [], types = [], codatatypes_ok = true}
+      fun certify completed =
+        Refute_ModelFinder_Model.certify
+          {executable = true, original = ``FLOOKUP ^m 0 = NONE``,
+           eval_terms = [], reconstruction = model, certification = model,
+           replay_sidecar = {holes = [], completed = completed},
+           replay_hints = [], cex = cex, sound = true,
+           genuine_means_genuine = true, reasons = [], deadline = NONE}
+    in
+      (case certify true of
+           Refute_ModelFinder_Model.Keep c => is_genuine c andalso
+                                              uncertified c
+         | Refute_ModelFinder_Model.Drop => false) andalso
+      (case certify false of
+           Refute_ModelFinder_Model.Drop => true
+         | Refute_ModelFinder_Model.Keep _ => false)
+    end)
 
 val _ = mf_test "finite-map application off the domain is unspecified"
   (fn () =>
@@ -4393,6 +7832,12 @@ fun mf_group group configure rows = List.app (mf_row group configure) rows
 fun cards cs = upd_card [(NONE, cs)]
 fun num_card n cs = upd_card [(SOME ``:num``, [n]), (NONE, cs)]
 val no_box = upd_box [(NONE, SOME false)]
+(* Sets are boxes, whose card is searched: a box
+   over [n] atoms is exact at 2^n, which a row asking for exactness names. *)
+fun set_box_exact n =
+  upd_card [(SOME ``:('a, bool) refute$funbox``, [List.foldl (fn (_, p) => 2 *
+    p) 1 (List.tabulate (n, fn i => i))]),
+            (NONE, [n])]
 val no_specialize = upd_specialize false
 val no_star = upd_star_linear_preds false
 fun wf b = upd_wf [(NONE, SOME b)]
@@ -4431,8 +7876,10 @@ val _ = mf_group "baseline" I [
   ("function application", ``(f : bool -> num) b = 0``, I, V ExpectGenuine,
    CSome),
   ("TotalDefn equation", ``zoo_total n = 0``, I, V ExpectGenuine, CSome),
+  (* [zoo_height]'s equations are only its theory's definition, which
+     certification evaluates *)
   ("DefnBase equation", ``zoo_height (ZooLeaf n) = SUC n``, I,
-   V ExpectGenuine, CNone),
+   V ExpectGenuine, CSome),
   ("unary natural", ``SUC n = n``, I, V ExpectGenuine, CSome),
   ("unary integer", ``(i : int) + 1 = i``, I, V ExpectGenuine, CSome),
   ("choice spec", ``zoo_spec = 1``, I, V ExpectGenuine, CNone),
@@ -4804,7 +8251,7 @@ val _ = mf_group "Typedef_Nits" (cards [1, 2, 3, 4]) [
   ("one_or_two distinct card 1", ``?x y : bool zoo_one_or_two. x <> y``,
    cards [1], GenuineOrPotential, CAny),
   ("one_or_two distinct card 2", ``?x y : bool zoo_one_or_two. x <> y``,
-   cards [2], V ExpectNone, CAny),
+   no_box o cards [2], V ExpectNone, CAny),
   ("unit bounded", ``(x : unit zoo_bounded) = y``, I, V ExpectNone, CAny),
   ("bool bounded", ``(x : bool zoo_bounded) = y``, I, V ExpectGenuine, CNone),
   ("bool bounded two values",
@@ -4903,6 +8350,15 @@ val _ = mf_group "Core_Nits"
   ("FINITE trio",
    ``FINITE (A : 'a set) /\ (FINITE A ==> FINITE (B : 'b set)) /\
      (!C : 'c set. FINITE C)``, I, V ExpectUnknown, CAny),
+  (* The liberal problem takes a FINITE premise over an infinite type as
+     true, so the goal reaches the solver. *)
+  ("FINITE premise", ``FINITE (s : num set) ==> 0 IN s``, I,
+   V ExpectGenuine, CSome),
+  ("FINITE premise true", ``FINITE (s : num set) ==> FINITE (s DELETE 0)``,
+   upd_max_potential 1, V ExpectUnknown, CAny),
+  ("FINITE beside folded disjuncts",
+   ``((FINITE (s : num set) \/ SUC n < 1) \/ SUC m < 1) =
+     ((~FINITE s /\ SUC n < 1) /\ SUC m < 1)``, I, V ExpectGenuine, CSome),
   ("ARB", ``(x : 'a) = ARB``, I, V ExpectGenuine, CNone),
   ("Eps bounded three card 2", ``($@ (\j : num. j > SUC 2 /\ j <= 3)) <> 0``,
    core_num 2 o upd_max_potential 1, V ExpectGenuine, CNone),
@@ -4956,7 +8412,9 @@ val _ = mf_group "Refute_Nits" (cards [1, 2, 3, 4, 5, 6] o upd_max_potential 0)
     V ExpectGenuine, CNone),
    ("T3 recursor equation", ``zoo_ref_t3_CASE (ZooRefE x) e = e x``,
     cards [1, 2, 3, 4], V ExpectUnknown, CAny),
-   ("T3 recursor", ``zoo_ref_t3_CASE x e = z``, I, V ExpectGenuine, CNone),
+   (* CSome: the model's FunBox atoms read back
+      as plain functions, so the kernel replays it. *)
+   ("T3 recursor", ``zoo_ref_t3_CASE x e = z``, I, V ExpectGenuine, CSome),
    ("BinTree leaf equation", ``zoo_ref_rec_bintree l n (ZooRefLeaf x) = l x``,
     I, V ExpectUnknown, CAny),
    ("BinTree node equation",
@@ -4981,9 +8439,9 @@ val _ = mf_group "Refute_Nits" (cards [1, 2, 3, 4, 5, 6] o upd_max_potential 0)
     CSome),
    ("nested U", ``(x : 'a zoo_ref_u) = y``, I, V ExpectGenuine, CNone),
    ("point record", ``(x : ('a, 'b) zoo_ref_point) = y``, I, V ExpectGenuine,
-    CNone),
+    CSome),
    ("extended record", ``(x : ('a, 'b, 'c) zoo_ref_extpoint) = y``, I,
-    V ExpectGenuine, CNone),
+    V ExpectGenuine, CSome),
    ("undefined inductive set", ``zoo_ref_undefined_set (x : 'a)``, I,
     V ExpectGenuine, CNone),
    ("even-card inductive set", ``zoo_ref_even_card (ss : 'a set)``, I,
@@ -4991,9 +8449,11 @@ val _ = mf_group "Refute_Nits" (cards [1, 2, 3, 4, 5, 6] o upd_max_potential 0)
    ("mutual even odd", ``zoo_ref_odd n``, I, V ExpectGenuine, CNone),
    ("abstract even odd", ``zoo_ref_a_odd f (x : 'a)``, I, V ExpectGenuine,
     CNone),
-   ("lfp equation", ``f (fixedPoint$lfp f) = fixedPoint$lfp f``, cards [2],
+   ("lfp equation", ``f (fixedPoint$lfp f) = fixedPoint$lfp f``,
+    set_box_exact 2,
     V ExpectGenuine, CNone),
-   ("gfp equation", ``f (fixedPoint$gfp f) = fixedPoint$gfp f``, cards [2],
+   ("gfp equation", ``f (fixedPoint$gfp f) = fixedPoint$gfp f``,
+    set_box_exact 2,
     V ExpectGenuine, CNone),
    ("lfp gfp equality", ``fixedPoint$lfp f = fixedPoint$gfp f``, cards [2],
     V ExpectGenuine, CNone),
@@ -5050,7 +8510,7 @@ val _ = mf_group "Manual_Nits" (cards ten) [
   ("quotient add", ``zoo_manual_add x y = zoo_manual_add x x``,
    upd_show_types true, V ExpectGenuine, CNone),
   ("record selector", ``zoo_xc2 (p : zoo_point2d) = zoo_xc2 q``,
-   upd_show_types true, V ExpectGenuine, CNone),
+   upd_show_types true, V ExpectGenuine, CSome),
   ("existential even", ``?n. zoo_manual_even n /\ zoo_manual_even (SUC n)``,
    manual_num 50 o unary, V ExpectPotential, CAny),
   ("bounded even",
@@ -5069,9 +8529,11 @@ val _ = mf_group "Manual_Nits" (cards ten) [
    manual_num 4, V ExpectGenuine, CNone),
   ("llist cyclic", ``(xs : num llist) <> llist$LCONS a xs``, I,
    V ExpectGenuine, CNone),
+  (* True: both sides are the constant stream of [a].  LUNFOLD's
+     corecursive equation is not a definition, so the model is Potential. *)
   ("llist iterates",
    ``(xs = llist$LCONS (a : num) xs /\ ys = zoo_manual_iterates (\b. a) b) ==>
-     xs = ys``, I, V ExpectGenuine, CNone),
+     xs = ys``, I, V ExpectPotential, CNone),
   ("bisim disabled", bisim_goal, upd_bisim_depth [~1] o upd_show_types true,
    V ExpectQuasiGenuine, CAny),
   ("bisim checked", bisim_goal, cards [1, 2, 3, 4, 5], V ExpectUnknown, CAny),
@@ -5330,10 +8792,39 @@ val _ = mf_test "polymorphic box patterns box concrete function arguments"
           Option.isSome (scope_of c ``:(num, bool) refute$funbox``)
           = expected)
     in
-      check I false andalso
+      check no_box false andalso
       check (upd_box [(SOME ``:num -> bool``, SOME true)]) true andalso
       check (upd_box [(SOME ``:'a -> bool``, SOME true)]) true
     end)
+
+(* A function-typed argument is boxed whatever its
+   result: a set or relation argument is an atom of a box type, whose card is
+   searched like any other type's and honoured when [upd_card] names it. *)
+local
+  val set_box_ty = ``:(num, bool) refute$funbox``
+  val set_goal = ``(f : num set -> bool) s``
+  fun box_card c =
+    case #model c of
+        SOME {types, ...} =>
+          Option.map (fn (_, values, _) => length values)
+            (List.find (fn (ty, _, _) =>
+              Type.compare (ty, set_box_ty) = EQUAL) types)
+      | NONE => NONE
+in
+  val _ = mf_level2 "a set-typed argument is a box type of the model"
+    (fn () =>
+      refute (mf |> cards [1, 2]) set_goal
+        |> cex_where (fn c => Option.isSome (box_card c)) andalso
+      refute (mf |> cards [1, 2] |> no_box) set_goal
+        |> cex_where (fn c => not (Option.isSome (box_card c))))
+
+  val _ = mf_level2 "an explicit card of a set-typed argument's box is honoured"
+    (fn () =>
+      refute (mf |> upd_card [(SOME set_box_ty, [3]), (NONE, [2])])
+        set_goal
+        |> cex_where (fn c => scope_of c set_box_ty = SOME 3 andalso
+                              box_card c = SOME 3))
+end
 
 val clean_certificate = certifies
 
@@ -5486,7 +8977,12 @@ val _ = mf_level2 "a registered codatatype gets cyclic countermodels"
     in
       genuine (refute (base |> upd_expect ExpectGenuine)
                       ``(s : num zoo_stream) <> zoo_scons a s``) andalso
-      let val outcome = refute (base |> upd_expect ExpectUnknown) eta in
+      (* The stream's representation is a function
+         type, a box whose card is below its exact one at these scopes: the
+         guarded universal gives an unconfirmed candidate, which the law's
+         refutation is not asked to report. *)
+      let val outcome = refute (base |> upd_max_potential 0
+                                     |> upd_expect ExpectUnknown) eta in
         bounds_clean outcome andalso
         unknown_with "card num zoo_stream" outcome
       end
@@ -5676,6 +9172,737 @@ val _ = test "a looping srw_ss conversion stops at the step limit" (fn () =>
       | NONE => false
   end)
 
+(* Every candidate here is a counterexample once its 10^5 iterations are
+   evaluated.  With a budget of 1000 steps each evaluation is cut short
+   and the candidate counts as stuck, so the search ends incomplete
+   instead of finding one or evaluating until the deadline. *)
+val _ = test "a candidate's evaluation stops at its step budget" (fn () =>
+  let
+    val outcome =
+      refute (exhaustive |> upd_substrate Compute |> upd_size 1
+                         |> upd_max_steps 1000 |> upd_timeout 60.0)
+             ``n < 2 ==> FUNPOW SUC 100000 n = 0``
+  in
+    unknown_with "search space not exhausted" outcome andalso
+    not (unknown_with "timed out" outcome)
+  end)
+
+(* ------------------------------------------------------------------- *)
+(* Word operation registry.                                            *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "word operation registry"
+
+(* holdep does not follow the alias below, so the empty open names the
+   dependency. *)
+local open Refute_ModelFinder_Words in end
+
+local
+  structure W = Refute_ModelFinder_Words
+  structure H = Refute_ModelFinder_HOL
+
+  fun pow2 w = IntInf.pow (2, w)
+
+  (* The boundary values of a width, with one value from the middle. *)
+  fun boundary w =
+    let
+      val m = pow2 w
+      fun add (v, acc) =
+        if 0 <= v andalso v < m andalso not (List.exists (fn x => x = v) acc)
+        then acc @ [v] else acc
+    in
+      foldl add []
+        [0, 1, 2, m div 2 - 1, m div 2, m div 2 + 1, m - 2, m - 1, m div 3]
+    end
+
+  (* Rows of three or more arguments get fewer samples per position. *)
+  fun word_samples arity w =
+    if arity <= 2 then boundary w
+    else List.filter (fn v => List.exists (fn x => x = v) (boundary w))
+           [0, 1, pow2 w div 2, pow2 w - 1]
+  fun num_samples arity =
+    if arity <= 1 then [0, 1, 2, 7, 8, 9, 31, 32, 33, 255, 256, 257]
+    else if arity = 2 then [0, 1, 7, 8, 9]
+    else [0, 1, 7, 9]
+
+  (* The widths the row's type variables are instantiated with, in the order
+     the variables occur in the constant's type. *)
+  fun instances k =
+    case k of
+        0 => [[]]
+      | 1 => [[1], [8], [32], [256]]
+      | 2 => [[1, 8], [8, 1], [8, 8], [32, 8], [8, 32], [256, 8], [8, 256]]
+      | _ => [[8, 8, 8], [1, 8, 32], [32, 1, 8], [8, 32, 256], [256, 8, 1]]
+
+  fun generic_constant ({Thy, Name, ...} : W.row) =
+    Term.prim_mk_const {Thy = Thy, Name = Name}
+
+  fun instantiate (row : W.row) widths =
+    let
+      val generic = generic_constant row
+      val vars = Type.type_vars (Term.type_of generic)
+    in
+      Term.inst (ListPair.map (fn (v, w) =>
+                   {redex = v, residue = fcpSyntax.mk_int_numeric_type w})
+                 (vars, widths)) generic
+    end
+
+  fun positions c =
+    let val (domains, range) = boolSyntax.strip_fun (Term.type_of c)
+    in domains @ [range] end
+
+  fun arbnum v = Arbnum.fromString (IntInf.toString v)
+
+  fun literal ty W.Word v =
+        wordsSyntax.mk_n2w (numSyntax.mk_numeral (arbnum v),
+                            wordsSyntax.dest_word_type ty)
+    | literal _ W.Num v = numSyntax.mk_numeral (arbnum v)
+    | literal _ W.Char v = stringSyntax.mk_chr (numSyntax.mk_numeral (arbnum v))
+    | literal _ W.Bool v = if v = 0 then boolSyntax.F else boolSyntax.T
+
+  (* NONE where the term is not a value of the shape: a result HOL leaves
+     unspecified stays an unevaluated term *)
+  fun value_of W.Word t =
+        (case Lib.total wordsSyntax.dest_n2w t of
+             SOME (n, _) =>
+               Option.mapPartial (fn n => IntInf.fromString (Arbnum.toString n))
+                 (Lib.total numSyntax.dest_numeral n)
+           | NONE => NONE)
+    | value_of W.Char t = Option.map IntInf.fromInt (H.char_literal_code t)
+    | value_of W.Num t =
+        Option.mapPartial (fn n => IntInf.fromString (Arbnum.toString n))
+          (Lib.total numSyntax.dest_numeral t)
+    | value_of W.Bool t =
+        if Term.aconv t boolSyntax.T then SOME 1
+        else if Term.aconv t boolSyntax.F then SOME 0 else NONE
+
+  fun tuples [] = [[]]
+    | tuples (vs :: rest) =
+        List.concat (map (fn v => map (fn t => v :: t) (tuples rest)) vs)
+
+  fun ints xs = String.concatWith " " (map IntInf.toString xs)
+
+  fun shape_name W.Word = "word" | shape_name W.Num = "num"
+    | shape_name W.Char = "char" | shape_name W.Bool = "bool"
+
+  (* an exponent HOL would compute in full, which the row leaves unknown *)
+  fun over_bound ({Name, ...} : W.row) args =
+    (Name = "word_exp" orelse Name = "word_exp_tailrec") andalso
+    List.nth (args, 1) > W.exp_bound
+
+  (* EVAL leaves [word_replicate 0 w] as it is (its compute rule starts at
+     one copy), though the definition gives the zero word: the row follows
+     the definition, so that tuple has no EVAL value to compare with *)
+  fun eval_stuck ({Name, ...} : W.row) args =
+    Name = "word_replicate" andalso List.hd args = 0
+
+  (* A zero divisor gives HOL's value by [DIV_0] and [MOD_0]: [0w] for a
+     quotient, the dividend for a remainder.  EVAL leaves [x // 0w] as
+     [n2w (x DIV 0)], so those tuples are compared with that value. *)
+  fun by_zero ({Name, ...} : W.row) args =
+    if List.length args = 2 andalso List.nth (args, 1) = 0 then
+      if Name = "word_div" orelse Name = "word_quot" then SOME 0
+      else if Name = "word_mod" orelse Name = "word_rem" then
+        SOME (List.hd args)
+      else NONE
+    else NONE
+
+  (* [row] agrees with EVAL on every tuple of samples at one instance *)
+  fun conforms (row : W.row) widths =
+    let
+      val c = instantiate row widths
+      val types = positions c
+      val arity = length (#args row)
+      val word_widths = List.mapPartial (fn (W.Word, ty) => H.word_dimension ty
+                                          | (W.Char, _) => SOME 8
+                                          | _ => NONE)
+                          (ListPair.zip (#args row @ [#res row], types))
+      val argument_samples = ListPair.map (fn (shape, ty) =>
+        case shape of
+            W.Word => word_samples arity (valOf (H.word_dimension ty))
+          | W.Char => word_samples arity 8
+          | W.Num => num_samples arity
+          | W.Bool => [0, 1]) (#args row, List.take (types, arity))
+      fun ok args =
+        let
+          val expected = #sem row word_widths args
+          val applied = Term.list_mk_comb (c,
+            ListPair.map (fn ((s, ty), v) => literal ty s v)
+              (ListPair.zip (#args row, List.take (types, arity)), args))
+          val agrees =
+            if over_bound row args then expected = NONE
+            else if eval_stuck row args then expected = SOME 0
+            else if Option.isSome (by_zero row args) then
+              expected = by_zero row args
+            else
+              (* EVAL leaves a numeral above the width as it is ([2w] at
+                 one bit), so a word result is compared modulo 2^width *)
+              Option.map (fn v => if #res row = W.Word
+                                  then IntInf.mod (v, pow2 (List.last
+                                    word_widths))
+                                  else v)
+                (value_of (#res row)
+                   (boolSyntax.rhs (Thm.concl (bossLib.EVAL applied)))) =
+                     expected
+        in
+          agrees orelse
+          (print ("\n  " ^ #Name row ^ " at widths " ^ ints (map IntInf.fromInt
+            widths) ^
+                  " on " ^ ints args ^ " disagrees with EVAL: the row gives " ^
+                  (case expected of SOME v => IntInf.toString v | NONE =>
+                    "unknown") ^
+                  ", EVAL gives " ^
+                  Parse.term_to_string
+                    (boolSyntax.rhs (Thm.concl (bossLib.EVAL applied))) ^ "\n");
+           false)
+        end
+    in
+      List.all ok (tuples argument_samples)
+    end
+
+  (* EVAL does not terminate on [word_exp] at width 1: it cannot decide
+     [word_mod e 2w] there ([2w] is [0w] in one bit) and unrolls the
+     recursion for ever.  The row is compared with the definition's
+     arithmetic at the other widths. *)
+  fun row_instances (row : W.row) =
+    let
+      val all = instances
+        (length (Type.type_vars (Term.type_of (generic_constant row))))
+    in
+      if #Name row = "word_exp" orelse #Name row = "word_exp_tailrec" then
+        List.filter (fn widths => not (List.exists (fn w => w = 1) widths)) all
+      else all
+    end
+
+  (* The value-level constants of wordsTheory: argument and result types
+     all among words, num and bool. *)
+  fun component_shape ty =
+    if wordsSyntax.is_word_type ty then SOME W.Word
+    else if H.is_char_type ty then SOME W.Char
+    else if ty = numSyntax.num then SOME W.Num
+    else if ty = Type.bool then SOME W.Bool
+    else NONE
+  fun value_level c =
+    List.all (Option.isSome o component_shape) (positions c)
+  val words_constants = Theory.constants "words"
+  val value_constants = List.filter value_level words_constants
+  fun name_of c = #Name (Term.dest_thy_const c)
+
+  (* A value-level constant without a row, and why. *)
+  val exclusions =
+    [("BIT_SET",
+      "no word in its type: a recursive definition over num that the \
+      \definitional closure unfolds like any other, so there is no word \
+      \operation to tabulate")]
+in
+  val _ = test "every row agrees with EVAL"
+    (fn () =>
+      List.all (fn (row : W.row) =>
+        List.all (conforms row) (row_instances row) orelse
+        (print ("\n  row " ^ #Name row ^ " disagrees with EVAL\n"); false))
+        W.rows)
+
+  val _ = test "every row names a constant of wordsTheory with its shapes"
+    (fn () =>
+      List.all (fn (row : W.row) =>
+        #Thy row <> "words" orelse
+        case List.find (fn c => name_of c = #Name row) words_constants of
+            NONE => (print ("\n  " ^ #Name row ^ " is not in wordsTheory\n");
+                     false)
+          | SOME c =>
+              map component_shape (positions c) =
+              map SOME (#args row @ [#res row])
+              orelse (print ("\n  " ^ #Name row ^ " has other shapes than " ^
+                             String.concatWith " -> "
+                               (map shape_name (#args row @ [#res row])) ^
+                             "\n"); false)) W.rows)
+
+  val _ = test "every value-level constant of wordsTheory has a row or a reason"
+    (fn () =>
+      let
+        fun covered c =
+          Option.isSome (W.find_row {Thy = "words", Name = name_of c}) orelse
+          List.exists (fn (n, _) => n = name_of c) exclusions
+        val missing = List.filter (not o covered) value_constants
+        val stale = List.filter (fn (n, _) =>
+          Option.isSome (W.find_row {Thy = "words", Name = n}) orelse
+          not (List.exists (fn c => name_of c = n) value_constants)) exclusions
+      in
+        print ("\n  " ^ Int.toString (length value_constants) ^
+               " value-level constants, " ^
+               Int.toString (length (List.filter (fn (row : W.row) =>
+                 #Thy row = "words") W.rows)) ^ " rows, " ^ Int.toString (length
+                   exclusions) ^ " excluded\n");
+        app (fn c => print ("  no row and no reason: " ^ name_of c ^ "\n"))
+          missing;
+        app (fn (n, _) => print ("  stale exclusion: " ^ n ^ "\n")) stale;
+        null missing andalso null stale
+      end)
+
+  val _ = test "a table gives a result outside the carrier as unknown" (fn () =>
+    let val carrier = {width = 2, values = [0, 1, 3]}
+    in
+      W.build_table (valOf (W.find_row {Thy = "words", Name = "word_add"}))
+        [carrier, carrier, carrier] =
+      [([0, 0], SOME 0), ([0, 1], SOME 1), ([0, 2], SOME 2),
+       ([1, 0], SOME 1), ([1, 1], NONE), ([1, 2], SOME 0),
+       ([2, 0], SOME 2), ([2, 1], SOME 0), ([2, 2], NONE)]
+    end)
+
+end
+
+(* ------------------------------------------------------------------- *)
+(* The value-list carrier: a type whose k atoms stand for a list of k   *)
+(* values, every word width on it.                                      *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "value-list carrier"
+
+local open Refute_ModelFinder_Words in end
+
+local
+  structure W = Refute_ModelFinder_Words
+  val w8 = ``:word8``
+  fun cards n = mf |> upd_card [(SOME w8, [n]), (NONE, [1])]
+  fun word_card ty (c : counterexample) =
+    case #scope c of
+        SOME rows => Option.map #2 (List.find (fn (t, _) => t = ty) rows)
+      | NONE => NONE
+  fun found c = kodkod_genuine c
+  fun mentions needle outcome =
+    List.exists (String.isSubstring needle) (reasons_of outcome)
+in
+
+  val _ = mf_test "a 256-bit goal is searched with no 2^256 refusal" (fn () =>
+    refute mf ``(w : 256 word) <> 5w``
+    |> cex_where (fn c => found c andalso
+                          binding_is c ``w : 256 word`` ``5w : 256 word``)
+                            andalso
+    not (mentions "atoms" (refute mf ``!a b : 256 word. a + b = b + a``)))
+
+  val _ = mf_test "cards come from the window, the exact carrier last"
+    (fn () =>
+      refute (mf_wide |> upd_max_threads 1) ``(w : word8) <> 200w``
+      |> cex_where (fn c => word_card w8 c = SOME 2) andalso
+      (* 77 is no neighbour of 0 within ten values, so only the exact
+         carrier, last in the window, finds it *)
+      refute mf_wide ``w2n (a : word8) <> 77``
+      |> cex_where (fn c => found c andalso word_card w8 c = SOME 256))
+
+  val _ = mf_test "a fragment-typed goal never returns no counterexample"
+    (fn () =>
+      bounds_clean (refute (cards 3) ``(w : word8) + 0w = w``) andalso
+      bounds_clean (refute (cards 2) ``!a b : word8. a + b = b + a``) andalso
+      (* the control: a word type whose carrier is its exact size does
+         support it *)
+      refute word_cfg ``(w : 2 word) + 0w = w`` == NoCounterexample)
+
+  val _ = mf_test "an atom prints as its value, not as a name"
+    (fn () =>
+      (* 1w and 255w are neighbours of 0, in neither literal of the goal *)
+      refute (cards 4) ``(a : word8) = 0w \/ a = 200w``
+      |> cex_where (fn c =>
+           found c andalso
+           (case binding c ``a : word8`` of
+                SOME v => List.exists (fn w => Term.aconv v w)
+                                      [``1w : word8``, ``255w : word8``]
+              | NONE => false)))
+
+  val _ = mf_test "an operation with a row is computed from its table"
+    (fn () =>
+      refute (cards 3) ``(a : word8) + 100w <> 100w``
+      |> cex_where (fn c => found c andalso word_card w8 c = SOME 3 andalso
+                            binding_is c ``a : word8`` ``0w : word8``))
+
+  val _ = mf_test "an operation with no row is an unknown naming its constant"
+    (fn () =>
+      unknown_with "word operation words$word_modify is not encoded"
+        (refute (cards 3) ``word_modify (\i b. ~b) (a : word8) <> a``))
+
+
+end
+
+(* The size of a numeral type is a numeral, and a
+   literal beyond ML's int is unrepresentable rather than a declined goal. *)
+local
+  val big = "1606938044258990275541962092341162602522202993782792835301376"
+  fun term_of s = Parse.Term [QUOTE s]
+  fun found c = kodkod_genuine c
+  fun declined outcome =
+    List.exists (String.isSubstring "does not fit") (reasons_of outcome)
+in
+
+  val _ = mf_test "dimword of a numeral type is its exact power of two"
+    (fn () =>
+      refute mf ``(n : num) < dimword (:8) ==> n <> 255``
+      |> cex_where (fn c => found c andalso
+                            binding_is c ``n : num`` ``255n`` andalso
+                            scope_of c ``:8`` = NONE) andalso
+      bounds_clean (refute mf ``(n : num) < dimword (:8) ==> n <> 256``))
+
+  val _ = mf_test
+    "a num literal beyond ML's int is unrepresentable, not a declined goal"
+    (fn () =>
+      let val outcome = refute mf (term_of ("(n : num) <> " ^ big))
+      in not (declined outcome) andalso bounds_clean outcome end)
+
+end
+
+(* ------------------------------------------------------------------- *)
+(* Solver sessions: the search loop sees the   *)
+(* solver only through submit / events / cancel / close.                 *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "solver sessions"
+
+structure KK = Refute_Forl
+
+(* A scripted solver: it hands out [events] one per [next], then calls
+   [after] for every further [next] (which may block until the request's
+   deadline, as a solver stuck on a hard problem does).  [calls] records
+   what the search did to the session, in order. *)
+fun scripted calls events after (req : KK.request) : KK.session =
+  let
+    val pending = ref (events req)
+    val _ = calls := !calls @ ["submit " ^ Int.toString (length (#problems
+      req))]
+    fun note text = calls := !calls @ [text]
+  in
+    {next = fn () =>
+       case !pending of
+           event :: rest => (pending := rest; note "next"; event)
+         | [] => (note "next"; after req),
+     cancel = fn () => note "cancel",
+     close = fn () => (note "close"; 0)}
+  end
+
+val true_goal = ``(n : num) < 3 ==> n <> 5``
+val model_goal = ``(n : num) <> 2``
+
+(* The session of a real solver, with its events and the search's calls
+   to it logged. *)
+fun spied log (req : KK.request) : KK.session =
+  let
+    val {next, cancel, close} = KK.kodkodi_session req
+    fun note text = log := !log @ [text]
+    val _ = note ("submit " ^ Int.toString (length (#problems req)))
+  in
+    {next = fn () =>
+       let val event = next ()
+       in
+         note (case event of
+                   KK.Sat (i, _) => "sat " ^ Int.toString i
+                 | KK.Unsat i => "unsat " ^ Int.toString i
+                 | KK.Ended _ => "ended");
+         event
+       end,
+     cancel = fn () => (note "cancel"; cancel ()),
+     close = fn () => (note "close"; close ())}
+  end
+
+(* A real solver's session that keeps its first model event in [captured]. *)
+fun capturing captured (req : KK.request) : KK.session =
+  let
+    val {next, cancel, close} = KK.kodkodi_session req
+    fun next' () =
+      let val event = next ()
+      in
+        (case (event, !captured) of
+             (KK.Sat _, NONE) => captured := SOME event
+           | _ => ());
+        event
+      end
+  in {next = next', cancel = cancel, close = close} end
+
+val _ = mf_test "a model event stops the search and cancels the session"
+  (fn () =>
+    let
+      val log = ref []
+      val result = KK.with_backend (spied log) (fn () =>
+        refute mf model_goal)
+      val tail = List.rev (List.take (List.rev (!log), 3))
+    in
+      result |> cex_where (fn c => kodkod_genuine c andalso
+        binding_is c ``n : num`` ``2n``) andalso
+      (case tail of
+           [sat, "cancel", "close"] => String.isPrefix "sat " sat
+         | _ => false) andalso
+      length (List.filter (fn call => call = "close") (!log)) = 1
+    end)
+
+(* A Ctrl-C (a broadcast interrupt) landing in the close of a finished
+   session, before the rest of its problems are resubmitted, is deferred
+   until the close is done, then reaches the caller; a plain mask would
+   drop it and the search would go on. *)
+val _ = mf_test "a Ctrl-C during the early close reaches the caller"
+  (fn () =>
+    let
+      val sent = ref false
+      fun interrupting req =
+        let val {next, cancel, close} = KK.kodkodi_session req
+        in
+          {next = next, cancel = cancel,
+           close = fn () =>
+             (if !sent then ()
+              else (sent := true; Thread.broadcastInterrupt ());
+              close ())}
+        end
+    in
+      (ignore (KK.with_backend interrupting (fn () =>
+         refute mf_num3 ``~zoo_rb_nm 1``)); false)
+      handle Interrupt => !sent
+    end)
+
+val _ = mf_test "an unnumbered solver error is counted and tied to the problems"
+  (fn () =>
+    let
+      val calls = ref []
+      val ended = KK.Ended {ending = KK.Finished, message = "",
+                            errors = [("boom", 2)]}
+      val submits = ref 0
+      (* the first batch ends with the error, later ones finish cleanly *)
+      fun events (req : KK.request) =
+        (submits := !submits + 1;
+         if !submits = 1 then [KK.Unsat 0, ended]
+         else List.tabulate (length (#problems req), KK.Unsat) @
+              [KK.Ended {ending = KK.Finished, message = "", errors = []}])
+      val result = KK.with_backend (scripted calls events (fn _ => ended))
+        (fn () => refute mf true_goal)
+    in
+      is_unknown result andalso
+      unknown_with "solver error (2 times): boom" result andalso
+      unknown_with "7 problems ended with no result" result andalso
+      progress_has ["solver errors 2"] result andalso
+      not (bounds_clean result)
+    end)
+
+(* ------------------------------------------------------------------- *)
+(* The boxing pass on shared terms.           *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "boxing on shared terms"
+
+local
+  structure MFH = Refute_ModelFinder_HOL
+  structure MFP = Refute_ModelFinder_Preproc
+  val plain_context = MFH.make_context (#mf mf) []
+
+in
+
+(* Coercing a value to a pair of its selectors copies it into each of them,
+   so each coercion doubles a value that nests another coercion's result.  A
+   large value is bound once instead, so the coercion adds a constant to its
+   size, and coercing the binding back gives the value itself. *)
+val _ = test "coercing a large pair-boxed value binds it once" (fn () =>
+  let
+    val pair_ty = ``:num # num``
+    val boxed_ty = MFH.box_type plain_context MFH.InPair pair_ty
+    val f = Term.mk_var ("f", Type.-->(boxed_ty, Type.-->(boxed_ty, boxed_ty)))
+    fun build 0 = Term.mk_var ("p", boxed_ty)
+      | build k = let val below = build (k - 1)
+                  in Term.list_mk_comb (f, [below, below]) end
+    fun tree_size term =
+      if Term.is_comb term then
+        1 + tree_size (Term.rator term) + tree_size (Term.rand term)
+      else if Term.is_abs term then 1 + tree_size (#2 (Term.dest_abs term))
+      else 1
+    val value = build 9
+    val coerced = MFH.coerce_term plain_context pair_ty boxed_ty value
+    val small = build 2
+    val back = MFH.coerce_term plain_context boxed_ty pair_ty
+      (MFH.coerce_term plain_context pair_ty boxed_ty small)
+  in
+    MFH.is_pairbox_type boxed_ty andalso
+    tree_size coerced <= tree_size value + 30 andalso
+    Term.aconv back small
+  end)
+end
+
+(* Every boxing call the selftest's model-finder goals make was compared
+   with the unshared pass's by the hook installed after [mf_test]. *)
+val _ = mf_test
+  "every boxing call of the selftest agrees with the unshared pass"
+  (fn () => !box_compared > 0 andalso null (!box_disagreed))
+
+(* ------------------------------------------------------------------- *)
+(* Definition lookup and registries, once per *)
+(* context.                                                             *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "preprocessing lookups"
+
+local
+  structure MFH = Refute_ModelFinder_HOL
+  structure MFP = Refute_ModelFinder_Preproc
+
+  val zz_twice_def = Define `zz_twice (x : num) = x + x`
+
+  fun scans (context : MFH.mf_context) = !(#registry_scans (#counts context))
+
+  (* [template] with each of [count] numerals in place of [i], as one
+     conjunction. *)
+  fun occurrences count template =
+    boolSyntax.list_mk_conj (List.tabulate (count, fn index =>
+      Term.subst [{redex = ``i : num``,
+                   residue = numSyntax.term_of_int index}] template))
+
+  (* A constant from each registry the unfolding consults per occurrence:
+     a case constant, a record field read and its update, a whacked
+     constant, a constant with an ersatz replacement, constants that are
+     defined by an equation and by simplification rules. *)
+  val template =
+    ``((case (opt : num option) of NONE => 0 | SOME k => k + i) = i) /\
+      (rg_field (r : rg_record) = i) /\
+      (rg_field (r with rg_field := i) = i) /\
+      (I (n : num) = i) /\
+      (CARD (s : num set) = i) /\
+      (DISJOINT s (t : num set)) /\
+      (MAX n i = i) /\
+      (zz_twice (n : num) = i)``
+
+  fun fresh_context () =
+    MFH.make_context (#mf (mf |> upd_whack [``I : 'a -> 'a``])) []
+in
+
+val _ = test "preprocessing enumerates no registry per occurrence" (fn () =>
+  let
+    val context = fresh_context ()
+    val start = scans context
+    val _ = MFP.preprocess_formulas context []
+      (boolSyntax.mk_neg (occurrences 20 template))
+  in
+    scans context = start
+  end)
+end
+
+(* ------------------------------------------------------------------- *)
+(* The theory-wide tables, kept across calls, and *)
+(* the passes of preprocessing.                                             *)
+(* ------------------------------------------------------------------- *)
+
+val _ = section "theory tables across calls"
+
+local
+  structure MFH = Refute_ModelFinder_HOL
+  structure MFP = Refute_ModelFinder_Preproc
+
+  val zz_cached_def = Define `zz_cached (x : num) = x + x`
+  val zz_rec_def = Define `(zz_rec 0 = 1) /\ (zz_rec (SUC n) = 2 * zz_rec n)`
+
+  fun call goal = refute (mf |> upd_timeout 30.0) goal
+
+  fun scans_during action =
+    let
+      val before = !MFH.ancestry_scans
+      val result = action ()
+    in (!MFH.ancestry_scans - before, result) end
+
+  (* A call builds the axiom list and the tables once each, whatever the
+     theory state. *)
+  val per_call = 2
+in
+val _ = mf_test "a constant defined after a call is seen by the next call"
+  (fn () =>
+    let
+      val _ = call ``zz_cached (x : num) = x + x``
+      val _ = Define `zz_defined_late (x : num) = x + 1`
+      val seen = MFH.def_of_const (MFH.make_context (#mf mf) [])
+                   ``zz_defined_late``
+    in
+      Option.isSome seen andalso
+      not (Option.isSome (first_cex
+        (call ``zz_defined_late (x : num) = x + 1``)))
+    end)
+
+val _ = mf_test "a second call on an unchanged theory scans no ancestor"
+  (fn () =>
+    let
+      val goal = ``zz_cached (x : num) = x + x``
+      val (first, _) = scans_during (fn () => call goal)
+      val (second, _) = scans_during (fn () => call goal)
+      val (outside, _) = scans_during (fn () =>
+        (MFH.make_context (#mf mf) []; MFH.all_nondefs_of ()))
+    in
+      first <= per_call andalso second = 0 andalso outside = 0
+    end)
+
+(* A preprocessing pass that outruns the deadline ends the call with its
+   name and the count it had reached.  The observer raises what the pass's
+   deadline check raises, so no wall clock decides where the call ends. *)
+val _ = mf_test "a goal ended in a preprocessing pass names the pass and counts"
+  (fn () =>
+    let
+      fun observe text =
+        if String.isPrefix "choosing binary integers over " text then
+          raise Timeout.TIMEOUT Time.zeroTime
+        else ()
+      val _ = MFP.pass_observer := observe
+      val result = Portable.finally
+        (fn () => MFP.pass_observer := (fn _ => ()))
+        (fn () => refute mf ``zz_cached (x : num) = x + x``) ()
+    in
+      unknown_with "timed out" result andalso
+      progress_has
+        ["phase reached: preprocessing (choosing binary integers over ",
+                    " axioms and ", " definitions)"] result
+    end)
+
+(* An interrupt from outside the search is passed on even when it lands in
+   a certification past the certification deadline (1 s before the call's
+   at a 10 s timeout): only the call's own timer, at the call's deadline,
+   keeps the model there.  The new constant [zz_int_probe] is evaluated by
+   a conversion alone, when the certified model's [evals] are; it waits
+   past the certification deadline, then raises the interrupt.  A probe
+   held up past the call's deadline is ended by the call's timer instead,
+   which keeps the model, so the verdict accepts a kept model only when the
+   call returns at or after its deadline; no clock decides a failure.  The
+   model is one a real solver found before, handed over by a session that
+   answers at once, so the certification starts when the call does, however
+   long the solver would take to start and answer. *)
+val _ = mf_test "an outside interrupt in a late certification is passed on"
+  (fn () =>
+    let
+      val _ = new_constant ("zz_int_probe", ``:num -> num``)
+      val config = mf |> upd_timeout 10.0
+                      |> upd_evals [``zz_int_probe (n : num)``]
+      val captured = ref NONE
+      val _ = KK.with_backend (capturing captured) (fn () =>
+        refute (config |> upd_timeout 120.0) model_goal)
+      val call_deadline = ref NONE
+      val raised = ref false
+      fun conv _ =
+        let
+          val context = Refute_Core.search_context_for config "kodkod"
+          val _ = call_deadline := SOME (#deadline context ())
+          fun wait () =
+            if Time.> (#remaining context (), Time.fromMilliseconds 800)
+            then (OS.Process.sleep (Time.fromMilliseconds 10); wait ())
+            else ()
+        in
+          wait (); raised := true; raise Interrupt
+        end
+      val saved = computeLib.the_compset ()
+      val _ = computeLib.put_compset
+        (computeLib.add_conv (``zz_int_probe``, 1, conv)
+           (computeLib.copy saved))
+    in
+      Portable.finally (fn () => computeLib.put_compset saved) (fn () =>
+        case !captured of
+            NONE => false
+          | SOME event =>
+        (ignore (KK.with_backend
+           (scripted (ref []) (fn _ => [event])
+              (fn _ => KK.Ended {ending = KK.Finished, message = "",
+                                 errors = []}))
+           (fn () => refute config model_goal));
+         case !call_deadline of
+             SOME deadline => Time.>= (Time.now (), deadline)
+           | NONE => false)
+        handle Interrupt => !raised) ()
+    end)
+
+end
+
 (* ------------------------------------------------------------------- *)
 (* Potential counterexamples and retries.  Registers a restricted       *)
 (* ``:num list`` generator, so this stays last.                         *)
@@ -5700,4 +9927,17 @@ val _ = test "a certifiable hit is upgraded to Genuine" (fn () =>
          ``~(HD (MAP (f : num -> num) xs) = f (HD xs))``
   |> cex_where (fn c => is_genuine c andalso Option.isSome (#cert c)))
 
+val _ = mf_test
+  "preprocessing from tables built once agrees with the scanning one"
+  (fn () => !preprocess_compared > 0 andalso null (!preprocess_disagreed))
+
+val _ = mf_test "every shared nut expanded to the tree pass's"
+  (fn () => !Refute_ModelFinder_Kodkod.sharing_checks > 0)
+
+val _ =
+  if null (!failed_tests) then ()
+  else print ("\nFailed tests:\n" ^
+              String.concat (map (fn (name, call) =>
+                                    "  " ^ name ^ "\n    " ^ call ^ "\n")
+                                 (rev (!failed_tests))))
 val _ = exit_count0 erc

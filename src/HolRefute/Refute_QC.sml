@@ -95,6 +95,15 @@ structure Refute_QC :> Refute_QC = struct
   fun has_generator ty =
     (Refute_Gen.spec_of ty; true) handle Refute_Gen.NoGenerator _ => false
 
+  (* A [Split] needs the scrutinee's value to be a constructor term, but
+     every substrate computes a [:num] as a numeral: native code as an
+     [IntInf.int], [EVAL] as [NUMERAL ...], never [SUC n].  So [0] and
+     [SUC] are not split on; the premise is bound or guarded like any
+     other numeral equation. *)
+  fun split_constructor tm =
+    if Refute_Util.same_type (Term.type_of tm) numSyntax.num then NONE
+    else fully_applied_constructor tm
+
   (* A registered generator, an [abstract_generator] wrapper, or a
      TypeBase datatype all make [spec_of] succeed and must win over
      transport (the firing condition); only then is the model finder's
@@ -232,7 +241,8 @@ structure Refute_QC :> Refute_QC = struct
      try_eq (lhs, x), x a free not in frees(lhs) U bound:
        gen_all ((frees a \\ bound) \\ {x})
          (Bind (x, lhs, fallback, compile concl (frees a U bound) rest))
-     try_eq (lhs, C a1 ... an), C a fully-applied TypeBase constructor:
+     try_eq (lhs, C a1 ... an), C a fully-applied TypeBase constructor
+       whose type is not num (split_constructor):
        gen_all (frees lhs \\ bound)
          (Split (lhs, [(C, [v1 ... vn],
            compile concl (frees lhs U {vs} U bound)
@@ -449,7 +459,7 @@ structure Refute_QC :> Refute_QC = struct
                   arguments)
             end
         end
-        handle HOL_ERR _ => []
+        handle Feedback.HOL_ERR _ => []
 
       (* The smart-generator candidate for a premise: a positive
          enumerator for a [Prem]-shaped call, or a complement condition
@@ -544,7 +554,7 @@ structure Refute_QC :> Refute_QC = struct
                 end
             end
         end
-        handle HOL_ERR _ => NONE
+        handle Feedback.HOL_ERR _ => NONE
 
       (* Both orientations of an equation premise -- [f a1 ... an = r]
          and [r = f a1 ... an] -- are independent candidates: either side
@@ -699,7 +709,7 @@ structure Refute_QC :> Refute_QC = struct
               {missing = length (vars_of bound lhs), functional = true,
                generator = false, outputs = length arguments,
                recursive = false})
-            (fully_applied_constructor rhs)
+            (split_constructor rhs)
 
       fun equality_score bound assumption =
         case Lib.total boolSyntax.dest_eq assumption of
@@ -838,7 +848,7 @@ structure Refute_QC :> Refute_QC = struct
                       (Bind (rhs, lhs, fallback, continuation ())))
                   end
                 else
-                  case fully_applied_constructor rhs of
+                  case split_constructor rhs of
                     NONE => NONE
                   | SOME (constructor, arguments) =>
                       let
@@ -1067,9 +1077,7 @@ structure Refute_QC :> Refute_QC = struct
   fun pnf_case_bindings prefix tree =
     Refute_Narrow.case_bindings prefix tree
 
-  fun strategy_name Exhaustive = "exhaustive"
-    | strategy_name (Random _) = "random"
-    | strategy_name Narrowing = "narrowing"
+  val strategy_name = Refute_Eval.strategy_name
 
   fun record_candidate_with display_name
         {config : Refute_Core.config,
@@ -1081,6 +1089,7 @@ structure Refute_QC :> Refute_QC = struct
          discarded : int ref,
          run_depth : int option,
          pnf_prefix : (quant * term) list option,
+         report_potential : Refute_Core.counterexample -> unit,
          retain_replay_potential : Refute_Core.counterexample -> unit,
          retry : bool -> candidate list -> unit,
          retry_potential : bool -> candidate list -> unit}
@@ -1157,8 +1166,7 @@ structure Refute_QC :> Refute_QC = struct
         else if genuine_only then
           (retry_potential true next; false)
         else
-          (Refute_Core.report_outcome config
-             (Refute_Core.Counterexample [potential]);
+          (report_potential potential;
            retry_potential true next;
            false)
     in
@@ -1314,6 +1322,16 @@ structure Refute_QC :> Refute_QC = struct
   fun add_reason reason reasons =
     reasons := Refute_Core.add_reason (reason, !reasons)
 
+  (* A search the backend's deadline ends still names the constants its
+     samples were stuck on, those of the entry it cut short included.
+     Shared with [Refute_QC_Narrow]. *)
+  fun report_stuck_at_deadline stuck_reasons =
+    Refute_Core.set_backend_diagnostics (fn () => [])
+      (fn Refute_Core.Unknown reasons =>
+            Refute_Core.Unknown (List.foldl Refute_Core.add_reason
+              reasons (!stuck_reasons @ Refute_Eval.take_stuck_reasons ()))
+        | outcome => outcome)
+
   (* Keep a replay failure as the fallback outcome and publish it now. *)
   fun retain_potential slot potential =
     (slot := SOME potential;
@@ -1442,11 +1460,15 @@ structure Refute_QC :> Refute_QC = struct
 
   (* Smart-generator preflight and ordinary compilation use the same
      substrate order, including higher-priority custom substrates. *)
-  fun select_registered config report problem attempt =
+  fun select_registered config skip report problem attempt =
     case ordered_substrate_candidates config of
         CandidatesUnavailable reasons => SelectionFailed reasons
-      | Candidates {explicit, substrates} =>
+      | Candidates {explicit, substrates = candidates} =>
           let
+            (* Past those a run handed over. *)
+            val substrates = List.filter
+              (fn substrate => not (Lib.mem (#name substrate) skip))
+              candidates
             fun failed [] =
                   if explicit then [] else ["no substrate is registered"]
               | failed reasons = reasons
@@ -1491,13 +1513,35 @@ structure Refute_QC :> Refute_QC = struct
   (* [select_registered] already reads the configured substrate choice and
      applies the Auto fallthrough, so there is nothing left to dispatch on
      here. *)
-  fun compile_selected config strategy problem =
-    select_registered config true problem (fn substrate =>
+  fun compile_selected_skipping skip config strategy problem =
+    select_registered config skip true problem (fn substrate =>
       #compile substrate config strategy problem)
 
-  fun compile_smart_selected config report strategy plans evals =
-    select_registered config report (Plans plans) (fn substrate =>
+  fun compile_selected config = compile_selected_skipping [] config
+
+  fun compile_smart_selected config skip report strategy plans evals =
+    select_registered config skip report (Plans plans) (fn substrate =>
       preflight_substrate substrate config strategy plans evals)
+
+  (* Under [Auto], when [name] is NativeSML, whose stubs hand over, and a
+     substrate follows it in the chain, the substrates a run of [name]
+     hands its problem past: [name] and those before it. *)
+  fun hand_over_skip (config : Refute_Core.config) name =
+    case #substrate (#qc config) of
+        Refute_Core.Auto =>
+          if SOME name <> substrate_name Refute_Core.NativeSML then NONE
+          else
+            let
+              fun upto [] _ = NONE
+                | upto (substrate :: rest) seen =
+                    if #name substrate <> name then
+                      upto rest (#name substrate :: seen)
+                    else if null rest then NONE
+                    else SOME (rev (name :: seen))
+            in
+              upto (get_substrates ()) []
+            end
+      | _ => NONE
 
   (* Admission checks only plan eligibility.
      Substrate compilation belongs to the backend's run budget, or it can
@@ -1545,9 +1589,9 @@ structure Refute_QC :> Refute_QC = struct
         | SOME error => raise error
     end
 
-  fun strategy_run_body Narrowing _ _ =
+  fun strategy_run_body _ Narrowing _ _ =
         raise Fail "narrowing is owned by Refute_QC_Narrow"
-    | strategy_run_body strategy (config : Refute_Core.config)
+    | strategy_run_body skip strategy (config : Refute_Core.config)
       (instances : Refute_Core.instance list) =
     let
       (* Smart generators are the positive exhaustive CPS compilation.
@@ -1582,7 +1626,7 @@ structure Refute_QC :> Refute_QC = struct
           instances)
       val smart_selection =
         if can_preflight then
-          SOME (compile_smart_selected config true strategy plans evals)
+          SOME (compile_smart_selected config skip true strategy plans evals)
         else NONE
       val preflight_reasons =
         case smart_selection of
@@ -1598,7 +1642,7 @@ structure Refute_QC :> Refute_QC = struct
       val selection =
         case smart_selection of
             SOME selected => selected
-          | NONE => compile_selected config strategy (Plans plans)
+          | NONE => compile_selected_skipping skip config strategy (Plans plans)
     in
       (* [selection] may already hold a compiled test even when the gate
          reasons veto the run, so release it before reporting. *)
@@ -1609,6 +1653,21 @@ structure Refute_QC :> Refute_QC = struct
           SelectionFailed reasons => Refute_Core.Unknown reasons
         | Selected (substrate, compiled) =>
             let
+              (* Potential candidates found while the run may still hand
+                 over are reported only once it ends any other way, the
+                 deadline included. *)
+              val held_reports = ref []
+              fun report_potential potential =
+                if Refute_Eval.hands_over () then
+                  held_reports := potential :: !held_reports
+                else
+                  Refute_Core.report_outcome config
+                    (Refute_Core.Counterexample [potential])
+              fun report_held () =
+                List.app (fn potential =>
+                    Refute_Core.report_outcome config
+                      (Refute_Core.Counterexample [potential]))
+                  (List.rev (!held_reports))
               fun selected_body () =
                 let
                   val qc = #qc config
@@ -1634,6 +1693,13 @@ structure Refute_QC :> Refute_QC = struct
               val gave_up = ref []
               val frontier = ref (NONE : (int * int) option)
               val counters = new_counter_totals ()
+              (* The constants samples were stuck on, kept apart from
+                 [gave_up], which ends a random entry's draws *)
+              val _ = Refute_Eval.take_stuck_reasons ()
+              val stuck_reasons = ref []
+              (* after a handover, the handover's own report stands *)
+              val _ = if null skip then report_stuck_at_deadline stuck_reasons
+                      else ()
               fun instance_for card = List.nth (instances, card - 1)
               val stats_for = stats_for_entry (#decorate counters)
                 discarded (#last_stats compiled)
@@ -1654,6 +1720,11 @@ structure Refute_QC :> Refute_QC = struct
                       ignored = ignored }
                   val msec = elapsed_msec start
                   val _ = #absorb counters (!(#last_stats compiled))
+                  (* Taken and kept in one step, so a deadline loses
+                     neither. *)
+                  val _ = Thread_Attributes.uninterruptible (fn _ => fn () =>
+                    List.app (fn reason => add_reason reason stuck_reasons)
+                      (Refute_Eval.take_stuck_reasons ())) ()
                 in
                   case result of
                       Exhausted {complete = entry_complete} =>
@@ -1687,6 +1758,7 @@ structure Refute_QC :> Refute_QC = struct
                             discarded = discarded,
                             run_depth = NONE,
                             pnf_prefix = NONE,
+                            report_potential = report_potential,
                             (* Only replay failures accepted by the ordinary
                                keep-potential policy may enter the fallback;
                                genuine-only and continuing retries never do. *)
@@ -1752,6 +1824,7 @@ structure Refute_QC :> Refute_QC = struct
                       if length (!counterexamples) >=
                            Int.max (1, #max_counterexamples config) orelse
                          Refute_Core.search_expired config
+                           (strategy_name strategy)
                       then complete := false
                       else (run_entry entry; search rest)
               val _ = search cursor
@@ -1800,24 +1873,59 @@ structure Refute_QC :> Refute_QC = struct
                 (!replay_potential) counter_reason (fn () =>
                   if !complete then Refute_Core.NoCounterexample
                   else Refute_Core.Unknown
-                    (generic_reason :: !gave_up @ frontier_reason))
+                    (generic_reason :: !gave_up @ frontier_reason @
+                     !stuck_reasons))
                 end
-              val body_result = Exn.capture selected_body ()
+              (* Native code reaching a constant it has no equations for
+                 hands the problem to the next substrate, which searches
+                 from the start: nothing the run found is reported. *)
+              val hand_over = hand_over_skip config substrate
+              val body_result = Exn.capture (fn () =>
+                Refute_Eval.with_hand_over (Option.isSome hand_over)
+                  selected_body) ()
+              fun handover_reason name =
+                substrate ^ " handed over at " ^ name ^ " (no equations)"
+              fun report reason (Refute_Core.Unknown reasons) =
+                    Refute_Core.Unknown (reasons @ [reason])
+                | report _ outcome = outcome
+              (* Native's results are withdrawn and the reason is in
+                 place before the cleanup runs, so a deadline from here
+                 on reports neither native's results nor less. *)
+              val _ =
+                case (body_result, hand_over) of
+                    (Exn.Exn (Refute_Eval.HandOver name), SOME _) =>
+                      Thread_Attributes.uninterruptible (fn _ => fn () =>
+                        (Refute_Core.withdraw_published ();
+                         Refute_Core.set_backend_diagnostics (fn () => [])
+                           (report (handover_reason name)))) ()
+                  | _ =>
+                      Thread_Attributes.uninterruptible
+                        (fn _ => fn () => report_held ()) ()
               val close_result = bounded_close (#close compiled)
+              fun handed_over name passed =
+                (Refute_Core.Private.say 2
+                   ("Refute substrate selection: " ^ handover_reason name ^
+                    "\n");
+                 Exn.release close_result;
+                 report (handover_reason name)
+                   (strategy_run_body (skip @ passed) strategy config
+                      instances))
             in
-              case body_result of
-                  Exn.Exn error =>
+              case (body_result, hand_over) of
+                  (Exn.Exn (Refute_Eval.HandOver name), SOME passed) =>
+                    handed_over name passed
+                | (Exn.Exn error, _) =>
                     (ignore close_result; Exn.reraise error)
                   (* Surface a close failure even on a successful search,
                      then hand back the search's own outcome. *)
-                | Exn.Res _ =>
+                | (Exn.Res _, _) =>
                     (Exn.release close_result; Exn.release body_result)
             end
     end
 
   fun strategy_run strategy config instances =
-    Refute_Core.with_search_context config
-      (strategy_run_body strategy config) instances
+    Refute_Core.with_search_context config (strategy_name strategy)
+      (strategy_run_body [] strategy config) instances
 
   val exhaustive_backend : Refute_Core.backend =
     { name = "exhaustive",

@@ -33,6 +33,7 @@ datatype replay_hole_display =
   | DisplayIrrelevant
   | DisplayUnrepresented
   | DisplayFunctionFallback
+  | DisplayAtom of term
 
 datatype replay_hole_origin =
     AnyRepresentation
@@ -42,6 +43,7 @@ datatype replay_hole_origin =
   | PartialSetMembership
   | UnrepresentedSetElement
   | FunctionDefault
+  | AbstractAtom
 
 type replay_hole =
   {id : int,
@@ -49,7 +51,7 @@ type replay_hole =
    display : replay_hole_display,
    origin : replay_hole_origin}
 
-type replay_sidecar = {holes : replay_hole list}
+type replay_sidecar = {holes : replay_hole list, completed : bool}
 
 type reconstruction =
   {bindings : (term * term) list,
@@ -180,6 +182,17 @@ fun register_term_postprocessor pattern postprocessor =
   Refute_Session.publish term_postprocessors
     (insert_postprocessor pattern postprocessor)
 
+fun rebuild_bottom_up f candidate =
+  f (if Term.is_abs candidate then
+       let val (variable, body) = Term.dest_abs candidate
+       in Term.mk_abs (variable, rebuild_bottom_up f body) end
+     else
+       case Lib.total Term.dest_comb candidate of
+           SOME (function, argument) =>
+             Term.mk_comb (rebuild_bottom_up f function,
+                           rebuild_bottom_up f argument)
+         | NONE => candidate)
+
 fun postprocess_term (snapshot : term_postprocessor_snapshot) term =
   let
     (* One entry per distinct type: [composed_postprocessor] runs a
@@ -199,16 +212,7 @@ fun postprocess_term (snapshot : term_postprocessor_snapshot) term =
       case postprocessor_for (Term.type_of candidate) of
           SOME postprocessor => postprocessor candidate
         | NONE => candidate
-    fun descend candidate =
-      apply
-        (if Term.is_abs candidate then
-           let val (variable, body) = Term.dest_abs candidate
-           in Term.mk_abs (variable, descend body) end
-         else
-           case Lib.total Term.dest_comb candidate of
-               SOME (function, argument) =>
-                 Term.mk_comb (descend function, descend argument)
-             | NONE => candidate)
+    val descend = rebuild_bottom_up apply
     (* A fast path only: Refute.sml registers built-in entries at load. *)
     val nothing_registered = null (#entries (#registry snapshot))
   in
@@ -246,9 +250,6 @@ fun register_frac_replay recover =
   Refute_Session.publish frac_replay (fn _ => recover)
 
 fun recover_frac_binding binding = Refute_Session.read frac_replay binding
-
-fun qualifying_frac_binding binding =
-  Option.isSome (recover_frac_binding binding)
 
 (* Shared by every Frac-carrier registration.  Only the classification can
    fail, and it changes nothing when it does; the display registration
@@ -311,7 +312,7 @@ fun set_replay_hole_origin ({replay_holes, ...} : context) variable origin =
     val {next, holes} = !replay_holes
     fun update (hole as
           {id, variable = candidate, display, origin = old} : replay_hole) =
-      if Term.aconv candidate variable then
+      if Term.aconv candidate variable andalso old <> AbstractAtom then
         {id = id, variable = candidate, display = display, origin = origin}
       else
         hole
@@ -360,7 +361,7 @@ fun atom_number (pool : atom_pool) ty atom =
           end
   end
 
-fun atom_term ({atoms, atom_avoids, pool, ...} : context) ty atom =
+fun atom_term (context as {atoms, atom_avoids, pool, ...} : context) ty atom =
   let
     val number = atom_number pool ty atom
     val {terms, used, ...} = !pool
@@ -387,26 +388,47 @@ fun atom_term ({atoms, atom_avoids, pool, ...} : context) ty atom =
             val avoids = Term.mk_var ("?", ty) :: atom_avoids @
               Option.getOpt (Redblackmap.peek (used, ty), [])
             val assigned = Term.variant avoids requested
+            (* An atom of a type the scope left abstract is an unspecified
+               part of the model, so replay keeps the values that mention
+               it.  Type variables' atoms become [rf_k] constructors in
+               [certification_copy] instead.  The hole has the
+               reconstructed type, like the other holes. *)
+            val value =
+              if Type.is_vartype ty then assigned
+              else
+                let val shown_ty = MFH.uniterize_unarize_unbox_etc_type ty
+                in
+                  fresh_replay_hole context
+                    (DisplayAtom (Term.mk_var
+                       (#1 (Term.dest_var assigned), shown_ty)))
+                    AbstractAtom shown_ty
+                end
             val _ = pool :=
               {counts = #counts (!pool), numbers = #numbers (!pool),
-               terms = Redblackmap.insert (terms, key, assigned),
+               terms = Redblackmap.insert (terms, key, value),
                used = Redblackmap.insert
                  (used, ty, assigned :: Option.getOpt
                    (Redblackmap.peek (used, ty), []))}
           in
-            assigned
+            value
           end
   end
 
 (* Schwartzian transform: one pretty-printer call per element instead of
    two per comparison.  Listsort.sort is not stable, so the original
    position is carried along as a tie-break; that reproduces exactly the
-   order of the insertion sort this replaces. *)
-fun sort_terms pairs =
+   order of the insertion sort this replaces.  Atom holes sort by the
+   atom names they display. *)
+fun sort_terms ({replay_holes, ...} : context) pairs =
   let
+    val shown = Term.subst (List.mapPartial
+      (fn ({variable, display = DisplayAtom atom, ...} : replay_hole) =>
+            SOME {redex = variable, residue = atom}
+        | _ => NONE) (#holes (!replay_holes)))
     fun tag _ [] = []
       | tag index ((pair as (term, _)) :: rest) =
-          (Parse.term_to_string term, index, pair) :: tag (index + 1) rest
+          (Parse.term_to_string (shown term), index, pair) ::
+            tag (index + 1) rest
     fun compare ((left_key, left_index, _), (right_key, right_index, _)) =
       case String.compare (left_key, right_key) of
           EQUAL => Int.compare (left_index, right_index)
@@ -418,7 +440,8 @@ fun sort_terms pairs =
 fun make_fun (context as {scope, ...} : context) actual_domain_ty
       display_domain_ty display_range_ty pairs =
   let
-    val complete = MFS.is_complete_type (#data_types scope) false
+    (* completeness is of the scope *)
+    val complete = MFS.is_complete_type scope false
       actual_domain_ty
     val origin =
       if complete then FunctionDefault else IncompleteFunctionFallback
@@ -434,7 +457,7 @@ fun make_fun (context as {scope, ...} : context) actual_domain_ty
   in
     List.foldl (fn ((point, value), result) =>
       Util.update_term point value result)
-      base (sort_terms pairs)
+      base (sort_terms context pairs)
   end
 
 fun make_set (context as {scope, ...} : context) maybe_opt actual_element_ty
@@ -446,8 +469,9 @@ fun make_set (context as {scope, ...} : context) maybe_opt actual_element_ty
       (fn (_, value) =>
         not (Term.aconv value boolSyntax.T) andalso
         not (Term.aconv value boolSyntax.F)) pairs
+    (* completeness is of the scope *)
     val incomplete =
-      not (MFS.is_complete_type (#data_types scope) false actual_element_ty)
+      not (MFS.is_complete_type scope false actual_element_ty)
     val elements =
       if maybe_opt andalso incomplete then
         present @ [fresh_replay_hole context DisplayUnrepresented
@@ -653,22 +677,49 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
               intSyntax.term_of_int
                 (Arbint.fromInt (MFP.int_for_atom (card, 0) atom))
             else if MFH.is_word_type ty then
-              (* Atom [j] of a word carrier denotes [n2w j], which prints in
-                 the surface literal form. *)
-              wordsSyntax.mk_n2w
-                (numSyntax.term_of_int atom, wordsSyntax.dest_word_type ty)
+              (* Atom [j] of an exact word carrier denotes [n2w j], which
+                 prints in the surface literal form.
+                 Atom [j] of a fragment carrier
+                 denotes the [j]th value of its list. *)
+              let
+                val value =
+                  case MFS.word_values scope ty of
+                      SOME values => List.nth (values, atom)
+                    | NONE => IntInf.fromInt atom
+              in
+                wordsSyntax.mk_n2w
+                  (numSyntax.mk_numeral (Arbnum.fromString
+                     (IntInf.toString value)),
+                   wordsSyntax.dest_word_type ty)
+              end
             else if MFH.is_char_type ty then
-              (* Atom [j] denotes [CHR j], which the printer renders as the
-                 character literal. *)
-              stringSyntax.mk_chr (numSyntax.term_of_int atom)
+              (* Atom [j] of an exact carrier denotes [CHR j], which the
+                 printer renders as the character literal.
+                 Atom [j] of a fragment carrier
+                 denotes the [j]th value of its list. *)
+              stringSyntax.mk_chr
+                (numSyntax.mk_numeral (Arbnum.fromString
+                   (IntInf.toString
+                      (case MFS.word_values scope ty of
+                           SOME values => List.nth (values, atom)
+                         | NONE => IntInf.fromInt atom))))
             else
-              case MFS.data_type_spec data_types ty of
-                  SOME spec =>
-                    if #deep spec andalso not (null (#constrs spec)) then
-                      term_for_data_type seen spec atom
-                    else
-                      atom_term context ty atom
-                | NONE => atom_term context ty atom
+              let
+                (* A box that no selector reads has no value in the model:
+                   it is a hole the replay fills, not an opaque atom. *)
+                fun shallow () =
+                  if MFH.is_funbox_type ty orelse MFH.is_pairbox_type ty then
+                    fresh_replay_hole context DisplayUnknown AnyRepresentation
+                      (MFH.uniterize_unarize_unbox_etc_type ty)
+                  else atom_term context ty atom
+              in
+                case MFS.data_type_spec data_types ty of
+                    SOME spec =>
+                      if #deep spec andalso not (null (#constrs spec)) then
+                        term_for_data_type seen spec atom
+                      else shallow ()
+                  | NONE => shallow ()
+              end
 
     and term_for_data_type seen (spec : MFS.data_type_spec) atom =
       let
@@ -760,13 +811,19 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
               List.foldl rebuild ([], flat_values) argument_tys
             val _ = if null remaining then () else
               raise err "term_for_data_type" "unused selector values"
+            val arguments = map MFH.unarize_unbox_etc_term (rev arguments)
             (* Nested bitwords are already decoded to num or int.  Undoing
                that decoding on the constructor's own type is what lets a
-               binarized Abs be a registered constant again. *)
-            val value = Term.list_mk_comb
-              (MFH.restore_retyped_constant
-                 (MFH.unarize_unbox_etc_term constructor),
-               map MFH.unarize_unbox_etc_term (rev arguments))
+               binarized Abs be a registered constant again.
+               A box constructor has no unboxed
+               type of its own, so its atom decodes to the value it boxes. *)
+            val value =
+              case MFH.unbox_application (constructor, arguments) of
+                  SOME unboxed => unboxed
+                | NONE => Term.list_mk_comb
+                    (MFH.restore_retyped_constant
+                       (MFH.unarize_unbox_etc_term constructor),
+                     arguments)
           in
             if co andalso Term.free_in cycle value then safe_the value
             else value
@@ -1235,63 +1292,74 @@ fun make_display_fun domain_ty marker pairs =
     (combinSyntax.mk_K_1 (marker, domain_ty)) pairs
 
 (* fmap's synthetic rep is [key -> range option], so an [abs_fmap' f] atom
-   renders as an FUPDATE chain.  Only a [NONE] or [MFN.irrelevant_marker]
-   base and literal [NONE]/[SOME v] points are rendered; anything else is
-   declined, never guessed.  Dropping a [NONE] point is sound only if no
-   later point re-adds its key, so a duplicate key also declines; as in
-   [dedup_update_chain], keys carrying a display marker never collide.
-   Points keep [dest_display_fun]'s innermost-first order, so the
-   outermost update still wins. *)
-fun has_duplicate_key pairs =
-  let
-    val seen = Util.aconv_member
-  in
-    #1 (List.foldl
-      (fn ((key, _), (dup, prior)) =>
-         if MFN.contains_display_marker key then (dup, prior)
-         else (dup orelse seen key prior, key :: prior))
-      (false, []) pairs)
-  end
+   becomes an FUPDATE chain.  Only an [empty_base] and literal [NONE]/
+   [SOME v] points are rebuilt; anything else is declined, never guessed.
+   Dropping a [NONE] point is sound only if no later point re-adds its
+   key, so a duplicate key also declines; as in [dedup_update_chain],
+   keys with an [unspecified] part never collide.  The outermost update
+   still wins.  The display and the certification view differ only in
+   what an empty base and an unspecified key are. *)
+fun has_duplicate_key unspecified pairs =
+  #1 (List.foldl
+    (fn ((key, _), (dup, prior)) =>
+       if unspecified key then (dup, prior)
+       else (dup orelse Util.aconv_member key prior, key :: prior))
+    (false, []) pairs)
 
-fun fmap_atom_to_chain term =
+fun fmap_chain {empty_base, unspecified} term =
   (case HolKernel.strip_comb term of
       (constructor, [rep]) =>
         if MFH.raw_constructor_name constructor = "refute$abs_fmap'" then
-          (case Lib.total dest_display_fun rep of
-               SOME (marker, pairs) =>
-                 if Lib.can optionSyntax.dest_none marker orelse
-                    MFN.is_irrelevant_marker marker
-                 then
-                   let
-                     val (key_ty, option_ty) = Type.dom_rng (Term.type_of rep)
-                     val range_ty = optionSyntax.dest_option option_ty
-                     fun classify value =
-                       if Lib.can optionSyntax.dest_none value then SOME NONE
-                       else
-                         Option.map SOME (Lib.total optionSyntax.dest_some
-                           value)
-                     val classified =
-                       map (fn (key, value) => (key, classify value)) pairs
-                   in
-                     if has_duplicate_key pairs then term
-                     else if List.all (isSome o #2) classified then
-                       let
-                         fun binding (key, SOME (SOME v)) =
-                               SOME (pairSyntax.mk_pair (key, v))
-                           | binding (_, _) = NONE
-                         val bindings = List.mapPartial binding classified
-                       in
-                         finite_mapSyntax.list_mk_fupdate
-                           (finite_mapSyntax.mk_fempty (key_ty, range_ty),
-                            bindings)
-                       end
-                     else term
-                   end
-                 else term
-             | NONE => term)
+          let
+            val (updates, base) = combinSyntax.strip_update rep
+            val pairs = rev updates
+            val (key_ty, option_ty) = Type.dom_rng (Term.type_of rep)
+            val range_ty = optionSyntax.dest_option option_ty
+            fun classify value =
+              if Lib.can optionSyntax.dest_none value then SOME NONE
+              else Option.map SOME (Lib.total optionSyntax.dest_some value)
+            val classified =
+              map (fn (key, value) => (key, classify value)) pairs
+            fun binding (key, SOME (SOME v)) =
+                  SOME (pairSyntax.mk_pair (key, v))
+              | binding _ = NONE
+          in
+            if not (empty_base base) orelse
+               has_duplicate_key unspecified pairs orelse
+               not (List.all (isSome o #2) classified)
+            then term
+            else
+              finite_mapSyntax.list_mk_fupdate
+                (finite_mapSyntax.mk_fempty (key_ty, range_ty),
+                 List.mapPartial binding classified)
+          end
         else term
     | _ => term)
   handle HOL_ERR _ => term
+
+fun is_none_K base =
+  combinSyntax.is_K_1 base andalso
+  Lib.can optionSyntax.dest_none (combinSyntax.dest_K_1 base)
+
+val fmap_atom_to_chain = fmap_chain
+  {empty_base = fn base =>
+     is_none_K base orelse
+     (combinSyntax.is_K_1 base andalso
+      MFN.is_irrelevant_marker (combinSyntax.dest_K_1 base)),
+   unspecified = MFN.contains_display_marker}
+
+(* The certification view's finite maps, as literals the evaluator
+   computes with.  A rep's unspecified base, a function hole, is completed
+   with [NONE], the one completion that keeps the map finite; as with a
+   chosen hole, a wrong choice only leaves the model uncertified. *)
+val private_fmap_literals = rebuild_bottom_up (fmap_chain
+  {empty_base = fn base => MFN.is_replay_hole base orelse is_none_K base,
+   unspecified = fn key =>
+     List.exists MFN.is_replay_hole (Term.free_vars key)})
+
+fun has_literal_values ty =
+  not (MFH.is_codatatype ty orelse MFH.is_quot_type ty orelse
+       (MFH.is_typedef ty andalso not (finite_mapSyntax.is_fmap_ty ty)))
 
 (* fmap's typedef (synthetic_fmap_typedef, Refute_ModelFinder_HOL.sml)
    is itself unconditional, valid at every instance, so unlike the frac
@@ -1647,6 +1715,7 @@ fun render_replay_holes holes term =
       | marker DisplayIrrelevant ty = MFN.irrelevant_marker ty
       | marker DisplayUnrepresented ty =
           MFN.unrepresented_marker_ascii ty
+      | marker (DisplayAtom atom) _ = atom
       | marker DisplayFunctionFallback _ =
           raise err "render_replay_holes" "function hole used as scalar"
 
@@ -1699,14 +1768,27 @@ fun reconstruction_terms
   List.concat (map (fn (left, _, right) => [left, right]) consts) @
   List.concat (map #2 types)
 
-fun sidecar_for holes reconstruction : replay_sidecar =
+fun sidecar_for holes (unconverted : reconstruction)
+      (reconstruction : reconstruction) : replay_sidecar =
   let
-    val frees = Refute_Util.distinct_terms
-      (List.concat (map Term.free_vars_lr
-        (reconstruction_terms reconstruction)))
+    fun occurring terms =
+      let
+        val frees = Refute_Util.distinct_terms
+          (List.concat (map Term.free_vars_lr terms))
+      in
+        List.filter (fn ({variable, ...} : replay_hole) =>
+          Util.aconv_member variable frees) holes
+      end
+    (* A function's base on a domain the scope covers is never looked up,
+       so removing it completes nothing. *)
+    fun completable ({bindings, ...} : reconstruction) =
+      length (List.filter (fn ({origin, ...} : replay_hole) =>
+          origin <> FunctionDefault)
+        (occurring (List.concat
+          (map (fn (left, right) => [left, right]) bindings))))
   in
-    {holes = List.filter (fn ({variable, ...} : replay_hole) =>
-       Util.aconv_member variable frees) holes}
+    {holes = occurring (reconstruction_terms reconstruction),
+     completed = completable unconverted > completable reconstruction}
   end
 
 fun reconstruct_both
@@ -1926,9 +2008,17 @@ fun reconstruct_both
       (left, operator, postprocess_term postprocessors value)
     fun process_type (ty, values, complete) =
       (ty, map (postprocess_term postprocessors) values, complete)
-    val certification = result cert_bindings cert_evals cert_skolems
-      cert_consts cert_types
-    val sidecar = sidecar_for (current_holes ()) certification
+    val literal = private_fmap_literals
+    fun literal_pair (key, value) = (key, literal value)
+    val certification = result (map literal_pair cert_bindings)
+      (map literal_pair cert_evals) (map literal_pair cert_skolems)
+      (map (fn (left, operator, value) => (left, operator, literal value))
+         cert_consts)
+      (map (fn (ty, values, complete) => (ty, map literal values, complete))
+         cert_types)
+    val sidecar = sidecar_for (current_holes ())
+      (result cert_bindings cert_evals cert_skolems cert_consts cert_types)
+      certification
   in
     {raw = result raw_bindings raw_evals raw_skolems raw_consts raw_types,
      certification = certification,
@@ -1938,7 +2028,8 @@ fun reconstruct_both
        (map process_skolem display_skolems)
        (map process_const display_consts)
        (map process_type raw_types),
-     replay_hints = rev replay_hints,
+     replay_hints = map (fn {value, provenance} =>
+       {value = literal value, provenance = provenance}) (rev replay_hints),
      replay_sidecar = sidecar,
      postprocessors = postprocessors}
   end
@@ -1977,7 +2068,7 @@ fun display_counterexample postprocessors
      model = SOME (model_report reconstructed), stats = #stats cex}
   end
 
-fun valid_replay_sidecar ({holes} : replay_sidecar) =
+fun valid_replay_sidecar ({holes, ...} : replay_sidecar) =
   let
     fun distinct eq values =
       let
@@ -1998,11 +2089,10 @@ fun valid_replay_sidecar ({holes} : replay_sidecar) =
     distinct (fn left => fn right => Term.aconv left right) variables
   end
 
-(* A qualifying Frac binding is dropped, not authorized: replay does not
-   need it in [env], since [closure_of] still quantifies the variable and
-   [certification_copy] separately offers the recovered literal as a
-   hint.  This keeps "every free variable of an env value is a declared
-   hole" true of the returned list without widening it. *)
+(* A binding with a free variable that is not a declared hole is dropped,
+   not authorized: replay does not need it in [env], since [closure_of]
+   still quantifies the variable, and a recovered Frac binding's literal is
+   offered as a hint by [certification_copy]. *)
 (* Every free variable of [value] is one of the declared holes.  Both
    the raw bindings and the type-substituted copies below are gated on
    exactly this, so it is stated once. *)
@@ -2010,19 +2100,11 @@ fun bound_by declared value =
   List.all (fn free => Util.aconv_member free declared)
     (Term.free_vars_lr value)
 
-fun certification_env_with_holes (sidecar as {holes}) bindings =
-  let
-    val declared = map #variable holes
-    val authorized = bound_by declared
-    fun keep [] = SOME []
-      | keep (binding :: rest) =
-          if authorized (#2 binding) then
-            Option.map (fn kept => binding :: kept) (keep rest)
-          else if qualifying_frac_binding binding then keep rest
-          else NONE
-  in
-    if valid_replay_sidecar sidecar then keep bindings else NONE
-  end
+fun certification_env_with_holes (sidecar as {holes, ...} : replay_sidecar)
+      bindings =
+  if valid_replay_sidecar sidecar then
+    SOME (List.filter (bound_by (map #variable holes) o #2) bindings)
+  else NONE
 
 fun rf_constructor card serial =
   Term.prim_mk_const
@@ -2030,7 +2112,7 @@ fun rf_constructor card serial =
        Int.toString serial}
 
 (* [frac_terms] derives the untrusted real-literal candidates
-   [qualifying_frac_binding] recovers from [bindings]; folded into the same
+   [recover_frac_binding] recovers from [bindings]; folded into the same
    [replay_candidate_limit] budget as [replay_hints]/[type_values], so it
    must be computed before that budget is split. *)
 fun frac_terms bindings =
@@ -2051,10 +2133,11 @@ fun certification_hint_inputs types replay_hints frac_hints =
 (* Certification is deliberately performed on a private, monomorphic copy.
    A native goal type variable with scope cardinality k is transported to
    the static rf_k enum and its displayed fake atoms are transported to the
-   corresponding constructors.  The reconstructed model itself remains
+   corresponding constructors; one the scope gives no cardinality goes to
+   as many as the model has atoms of it.  The reconstructed model remains
    polymorphic, so none of these rf terms escape into model display. *)
 fun certification_copy scope types original eval_terms bindings replay_hints
-      (sidecar as {holes}) =
+      (sidecar as {holes, ...} : replay_sidecar) =
   let
     val (replay_hints, frac_hints, type_values) =
       certification_hint_inputs types replay_hints (frac_terms bindings)
@@ -2070,6 +2153,13 @@ fun certification_copy scope types original eval_terms bindings replay_hints
           SOME assignments =>
             AList.lookup (Lib.uncurry Util.same_type) assignments ty
         | NONE => NONE
+    val bound_vars = Term.free_varsl (map #1 bindings)
+    fun unscoped_atoms tyvar =
+      List.filter (fn v =>
+        Util.same_type (Term.type_of v) tyvar andalso
+        not (MFN.is_replay_hole v) andalso
+        not (Util.aconv_member v bound_vars))
+        (Term.free_varsl copied_terms)
     fun collect [] = SOME []
       | collect (tyvar :: rest) =
           (case (scope_card tyvar, collect rest) of
@@ -2077,6 +2167,10 @@ fun certification_copy scope types original eval_terms bindings replay_hints
                  if card >= 1 andalso card <= 6 then
                    SOME ((tyvar, card) :: rows)
                  else NONE
+             | (NONE, SOME rows) =>
+                 let val card = Int.max (1, length (unscoped_atoms tyvar))
+                 in if card <= 6 then SOME ((tyvar, card) :: rows) else NONE
+                 end
              | _ => NONE)
     fun optional_values copy declared values =
       List.mapPartial (fn value =>
@@ -2086,7 +2180,7 @@ fun certification_copy scope types original eval_terms bindings replay_hints
            | NONE => NONE)) values
     fun copy_provenance copy_type provenance =
       Option.map (Refute_Skolem.map_types copy_type) provenance
-    (* [frac_hints] terms are already closed ([qualifying_frac_binding]
+    (* [frac_hints] terms are already closed ([recover_frac_binding]
        requires no free variables) and already budget-capped by
        [certification_hint_inputs], so unlike [copied_hints]/[copied_types]
        they need neither a [copy]/[declared] check nor [copy_type]. *)
@@ -2112,6 +2206,10 @@ fun certification_copy scope types original eval_terms bindings replay_hints
           {term = value,
            source = Refute_Cert_Model.TypeValue,
            provenance = NONE}) (optional_values copy declared type_values)
+        val dropped =
+          length bindings - length env +
+          length replay_hints - length copied_hints +
+          length type_values - length copied_types
         fun already_seen term accumulated =
           Util.aconv_member term initial orelse
           List.exists (fn
@@ -2127,7 +2225,7 @@ fun certification_copy scope types original eval_terms bindings replay_hints
       in
         SOME
           {original = copied_original, eval_terms = copied_evals,
-           env = env, hints = hints, holes = declared}
+           env = env, hints = hints, holes = declared, dropped = dropped}
       end
     fun control_has_hole tm = List.exists (fn ({variable, ...} : replay_hole) =>
       Term.free_in variable tm) holes
@@ -2150,16 +2248,17 @@ fun certification_copy scope types original eval_terms bindings replay_hints
             let
               val theta = map (fn (tyvar, card) =>
                 {redex = tyvar, residue = Refute_Util.rf_type card}) rows
+              fun images card atoms =
+                ListPair.zip (atoms, map (rf_constructor card)
+                  (Portable.upto 1 card))
               fun atom_substitutions (tyvar, card) =
-                case List.find (fn (other, _, _) =>
-                    Util.same_type tyvar other) types of
-                    SOME (_, atoms, _) =>
-                      if length atoms = card then
-                        SOME (ListPair.mapEq (fn (atom, index) =>
-                          (atom, rf_constructor card index))
-                          (atoms, Portable.upto 1 card))
+                case (scope_card tyvar, List.find (fn (other, _, _) =>
+                    Util.same_type tyvar other) types) of
+                    (NONE, _) => SOME (images card (unscoped_atoms tyvar))
+                  | (SOME _, SOME (_, atoms, _)) =>
+                      if length atoms = card then SOME (images card atoms)
                       else NONE
-                  | NONE => NONE
+                  | (SOME _, NONE) => NONE
               fun collect_atoms [] = SOME []
                 | collect_atoms (row :: rest) =
                     (case (atom_substitutions row, collect_atoms rest) of
@@ -2203,7 +2302,9 @@ fun certification_copy scope types original eval_terms bindings replay_hints
                         ({id, variable, display, origin} : replay_hole) =>
                           {id = id, variable = copy_value variable,
                            display = display, origin = origin}) holes
-                      val copied_sidecar = {holes = copied_holes}
+                      val copied_sidecar =
+                        {holes = copied_holes,
+                         completed = #completed sidecar}
                     in
                       case certification_env_with_holes copied_sidecar env of
                           SOME filtered_env =>
@@ -2250,15 +2351,22 @@ fun certify {executable, original, eval_terms,
     val model = SOME (model_report reconstructed)
     val base = replace_cex cex (fallback_certainty sound genuine reasons)
       bindings evals NONE model
+    (* A replay deadline that has passed keeps the
+       model uncertified at once: copying the problem and instantiating the
+       model into it first took seconds on a large one, past the call's own
+       deadline. *)
+    val expired = case deadline of
+        SOME limit => Time.>= (Time.now (), limit)
+      | NONE => false
   in
-    case if executable andalso codatatypes_ok andalso
+    case if not expired andalso executable andalso codatatypes_ok andalso
             private_codatatypes_ok then
            certification_copy (#scope cex) private_types original eval_terms
              private_bindings replay_hints replay_sidecar
          else NONE of
         NONE => Keep base
       | SOME {original = cert_original, eval_terms = cert_evals,
-              env, hints, holes} =>
+              env, hints, holes, dropped} =>
           let
             val (replay, replay_diagnostics) =
               Refute_Cert_Model.certify_portfolio_detailed_rich
@@ -2266,6 +2374,16 @@ fun certify {executable, original, eval_terms,
                  holes = holes,
                  policy = Refute_Cert_Model.default_policy 10000,
                  deadline = deadline}
+            (* A value the certification view chose itself (a finite map's
+               unspecified base) may be what made the goal true. *)
+            val replay =
+              case replay of
+                  Refute_Cert_Model.DiscardedByWholeFormulaEval =>
+                    if #completed replay_sidecar then
+                      Refute_Cert_Model.NoCertificate
+                        "chosen completion evaluated true"
+                    else replay
+                | _ => replay
             fun trace_candidates () =
               let
                 val candidates = #candidate_trace replay_diagnostics
@@ -2288,9 +2406,10 @@ fun certify {executable, original, eval_terms,
                    ("function-point", UnknownFunctionPoint),
                    ("set-membership", PartialSetMembership),
                    ("set-unrepresented", UnrepresentedSetElement),
-                   ("function-default", FunctionDefault)]
-                (* One pass over the holes for all seven origins: the list
-                   is walked once and each hole bumps its own tally. *)
+                   ("function-default", FunctionDefault),
+                   ("abstract-atom", AbstractAtom)]
+                (* One pass over the holes for all origins: the list is
+                   walked once and each hole bumps its own tally. *)
                 val tallies = map (fn (label, origin) =>
                   (label, origin, ref 0)) origins
                 val _ = List.app (fn ({origin, ...} : replay_hole) =>
@@ -2307,7 +2426,9 @@ fun certify {executable, original, eval_terms,
                    ", completions=" ^
                    Int.toString (#completion_attempts replay_diagnostics) ^
                    ", holes={" ^
-                   String.concatWith ", " (map row tallies) ^ "}")
+                   String.concatWith ", " (map row tallies) ^ "}" ^
+                   ", dropped=" ^ Int.toString dropped ^
+                   ", completed=" ^ Bool.toString (#completed replay_sidecar))
               end
             val _ = if Refute_Core.Private.enabled 2 then trace_attempts ()
               else ()

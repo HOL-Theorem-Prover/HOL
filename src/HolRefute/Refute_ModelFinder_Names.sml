@@ -6,6 +6,7 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
   val name_sep = "$"
 
   val numeral_prefix = reserved_prefix ^ "num" ^ name_sep
+  val oversized_prefix = reserved_prefix ^ "oversized" ^ name_sep
   val sel_prefix = reserved_prefix ^ "sel"
   val discr_prefix = reserved_prefix ^ "is" ^ name_sep
   val lfp_iterator_prefix = reserved_prefix ^ "lfpit" ^ name_sep
@@ -22,6 +23,7 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
   val special_prefix = reserved_prefix ^ "sp"
   val bound_var_prefix = reserved_prefix ^ "b"
   val cong_var_prefix = reserved_prefix ^ "c"
+  val atom_var_prefix = reserved_prefix ^ "atom"
   val uncurry_prefix = reserved_prefix ^ "unc"
   val eval_prefix = reserved_prefix ^ "eval"
   val replay_hole_prefix = reserved_prefix ^ "replay_hole" ^ name_sep
@@ -134,6 +136,13 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
 
   fun is_cong_var_name name = is_indexed_var_name cong_var_prefix name
 
+  (* The primes of [Term.variant] keep the mark: passes rename a binder
+     with it, and never make a new one from another binder's name. *)
+  fun is_atom_var_name name =
+    is_indexed_var_name atom_var_prefix
+      (Substring.string (Substring.dropr (fn c => c = #"'")
+         (Substring.full name)))
+
   fun sel_no_from_name name =
     if String.isPrefix discr_prefix name then
       ~1
@@ -160,6 +169,11 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
 
   fun mk_numeral value ty =
     mk_reserved_var (numeral_prefix ^ Int.toString value) ty
+
+  (* A numeral beyond ML's [int]; the name carries
+     the value, so two different ones are never the same variable. *)
+  fun mk_oversized digits ty =
+    mk_reserved_var (oversized_prefix ^ digits) ty
 
   fun mk_discriminator constructor ty =
     mk_reserved_var (discr_prefix ^ constructor) ty
@@ -229,6 +243,9 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
   fun mk_bound_var index ty =
     if index < 0 then raise err "mk_bound_var" "negative bound index"
     else mk_reserved_var (bound_var_name index) ty
+
+  fun mk_atom_var index ty =
+    mk_reserved_var (atom_var_prefix ^ Int.toString index ^ name_sep) ty
 
   fun mk_cong_var index ty =
     if index < 0 then raise err "mk_cong_var" "negative congruence index"
@@ -328,6 +345,21 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
 
   fun is_reserved_name name = String.isPrefix reserved_prefix name
 
+  (* The binders that preprocessing makes after the
+     boxing pass (the lambdas of a coercion, the variables of an extensional
+     equation) are named with [generated_binder_prefix], which is not a
+     reserved name, so that a binder that comes from the goal or a
+     definition can be told from one preprocessing made.  Binders of
+     reserved names are generated too. *)
+  val generated_binder_prefix = "generated_"
+
+  fun mk_generated_binder name ty =
+    Term.mk_var (generated_binder_prefix ^ name, ty)
+
+  fun is_generated_binder_name name =
+    is_reserved_name name orelse
+    String.isPrefix generated_binder_prefix name
+
   fun reserved_frees term =
     List.filter (is_reserved_name o variable_name)
       (Term.free_vars_lr term)
@@ -342,19 +374,37 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
   fun reserved_type_variables term =
     List.filter is_reserved_type_variable (Term.type_vars_in_term term)
 
-  fun assert_user_goal term =
+  (* A subterm the model finder reads relative to its scope, not by its
+     HOL meaning: a reserved variable, free or bound, or one of the
+     markers [is_unknown], [definite] and [sound_definite]. *)
+  fun marker term =
     case reserved_variables term of
-        variable :: _ =>
-          raise err "assert_user_goal"
-            ("reserved variable in user goal: " ^
-             variable_name variable)
-      | [] =>
-          (case reserved_type_variables term of
-               ty :: _ =>
-                 raise err "assert_user_goal"
-                   ("reserved type variable in user goal: " ^
-                    Type.dest_vartype ty)
-             | [] => ())
+        variable :: _ => SOME variable
+      | [] => Lib.total (HolKernel.find_term (fn candidate =>
+                Term.is_const candidate andalso
+                let val {Thy, Name, ...} = Term.dest_thy_const candidate
+                in
+                  Thy = "refute" andalso
+                  Lib.mem Name ["is_unknown", "definite", "sound_definite"]
+                end)) term
+
+  fun marker_name term =
+    if Term.is_var term then variable_name term
+    else #Name (Term.dest_thy_const term)
+
+  fun assert_user_goal term =
+    (Option.app (fn found =>
+       raise err "assert_user_goal"
+         ((if Term.is_var found then "reserved variable in user goal: "
+           else "scope-relative marker in user goal: ") ^
+          marker_name found))
+       (marker term);
+     case reserved_type_variables term of
+         ty :: _ =>
+           raise err "assert_user_goal"
+             ("reserved type variable in user goal: " ^
+              Type.dest_vartype ty)
+       | [] => ())
 
   fun theorem_terms theorem = Thm.concl theorem :: Thm.hyp theorem
 

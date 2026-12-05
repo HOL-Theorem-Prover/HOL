@@ -9,7 +9,13 @@ signature Refute_ModelFinder_HOL = sig
 
   type special_fun = (term * int list * term list) * term
 
-  type wf_cache = (term * (bool * bool)) list
+  (* The caches of one context are maps. *)
+  type wf_cache =
+    {entries : (term, int * (bool * bool)) Redblackmap.dict, next : int}
+
+  type special_funs =
+    {entries : special_fun list, count : int,
+     index : (term, ((int list * term list) * term) list) Redblackmap.dict}
 
   type iterator_info =
     {pred : term, preds : term list, arg_tys : hol_type list,
@@ -31,7 +37,7 @@ signature Refute_ModelFinder_HOL = sig
      cases : term list,
      derived : bool}
 
-  type fixpoint_cache = (kname * fixpoint_group option) list
+  type fixpoint_cache = fixpoint_group option KNametab.table
 
   type type_operator = {Thy : string, Tyop : string}
 
@@ -47,9 +53,28 @@ signature Refute_ModelFinder_HOL = sig
 
   type typedef_info =
     {ty : hol_type, rty : hol_type, abs : term, rep : term,
-     pred : term, inverse_axioms : term list, univ : bool}
+     pred : term, univ : bool}
 
   type frac_info = {tyop : type_operator, ersatz : ersatz list}
+
+  (* How often a definition was looked up in the
+     tables, how often a registry was enumerated and how often the
+     properties of a constant were searched for. *)
+  type lookup_counts =
+    {definitions : int ref, registry_scans : int ref,
+     equational_checks : int ref}
+
+  (* The questions the unfolding asks per constant occurrence; a context
+     answers them from tables built once, and a test can put others in its
+     cell. *)
+  type lookups =
+    {case_info : term -> (int * int) option,
+     whacked : term -> bool,
+     replacement : term -> term option,
+     ersatz_call : term -> term -> bool,
+     record_get : term -> int option,
+     record_update : term -> int option,
+     definition : term -> (bool * term * int) option}
 
   type mf_context =
     {max_bisim_depth : int,
@@ -87,16 +112,32 @@ signature Refute_ModelFinder_HOL = sig
         circular *)
      definition_successors : (term, term list) Redblackmap.dict ref,
      underdetermined : term list ref,
-     choice_guard_inserted : bool ref,
-     choice_empty_cache : (term * bool) list ref,
+     (* the user clauses in use from theorems refuteTheory does not ship:
+        refute_simp's and refute_psimp's *)
+     foreign_clauses : term list * term list,
+     (* the constants sent with no definition, specification or axiom
+        (Refute_ModelFinder_Preproc) *)
+     unsent_constants : term list ref,
+     (* the constants whose user clauses may not cover all their
+        arguments *)
+     uncovered_constants : KernelSig.kernelname list ref,
+     choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
      skolems : skolem_info list ref,
-     special_funs : special_fun list ref,
+     special_funs : special_funs ref,
      wf_cache : wf_cache ref,
-     constr_cache : (hol_type * term list) list ref}
+     constr_cache : (hol_type, term list) Redblackmap.dict ref,
+     (* the goal's word literals per width, and the operations
+        met as unknown values *)
+     word_literals : (hol_type * IntInf.int list) list ref,
+     unknown_ops : string list ref,
+     counts : lookup_counts,
+     lookups : lookups ref,
+     equational_memo : (term, unit) Redblackmap.dict ref}
 
   val const_key : term -> {Name : string, Thy : string}
+  val original_const_key : term -> {Name : string, Thy : string}
   val same_key : KernelSig.kernelname -> KernelSig.kernelname -> bool
   val add_simps : 'a list KNametab.table ref -> term -> 'a list -> unit
   val term_under_def : term -> term
@@ -123,6 +164,9 @@ signature Refute_ModelFinder_HOL = sig
   val is_exact_carrier_type : hol_type -> bool
   val is_char_literal : term -> bool
   val is_char_op_type : hol_type -> bool
+  (* width of a value-list carrier: a word's, 8 for char *)
+  val carrier_width : hol_type -> int option
+  val char_literal_code : term -> int option
   val order_consts : (KernelSig.kernelname * hol_type * bool) list
   val order_const_names : string list
   val word_built_in_consts : (KernelSig.kernelname * int) list
@@ -134,6 +178,9 @@ signature Refute_ModelFinder_HOL = sig
   val def_of_const : mf_context -> term -> term option
   val fixpoint_kind_of_rhs : term -> fixpoint_kind
   val all_nondefs_of : unit -> term list
+  (* The theory-wide tables are kept across calls;
+     how often they were built from the theory ancestry. *)
+  val ancestry_scans : int ref
   val is_poly_term : term -> bool
   val choice_spec_props_for_const : mf_context -> term -> term list
   val is_choice_spec_fun : mf_context -> term -> bool
@@ -148,6 +195,11 @@ signature Refute_ModelFinder_HOL = sig
      rules : term list,
      stem : string} option
   val is_raw_equational_fun : mf_context -> term -> bool
+  val raw_def_of_const_ext :
+    const_table * const_table -> term -> (bool * term) option
+  val indexed_lookups :
+    lookup_counts -> const_table * const_table ->
+    (kname * (int * int)) list -> term list -> ersatz list -> lookups
   val is_equational_fun : mf_context -> term -> bool
   val equational_fun_axioms : mf_context -> term -> term list
 
@@ -179,7 +231,7 @@ signature Refute_ModelFinder_HOL = sig
   val is_pair_type : hol_type -> bool
   val is_higher_order_type : hol_type -> bool
   val factor_types : hol_type -> hol_type list
-  val int_of_numeral : Arbint.int -> int
+  val int_of_numeral : Arbint.int -> int option
   val is_funbox_type : hol_type -> bool
   val is_pairbox_type : hol_type -> bool
   val is_fp_iterator_type : hol_type -> bool
@@ -196,15 +248,18 @@ signature Refute_ModelFinder_HOL = sig
   val unrolled_inductive_pred_const : mf_context -> bool -> term -> term
   val fixpoint_bound_const : mf_context -> bool -> term -> term
   val boxed_type_args : hol_type -> hol_type list
+  val unbox_type : hol_type -> hol_type
   val unarize_unbox_etc_type : hol_type -> hol_type
   val uniterize_unarize_unbox_etc_type : hol_type -> hol_type
   val type_matches_unboxed : hol_type * hol_type -> bool
 
   datatype box_position =
-      InConstr | InSel | InExpr | InPair | InFunLHS | InFunRHS1 | InFunRHS2
+      InConstr | InSel | InConstrArg | InExpr | InPair | InFunLHS |
+      InFunRHS1 | InFunRHS2
 
   val is_boolean_type : hol_type -> bool
   val is_integer_type : hol_type -> bool
+  val boxes_anything : mf_context -> bool
   val box_type : mf_context -> box_position -> hol_type -> hol_type
   val is_codatatype : hol_type -> bool
   val is_quot_type : hol_type -> bool
@@ -234,7 +289,8 @@ signature Refute_ModelFinder_HOL = sig
   val mate_of_rep_fun : term -> term
   val first_unregistered_typedef : term list -> hol_type option
   val unregistered_typedef_reason : term list -> string option
-  val is_record_get : term -> bool
+  val is_record_get : mf_context -> term -> bool
+  val tick : int ref -> unit
   val is_named_const : KernelSig.kernelname -> term -> bool
   val is_descr : term -> bool
   val numeral_value : term -> Arbint.int option
@@ -253,13 +309,39 @@ signature Refute_ModelFinder_HOL = sig
   val select_nth_constr_arg :
     mf_context -> term -> term -> int -> hol_type -> term
   val generated_selector_argument : term -> term -> term option
+  (* Sharing in the boxing pass: how often each
+     of its memos was asked (entries) and how often it had to compute
+     (distinct subterms). *)
+  type sharing_counts = {lookups : int ref, entered : int ref}
+  val box_counts : sharing_counts
+  val coerce_counts : sharing_counts
+  val eta_counts : sharing_counts
+  val binder_checked : int ref
+  val binder_unboxed : int ref
+  val strict_binder_check : bool ref
+  val unboxed_binders : term -> term list
+  val check_boxed_binders : term list -> unit
+  val reset_sharing_counts : unit -> unit
+  val sharing_summary : unit -> string
+  val tally : sharing_counts -> unit
+  val enter : sharing_counts -> unit
+  val with_sharing_memo : (unit -> 'a) -> 'a
   val eta_contract : term -> term
+  val constr_expand : mf_context -> hol_type -> term -> term
+  val boxed_constructor : mf_context -> hol_type -> term
   val coerce_term : mf_context -> hol_type -> hol_type -> term -> term
+  (* a box constructor applied to its arguments
+     as the value it boxes: [FunBox f] as [f], [PairBox a b] as [(a, b)] *)
+  val unbox_application : term * term list -> term option
   val unarize_unbox_etc_term : term -> term
   val optimized_quot_type_axioms : mf_context -> hol_type -> term list
   val optimized_typedef_axioms : hol_type -> term list
-  val optimized_inverse_axioms_for_rep_fun : term -> term list
   val codatatype_bisim_axioms : mf_context -> hol_type -> term list
+  (* A fact a problem uses that names a marker
+     (Refute_ModelFinder_Names.marker) declines the problem: NOT_SUPPORTED.
+     [use_registration] applies it to the theorems registering a type. *)
+  val use_fact : term -> unit
+  val use_registration : hol_type -> unit
   val assignment_lookup : (''a * 'b) list -> ''a -> 'b option
   val card_of_type : (hol_type * int) list -> hol_type -> int
   val bounded_card_of_type :
@@ -268,6 +350,11 @@ signature Refute_ModelFinder_HOL = sig
     mf_context -> hol_type list -> int -> int -> (hol_type * int) list ->
     hol_type -> int
   val typical_card_of_type : hol_type -> int
+  (* value-list carriers of words *)
+  val is_word_fragment : (hol_type * int) list -> hol_type -> bool
+  val set_word_literals : mf_context -> term list -> term list -> unit
+  val word_literals_of : mf_context -> hol_type -> IntInf.int list
+  val note_unknown_op : mf_context -> string -> unit
   val is_finite_type : mf_context -> hol_type -> bool
   val eta_expand : term -> int -> term
   val unfold_defs_in_term : mf_context -> term -> term

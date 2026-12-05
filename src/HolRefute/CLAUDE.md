@@ -54,12 +54,20 @@ repository.
 - The selftest exercises only the `Refute` signature and the shipped
   theories' ancestry: user-visible outcomes, messages, registrations, and
   what a descendant theory inherits.  Mechanism-level checks (internal
-  modules, counters, serializer goldens) do not belong there.  Two
-  exceptions, both flagged in the file's header:
-  `Refute_ModelFinder_Model.lookup_term_postprocessor`, a registry entry
-  point kept out of the signature for want of a user; and
+  modules, counters, serializer goldens) do not belong there.  The
+  exceptions are listed, each with its reason, in the file's header;
+  among them `Refute_ModelFinder_Model.lookup_term_postprocessor`, a
+  registry entry point kept out of the signature for want of a user;
   `Refute_QC.strategy_run`, because an expired deadline's verdict has no
-  public route that is not decided by the same budget it tests.
+  public route that is not decided by the same budget it tests;
+  `Refute_Core.normal_conv`, because the shape a goal is normalised to
+  is not visible through `Refute`; `Refute_Core.search_context_for`,
+  because a backend's time limit shows through `Refute` only as a timer
+  winning a race; and
+  `Refute_ModelFinder_Util.apply_within_budget` with its clock
+  `Refute_ThreadClock`, for the inner-proof budget tests, because the
+  budget is CPU time, which only a loaded machine would show through
+  `Refute`.
 - The root CLAUDE.md's `--seq=tools/sequences/upto-parallel` pass does not
   reach this directory and adds no signal: it stops before
   `src/parallel_builds`, which is what pulls in HolRefute (POLY-only
@@ -104,7 +112,9 @@ repository.
   README; 3948a7bed and 2db19131b did this and were reverted, as was
   92c24de7e, which did it as a budget.  `max_potential` bounds models whose
   *encoding* is unsound: those of liberal problems, and those of a problem
-  where a constant's equations are circular (they leave it free), which
+  where a constant's equations are circular (they leave it free), its
+  user clauses may not cover it, or it is sent with no definition,
+  specification or axiom, which
   are Potential unless replay certifies them.  Every other model of a
   sound problem is charged to `max_genuine` (QuasiGenuine spends neither).
 - Substrate selection: `Auto` falls through inapplicable substrates
@@ -116,10 +126,12 @@ repository.
   process-global value.  `upd_sequential true` is the complete serial opt-out;
   backend-internal parallelism remains enabled, so oversubscription is an
   intentional possibility.
-- One Refute call owns one absolute search deadline.  The default is 10
-  seconds, and preprocessing, admission, every backend, native compilation,
-  and Kodkodi all consume the same remainder.  Cleanup is mandatory and may
-  finish after that deadline; timing itself is never a test verdict.
+- A Refute call has no deadline of its own.  Each backend has a limit
+  (default 10 seconds, `upd_backend_timeout` per backend); its admission
+  and its run, native compilation and Kodkodi included, each get the whole
+  limit on a clock of their own.  Preprocessing runs on the longest limit
+  of the selected backends.  Cleanup is mandatory and may finish after a
+  limit; timing itself is never a test verdict.
 - Default QC size and MF card bounds are iterative with initial window 10.
   `upd_size` and `upd_card` always select `FixedBound`; only
   `upd_iterative_size` and `upd_iterative_card` restore adaptive mode.  Do not
@@ -137,10 +149,10 @@ repository.
   user's theory on any path (success, failure, timeout, interrupt); if safe
   cleanup is unavailable, report inapplicable instead.
   `theory_tests/refuteMfClean*` and `refuteRegistrationClean*` check this.
-- Ancestry: refuteTheory's parents are real, words, rat, finite_map and
-  listRange (the declared `sorting` folds into `finite_map`); its
-  `Ancestors` declaration is exact and the selftest asserts the parent
-  set.
+- Ancestry: refuteTheory's parents are words, frac, finite_map,
+  finite_set, listRange and path (the declared `sorting` folds into
+  `finite_map`, `llist` into `path`); its `Ancestors` declaration is
+  exact and the selftest asserts the parent set.
 
 ## Testing Guidelines
 
@@ -153,8 +165,11 @@ repository.
 - No wall clock in a verdict.  `Timeout.apply` raises only if its timer
   thread beats the body, so "was the deadline reached" is unassertable.
   A spent budget is decided by `Util.apply_within_budget`, degradation
-  polarity by `abandoned_mono_verdict`; never assert the race.
-  Three level-2 flakes so far: 8f042b080, 757301f92, and `tac_timeout 0.0`.
+  polarity by `abandoned_mono_verdict`; never assert the race.  A test of
+  `apply_within_budget` itself accepts every TIMEOUT its contract allows:
+  one after the thread's CPU time reached the budget, or one past the wall
+  backstop.  Three level-2 flakes so far: 8f042b080, 757301f92, and
+  `tac_timeout 0.0`; one at level 1, the CPU-budget test at 0642fc4a80.
 - Gate by cost on `selftest_level` (reads HOLSELFTESTLEVEL, default 1):
   cheap and targeted ungated; expensive or matrix-shaped behind
   `if selftest_level >= 2`.

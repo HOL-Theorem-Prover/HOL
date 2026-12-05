@@ -8,6 +8,10 @@ signature Refute_ModelFinder_Nut = sig
 
   datatype cst =
     False | True | Iden | Num of int | Unknown | Unrep | Suc | Add |
+    Oversized |
+    (* A word literal beyond ML's [int], looked up
+       in its word carrier's values. *)
+    WordValue of IntInf.int |
     Subtract | Multiply | Divide | Gcd | Lcm | Fracs | NormFrac |
     NatToInt | IntToNat |
     (* Word operations with no arithmetic reading.  [Add], [Subtract] and
@@ -15,17 +19,23 @@ signature Refute_ModelFinder_Nut = sig
        direct tier reduces to those. *)
     NatToWord | WordToNat | WordAnd | WordOr | WordXor |
     WordShl | WordShr | WordAsr |
+    (* negation and complement at an exact carrier,
+       the operation of a registry row ([WordRow], by name) and its table
+       over the value lists of the carriers *)
+    WordNeg | WordNot | WordRow of string |
+    WordTable of string * Refute_ModelFinder_Words.column list |
     (* The two morphisms of the [:char] carrier: the numbering that makes
        atom [j] denote [CHR j], and its inverse. *)
     NatToChar | CharToNat
 
   datatype op1 =
     Not | Finite | Converse | Closure | SingletonSet | IsUnknown |
-    SafeThe | First | Second | Cast
+    SafeThe | First | Second | Cast | Definite | SoundDefinite
 
+  (* [SignedLess] is the signed order at a value-list carrier *)
   datatype op2 =
-    All | Exist | Or | And | Less | DefEq | Eq | Triad | Composition |
-    Apply | Lambda
+    All | Exist | Or | And | Less | SignedLess | DefEq | Eq | ExactEq | Triad |
+    Composition | Apply | Lambda
 
   datatype op3 = Let | If
 
@@ -54,6 +64,9 @@ signature Refute_ModelFinder_Nut = sig
   val is_eval_name : nut -> bool
   val is_Cst : cst -> nut -> bool
   val fold_nut : (nut -> 'a -> 'a) -> nut -> 'a -> 'a
+  (* Whether a leaf passes the test; it stops at
+     the first that does, in [fold_nut]'s order. *)
+  val exists_leaf : (nut -> bool) -> nut -> bool
   val untuple : (nut -> 'a) -> nut -> 'a list
   val add_free_and_const_names :
     nut -> nut list * nut list -> nut list * nut list
@@ -72,6 +85,18 @@ signature Refute_ModelFinder_Nut = sig
     scope -> rep NameTable.table -> nut list * rep NameTable.table
   val choose_reps_in_nut :
     scope -> bool -> rep NameTable.table -> bool -> nut -> nut
+  (* The same pass over a cache of canonical
+     nuts: it runs on the DAG, and [share_nut] turns the result into a
+     tree with let bindings that [expand_shared] undoes. *)
+  type cache
+  val new_cache : unit -> cache
+  val cache_stats : cache -> {nodes : int, calls : int, hits : int}
+  val choose_reps_in_nut_shared :
+    cache -> scope -> bool -> rep NameTable.table -> bool -> nut -> nut
+  val share_nut : cache -> nut -> nut
+  val expand_shared : nut -> nut
+  val dag_size : cache -> nut -> int * IntInf.int
+  val nut_compare : nut * nut -> order
   val rename_free_vars :
     nut list -> name_pool -> nut NameTable.table ->
     nut list * name_pool * nut NameTable.table

@@ -16,6 +16,10 @@ open Refute_Forl
 open Portable
 infix |>
 
+(* holdep records a dependency only from an [open] or a qualified name,
+   not from the right-hand side of a [structure Alias = Target] binding;
+   this empty [local open] makes it see the registry. *)
+local open Refute_ModelFinder_Words in end
 structure MFH = Refute_ModelFinder_HOL
 structure MFN = Refute_ModelFinder_Names
 structure MFS = Refute_ModelFinder_Scope
@@ -23,6 +27,7 @@ structure MFP = Refute_ModelFinder_Peephole
 structure MFR = Refute_ModelFinder_Rep
 structure MFNT = Refute_ModelFinder_Nut
 structure Util = Refute_ModelFinder_Util
+structure Words = Refute_ModelFinder_Words
 structure KK = Refute_Forl
 
 type hol_type = Type.hol_type
@@ -107,9 +112,65 @@ fun check_arity guilty universe_card arity =
         else " of Kodkod relation associated with \"" ^
           MFN.original_name guilty ^ "\"") ^
        " too large for a universe of size " ^
-       Int.toString universe_card)
+       Int.toString universe_card ^
+       (* The reason names the limit that was exceeded. *)
+       " (limit: arity " ^
+       Int.toString (Refute_Forl.max_arity universe_card) ^ ")")
   else
     ()
+
+(* Kodkod builds a matrix as large as the universe
+   raised to the arity of each expression of the formula, and refuses one
+   past the same tuple limit [check_arity] applies to relations.  Only the
+   expressions that can have more columns than their parts are looked at:
+   products, joins, projections and comprehensions.  [names] says which
+   relation each index is, for the message. *)
+fun check_expression_arities names universe_card formula =
+  let
+    val limit = Refute_Forl.max_arity universe_card
+    fun relations_in expression =
+      Refute_Forl.fold_formula
+        {formula_func = fn _ => fn found => found,
+         rel_expr_func = fn (Rel index) => (fn found =>
+                           if mem index found then found else index :: found)
+                          | _ => (fn found => found),
+         int_expr_func = fn _ => fn found => found}
+        (Some expression) []
+    fun described expression =
+      let
+        val found = List.mapPartial (fn index =>
+          Option.map (fn name => quote (MFN.original_name name))
+            (Option.map #2 (List.find (fn (other, _) => other = index)
+               names))) (rev (relations_in expression))
+      in
+        if null found then ""
+        else " over " ^ String.concatWith ", " found
+      end
+    fun rel_expr_func expression () =
+      case expression of
+          Product _ => check expression
+        | Join _ => check expression
+        | Project _ => check expression
+        | Comprehension _ => check expression
+        | _ => ()
+    and check expression =
+      let val arity = Refute_Forl.arity_of_rel_expr expression
+      in
+        if arity > limit then
+          raise Util.TOO_LARGE
+            ("Refute_ModelFinder_Kodkod.check_arity",
+             "arity " ^ Int.toString arity ^ " of a Kodkod expression" ^
+             described expression ^ " too large for a universe of size " ^
+             Int.toString universe_card ^ " (limit: arity " ^
+             Int.toString limit ^ ")")
+        else ()
+      end
+  in
+    Refute_Forl.fold_formula
+      {formula_func = fn _ => fn value => value,
+       rel_expr_func = rel_expr_func,
+       int_expr_func = fn _ => fn value => value} formula ()
+  end
 
 fun empty_offset_table () =
   (* The second component is the HOL4 port's distinguished-default slot,
@@ -192,9 +253,18 @@ fun check_table_size size =
   if size > max_table_size then
     raise Util.TOO_LARGE
       ("Refute_ModelFinder_Kodkod.check_table_size",
-       "precomputed table too large (" ^ Int.toString size ^ ")")
+       (* The reason names the limit that was exceeded. *)
+       "precomputed table too large (" ^ Int.toString size ^
+       ", limit: " ^ Int.toString max_table_size ^ " entries)")
   else
     ()
+
+(* The number of argument tuples of a word
+   table, cut off past the limit. *)
+fun table_tuples (row : Refute_ModelFinder_Words.row) columns =
+  List.foldl (fn ({values, ...} : Refute_ModelFinder_Words.column, count) =>
+      Int.min (count * length values, max_table_size + 1))
+    1 (List.take (columns, length (#args row)))
 
 fun tabulate_func1 debug universe_card (card, offset) f =
   let
@@ -285,58 +355,65 @@ fun isa_norm_frac (left, right) =
     let val divisor = isa_zgcd (left, right)
     in (isa_div (left, divisor), isa_div (right, divisor)) end
 
+(* A table too large for its scope names its
+   relation, as a word table names its operation. *)
+fun named name tuples =
+  (name, tuples ())
+  handle Util.TOO_LARGE (location, message) =>
+    raise Util.TOO_LARGE (location, "relation " ^ name ^ ": " ^ message)
+
 fun tabulate_built_in_rel debug universe_card nat_card int_card main_j0
       (index as (arity, _)) =
   let
     val _ = check_arity "" universe_card arity
   in
     if index = MFP.not3_rel then
-      ("not3", tabulate_func1 debug universe_card (2, main_j0)
+      named "not3" (fn () => tabulate_func1 debug universe_card (2, main_j0)
         (fn value => 1 - value))
     else if index = MFP.suc_rel then
-      ("suc", tabulate_func1 debug universe_card
+      named "suc" (fn () => tabulate_func1 debug universe_card
         (universe_card - main_j0 - 1, main_j0) (fn value => value + 1))
     else if index = MFP.nat_add_rel then
-      ("nat_add", tabulate_nat_op2 debug universe_card
+      named "nat_add" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0) (op +))
     else if index = MFP.int_add_rel then
-      ("int_add", tabulate_int_op2 debug universe_card
+      named "int_add" (fn () => tabulate_int_op2 debug universe_card
         (int_card, main_j0) (op +))
     else if index = MFP.nat_subtract_rel then
-      ("nat_subtract", tabulate_op2 debug universe_card
+      named "nat_subtract" (fn () => tabulate_op2 debug universe_card
         (nat_card, main_j0) main_j0
         (fn (left, right) => Util.nat_minus left right))
     else if index = MFP.int_subtract_rel then
-      ("int_subtract", tabulate_int_op2 debug universe_card
+      named "int_subtract" (fn () => tabulate_int_op2 debug universe_card
         (int_card, main_j0) (op -))
     else if index = MFP.nat_multiply_rel then
-      ("nat_multiply", tabulate_nat_op2 debug universe_card
+      named "nat_multiply" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0) (op *))
     else if index = MFP.int_multiply_rel then
-      ("int_multiply", tabulate_int_op2 debug universe_card
+      named "int_multiply" (fn () => tabulate_int_op2 debug universe_card
         (int_card, main_j0) (op *))
     else if index = MFP.nat_divide_rel then
-      ("nat_divide", tabulate_nat_op2 debug universe_card
+      named "nat_divide" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0) isa_div)
     else if index = MFP.int_divide_rel then
-      ("int_divide", tabulate_int_op2 debug universe_card
+      named "int_divide" (fn () => tabulate_int_op2 debug universe_card
         (int_card, main_j0) isa_div)
     else if index = MFP.nat_less_rel then
-      ("nat_less", tabulate_nat_op2 debug universe_card
+      named "nat_less" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0)
         (fn pair => Util.int_from_bool (#1 pair < #2 pair)))
     else if index = MFP.int_less_rel then
-      ("int_less", tabulate_int_op2 debug universe_card
+      named "int_less" (fn () => tabulate_int_op2 debug universe_card
         (int_card, main_j0)
         (fn pair => Util.int_from_bool (#1 pair < #2 pair)))
     else if index = MFP.gcd_rel then
-      ("gcd", tabulate_nat_op2 debug universe_card
+      named "gcd" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0) isa_gcd)
     else if index = MFP.lcm_rel then
-      ("lcm", tabulate_nat_op2 debug universe_card
+      named "lcm" (fn () => tabulate_nat_op2 debug universe_card
         (nat_card, main_j0) isa_lcm)
     else if index = MFP.norm_frac_rel then
-      ("norm_frac", tabulate_int_op2_2 debug universe_card
+      named "norm_frac" (fn () => tabulate_int_op2_2 debug universe_card
         (int_card, main_j0) isa_norm_frac)
     else
       raise Util.ARG
@@ -347,11 +424,13 @@ fun tabulate_built_in_rel debug universe_card nat_card int_card main_j0
 fun bound_for_built_in_rel debug universe_card nat_card int_card main_j0
       (index as (arity, relation)) =
   if arity = 2 andalso relation <= MFP.suc_rels_base then
-    let val (card, offset) = MFP.atom_seq_for_suc_rel index
+    let
+      val (card, offset) = MFP.atom_seq_for_suc_rel index
+      val (nickname, tuples) = named "suc" (fn () =>
+        tabulate_func1 debug universe_card (card - 1, offset)
+          (fn value => value + 1))
     in
-      ([(index, "suc")],
-       [TupleSet (tabulate_func1 debug universe_card
-          (card - 1, offset) (fn value => value + 1))])
+      ([(index, nickname)], [TupleSet tuples])
     end
   else
     let
@@ -645,17 +724,8 @@ fun kk_disjoint_sets _ [] = True
       (kk_disjoint_sets kk relations) relations
 
 fun declarative_axiom_for_plain_rel kk
-      (MFNT.FreeRel
-        (index, _, representation as MFR.Func _, nickname)) =
-    let
-      val effective_rep =
-        if MFN.original_name nickname = "list$LIST_TO_SET" then
-          MFR.unopt_rep representation
-        else
-          representation
-    in
-      kk_n_ary_function kk effective_rep (Rel index)
-    end
+      (MFNT.FreeRel (index, _, representation as MFR.Func _, _)) =
+    kk_n_ary_function kk representation (Rel index)
   | declarative_axiom_for_plain_rel
       ({kk_lone, kk_one, ...} : kodkod_constrs)
       (MFNT.FreeRel (index, _, representation, _)) =
@@ -1011,7 +1081,7 @@ fun sym_break_axioms_for_data_type context kk relation_table nfas
 val min_sym_break_card = 7
 
 fun first_order_constructor (spec : MFS.constr_spec) =
-  List.all (not o MFH.is_higher_order_type)
+  List.all (not o MFH.is_higher_order_type o MFH.unbox_type)
     (MFH.constructor_arg_types (#const spec))
 
 fun is_data_type_in_needed_value ty
@@ -1348,7 +1418,9 @@ fun lone_rep_fallback kk new_rep old_rep relation =
         if cardinality >= lone_rep_fallback_max_card then
           raise Util.TOO_LARGE
             ("Refute_ModelFinder_Kodkod.lone_rep_fallback",
-             "too high cardinality (" ^ Int.toString cardinality ^ ")")
+             (* The reason names the limit that was exceeded. *)
+             "too high cardinality (" ^ Int.toString cardinality ^
+             ", limit: " ^ Int.toString lone_rep_fallback_max_card ^ ")")
         else
           kk_case_switch kk old_rep new_rep relation
             (all_singletons_for_rep old_rep)
@@ -1671,7 +1743,53 @@ fun signed_word_value width integer =
       KK.Sub (integer, KK.Num (2 * half)), integer)
   end
 
-fun kodkod_formula_from_nut offsets
+(* Positive [=] on a codatatype the scope leaves inconcrete: [common], the
+   atom both sides denote, holds one value when no atom reached from it
+   through the type's own fields is built by an inexact constructor, one
+   with a field that is neither the type itself nor a single-valued atom
+   (not a function, pair, box or data type).  Such an atom has one
+   unfolding, so a Tau loop of an itree has a sound model; a Vis loop over
+   [num] answers does not. *)
+fun exact_common_for
+      (kk as {kk_some, kk_join, kk_reflexive_closure, kk_union,
+              kk_difference, ...} : kodkod_constrs)
+      relation_table data_types ty common =
+  case MFS.data_type_spec data_types ty of
+      SOME {deep = true, constrs, ...} =>
+        let
+          fun is_self field_ty = Util.same_type field_ty ty
+          fun is_single_valued field_ty =
+            not (MFH.is_fun_type field_ty orelse
+                 MFH.is_pair_type field_ty orelse
+                 MFH.is_funbox_type field_ty orelse
+                 MFH.is_pairbox_type field_ty orelse
+                 Option.isSome (MFS.data_type_spec data_types field_ty))
+          val (exact, inexact) =
+            List.partition (fn const =>
+              List.all (fn field_ty =>
+                is_self field_ty orelse is_single_valued field_ty)
+                (MFH.constructor_arg_types const))
+              (map #const constrs)
+          val steps = List.mapPartial (fn ((_, step), target_ty) =>
+            if is_self target_ty then SOME step else NONE)
+            (maps (nfa_transitions_for_sel kk relation_table data_types)
+              (maps selector_names exact))
+          val inexact_atoms =
+            map (discriminator_rel_expr relation_table) inexact
+        in
+          if null inexact_atoms then kk_some common
+          else
+            let val bad = Util.fold1 kk_union inexact_atoms
+            in
+              kk_some (kk_difference common
+                (if null steps then bad
+                 else kk_join (kk_reflexive_closure
+                   (Util.fold1 kk_union steps)) bad))
+            end
+        end
+    | _ => KK.False
+
+fun kodkod_formula_from_nut offsets exact_common
       (kk as {kk_all, kk_exist, kk_formula_let, kk_formula_if, kk_or,
               kk_not, kk_iff, kk_implies, kk_and, kk_subset, kk_rel_eq, kk_no,
               kk_lone, kk_some, kk_rel_let, kk_rel_if, kk_union,
@@ -1727,6 +1845,8 @@ fun kodkod_formula_from_nut offsets
                         | Util.Neg => KK.True)
                | MFNT.Op1 (MFNT.IsUnknown, _, _, first) =>
                    kk_no (to_r first)
+               | MFNT.Op1 (MFNT.Definite, _, _, first) => to_f first
+               | MFNT.Op1 (MFNT.SoundDefinite, _, _, first) => to_f first
                | MFNT.Op1 (MFNT.Cast, _, _, first) =>
                    to_f_with_polarity polarity first
                | MFNT.Op2 (MFNT.All, _, _, first, second) =>
@@ -1780,6 +1900,9 @@ fun kodkod_formula_from_nut offsets
                               kk_subset (to_rep minimum_rep first)
                                 (to_rep minimum_rep second)
                           end)
+               | MFNT.Op2 (MFNT.ExactEq, _, _, first, second) =>
+                   exact_common (MFNT.type_of first)
+                     (kk_intersect (to_r first) (to_r second))
                | MFNT.Op2 (MFNT.Eq, _, _, first, second) =>
                    (case MFR.min_rep (MFNT.rep_of first)
                           (MFNT.rep_of second) of
@@ -2158,6 +2281,42 @@ fun kodkod_formula_from_nut offsets
             to_word_unary_op ty representation (fn integer => integer)
         | MFNT.Cst (MFNT.CharToNat, ty, representation) =>
             to_word_unary_op ty representation (fn integer => integer)
+        (* A registry row's table at a fragment
+           word carrier: the tuples of its defined entries, the argument
+           atoms then the result atom. *)
+        | MFNT.Cst (MFNT.WordTable (name, columns), _, representation) =>
+            let
+              val row = case Words.find_named name of
+                            SOME row => row
+                          | NONE => raise MFNT.NUT
+                              ("Refute_ModelFinder_Kodkod.to_r (WordTable)",
+                               [candidate])
+              val schema = MFR.atom_schema_of_rep representation
+              val _ = check_table_size (table_tuples row columns)
+                handle Util.TOO_LARGE (location, message) =>
+                  raise Util.TOO_LARGE
+                    (location, "word operation " ^ name ^ ": " ^ message)
+              val table = Words.build_table row columns
+              fun atom (position, (_, offset)) = KK.Atom (position + offset)
+              fun tuple (positions, result) =
+                Option.map (fn result =>
+                  case ListPair.mapEq atom (positions @ [result], schema) of
+                      first :: rest =>
+                        List.foldl (fn (next, product) =>
+                          kk_product product next) first rest
+                    | [] => raise MFNT.NUT
+                        ("Refute_ModelFinder_Kodkod.to_r (WordTable)",
+                         [candidate])) result
+              fun union [] = empty_rel_for_rep representation
+                | union [single] = single
+                | union entries =
+                    let val (left, right) =
+                      (List.take (entries, length entries div 2),
+                       List.drop (entries, length entries div 2))
+                    in kk_union (union left) (union right) end
+            in
+              union (List.mapPartial tuple table)
+            end
         | MFNT.Cst (MFNT.WordAnd, ty, representation) =>
             to_word_binary_op ty representation
               (fn left => fn right => KK.BitAnd (left, right))
@@ -2541,7 +2700,10 @@ fun kodkod_formula_from_nut offsets
                   val (domain, range) =
                     MFR.dest_Func (MFNT.rep_of selector)
                   val selector_rel = to_r selector
-                  val argument_rel = to_opt range argument
+                  (* the argument is translated
+                     once, for the selector and the guard *)
+                  val pre = pre_of argument
+                  val argument_rel = to_opt_pre pre range argument
                 in
                   if MFR.is_one_rep range then
                     kk_n_fold_join kk true range domain argument_rel
@@ -2556,7 +2718,7 @@ fun kodkod_formula_from_nut offsets
                           argument_rel)
                     in
                       if MFR.is_opt_rep (MFNT.rep_of argument) then
-                        to_guard [argument] domain relation
+                        to_guard_pre pre [argument] domain relation
                       else
                         relation
                     end
@@ -2633,17 +2795,47 @@ fun kodkod_formula_from_nut offsets
         (MFR.one_rep offsets (MFNT.type_of candidate)
           (MFNT.rep_of candidate)) candidate
 
+    (* [to_r_pre pre candidate] is the relation of
+       [candidate], taken from [pre] when the very node was translated
+       already.  A node that is both a function's argument and a guard of
+       the application was translated twice, and so was each of its own
+       such nodes: a chain of n nested applications cost 2^n translations
+       (the 16-argument uncurried [blake2f] body: 12 million calls for 2271
+       nodes), and every translation built its own copy of the relation. *)
+    and to_r_pre pre candidate =
+      case List.find (fn (node, _) => PolyML.pointerEq (node, candidate)) pre of
+          SOME (_, relation) => relation
+        | NONE => to_r candidate
+
+    and to_opt_pre pre rep candidate =
+      case List.find (fn (node, _) => PolyML.pointerEq (node, candidate)) pre of
+          SOME (_, relation) =>
+            rel_expr_from_rel_expr kk (MFR.Opt rep) (MFNT.rep_of candidate)
+              relation
+        | NONE => to_opt rep candidate
+
+    (* The translation of an optional node, to be shared by [to_opt_pre]
+       and [to_guard_pre]. *)
+    and pre_of candidate =
+      if MFR.is_opt_rep (MFNT.rep_of candidate) then
+        [(candidate, to_r candidate)]
+      else []
+
     and to_guard guards representation relation =
+      to_guard_pre [] guards representation relation
+
+    (* [pre] holds nodes already translated *)
+    and to_guard_pre pre guards representation relation =
       let
         val unpacked = unpack_joins relation
         val plain_guards = guards
           |> List.filter (MFR.is_Opt o MFNT.rep_of)
-          |> map to_r
+          |> map (to_r_pre pre)
           |> List.filter (fn guard => not (mem guard unpacked))
         val function_guards = List.filter (fn guard =>
           MFR.is_Func (MFNT.rep_of guard) andalso
           MFR.is_opt_rep (MFNT.rep_of guard)) guards
-        val function_relations = map to_r function_guards
+        val function_relations = map (to_r_pre pre) function_guards
         val guard_formulas = map kk_no plain_guards @
           ListPair.mapEq
             (fn (guard, guard_relation) =>
@@ -2857,18 +3049,25 @@ fun kodkod_formula_from_nut offsets
                  to_apply_vect count range_rep result_rep
                    (to_r function) argument
              | MFR.Func (domain, MFR.Formula Util.Neut) =>
-                 to_guard [argument] result_rep
-                   (rel_expr_from_formula kk result_rep
-                     (kk_subset (to_opt domain argument)
-                       (to_r function)))
+                 (* the argument is translated once,
+                    for the application and the guard *)
+                 let val pre = pre_of argument
+                 in
+                   to_guard_pre pre [argument] result_rep
+                     (rel_expr_from_formula kk result_rep
+                       (kk_subset (to_opt_pre pre domain argument)
+                         (to_r function)))
+                 end
              | MFR.Func (domain, range) =>
+                 (* as above *)
                  let
+                   val pre = pre_of argument
                    val result = rel_expr_from_rel_expr kk result_rep range
                      (kk_n_fold_join kk true domain range
-                       (to_opt domain argument) (to_r function))
+                       (to_opt_pre pre domain argument) (to_r function))
                  in
                    if MFR.body_rep range = MFR.Formula Util.Neut then
-                     to_guard [argument] result_rep result
+                     to_guard_pre pre [argument] result_rep result
                    else
                      result
                  end
@@ -2911,7 +3110,8 @@ fun atom_equation_for_nut offsets kk (nut, atom) =
     val equation = MFNT.Op2
       (MFNT.DefEq, Type.bool, MFR.Formula Util.Pos, dummy, nut)
   in
-    case kodkod_formula_from_nut offsets kk equation of
+    case kodkod_formula_from_nut offsets (fn _ => fn _ => KK.False) kk
+           equation of
         KK.RelEq (KK.RelReg _, relation) =>
           SOME (KK.RelEq (KK.Atom atom, relation))
       | _ => raise Util.BAD
@@ -2928,13 +3128,22 @@ fun needed_value_axioms_for_data_type _ _ _ (_, NONE) = [KK.False]
              else List.mapPartial (atom_equation_for_nut offsets kk) fixed
          | NONE => [])
 
+(* The constructors a data type is expected to have
+   do not depend on the scope: they are made once per context. *)
+val expected_constructors = Util.by_context
+  (fn ((left_binarize, left), (right_binarize, right)) =>
+    if left_binarize = right_binarize then Type.compare (left, right)
+    else if left_binarize then GREATER else LESS)
+  (fn context => fn (binarize, ty) =>
+    (Util.count_stage "expected constructors";
+     MFH.binarized_and_boxed_data_type_constrs context binarize ty))
+
 fun declarative_axioms_for_data_types context binarize need_us need_values
       sym_break bits offsets kk relation_table data_types =
   let
     fun check_constructors (spec : data_type_spec) =
       let
-        val expected = MFH.binarized_and_boxed_data_type_constrs
-          context binarize (#typ spec)
+        val expected = expected_constructors context (binarize, #typ spec)
         fun present ({const, ...} : MFS.constr_spec) =
           List.exists (fn constructor =>
             MFH.constructor_name constructor =
@@ -2990,16 +3199,15 @@ fun scope_with_offsets
    bits = bits, bisim_depth = bisim_depth, data_types = data_types,
    ofs = offsets}
 
-fun assemble_problem_once
-      ({debug, peephole_optim, total_consts, datatype_sym_break,
-        kodkod_sym_break,
-        comment, solver, unsound_delay, free_names, nonsel_names,
-        nondef_us, def_us, need_us} : assembly_params)
-      unsound (scope : MFS.scope) : rich_problem =
+(* The part of assembly that depends on the scope
+   alone: the representations of the problem's relations and the arity limit
+   on them.  A scope that fails here has no problem worth assembling. *)
+fun scope_representations
+      ({total_consts, free_names, nonsel_names, ...} : assembly_params)
+      (scope : MFS.scope) =
   let
+    val _ = Util.count_stage "representations"
     val offsets = #ofs scope
-    val data_types = #data_types scope
-    val bits = #bits scope
     val main_j0 = MFS.offset_of_type offsets Type.bool
     val (nat_card, nat_j0) = MFS.spec_of_type scope MFH.num_type
     val (int_card, int_j0) = MFS.spec_of_type scope MFH.int_type
@@ -3007,7 +3215,8 @@ fun assemble_problem_once
       if nat_j0 = main_j0 andalso int_j0 = main_j0 then ()
       else raise Util.BAD
         ("Refute_ModelFinder_Kodkod.assemble_problem", "bad offsets")
-    val kk = MFP.kodkod_constrs peephole_optim nat_card int_card main_j0
+    (* The Kodkod constructors are built in [scope_stage], as nothing
+       below needs them. *)
     val (free_names, rep_table) = MFNT.choose_reps_for_free_vars scope
       free_names MFNT.NameTable.empty
     val (sel_names, rep_table) =
@@ -3037,55 +3246,334 @@ fun assemble_problem_once
         ("", 1, initial_universe)
         (free_names @ sel_names @ nonsel_names)
     val _ = check_arity guilty minimum_universe highest_rep_arity
+  in
+    (free_names, sel_names, nonsel_names, rep_table)
+  end
 
-    val def_us = map (MFNT.choose_reps_in_nut scope unsound rep_table true)
-      def_us
-    val nondef_us = map
-      (MFNT.choose_reps_in_nut scope unsound rep_table false) nondef_us
+(* [memo f] runs [f] when its result is first
+   asked for, and keeps it; a [f] that raises is run again next time. *)
+fun memo f =
+  let val result = ref NONE
+  in
+    fn () =>
+      case !result of
+          SOME value => value
+        | NONE => let val value = f () in result := SOME value; value end
+  end
+
+(* What the sound and the liberal problem of one
+   scope (at one offset table) share: the representations of the relations,
+   their renaming, their bounds and axioms, and the axioms of the data types.
+   The renaming, the plain relations and the data types' axioms are built
+   when a variant first needs them.  The data types' axioms depend on the
+   variant only through its needed nuts, which come out equal unless the
+   variants' choices of representations differ: they are kept with the nuts
+   they were made from, and made again for different nuts. *)
+fun scope_stage
+      (params as {debug, peephole_optim, datatype_sym_break, ...}
+         : assembly_params)
+      (scope : MFS.scope) =
+  let
+    val offsets = #ofs scope
+    val data_types = #data_types scope
+    val bits = #bits scope
+    val main_j0 = MFS.offset_of_type offsets Type.bool
+    val (nat_card, _) = MFS.spec_of_type scope MFH.num_type
+    val (int_card, _) = MFS.spec_of_type scope MFH.int_type
+    val (free_names, sel_names, nonsel_names, rep_table) =
+      scope_representations params scope
+    val kk = MFP.kodkod_constrs peephole_optim nat_card int_card main_j0
+    val renaming = memo (fn () =>
+      let
+        val _ = Util.count_stage "renaming"
+        val (free_rels, pool, rel_table) = MFNT.rename_free_vars free_names
+          MFP.initial_pool MFNT.NameTable.empty
+        val (sel_rels, pool, rel_table) = MFNT.rename_free_vars sel_names
+          pool rel_table
+        val (other_rels, pool, rel_table) = MFNT.rename_free_vars
+          nonsel_names pool rel_table
+      in
+        (free_rels, sel_rels, other_rels, pool, rel_table)
+      end)
+    val plain = memo (fn () =>
+      let
+        val _ = Util.count_stage "plain relations"
+        val (free_rels, _, other_rels, _, _) = renaming ()
+        val plain_rels = free_rels @ other_rels
+      in
+        (map (bound_for_plain_rel debug) plain_rels,
+         map (declarative_axiom_for_plain_rel kk) plain_rels)
+      end)
+    val need_cache = ref NONE
+    fun make_need need_us =
+      let
+        val _ = Util.count_stage "datatype axioms"
+        val (_, sel_rels, _, _, rel_table) = renaming ()
+        val need_values = map (fn (spec : data_type_spec) =>
+          (#typ spec,
+           needed_values_for_data_type need_us offsets spec)) data_types
+        val sel_bounds = map
+          (bound_for_sel_rel debug need_values data_types) sel_rels
+        val datatype_axioms = declarative_axioms_for_data_types
+          (#hol_ctxt scope) (#binarize scope) need_us need_values
+          datatype_sym_break bits offsets kk rel_table data_types
+        val part = (need_values, sel_bounds, datatype_axioms)
+      in
+        need_cache := SOME (need_us, part); part
+      end
+    fun need need_us =
+      case !need_cache of
+          SOME (shared, part) =>
+            if shared = need_us then part else make_need need_us
+        | NONE => make_need need_us
+  in
+    (scope, kk, free_names, sel_names, nonsel_names, rep_table, renaming,
+     plain, need)
+  end
+
+(* The problem of one variant of a scope: what
+   depends on the variant's choice of representations, on top of what the
+   scope's [stage] holds. *)
+(* Whether [assemble_variant_in] checks each
+   shared nut against the tree pass (the selftests do), how many it has
+   checked, and what the last variant did: calls of the pass, those answered
+   from the cache, distinct nodes, the output as a DAG and as a tree, and the
+   uses of let-bound registers in the formula it came to. *)
+val check_sharing = ref false
+val sharing_checks = ref 0
+val sharing_stats = ref {calls = 0, hits = 0, nodes = 0, output_dag = 0,
+                         output_tree = 0 : IntInf.int, register_uses = 0}
+
+fun note_sharing cache chosen =
+  let
+    val {calls, hits, nodes} = MFNT.cache_stats cache
+    val (dag, tree) = MFNT.dag_size cache chosen
+    val {output_dag, output_tree, register_uses, ...} = !sharing_stats
+  in
+    sharing_stats := {calls = calls, hits = hits, nodes = nodes,
+                      output_dag = output_dag + dag,
+                      output_tree = output_tree + tree,
+                      register_uses = register_uses}
+  end
+
+fun count_register_uses formula =
+  KK.fold_formula
+    {formula_func = fn KK.FormulaReg _ => (fn n => n + 1) | _ => (fn n => n),
+     rel_expr_func = fn _ => fn n => n, int_expr_func = fn _ => fn n => n}
+    formula 0
+
+(* The size of [formula] once Kodkod grounds it: each node counts the
+   product of the cards of the binders around it, a binder over an atom
+   sequence its length, any other the universe's. *)
+fun ground_size universe formula =
+  let
+    fun decl_range (DeclNo (_, range)) = range
+      | decl_range (DeclLone (_, range)) = range
+      | decl_range (DeclOne (_, range)) = range
+      | decl_range (DeclSome (_, range)) = range
+      | decl_range (DeclSet (_, range)) = range
+    fun card (AtomSeq (count, _)) = IntInf.fromInt count
+      | card _ = IntInf.fromInt universe
+    fun binders m decls =
+      List.foldl (fn (decl, (size, inner)) =>
+        (size + rel inner (decl_range decl), inner * card (decl_range decl)))
+        (m, m) decls
+    and assign m (AssignFormulaReg (_, formula)) = form m formula
+      | assign m (AssignRelReg (_, expr)) = rel m expr
+      | assign m (AssignIntReg (_, expr)) = integer m expr
+    and assigns m list = List.foldl (fn (a, size) => size + assign m a) 0 list
+    and form m formula =
+      case formula of
+          All (decls, body) =>
+            let val (size, inner) = binders m decls
+            in size + form inner body end
+        | Exist (decls, body) =>
+            let val (size, inner) = binders m decls
+            in size + form inner body end
+        | FormulaLet (list, body) => m + assigns m list + form m body
+        | FormulaIf (test, yes, no) =>
+            m + form m test + form m yes + form m no
+        | Or (left, right) => m + form m left + form m right
+        | Iff (left, right) => m + form m left + form m right
+        | Implies (left, right) => m + form m left + form m right
+        | And (left, right) => m + form m left + form m right
+        | Not body => m + form m body
+        | Function (_, domain, range) => m + rel m domain + rel m range
+        | Functional (_, domain, range) => m + rel m domain + rel m range
+        | TotalOrdering (_, set, first, last) =>
+            m + rel m set + rel m first + rel m last
+        | Subset (left, right) => m + rel m left + rel m right
+        | RelEq (left, right) => m + rel m left + rel m right
+        | IntEq (left, right) => m + integer m left + integer m right
+        | LT (left, right) => m + integer m left + integer m right
+        | LE (left, right) => m + integer m left + integer m right
+        | No expr => m + rel m expr
+        | Lone expr => m + rel m expr
+        | One expr => m + rel m expr
+        | Some expr => m + rel m expr
+        | _ => m
+    and rel m expr =
+      case expr of
+          RelLet (list, body) => m + assigns m list + rel m body
+        | RelIf (test, yes, no) => m + form m test + rel m yes + rel m no
+        | Union (left, right) => m + rel m left + rel m right
+        | Difference (left, right) => m + rel m left + rel m right
+        | Override (left, right) => m + rel m left + rel m right
+        | Intersect (left, right) => m + rel m left + rel m right
+        | Product (left, right) => m + rel m left + rel m right
+        | IfNo (left, right) => m + rel m left + rel m right
+        | Join (left, right) => m + rel m left + rel m right
+        | Project (body, columns) =>
+            List.foldl (fn (column, size) => size + integer m column)
+              (m + rel m body) columns
+        | Closure body => m + rel m body
+        | ReflexiveClosure body => m + rel m body
+        | Transpose body => m + rel m body
+        | Comprehension (decls, body) =>
+            let val (size, inner) = binders m decls
+            in size + form inner body end
+        | Bits body => m + integer m body
+        | Int body => m + integer m body
+        | _ => m
+    and integer m expr =
+      case expr of
+          Sum (decls, body) =>
+            let val (size, inner) = binders m decls
+            in size + integer inner body end
+        | IntLet (list, body) => m + assigns m list + integer m body
+        | IntIf (test, yes, no) =>
+            m + form m test + integer m yes + integer m no
+        | SHL (left, right) => m + integer m left + integer m right
+        | SHA (left, right) => m + integer m left + integer m right
+        | SHR (left, right) => m + integer m left + integer m right
+        | Add (left, right) => m + integer m left + integer m right
+        | Sub (left, right) => m + integer m left + integer m right
+        | Mult (left, right) => m + integer m left + integer m right
+        | KK.Div (left, right) => m + integer m left + integer m right
+        | KK.Mod (left, right) => m + integer m left + integer m right
+        | BitOr (left, right) => m + integer m left + integer m right
+        | BitXor (left, right) => m + integer m left + integer m right
+        | BitAnd (left, right) => m + integer m left + integer m right
+        | Cardinality body => m + rel m body
+        | SetSum body => m + rel m body
+        | BitNot body => m + integer m body
+        | Neg body => m + integer m body
+        | Absolute body => m + integer m body
+        | Signum body => m + integer m body
+        | _ => m
+  in
+    form 1 formula : IntInf.int
+  end
+
+(* Kodkod translates a conjunction's children in order and stops only
+   after one is false, so the cheapest go first. *)
+fun cheapest_first universe formula =
+  let
+    fun conjuncts (And (left, right)) rest =
+          conjuncts left (conjuncts right rest)
+      | conjuncts other rest = other :: rest
+    fun keyed (index, conjunct) =
+      ((ground_size universe conjunct, index), conjunct)
+    val ordered = Listsort.sort (fn ((left, _), (right, _)) =>
+      pair_compare (IntInf.compare, Int.compare) (left, right))
+      (map keyed (enumerate 0 (conjuncts formula [])))
+  in
+    case List.rev (map #2 ordered) of
+        [] => formula
+      | last :: earlier =>
+          List.foldl (fn (conjunct, result) => And (conjunct, result))
+            last earlier
+  end
+
+fun assemble_variant_in
+      ({debug, kodkod_sym_break, comment, solver, unsound_delay, nondef_us,
+        def_us, need_us, ...} : assembly_params)
+      (scope, kk, free_names, sel_names, nonsel_names, rep_table, renaming,
+       plain, need)
+      unsound : rich_problem =
+  let
+    val offsets = #ofs scope
+    val data_types = #data_types scope
+    val bits = #bits scope
+    val main_j0 = MFS.offset_of_type offsets Type.bool
+    val (nat_card, _) = MFS.spec_of_type scope MFH.num_type
+    val (int_card, _) = MFS.spec_of_type scope MFH.int_type
+    val _ = Util.count_stage "variant representations"
+    (* The definitions and nondefinitions are
+       chosen over the DAG of one cache per variant and shared as let
+       bindings; the needed nuts are small and stay trees. *)
+    val cache = MFNT.new_cache ()
+    val _ = sharing_stats := {calls = 0, hits = 0, nodes = 0, output_dag = 0,
+                              output_tree = 0, register_uses = 0}
+    fun choose_shared definition nut =
+      let
+        val chosen = MFNT.choose_reps_in_nut_shared cache scope unsound
+          rep_table definition nut
+        val shared = MFNT.share_nut cache chosen
+        val _ = if !check_sharing then
+            (sharing_checks := !sharing_checks + 1;
+            if MFNT.expand_shared shared =
+               MFNT.choose_reps_in_nut scope unsound rep_table definition nut
+            then ()
+            else raise Util.BAD ("Refute_ModelFinder_Kodkod.assemble_variant",
+              "the shared nut does not expand to the nut of the tree pass"))
+          else ()
+        val _ = note_sharing cache chosen
+      in
+        shared
+      end
+    val def_us = map (choose_shared true) def_us
+    val nondef_us = map (choose_shared false) nondef_us
     val need_us = map
       (MFNT.choose_reps_in_nut scope unsound rep_table false) need_us
+    (* An entry a word table leaves unspecified
+       ([word_log2 0w]) is an absent optional too, so it vetoes exhaustion
+       the same way.  A table too large to emit is rejected anyway. *)
+    fun unspecified_table (MFNT.Cst (MFNT.WordTable (name, columns), _, _)) =
+          (case Words.find_named name of
+               SOME row =>
+                 table_tuples row columns <= max_table_size andalso
+                 Words.has_unspecified_entry row columns
+             | NONE => false)
+      | unspecified_table _ = false
     (* [refute$unknown] at a formula position is weakened by polarity, and
        [choose_reps_in_nut] flips that polarity for the unsound problem, so
        the liberal reading really is the permissive one.  At a value
        position it becomes an absent optional instead, and absence is
        restrictive in both problems -- the liberal problem stops
        over-approximating, so its UNSAT no longer means "no model exists"
-       (total_scope_search, Refute_ModelFinder.sml). *)
-    val unknown_value = List.exists (fn nut =>
-      MFNT.fold_nut (fn item => fn found =>
-        found orelse
-        (case item of
-             MFNT.Cst (MFNT.Unknown, _, representation) =>
-               (case representation of
-                    MFR.Formula _ => false
-                  | _ => true)
-           | _ => false)) nut false)
+       (total_scope_search, Refute_ModelFinder.sml).
+       The scan stops at its first hit. *)
+    val unknown_value = List.exists (MFNT.exists_leaf (fn item =>
+      case item of
+          MFNT.Cst (MFNT.Unknown, _, representation) =>
+            (case representation of
+                 MFR.Formula _ => false
+               | _ => true)
+        | _ => unspecified_table item))
       (def_us @ nondef_us @ need_us)
-    val (free_rels, pool, rel_table) = MFNT.rename_free_vars free_names
-      MFP.initial_pool MFNT.NameTable.empty
-    val (sel_rels, pool, rel_table) = MFNT.rename_free_vars sel_names
-      pool rel_table
-    val (other_rels, pool, rel_table) = MFNT.rename_free_vars nonsel_names
-      pool rel_table
+    val (free_rels, sel_rels, other_rels, pool, rel_table) = renaming ()
     val def_us = map (MFNT.rename_vars_in_nut pool rel_table) def_us
     val nondef_us = map (MFNT.rename_vars_in_nut pool rel_table) nondef_us
     val need_us = map (MFNT.rename_vars_in_nut pool rel_table) need_us
-    val def_fs = map (kodkod_formula_from_nut offsets kk) def_us
-    val nondef_fs = map (kodkod_formula_from_nut offsets kk) nondef_us
+    val _ = Util.count_stage "variant formula"
+    val to_formula = kodkod_formula_from_nut offsets
+      (exact_common_for kk rel_table data_types) kk
+    val def_fs = map to_formula def_us
+    val nondef_fs = map to_formula nondef_us
     val formula = List.foldl (fn (formula, result) =>
       MFP.s_and result formula) KK.True (def_fs @ nondef_fs)
+    val _ =
+      let val {calls, hits, nodes, output_dag, output_tree, ...} =
+        !sharing_stats
+      in
+        sharing_stats := {calls = calls, hits = hits, nodes = nodes,
+                          output_dag = output_dag, output_tree = output_tree,
+                          register_uses = count_register_uses formula}
+      end
 
-    val plain_rels = free_rels @ other_rels
-    val plain_bounds = map (bound_for_plain_rel debug) plain_rels
-    val plain_axioms = map (declarative_axiom_for_plain_rel kk) plain_rels
-    val need_values = map (fn (spec : data_type_spec) =>
-      (#typ spec,
-       needed_values_for_data_type need_us offsets spec)) data_types
-    val sel_bounds = map
-      (bound_for_sel_rel debug need_values data_types) sel_rels
-    val datatype_axioms = declarative_axioms_for_data_types
-      (#hol_ctxt scope) (#binarize scope) need_us need_values
-      datatype_sym_break bits offsets kk rel_table data_types
+    val (plain_bounds, plain_axioms) = plain ()
+    val (_, sel_bounds, datatype_axioms) = need need_us
     val declarative_axioms = plain_axioms @ datatype_axioms
     val universe_card = Int.max
       (univ_card nat_card int_card main_j0
@@ -3102,10 +3590,17 @@ fun assemble_problem_once
         Int.max (arity, maximum)) result declarations) 0 bounds
     val formula = List.foldr (fn (axiom, result) =>
       MFP.s_and axiom result) formula axioms
+    val formula = cheapest_first universe_card formula
     val _ = if bits = 0 then () else check_bits bits formula
     val _ =
       if formula = KK.False then ()
-      else check_arity "" universe_card highest_bound_arity
+      else (check_arity "" universe_card highest_bound_arity;
+            check_expression_arities
+              (List.mapPartial (fn MFNT.FreeRel (index, _, _, nickname) =>
+                                  SOME (index, nickname)
+                                | _ => NONE)
+                 (free_rels @ sel_rels @ other_rels))
+              universe_card formula)
     val problem : KK.problem =
       {comment = (if unsound then "unsound" else "sound") ^ "\n" ^ comment,
        settings =
@@ -3124,9 +3619,44 @@ fun assemble_problem_once
     (problem, metadata)
   end
 
+(* *)
+val assembly_calls = ref 0
+
+(* The scope's work that every variant shares.  A
+   scope that cannot fit raises as assembly would; the check and the stage
+   are the same work, done once.  The result makes the problem of a variant;
+   one that fails the arity check retries with the stage at the empty offset
+   table, built once. *)
+fun assemble_scope params (scope : MFS.scope) =
+  let
+    val offsets = #ofs scope
+    fun empty_stage () =
+      scope_stage params (scope_with_offsets scope (empty_offset_table ()))
+    val (stage, fallback) =
+      (scope_stage params (scope_with_offsets scope offsets),
+       if offset_table_is_empty offsets then NONE
+       else SOME (memo empty_stage))
+      handle error as (Util.TOO_LARGE (location, _)) =>
+        if location = "Refute_ModelFinder_Kodkod.check_arity" andalso
+           not (offset_table_is_empty offsets) then
+          (empty_stage (), NONE)
+        else raise error
+  in
+    fn unsound =>
+      (assembly_calls := !assembly_calls + 1;
+       assemble_variant_in params stage unsound
+       handle error as (Util.TOO_LARGE (location, _)) =>
+         case fallback of
+             SOME retry =>
+               if location = "Refute_ModelFinder_Kodkod.check_arity" then
+                 assemble_variant_in params (retry ()) unsound
+               else raise error
+           | NONE => raise error)
+  end
+
+(* *)
 fun assemble_problem params unsound scope =
-  with_arity_retry (#ofs scope) (fn offsets =>
-    assemble_problem_once params unsound (scope_with_offsets scope offsets))
+  assemble_scope params scope unsound
 
 (* Upstream to_set_bool_op and kk_vect_set_bool_op are intentionally
    omitted: no representation reachable in this port dispatches to them,

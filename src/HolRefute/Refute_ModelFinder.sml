@@ -27,23 +27,6 @@ type rich_problem = MFK.rich_problem
 
 (* Display of kodkod witnesses, through the backend's [render] hook. *)
 
-fun unbox_display_type ty =
-  if Type.is_vartype ty then ty
-  else
-    let val {Thy, Tyop, Args} = Type.dest_thy_type ty
-    in
-      if MFH.is_funbox_type ty then
-        Type.-->(unbox_display_type (List.nth (Args, 0)),
-          unbox_display_type (List.nth (Args, 1)))
-      else if MFH.is_pairbox_type ty then
-        pairSyntax.mk_prod
-          (unbox_display_type (List.nth (Args, 0)),
-           unbox_display_type (List.nth (Args, 1)))
-      else
-        Type.mk_thy_type {Thy = Thy, Tyop = Tyop,
-          Args = map unbox_display_type Args}
-    end
-
 fun is_boxed_type ty = MFH.is_funbox_type ty orelse MFH.is_pairbox_type ty
 
 (* The predicate an iterator type variable [:'<prefix>p] counts for. *)
@@ -65,7 +48,7 @@ fun format_scope_assignment (ty, card) =
         if MFH.is_bisim_iterator_type ty then
           "bisim_depth = " ^ Int.toString (card - 1)
         else
-          "card " ^ Refute_Core.type_name (unbox_display_type ty) ^ " = " ^
+          "card " ^ Refute_Core.type_name (MFH.unbox_type ty) ^ " = " ^
           Int.toString card
 
 fun format_scope NONE = ""
@@ -111,7 +94,7 @@ fun format_types types =
   if null types then "" else
     "\nTypes:\n" ^ String.concatWith "\n" (map
       (fn (ty, values, complete) =>
-        "  " ^ Refute_Core.type_name (unbox_display_type ty) ^
+        "  " ^ Refute_Core.type_name (MFH.unbox_type ty) ^
         (if is_boxed_type ty then " [boxed]" else "") ^ " = {" ^
         String.concatWith ", " (map Refute_Core.format_term values) ^
         (if complete then "" else
@@ -143,6 +126,20 @@ val max_unsound_delay_percent = 2
 fun check_deadline deadline =
   if Time.now () >= deadline then raise Timeout.TIMEOUT Time.zeroTime
   else ()
+
+(* Certification of a model the solver has finished must end before the
+   call's own timer fires.  Both are [Timeout.apply] timers set for the
+   same instant; when the outer one fires first, the inner [Timeout.apply]
+   re-raises [Interrupt] instead of [Timeout.TIMEOUT], the model is lost
+   and the call reports "timed out".  Replay is therefore given a deadline
+   this much before the call's: a tenth of the budget, at most five seconds.
+   A model whose replay does not finish by then is kept uncertified, as
+   when replay runs out of its deadline at any other time. *)
+fun certification_headroom deadline started =
+  let val budget = Real.max (0.0, Time.toReal (Time.- (deadline, started)))
+      val cap = Time.fromSeconds 5
+      val tenth = Time.fromReal (budget / 10.0)
+  in if Time.< (cap, tenth) then cap else tenth end
 
 fun unsound_delay deadline =
   Int.max (0, Int.min (max_unsound_delay_ms,
@@ -215,11 +212,20 @@ fun unproved_conditions (context : MFH.mf_context) =
     (rev (!(#fixpoint_checks context)))
 
 (* [deviation from upstream] The reasons a model is only Potential because
-   a constant's equations are circular (MFH.note_circular_definition). *)
+   a constant's equations are circular (MFH.note_circular_definition),
+   because a constant was sent with nothing to constrain it
+   (Refute_ModelFinder_Preproc), or because its user clauses may not cover
+   it (MFH.note_uncovered_clauses). *)
 fun underdetermined_reasons (context : MFH.mf_context) =
   map (fn constant => "equations of " ^ Parse.term_to_string constant ^
                       " are circular, not a definition")
-    (rev (!(#underdetermined context)))
+    (rev (!(#underdetermined context))) @
+  map (fn constant => "no definition or specification of " ^
+                      Parse.term_to_string constant ^ " is sent")
+    (rev (!(#unsent_constants context))) @
+  map (fn {Name, ...} => "the user clauses of " ^ Name ^
+                         " may not cover all its arguments")
+    (rev (!(#uncovered_constants context)))
 
 fun none_true assignments =
   List.all (fn (_, value) => value <> SOME true) assignments
@@ -246,8 +252,10 @@ fun authenticity_reasons (mf : Refute_Core.mf_config)
       MFM.try_again_reasons options
     end
 
+(* Completeness is a property of the scope: a word type on a
+   value-list carrier is incomplete. *)
 fun exact_totality all_types (scope : MFS.scope) =
-  List.all (MFS.is_exact_type (#data_types scope) true) all_types
+  List.all (MFS.is_exact_type scope true) all_types
 
 fun type_name ty = Parse.type_to_string ty
 
@@ -272,6 +280,9 @@ fun deep_data_types all_types sel_names =
       Util.same_type ty ``:unit`` orelse Util.same_type ty MFH.num_type orelse
       MFH.is_bitword_type ty orelse
       Option.isSome (MFH.word_dimension ty) orelse
+      (* A typedef's atoms print as [abs] of their representation even
+         where no axiom names [rep]. *)
+      MFH.is_typedef ty orelse
       (MFH.is_data_type ty andalso selected ty)) all_types
   end
 
@@ -321,31 +332,53 @@ fun actual_solver incremental (mf : Refute_Core.mf_config) =
 fun solver_arguments deadline solver =
   #2 (Refute_ForlSat.sat_solver_spec (Refute_Util.remaining deadline) solver)
 
-fun problem_for_scope deadline (mf : Refute_Core.mf_config)
+(* The assembly parameters of a scope. *)
+fun assembly_params deadline (mf : Refute_Core.mf_config)
       all_types solver free_names nonsel_names nondef_us def_us need_us
-      reject_problem unsound scope =
+      (scope : MFS.scope) : MFK.assembly_params =
   let
     val effective_total_consts =
       Option.getOpt (#total_consts mf, exact_totality all_types scope)
-    val params : MFK.assembly_params =
-      {debug = #debug mf,
-       peephole_optim = #peephole_optim mf,
-       total_consts = effective_total_consts,
-       datatype_sym_break = #datatype_sym_break mf,
-       kodkod_sym_break = #kodkod_sym_break mf,
-       comment = scope_comment scope,
-       solver = solver_arguments deadline solver,
-       unsound_delay = unsound_delay deadline,
-       free_names = free_names,
-       nonsel_names = nonsel_names,
-       nondef_us = nondef_us,
-       def_us = def_us,
-       need_us = need_us}
   in
-    SOME (MFK.assemble_problem params unsound scope)
-    handle Util.TOO_LARGE reason => (reject_problem reason; NONE)
-         | Util.TOO_SMALL reason => (reject_problem reason; NONE)
+    {debug = #debug mf,
+     peephole_optim = #peephole_optim mf,
+     total_consts = effective_total_consts,
+     datatype_sym_break = #datatype_sym_break mf,
+     kodkod_sym_break = #kodkod_sym_break mf,
+     comment = scope_comment scope,
+     solver = solver_arguments deadline solver,
+     unsound_delay = unsound_delay deadline,
+     free_names = free_names,
+     nonsel_names = nonsel_names,
+     nondef_us = nondef_us,
+     def_us = def_us,
+     need_us = need_us}
   end
+
+(* [reject_too_large] hears of the rejections for
+   size, which a larger scope would meet too; [reject_problem] of the rest.
+   [assemble] is a scope's function from a variant to its problem. *)
+fun problem_for_scope assemble reject_problem reject_too_large unsound =
+  SOME (assemble unsound)
+  handle Util.TOO_LARGE reason => (reject_too_large reason; NONE)
+       | Util.TOO_SMALL reason => (reject_problem reason; NONE)
+
+(* [bigger] has at least the cardinality of every
+   type that [smaller] has, and each of those types is exact in both or in
+   neither.  What does not fit at [smaller] does not fit at [bigger]:
+   relation arities grow with cardinalities and the arity limit shrinks
+   with the universe, as long as no representation changes.  A type that
+   becomes exact changes its sets' representations
+   ([Refute_ModelFinder_Rep.best_set_rep_for_type]), which can make a
+   relation narrower. *)
+fun scope_at_least (bigger : MFS.scope, smaller : MFS.scope) =
+  List.all (fn (ty, card) =>
+    case List.find (fn (other, _) => Util.same_type ty other)
+           (#card_assigns bigger) of
+        SOME (_, larger) =>
+          larger >= card andalso
+          MFS.is_exact_type bigger true ty = MFS.is_exact_type smaller true ty
+      | NONE => false) (#card_assigns smaller)
 
 fun metadata (_, metadata : MFK.problem_metadata) = metadata
 
@@ -591,6 +624,12 @@ fun harvest_guard terms =
 
 exception RESTART_AFTER_HARVEST
 
+(* See [add_problem]. *)
+exception NO_SCOPE_FITS of string * string
+
+(* A scope's assembly, or why it cannot fit. *)
+datatype 'a fit = Fits of 'a | Too_large of string * string
+
 val scope_limit_hint =
   "scope limit reached; consider using \"mono\" or \"merge_type_vars\" " ^
   "to prevent this"
@@ -601,22 +640,88 @@ val scope_limit_hint =
    a monotonic type lets the scope search collapse cardinalities -- so
    answering true on no evidence would let Refute skip a scope that can hold
    a counterexample and report None unsoundly, whereas answering false costs
-   nothing but scopes.  Whether a deadline is reached is a wall-clock
-   question and untestable without a race; that abandonment degrades to
-   false is not, so the polarity lives here, in one named place a test can
-   call, rather than inline in a handler nothing can reach.  Anything else
-   is re-raised: only these two are abandonment. *)
+   nothing but scopes.  Whether the budget runs out (the thread's CPU time,
+   or the wall-time backstop, as [apply_within_budget] keeps it) depends on
+   scheduling and is untestable without a race; that abandonment degrades
+   to false is not, so the polarity lives here, in one named place a test
+   can call, rather than inline in a handler nothing can reach.  Anything
+   else is re-raised: only these two are abandonment. *)
 fun abandoned_mono_verdict report exn =
   case exn of
       Timeout.TIMEOUT _ => (report ("timeout", ""); false)
     | Util.BAD (location, detail) => (report (location, detail); false)
     | _ => raise exn
 
+(* How far the model finder got, so that every [Unknown] it reports names
+   the phase it reached and its counts.  One record is shared by all
+   instances of a run; the counters add up over them. *)
+type progress =
+  {phase : string ref, definitions : int ref, emitted : int ref,
+   completed : int ref, offered : int ref, finished : int ref,
+   unused : int ref, starved_batches : int ref, starved_problems : int ref,
+   unresolved : int ref, solver_errors : (string * int) list ref,
+   dropped_msec : int ref}
+
+fun new_progress () : progress =
+  (MFH.reset_sharing_counts ();
+  {phase = ref "preprocessing", definitions = ref 0, emitted = ref 0,
+   completed = ref 0, offered = ref 0, finished = ref 0,
+   unused = ref 0, starved_batches = ref 0, starved_problems = ref 0,
+   unresolved = ref 0, solver_errors = ref [], dropped_msec = ref 0})
+
+(* The solver's errors, counted by message over all batches. *)
+fun add_solver_error (progress : progress) text count =
+  let
+    fun add [] = [(text, count)]
+      | add ((message, n) :: rest) =
+          if message = text then (message, n + count) :: rest
+          else (message, n) :: add rest
+  in
+    #solver_errors progress := add (!(#solver_errors progress))
+  end
+
+fun solver_error_reasons (progress : progress) =
+  map (fn (text, count) =>
+         "solver error (" ^ Int.toString count ^ " time" ^
+         (if count = 1 then "" else "s") ^ "): " ^ text)
+    (!(#solver_errors progress)) @
+  (if !(#unresolved progress) = 0 then []
+   else [Int.toString (!(#unresolved progress)) ^ " problems ended with " ^
+         "no result when the solver ended by itself with errors"])
+
+fun enter_phase (progress : progress) name = #phase progress := name
+
+fun bump counter n = counter := !counter + n
+
+fun progress_reason (progress : progress) rejected =
+  "phase reached: " ^ !(#phase progress) ^ "; definitions accepted " ^
+  Int.toString (!(#definitions progress)) ^ "; scopes completed " ^
+  Int.toString (!(#completed progress)) ^ " of " ^
+  Int.toString (!(#emitted progress)) ^ " emitted; problems offered " ^
+  Int.toString (!(#offered progress)) ^ ", finished " ^
+  Int.toString (!(#finished progress)) ^ ", rejected " ^
+  Int.toString rejected ^ "; finished but unused " ^
+  Int.toString (!(#unused progress)) ^ "; batches starved " ^
+  Int.toString (!(#starved_batches progress)) ^ " (problems never started " ^
+  Int.toString (!(#starved_problems progress)) ^ "); solver errors " ^
+  Int.toString (List.foldl (fn ((_, n), total) => n + total) 0
+                  (!(#solver_errors progress))) ^
+  "; time on rejected problems " ^
+  Int.toString (!(#dropped_msec progress)) ^ " ms; " ^
+  MFH.sharing_summary ()
+
+(* A preprocessing pass names itself as the phase reached, with the count it
+   has done, and ends the call when its deadline has passed. *)
+fun preprocessing_pass (progress : progress) deadline text =
+  (enter_phase progress ("preprocessing (" ^ text ^ ")");
+   check_deadline deadline)
+
 fun run_instance deadline started (config : Refute_Core.config)
       incremental solver (initial_max_potential, initial_max_genuine)
-      reject_problem
+      reject_problem (progress : progress)
       (instance : Refute_Core.instance) =
   let
+    val _ = enter_phase progress "preprocessing"
     val _ = check_deadline deadline
     val mf = #mf config
     val sound_finitizes = none_true (#finitize mf)
@@ -631,18 +736,25 @@ fun run_instance deadline started (config : Refute_Core.config)
     val (_, _, pnf) = Refute_Cert.normalize_to_pnf Conv.QCONV closure
     val prefix_origins = Refute_Skolem.mark_source_ambiguities original
       (Refute_Skolem.prefix_binders pnf)
-    val context = MFH.make_context context_mf eval_terms
-    val _ = #prefix_origins context := prefix_origins
+    fun fresh_context () =
+      let val context = MFH.make_context context_mf eval_terms
+      in #prefix_origins context := prefix_origins; context end
+    val context = fresh_context ()
     val fixpoint_refusal = MFH.first_fixpoint_refusal context original
     val _ = if Option.isSome fixpoint_refusal then
         MFH.print_wf_cache context else ()
     val _ = case fixpoint_refusal of
         SOME reason => raise Util.NOT_SUPPORTED reason
       | NONE => ()
-    val (nondef_ts, def_ts, need_ts, got_all_mono_user_axioms,
+    val preprocessed as
+        (nondef_ts, def_ts, need_ts, got_all_mono_user_axioms,
          no_poly_user_axioms, binarize) =
-      MFP.preprocess_formulas context [] negated
+      MFP.preprocess_formulas_noting (preprocessing_pass progress deadline)
+        context [] negated
+    (* a test's check of the result *)
+    val _ = (!MFP.preprocess_check) fresh_context context negated preprocessed
     val _ = check_deadline deadline
+    val _ = enter_phase progress "preprocessing (scanning for typedefs)"
     (* A typedef morphism can enter through an unfolded wrapper even when it
        was absent from the surface goal.  Scan the complete preprocessed
        problem as well as the early surface-goal guard in [run]. *)
@@ -657,6 +769,10 @@ fun run_instance deadline started (config : Refute_Core.config)
                second pass constant-time at this guard. *)
             raise RESTART_AFTER_HARVEST
         | (NONE, false) => ()
+    val _ = bump (#definitions progress) (length def_ts)
+    val _ = enter_phase progress ("preprocessing (translating " ^
+      Int.toString (length nondef_ts) ^ " axioms and " ^
+      Int.toString (length def_ts) ^ " definitions)")
     val _ = MFH.refresh_iterator_arg_types context (nondef_ts @ def_ts)
     val _ = MFH.print_wf_cache context
     val nondef_us = map (MFNT.nut_from_term context MFNT.Eq) nondef_ts
@@ -668,6 +784,15 @@ fun run_instance deadline started (config : Refute_Core.config)
         ([], []) (nondef_us @ def_us @ need_us)
     val (sel_names, nonsel_names) = List.partition
       (MFN.is_sel o MFNT.nickname_of) const_names
+    (* The word literals of the problem are the
+       centres of its fragment word carriers' value lists, the goal's
+       ahead of the selected axioms' and the definitions'.  The negated
+       goal heads [nondef_ts]. *)
+    val _ =
+      case nondef_ts of
+          goal :: axioms =>
+            MFH.set_word_literals context [goal] (axioms @ def_ts @ need_ts)
+        | [] => MFH.set_word_literals context [] (def_ts @ need_ts)
     val all_types = ground_types context binarize
       (nondef_ts @ def_ts @ need_ts)
     val unique_scope = #card_mode mf = Refute_Core.FixedBound andalso
@@ -718,6 +843,7 @@ fun run_instance deadline started (config : Refute_Core.config)
           SOME (SOME false) => false
         | _ => is_type_actually_monotonic ty
 
+    val _ = enter_phase progress "scope enumeration"
     val (mono_types, nonmono_types) =
       if unique_scope then (all_types, [])
       else MFS.mono_partition_with is_type_actually_monotonic
@@ -768,6 +894,7 @@ fun run_instance deadline started (config : Refute_Core.config)
     val fully_exhausted = ref false
     val skipped = ref fixed_skipped
     val scopes_emitted = ref (length fixed_scopes)
+    val _ = bump (#emitted progress) (length fixed_scopes)
     val batch_count = ref 0
 
     fun refill_batches () =
@@ -775,11 +902,13 @@ fun run_instance deadline started (config : Refute_Core.config)
           NONE => ()
         | SOME cursor =>
             let
+              val _ = enter_phase progress "scope enumeration"
               val {scopes, done, stopped, skipped = newly_skipped} =
                 MFS.scope_cursor_batch_with_stop cursor batch_size
-                  (fn () => Refute_Core.search_expired config)
+                  (fn () => Refute_Core.search_expired config "kodkod")
               val _ = skipped := !skipped + newly_skipped
               val _ = scopes_emitted := !scopes_emitted + length scopes
+              val _ = bump (#emitted progress) (length scopes)
               val _ = pending_batches := Util.chunk_list batch_size scopes
               val _ = source_done := done
               val _ =
@@ -810,9 +939,7 @@ fun run_instance deadline started (config : Refute_Core.config)
     val real_frees = free_variables [original]
     val executable = not (Option.isSome (#qc_gate instance)) andalso
       #falsify mf andalso
-      not (List.exists (fn ty =>
-        MFH.is_codatatype ty orelse MFH.is_quot_type ty orelse
-        MFH.is_typedef ty) all_types)
+      List.all MFM.has_literal_values all_types
     val genuine_formula = MFM.genuine_means_genuine
       {got_all_mono_user_axioms = got_all_mono_user_axioms,
        no_poly_user_axioms = no_poly_user_axioms,
@@ -839,13 +966,43 @@ fun run_instance deadline started (config : Refute_Core.config)
     fun add_error reason =
       error_reasons := Refute_Core.add_reason (reason, !error_reasons)
 
+    fun problem_count problems scope = length (List.filter (fn problem =>
+      MFS.scopes_equivalent (#scope (metadata problem), scope)) problems)
+
+    fun scope_checked scope =
+      let
+        val generated = problem_count (!generated_problems) scope
+        val checked = problem_count (!checked_problems) scope
+      in
+        generated > 0 andalso generated = checked
+      end
+
+    fun scopes_checked () =
+      length (List.filter scope_checked (!generated_scopes))
+
+    (* progress tracking.  A result arrives for
+       one problem at a time, so only the scopes equivalent to that
+       problem's are looked at: counting every scope for every result made
+       a large batch cost more than the solver took to finish it. *)
     fun update_checked problems indices =
       List.app (fn index =>
         if index >= 0 andalso index < length problems then
-          let val problem = List.nth (problems, index)
+          let
+            val problem = List.nth (problems, index)
+            val scope = #scope (metadata problem)
+            val affected = List.filter
+              (fn other => MFS.scopes_equivalent (scope, other))
+              (!generated_scopes)
+            fun completed () =
+              length (List.filter scope_checked affected)
           in
             if rich_member problem (!checked_problems) then ()
-            else checked_problems := problem :: !checked_problems
+            else
+              let val completed_before = completed ()
+              in
+                checked_problems := problem :: !checked_problems;
+                bump (#completed progress) (completed () - completed_before)
+              end
           end
         else ()) indices
 
@@ -856,7 +1013,7 @@ fun run_instance deadline started (config : Refute_Core.config)
        scope = SOME (#card_assigns (#scope (metadata problem))),
        model = NONE, stats = []}
 
-    fun reconstruct problem bounds =
+    fun reconstruct_model problem bounds =
       if not (valid_instance (raw_problem problem) bounds) then
         (discarded_sound_model := true;
          add_error "Kodkodi returned a malformed model instance";
@@ -869,7 +1026,7 @@ fun run_instance deadline started (config : Refute_Core.config)
           MFM.reconstruct_both
           {context = context, formats = #format mf,
            scope = #scope extension, atoms = #atoms mf,
-           special_funs = !(#special_funs context),
+           special_funs = #entries (!(#special_funs context)),
            real_frees = real_frees,
            eval_terms = eval_terms,
            free_names = #free_names extension,
@@ -898,21 +1055,43 @@ fun run_instance deadline started (config : Refute_Core.config)
              else []) @
             unproved @ underdetermined
         fun discard () = if sound then discarded_sound_model := true else ()
+        val cert_deadline =
+          Time.- (deadline, certification_headroom deadline started)
+        fun certify_by replay_deadline =
+          MFM.certify
+            {executable = executable andalso not scope_has_codatatype,
+             original = original,
+             eval_terms = eval_terms,
+             reconstruction = reconstructed,
+             certification = certification,
+             replay_sidecar = replay_sidecar,
+             replay_hints = replay_hints,
+             cex = make_base problem,
+             sound = sound,
+             genuine_means_genuine = genuine_formula andalso not weakened
+               andalso null unproved,
+             reasons = reasons,
+             deadline = SOME replay_deadline}
+        (* A replay that ran into its deadline has its interrupt
+           consumed, but the call's own timer, a moment later, can still
+           land before the replay returns.  Past the replay's deadline the
+           model is kept without replaying it again: that attempt stops at
+           once and the model is delivered, where an escaping interrupt
+           would lose it.  An [Interrupt] counts as the call's own timer
+           once the call's deadline has passed, as that timer fires just
+           after it; before that it comes from outside and is passed on. *)
+        fun past_replay_deadline () =
+          Time.>= (Time.now (), cert_deadline)
+        fun certify () =
+          certify_by cert_deadline
+          handle error as Timeout.TIMEOUT _ =>
+            if past_replay_deadline () then certify_by cert_deadline
+            else Exn.reraise error
+               | error as Interrupt =>
+            if Time.>= (Time.now (), deadline) then certify_by cert_deadline
+            else Exn.reraise error
       in
-        case MFM.certify
-          {executable = executable andalso not scope_has_codatatype,
-           original = original,
-           eval_terms = eval_terms,
-           reconstruction = reconstructed,
-           certification = certification,
-           replay_sidecar = replay_sidecar,
-           replay_hints = replay_hints,
-           cex = make_base problem,
-           sound = sound,
-           genuine_means_genuine = genuine_formula andalso not weakened
-             andalso null unproved,
-           reasons = reasons,
-           deadline = SOME deadline} of
+        case certify () of
             MFM.Drop => (discard (); NONE)
           | MFM.Keep semantic_cex =>
               let val cex =
@@ -926,6 +1105,15 @@ fun run_instance deadline started (config : Refute_Core.config)
               end
       end
 
+    fun reconstruct problem bounds =
+      let
+        val previous = !(#phase progress)
+        val _ = enter_phase progress "certification"
+        val result = reconstruct_model problem bounds
+      in
+        enter_phase progress previous; result
+      end
+
     fun keep_counterexample cex =
       (counterexamples := cex :: !counterexamples;
        (if #falsify mf then Refute_Core.publish_counterexamples
@@ -934,7 +1122,15 @@ fun run_instance deadline started (config : Refute_Core.config)
          met_potential := !met_potential + 1
        else ())
 
-    fun solve_any_problem state first_time problems =
+    (* The search loop talks to the solver only
+       through a session ([KK.submit]) and acts on each result as it
+       arrives.  A model that settles the quotas stops the search and
+       cancels the session; an unsatisfiable problem completes its scope
+       at once, so at a deadline everything finished counts.  When the
+       solver ends by itself after a model (Kodkodi stops at the first
+       model unless it was asked for several), the problems without a
+       result are submitted again, as upstream's loop did. *)
+    fun solve_batch state first_time problems =
       let
         val (found_really_genuine, raw_max_potential,
              raw_max_genuine, donno) = state
@@ -954,256 +1150,398 @@ fun run_instance deadline started (config : Refute_Core.config)
           let
             val _ = check_deadline deadline
             val _ = kodkod_calls := !kodkod_calls + 1
+            val _ = enter_phase progress "solving"
           in
-            case KK.solve_any_problem (#debug mf) (#overlord mf) deadline
-                (#max_threads mf) max_solutions (map raw_problem problems) of
-                KK.Normal ([], unsat_indices, warning) =>
+          let
+            val raw_problems = map raw_problem problems
+          in
+          (* Interrupts stay masked from the
+             submission until the handler below is in place, so no
+             interrupt can leave a session with nobody to close it.
+             Submitting does no I/O: the batch is written and the solver
+             started at the first [next], in the search, which runs
+             unmasked, as does rendering the problems above. *)
+          Thread_Attributes.uninterruptible (fn restore => fn () =>
+          let
+            val session = KK.submit
+              {debug = #debug mf, overlord = #overlord mf,
+               deadline = deadline, max_threads = #max_threads mf,
+               max_file_size = #max_file_size mf,
+               max_solutions = max_solutions,
+               problems = raw_problems}
+            val indices = Portable.upto 0 (length problems - 1)
+            (* Problems whose result arrived, and sound problems that need
+               no solving since their liberal sibling is unsatisfiable. *)
+            val received = ref ([] : int list)
+            val co_indices = ref ([] : int list)
+            val model_handled = ref false
+            (* [finish] has counted the session's errors *)
+            val errors_counted = ref false
+            val current = ref (found_really_genuine, max_potential,
+                               max_genuine, donno)
+
+            (* A liberal problem that is unsatisfiable settles its sound
+               sibling too, so the sibling's scope counts as checked. *)
+            fun note_unsat index =
+              let
+                val sound_index = index - 1
+              in
+                if sound_index >= 0 andalso
+                   #unsound (metadata (List.nth (problems, index))) andalso
+                   MFS.scopes_equivalent
+                     (#scope (metadata (List.nth (problems, sound_index))),
+                      #scope (metadata (List.nth (problems, index))))
+                then (co_indices := sound_index :: !co_indices;
+                      update_checked problems [sound_index])
+                else ()
+              end
+
+            fun on_unsat index =
+              (received := index :: !received;
+               bump (#finished progress) 1;
+               update_checked problems [index];
+               note_unsat index;
+               false)
+
+            (* A model kept after the call's
+               deadline ends the search: carrying on would only wait for
+               the solver's next result with no time left to use it. *)
+            fun past_deadline () = Time.>= (Time.now (), deadline)
+
+            (* Returns true when the search is over. *)
+            fun on_sat (index, bounds) =
+              let
+                val (found_really_genuine, max_potential,
+                     max_genuine, donno) = !current
+                val _ = received := index :: !received
+                val _ = bump (#finished progress) 1
+                val _ = model_handled := true
+                val problem = List.nth (problems, index)
+                val is_liberal = #unsound (metadata problem)
+                val _ = if is_liberal then update_checked problems [index]
+                        else ()
+                fun set state = (current := state; latest_state := state)
+              in
+                if is_liberal then
                   let
-                    val all_reported_unsat = List.all
-                      (fn index => Lib.mem index unsat_indices)
-                      (Portable.upto 0 (length problems - 1))
+                    (* A certification promotion is a phase boundary this
+                       port adds: do not reconstruct a later liberal model
+                       (which could be merely Potential), and consume
+                       exactly one genuine slot before dropping the
+                       remaining unsound problems.  Upstream never promotes
+                       a liberal model.  Once a genuine model has ended
+                       the potential search, a liberal model that arrives
+                       later in the same session is not reconstructed. *)
+                    val (promoted, kept) =
+                      if found_really_genuine andalso max_potential <= 0
+                      then (false, 0)
+                      else
+                      case reconstruct problem bounds of
+                          SOME cex =>
+                            if certainty_is_genuine (#certainty cex) then
+                              (keep_counterexample cex; (true, 1))
+                            else if max_potential > 0 then
+                              (keep_counterexample cex; (false, 1))
+                            else (false, 0)
+                        | NONE => (false, 0)
+                    val found = found_really_genuine orelse promoted
+                    val (max_potential, max_genuine) =
+                      liberal_budget_after_models
+                        {max_potential = max_potential,
+                         max_genuine = max_genuine,
+                         delivered = kept,
+                         kept = kept, promoted = promoted,
+                         incremental = incremental}
+                    val _ = set (found, max_potential, max_genuine, donno)
                   in
-                    update_checked problems unsat_indices;
-                    if warning = "" then () else
-                      Refute_Core.Private.say 1
-                        ("Kodkod warning: " ^ warning ^ "\n");
-                    if all_reported_unsat then
-                      (found_really_genuine, max_potential,
-                       max_genuine, donno)
-                    else
-                      (add_error "Kodkodi returned an incomplete result";
-                       (found_really_genuine, max_potential,
-                        max_genuine, donno + 1))
+                    (max_genuine <= 0 andalso max_potential <= 0) orelse
+                    past_deadline ()
                   end
-              | KK.Normal (sat_models, unsat_indices, warning) =>
+                else
                   let
-                    val _ = if warning = "" then () else
-                      Refute_Core.Private.say 1
-                        ("Kodkod warning: " ^ warning ^ "\n")
-                    val (liberal, conservative) = List.partition
-                      (fn (index, _) =>
-                        #unsound (metadata (List.nth (problems, index))))
-                      sat_models
-                    val _ = update_checked problems
-                      (unsat_indices @ map #1 liberal)
+                    (* [max_potential] bounds models that may be spurious
+                       because the encoding behind them is unsound; only
+                       the liberal problems handled above spend it.  A
+                       sound problem's model is a real result whatever
+                       certainty reconstruction lands on (quasi-genuine
+                       for an inexact encoding, potential when kernel
+                       certification got stuck), so it is always reported,
+                       never discarded for want of potential budget.  The
+                       exception is a problem where a constant's equations
+                       are circular, its user clauses may not cover it, or
+                       it is sent with nothing to constrain it: that
+                       constant is free, so its
+                       uncertified models may be spurious and each spends
+                       a [max_potential] slot, or is dropped when none is
+                       left.  Only a genuine model spends a [max_genuine]
+                       slot, so the search for one carries on past the
+                       weaker models it reported.  This diverges from
+                       upstream, whose sound branch charges a slot to every
+                       sound model it prints, quasi-genuine ones included;
+                       its [num_genuine] belongs to the unsound branch,
+                       where it is identically 0.  [reconstruct] already
+                       raises [discarded_sound_model] on each of its own
+                       rejection paths. *)
+                    val _ = check_deadline deadline
+                    val circular = not (null (underdetermined_reasons context))
+                    val (results, spent_potential) =
+                      case reconstruct problem bounds of
+                          NONE => ([], 0)
+                        | SOME cex =>
+                            if certainty_is_genuine (#certainty cex) then
+                              if max_genuine <= 0 then ([], 0)
+                              else (keep_counterexample cex; ([cex], 0))
+                            (* A Genuine model has already set
+                               [max_potential] to 0 below, which ends the
+                               potential search, as on the liberal branch. *)
+                            else if circular then
+                              if max_potential <= 0 then ([], 0)
+                              else (keep_counterexample cex; ([cex], 1))
+                            else (keep_counterexample cex; ([cex], 0))
+                    val max_potential = max_potential - spent_potential
+                    val genuine_results = List.filter
+                      (certainty_is_genuine o #certainty) results
+                    val max_genuine = max_genuine - length genuine_results
+                    val found = found_really_genuine orelse
+                      not (null genuine_results)
+                    (* A sound model that only reconstructs as quasi does
+                       not establish a theorem, so it cannot suppress the
+                       later potential/unsound search. *)
+                    val max_potential = if found then 0 else max_potential
+                    val _ = set (found, max_potential, max_genuine, donno)
                   in
-                    if null conservative then
+                    (* Upstream caps sound-model harvesting at two rounds
+                       per batch unconditionally (its [not first_time]
+                       cut-off).  Here the cap applies only in the
+                       incremental case, where the second round still
+                       harvests every model it returns ([finish] does not
+                       resubmit it); the 1/1 path ignores [first_time]. *)
+                    (max_genuine <= 0 andalso max_potential <= 0) orelse
+                    past_deadline ()
+                  end
+              end
+              handle error as Timeout.TIMEOUT _ =>
+                (bump (#unused progress) 1; Exn.reraise error)
+                   | error as Interrupt =>
+                (bump (#unused progress) 1; Exn.reraise error)
+
+            (* The deadline passed with problems unfinished.  With a
+               positive thread limit [w], the solver started the first [w]
+               unfinished problems at most, so the rest never ran. *)
+            fun note_starvation () =
+              let
+                val unfinished = length (List.filter
+                  (fn index => not (Lib.mem index (!received))) indices)
+                val never_started = if #max_threads mf > 0 then
+                  Int.max (0, unfinished - #max_threads mf) else 0
+              in
+                if never_started > 0 then
+                  (bump (#starved_batches progress) 1;
+                   bump (#starved_problems progress) never_started)
+                else ()
+              end
+
+            fun remaining_problems (_, max_potential, _, _) =
+              Util.filter_out_indices
+                (distinct_ints (!received @ !co_indices)) problems
+              |> (fn values =>
+                if max_potential <= 0 then
+                  List.filter (not o #unsound o metadata) values
+                else values)
+
+            fun finish ending message errors =
+              let
+                (* A cut session's errors are counted by [use_finished],
+                   which the [Timeout.TIMEOUT] handler runs and which reads
+                   the same terminal event again. *)
+                val _ = case ending of
+                    KK.Cut => raise Timeout.TIMEOUT Time.zeroTime
+                  | _ => ()
+                val _ = Thread_Attributes.with_attributes
+                  (Thread_Attributes.defer_interrupts
+                     (Thread_Attributes.get_attributes ()))
+                  (fn _ =>
+                    (List.app (fn (text, count) =>
+                       add_solver_error progress text count) errors;
+                     errors_counted := true))
+                val unfinished = length (List.filter
+                  (fn index => not (Lib.mem index (!received))) indices)
+                val state as (found, max_potential, max_genuine, donno) =
+                  !current
+              in
+                case ending of
+                    KK.Cut => raise Timeout.TIMEOUT Time.zeroTime
+                  | KK.Failed text =>
+                      (add_error ("Kodkod error: " ^ text);
+                       (* The problems with no result are tied to the
+                          error the solver ended on. *)
+                       bump (#unresolved progress) unfinished;
+                       last_donno := donno + 1;
+                       (found, max_potential, max_genuine, donno + 1))
+                  | KK.Finished =>
                       let
-                        (* A certification promotion is a phase boundary
-                           this port adds: do not reconstruct a later
-                           liberal model (which could be merely Potential),
-                           and consume exactly one genuine slot before
-                           dropping the remaining unsound problems.
-                           Upstream never promotes a liberal model. *)
-                        fun reconstruct_until_genuine _ 0 _ = (false, 0)
-                          | reconstruct_until_genuine _ _ [] = (false, 0)
-                          | reconstruct_until_genuine potential remaining
-                              ((index, bounds) :: models) =
-                              (case reconstruct
-                                  (List.nth (problems, index)) bounds of
-                                   SOME cex =>
-                                     if certainty_is_genuine (#certainty cex)
-                                     then (keep_counterexample cex; (true, 1))
-                                     else
-                                       let
-                                         val keep = potential > 0
-                                         val (promoted, kept) =
-                                           reconstruct_until_genuine
-                                             (if keep then potential - 1
-                                              else potential)
-                                             (remaining - 1) models
-                                         val _ = if keep then
-                                           keep_counterexample cex else ()
-                                       in
-                                         (promoted, kept + (if keep then 1
-                                                           else 0))
-                                       end
-                                 | NONE =>
-                                     reconstruct_until_genuine potential
-                                       (remaining - 1) models)
-                        (* A liberal problem can nevertheless reconstruct to
-                           a genuine counterexample.  Scan enough results for
-                           both quotas, but retain potential results only up
-                           to their own quota. *)
-                        val (promoted, kept) = reconstruct_until_genuine
-                          max_potential (max_potential + max_genuine) liberal
-                        val found = found_really_genuine orelse promoted
-                        val (max_potential, max_genuine) =
-                          liberal_budget_after_models
-                            {max_potential = max_potential,
-                             max_genuine = max_genuine,
-                             delivered = kept,
-                             kept = kept, promoted = promoted,
-                             incremental = incremental}
-                        val _ = latest_state :=
-                          (found, max_potential, max_genuine, donno)
+                        val _ = if message = "" then () else
+                          Refute_Core.Private.say 1
+                            ("Kodkod warning: " ^ message ^ "\n")
+                        val _ = if errors = [] then () else
+                          bump (#unresolved progress) unfinished
                       in
-                        if max_genuine <= 0 andalso max_potential <= 0 then
-                          (found, 0, 0, donno)
+                        if not (!model_handled) then
+                          if unfinished = 0 then state
+                          else
+                            (add_error
+                               "Kodkodi returned an incomplete result";
+                             (found, max_potential, max_genuine, donno + 1))
+                        else if incremental andalso not first_time andalso
+                                max_potential <= 0 then state
                         else
-                          let
-                            val co_indices = List.mapPartial (fn index =>
-                              let val sound_index = index - 1
-                              in
-                                if sound_index >= 0 andalso
-                                   index < length problems andalso
-                                   #unsound
-                                     (metadata
-                                       (List.nth (problems, index))) andalso
-                                   MFS.scopes_equivalent
-                                     (#scope (metadata (List.nth
-                                        (problems, sound_index))),
-                                      #scope (metadata (List.nth
-                                        (problems, index))))
-                                then SOME sound_index else NONE
-                              end) unsat_indices
-                            val bye = distinct_ints
-                              (map #1 sat_models @ unsat_indices @ co_indices)
-                            val remaining_problems =
-                              Util.filter_out_indices bye problems
-                              |> (fn values =>
-                                if max_potential <= 0 then
-                                  List.filter
-                                    (not o #unsound o metadata) values
-                                else values)
+                          let val remaining = remaining_problems state
+                              (* The finished session holds its transcript
+                                 and files; free them before the next.  The
+                                 search is interruptible here, so the close
+                                 defers interrupts rather than masking them:
+                                 a mask clears the broadcast flag, and a
+                                 Ctrl-C ([Thread.broadcastInterrupt])
+                                 arriving then would be lost. *)
+                              val _ = Thread_Attributes.with_attributes
+                                (Thread_Attributes.defer_interrupts
+                                   (Thread_Attributes.get_attributes ()))
+                                (fn _ => #close session ())
                           in
-                            solve_any_problem
-                              (found, max_potential, max_genuine, donno)
-                              false remaining_problems
+                            solve_batch state false remaining
                           end
                       end
-                    else
-                      let
-                        (* [max_potential] bounds models that may be
-                           spurious because the encoding behind them is
-                           unsound; only the liberal problems handled above
-                           spend it.  A sound problem's model is a real
-                           result whatever certainty reconstruction lands
-                           on (quasi-genuine for an inexact encoding),
-                           so it is always reported, never discarded for
-                           want of potential budget.  The exception is a
-                           problem where a constant's equations are
-                           circular: that constant is free, so its
-                           uncertified models may be spurious and each
-                           spends a [max_potential] slot, or is dropped
-                           when none is left.  Only a genuine model
-                           spends a [max_genuine] slot, so the search for
-                           one carries on past the weaker models it
-                           reported.  This diverges from upstream, whose
-                           sound branch charges a slot to every sound model
-                           it prints, quasi-genuine ones included; its
-                           [num_genuine] belongs to the unsound branch,
-                           where it is identically 0.
-                           [reconstruct] already raises
-                           [discarded_sound_model] on each of its own
-                           rejection paths. *)
-                        val circular =
-                          not (null (!(#underdetermined context)))
-                        (* With a circular constant a model may spend
-                           either budget, so scan enough models for both,
-                           as the liberal branch does. *)
-                        val attempted =
-                          MFS.take_at_most
-                            (if circular then max_potential + max_genuine
-                             else max_genuine)
-                            conservative
-                        fun keep (kept, potential, genuine) cex models =
-                          (keep_counterexample cex;
-                           harvest (cex :: kept, potential, genuine) models)
-                        and harvest state [] = state
-                          | harvest (state as (kept, potential, genuine))
-                                    ((index, bounds) :: models) =
-                              let
-                                val _ = check_deadline deadline
-                              in
-                                case reconstruct
-                                  (List.nth (problems, index)) bounds of
-                                     NONE => harvest state models
-                                   | SOME cex =>
-                                       if certainty_is_genuine
-                                            (#certainty cex) then
-                                         if genuine <= 0 then
-                                           harvest state models
-                                         else
-                                           keep (kept, potential,
-                                                 genuine - 1) cex models
-                                       else if circular then
-                                         (* As in [reconstruct_until_genuine],
-                                            a Genuine model ends the
-                                            potential search. *)
-                                         if potential <= 0 orelse
-                                            genuine < max_genuine then
-                                           harvest state models
-                                         else
-                                           keep (kept, potential - 1,
-                                                 genuine) cex models
-                                       else keep state cex models
-                              end
-                        val (results, max_potential, _) =
-                          harvest ([], max_potential, max_genuine)
-                            attempted
-                        val genuine_results = List.filter
-                          (certainty_is_genuine o #certainty) results
-                        val max_genuine = max_genuine - length genuine_results
-                        val found = found_really_genuine orelse
-                          not (null genuine_results)
-                        (* A sound model that only reconstructs as quasi does
-                           not establish a theorem, so it cannot suppress the
-                           later potential/unsound search. *)
-                        val max_potential = if found then 0 else max_potential
-                        val _ = latest_state :=
-                          (found, max_potential, max_genuine, donno)
+              end
+
+            (* At the deadline, what the solver had already finished still
+               counts: an unsatisfiable result completes its scope, and the
+               errors it reported are counted.  There is no time left to
+               reconstruct a model, so one that arrives here is counted as
+               unused, which the Unknown's header reports. *)
+            fun use_finished () =
+              (#cancel session ();
+               let
+                 fun drain () =
+                   case #next session () of
+                       KK.Unsat index => (ignore (on_unsat index); drain ())
+                     | KK.Sat (index, _) =>
+                         (received := index :: !received;
+                          bump (#finished progress) 1;
+                          bump (#unused progress) 1; drain ())
+                     | KK.Ended {errors, ...} =>
+                         List.app (fn (text, count) =>
+                           add_solver_error progress text count) errors
+               in
+                 drain ()
+               end) handle Interrupt => raise Interrupt | _ => ()
+
+            fun loop () =
+              case #next session () of
+                  KK.Unsat index => (ignore (on_unsat index); loop ())
+                | KK.Sat (index, bounds) =>
+                    if on_sat (index, bounds) then
+                      let val (found, max_potential, max_genuine, donno) =
+                        !current
                       in
-                        (* Upstream caps sound-model harvesting at two
-                           rounds per batch unconditionally (its
-                           [not first_time] cut-off).  Here the cap applies
-                           only in the incremental case; the 1/1 path
-                           ignores [first_time]. *)
-                        if (max_genuine <= 0 andalso max_potential <= 0) orelse
-                           (incremental andalso not first_time andalso
-                            max_potential <= 0) then
-                          (found, max_potential, max_genuine, donno)
-                        else
-                          let
-                            val bye = distinct_ints
-                              (map #1 sat_models @ unsat_indices)
-                            val remaining_problems =
-                              Util.filter_out_indices bye problems
-                              |> (fn values =>
-                                if max_potential <= 0 then
-                                  List.filter (not o #unsound o metadata)
-                                    values
-                                else values)
-                          in
-                            solve_any_problem
-                              (found, max_potential, max_genuine, donno)
-                              false remaining_problems
-                          end
+                        #cancel session ();
+                        (found, Int.max (0, max_potential),
+                         Int.max (0, max_genuine), donno)
                       end
-                  end
-              | KK.TimedOut unsat_indices =>
-                  (update_checked problems unsat_indices;
-                   raise Timeout.TIMEOUT Time.zeroTime)
-              | KK.Error (message, unsat_indices) =>
-                  (update_checked problems unsat_indices;
-                   add_error ("Kodkod error: " ^ message);
-                   last_donno := donno + 1;
-                   (found_really_genuine, max_potential,
-                    max_genuine, donno + 1))
+                    else loop ()
+                | KK.Ended {ending, message, errors} =>
+                    finish ending message errors
+          in
+            (let val result = restore loop ()
+             in ignore (#close session ()); result end)
+            handle error =>
+              (* The search's own timer may fire before the solver's
+                 session reports the cut (it then interrupts the search),
+                 so starvation is noted here for either, after the drain
+                 has received what the solver had finished.  A session
+                 whose errors [finish] counted has ended, and is not
+                 drained again. *)
+              ((case error of
+                    Timeout.TIMEOUT _ =>
+                      if !errors_counted then ()
+                      else (use_finished (); note_starvation ())
+                  | Interrupt =>
+                      if !errors_counted then ()
+                      else (use_finished (); note_starvation ())
+                  | _ => ());
+               bump (#unused progress)
+                 (#close session () handle Interrupt => raise Interrupt
+                                         | _ => 0);
+               Exn.reraise error)
+          end) ()
+          end
           end
       end
+
+    (* The search stops when the first scope of
+       the window cannot fit: every other scope has at least its
+       cardinalities, when each [card] list ascends, and no type can become
+       exact in a later scope (see [scope_at_least]): each of the first
+       scope's types is exact there already or has no finite exact
+       cardinality.  It is raised with the reason the first scope was
+       rejected for. *)
+    val scopes_tried = ref 0
+    val window_ascends =
+      List.all (fn (_, cards) =>
+        ListPair.all (op <=) (cards, List.drop (cards, 1))
+        handle Subscript => true) (#card mf)
+    fun exactness_settled (scope : MFS.scope) =
+      List.all (fn (ty, _) =>
+        MFS.is_exact_type scope true ty orelse
+        not (MFH.is_finite_type context ty orelse
+             List.exists (Util.same_type ty) finitizable_types))
+        (#card_assigns scope)
+    val too_large_scopes =
+      ref ([] : (bool option * MFS.scope * (string * string)) list)
+
+    fun lost_since begun =
+      bump (#dropped_msec progress)
+        (Int.fromLarge (Time.toMilliseconds (Time.- (Time.now (), begun))))
+
+    (* A scope with at least the cardinalities of a scope that was rejected
+       for its size is rejected for the same size, with no work. *)
+    fun known_too_large flag scope =
+      Option.map (fn (_, _, (location, message)) =>
+        (location, "cardinalities no smaller than those of a scope that was " ^
+                   "rejected: " ^ message))
+        (List.find (fn (entry, rejected, _) =>
+           (entry = NONE orelse entry = flag) andalso
+           scope_at_least (scope, rejected)) (!too_large_scopes))
+
+    fun remember_too_large flag scope reason =
+      too_large_scopes := (flag, scope, reason) :: !too_large_scopes
 
     (* [problems] is newest-first. *)
     fun add_problem flags scope (problems, donno) =
       let
-        fun add unsound (kept, unknown) =
+        val first = !scopes_tried = 0
+        val _ = scopes_tried := !scopes_tried + 1
+        val _ = enter_phase progress "assembly"
+        val _ = check_deadline deadline
+        val params = assembly_params deadline mf all_types solver
+          free_names nonsel_names nondef_us def_us need_us scope
+        fun add assemble unsound (kept, unknown) =
           let
+              (* progress tracking. *)
+              val _ = enter_phase progress "assembly"
               val _ = check_deadline deadline
+              val begun = Time.now ()
+              fun rejected_for_size reason =
+                (remember_too_large (SOME unsound) scope reason;
+                 reject_problem reason)
           in
-            case problem_for_scope deadline mf all_types solver
-                free_names nonsel_names nondef_us def_us need_us
-                reject_problem unsound scope of
-                NONE => (kept, unknown + 1)
+            case known_too_large (SOME unsound) scope of
+                SOME reason =>
+                  (reject_problem reason; lost_since begun;
+                   (kept, unknown + 1))
+              | NONE =>
+            case problem_for_scope assemble reject_problem rejected_for_size
+                   unsound of
+                NONE => (lost_since begun; (kept, unknown + 1))
               | SOME problem =>
                   if rich_member problem (!generated_problems) then
                     (kept, unknown)
@@ -1216,9 +1554,31 @@ fun run_instance deadline started (config : Refute_Core.config)
                            else (problem :: kept, unknown)
                        | [] => ([problem], unknown))
           end
+        val begun = Time.now ()
+        (* The work the variants of a scope share
+           is done once, and it is the check that the scope can fit. *)
+        val assembled =
+          if null flags then NONE else
+          case known_too_large NONE scope of
+              SOME reason => SOME (Too_large reason)
+            | NONE =>
+                (SOME (Fits (MFK.assemble_scope params scope))
+                 handle Util.TOO_LARGE reason =>
+                   (remember_too_large NONE scope reason;
+                    SOME (Too_large reason)))
       in
-        List.foldl (fn (flag, result) => add flag result)
-          (problems, donno) flags
+        (* A scope that cannot fit is rejected here, before any of its
+           problems is assembled. *)
+        case assembled of
+            NONE => (problems, donno)
+          | SOME (Too_large reason) =>
+              (reject_problem reason; lost_since begun;
+               if first andalso window_ascends andalso exactness_settled scope
+               then raise NO_SCOPE_FITS reason
+               else (problems, donno + length flags))
+          | SOME (Fits assemble) =>
+              List.foldl (fn (flag, result) => add assemble flag result)
+                (problems, donno) flags
       end
 
     fun potential_only_warning () =
@@ -1246,6 +1606,7 @@ fun run_instance deadline started (config : Refute_Core.config)
         val (newest_first, donno) = List.foldl (fn (scope, result) =>
           add_problem flags scope result) ([], donno) scope_batch
         val problems = rev newest_first
+        val _ = bump (#offered progress) (length problems)
         val _ = last_donno := donno
         (* Order-free: only filtered, partitioned and counted. *)
         val _ = generated_problems :=
@@ -1253,7 +1614,7 @@ fun run_instance deadline started (config : Refute_Core.config)
         val _ = generated_scopes := !generated_scopes @ scope_batch
         val _ = if last then potential_only_warning () else ()
       in
-        solve_any_problem
+        solve_batch
           (found, max_potential, max_genuine, donno) true problems
       end
 
@@ -1272,47 +1633,28 @@ fun run_instance deadline started (config : Refute_Core.config)
               else next
             end
 
-    fun problem_count problems scope = length (List.filter (fn problem =>
-      MFS.scopes_equivalent (#scope (metadata problem), scope)) problems)
-
-    fun scope_checked scope =
-      let
-        val generated = problem_count (!generated_problems) scope
-        val checked = problem_count (!checked_problems) scope
-      in
-        generated > 0 andalso generated = checked
-      end
-
-    fun scopes_checked () =
-      length (List.filter scope_checked (!generated_scopes))
-
     (* A clean finite scope frontier proves totality only when it covers the
        actual types, not merely every scope the user requested.  A type
        variable ranges over arbitrarily large finite types.  For ground
        types, the scope metadata records both semantic completeness and
        concreteness; forced, unsound finitization is deliberately excluded.
        Empty [all_types] is the constant-formula case and is vacuously
-       covered once its (empty) frontier has been checked.  A guarded
-       [min$@] occurrence (Refute_ModelFinder_HOL.sml,
-       [choice_guard_inserted]) additionally vetoes totality: its [unknown]
-       branch reads as "no HOL witness" only when the scope actually
-       checked happened to be exact for that occurrence's domain type, which
-       this static, problem-wide flag cannot tell apart from a scope that
-       merely truncated one -- so no scope may certify exhaustion while it
-       is set.  A [refute$unknown] that reached a value position vetoes it
-       for a sharper reason ([unknown_value], Refute_ModelFinder_Kodkod.sml):
+       covered once its (empty) frontier has been checked.  A
+       [refute$unknown] that reached a value position, such as a guarded
+       [min$@] occurrence's (Refute_ModelFinder_HOL.sml), vetoes it
+       ([unknown_value], Refute_ModelFinder_Kodkod.sml):
        there the unsound problem is no weaker than the sound one, so the two
        go UNSAT together and exhaustion would answer NoCounterexample to a
        proposition and its negation alike. *)
     fun total_scope_search () =
       !fully_exhausted andalso
-      not (!(#choice_guard_inserted context)) andalso
       not (List.exists (#unknown_value o metadata) (!generated_problems))
         andalso
       not (List.exists Type.is_vartype all_types) andalso
       List.exists (fn scope =>
         scope_checked scope andalso
-        List.all (MFS.is_exact_type (#data_types scope) sound_finitizes)
+        (* exactness is of the scope, as in [exact_totality] *)
+        List.all (MFS.is_exact_type scope sound_finitizes)
           all_types) (!generated_scopes)
 
     fun stats donno =
@@ -1327,6 +1669,14 @@ fun run_instance deadline started (config : Refute_Core.config)
        ("donno", donno),
        ("met_potential", !met_potential)]
 
+    (* A word operation with no table row, met at
+       a fragment carrier, was an unknown value: say which. *)
+    fun unknown_op_reasons () =
+      map (fn name =>
+             "word operation " ^ name ^ " is not encoded: it has no table " ^
+             "row, so its value is unknown")
+        (rev (!(#unknown_ops context)))
+
     fun finalize donno outcome =
       let val final_stats = stats donno
       in
@@ -1334,6 +1684,9 @@ fun run_instance deadline started (config : Refute_Core.config)
             Refute_Core.Counterexample cexs =>
               Refute_Core.Counterexample (map
                 (replace_stats final_stats) cexs)
+          (* name the operations that were unknown values *)
+          | Refute_Core.Unknown reasons =>
+              Refute_Core.Unknown (reasons @ unknown_op_reasons ())
           | other => other
       end
 
@@ -1447,10 +1800,17 @@ fun run_instance deadline started (config : Refute_Core.config)
       in
         (finalize (!last_donno) outcome, remaining (!latest_state))
       end
+       | NO_SCOPE_FITS (location, message) =>
+      (finalize (!last_donno)
+         (Refute_Core.Unknown
+            ["no scope in the window can fit: " ^ message ^ " (" ^
+             location ^ ")"]),
+       remaining (!latest_state))
   end
   handle RESTART_AFTER_HARVEST =>
     run_instance deadline started config incremental solver
-      (initial_max_potential, initial_max_genuine) reject_problem instance
+      (initial_max_potential, initial_max_genuine) reject_problem progress
+      instance
 
 fun kodkod_certainty_ceiling (config : Refute_Core.config) instances =
   let
@@ -1458,23 +1818,28 @@ fun kodkod_certainty_ceiling (config : Refute_Core.config) instances =
     val certification_reachable =
       #falsify mf andalso
       List.exists Refute_Core.instance_is_executable instances
+    val flags_allow_genuine =
+      none_true (#wf mf) andalso none_true (#finitize mf) andalso
+      #total_consts mf <> SOME true
     (* MFM.genuine_means_genuine also demands the two user-axiom conjuncts,
        and both are functions of the theory ancestry alone, so the ceiling
        can test them here rather than overestimating past them.  An
        overestimate only costs an early stop, but here it costs every one:
        a ceiling of Genuine that the fallback path can never reach leaves
-       Refute_Core.decisive permanently false. *)
-    val nondefs = MFH.all_nondefs_of ()
-    val (poly_nondefs, mono_nondefs) =
-      List.partition MFH.is_poly_term nondefs
-    val genuine_fallback_reachable =
-      none_true (#wf mf) andalso none_true (#finitize mf) andalso
-      #total_consts mf <> SOME true andalso
-      (#user_axioms mf = SOME true orelse null mono_nondefs) andalso
-      null poly_nondefs
+       Refute_Core.decisive permanently false.  The ancestry's axioms are
+       read only when the answer depends on them. *)
+    fun axioms_allow_genuine () =
+      let
+        val (poly_nondefs, mono_nondefs) =
+          List.partition MFH.is_poly_term (MFH.all_nondefs_of ())
+      in
+        (#user_axioms mf = SOME true orelse null mono_nondefs) andalso
+        null poly_nondefs
+      end
   in
-    if certification_reachable orelse genuine_fallback_reachable then
-      Refute_Core.Genuine
+    if certification_reachable orelse
+       (flags_allow_genuine andalso axioms_allow_genuine ())
+    then Refute_Core.Genuine
     else
       Refute_Core.QuasiGenuine
         ["model-finder configuration precludes Genuine results"]
@@ -1482,9 +1847,9 @@ fun kodkod_certainty_ceiling (config : Refute_Core.config) instances =
 
 fun run_body config instances =
   let
-    val search_context = Refute_Core.search_context_for config
+    val search_context = Refute_Core.search_context_for config "kodkod"
     val started = #started search_context
-    val deadline = #deadline search_context
+    val deadline = #deadline search_context ()
     val ordered = Listsort.sort (fn (left, right) =>
       Int.compare (#card left, #card right)) instances
     val mf = #mf config
@@ -1495,10 +1860,15 @@ fun run_body config instances =
     val incremental =
       Int.max (initial_max_potential, initial_max_genuine) >= 2
     val solver = actual_solver incremental mf
-    val typedef_reason = #1 (harvest_guard
-      (List.concat (map (fn (instance : Refute_Core.instance) =>
-        #original instance :: #evals instance) ordered)))
+    val progress = new_progress ()
     val rejections = ref ([] : ((string * string) * int) list)
+    (* Only the first [max_rejection_reasons] distinct reasons are kept; the
+       rest are counted. A size rejection names the universe size, so a long
+       search has one reason per scope, and keeping them all made counting
+       and reporting quadratic: a search with tens of thousands of
+       rejections overran its deadline by seconds. *)
+    val max_rejection_reasons = 64
+    val other_rejections = ref 0
 
     fun reject_problem reason =
       let
@@ -1506,26 +1876,38 @@ fun run_body config instances =
           | count ((previous, n) :: rest) =
               if previous = reason then (previous, n + 1) :: rest
               else (previous, n) :: count rest
+        val seen = List.exists (fn (previous, _) => previous = reason)
+          (!rejections)
       in
-        rejections := count (!rejections)
+        if seen orelse length (!rejections) < max_rejection_reasons
+        then rejections := count (!rejections)
+        else other_rejections := !other_rejections + 1
       end
 
     fun rejection_reasons () = map (fn ((location, message), count) =>
       Int.toString count ^ " problem" ^ (if count = 1 then "" else "s") ^
-      " rejected: " ^ message ^ " (" ^ location ^ ")") (!rejections)
+      " rejected: " ^ message ^ " (" ^ location ^ ")") (!rejections) @
+      (if !other_rejections = 0 then []
+       else [Int.toString (!other_rejections) ^
+             " further problems rejected for other reasons"])
 
     fun report_rejections result =
       let
+        val count = List.foldl (fn ((_, n), total) => total + n)
+          (!other_rejections) (!rejections)
         val reasons = rejection_reasons ()
-        val count = List.foldl (fn ((_, n), total) => total + n) 0
-          (!rejections)
+        (* Every [Unknown] starts with the phase reached and the counts, so
+           that a consumer that cuts a long reason list still has them. *)
+        val progress_first = progress_reason progress count
         fun with_rejections (cex : Refute_Core.counterexample) =
           replace_stats (#stats cex @ [("problems_rejected", count)]) cex
       in
         case result of
             Refute_Core.Unknown more =>
               Refute_Core.Unknown
-                (List.foldl Refute_Core.add_reason more reasons)
+                (progress_first ::
+                 List.foldl Refute_Core.add_reason
+                   (solver_error_reasons progress @ more) reasons)
           | Refute_Core.Counterexample cexs =>
               Refute_Core.Counterexample (map with_rejections cexs)
           | Refute_Core.Model models =>
@@ -1534,6 +1916,9 @@ fun run_body config instances =
       end
     val _ = Refute_Core.set_backend_diagnostics rejection_reasons
       report_rejections
+    val typedef_reason = #1 (harvest_guard
+      (List.concat (map (fn (instance : Refute_Core.instance) =>
+        #original instance :: #evals instance) ordered)))
 
     fun search [] cexs reasons all_none _ =
           if not (null cexs) then Refute_Core.Counterexample cexs
@@ -1550,7 +1935,7 @@ fun run_body config instances =
             let
               val (result, next_budget) =
                 run_instance deadline started config incremental solver
-                  budget reject_problem instance
+                  budget reject_problem progress instance
                 handle Util.NOT_SUPPORTED reason =>
                   (Refute_Core.Unknown [reason], budget)
                      | Timeout.TIMEOUT _ =>
@@ -1586,7 +1971,8 @@ fun run_body config instances =
 fun run config instances =
   let
     val result =
-      Refute_Core.with_search_context config (run_body config) instances
+      Refute_Core.with_search_context config "kodkod" (run_body config)
+        instances
   in
     if #falsify (#mf config) then result
     else
