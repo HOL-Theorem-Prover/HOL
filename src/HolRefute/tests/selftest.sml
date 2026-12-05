@@ -7366,6 +7366,17 @@ val _ = mf_test "type variables the scope leaves out are certified" (fn () =>
   refute mf ``!(m : num |-> 'b list) (e : 'a). K (FLOOKUP m 0 = NONE) e``
   |> genuine_certified)
 
+(* Before every variable of the closure has its value, evaluating the whole
+   formula meets the recursion on a variable and spends replay's deadline;
+   skipping it leaves the time to the per-variable search that certifies. *)
+val rf_two_def = TotalDefn.Define
+  `rf_two (f : bool -> bool -> bool) (n : num) =
+     if n = 0 then f T T else rf_two f (n - 1)`
+val _ = mf_test "a variable without a value skips whole-formula replay"
+  (fn () =>
+    refute mf ``!p. rf_two (FST p) (SND p) = FST p F T``
+    |> genuine_certified)
+
 (* The certification view completes an unspecified map with [FEMPTY]; if
    that choice makes the goal true, the model stays, uncertified.  Without
    a completion the same replay refutes the model, which is counted only

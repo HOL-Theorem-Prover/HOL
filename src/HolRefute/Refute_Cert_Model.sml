@@ -488,6 +488,10 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
         end
 
       fun whole_formula () =
+        if List.exists (fn variable => Term.free_in variable instance)
+             variables
+        then NONE
+        else
         case evaluate_instance (#max_leaf_rounds policy)
           (fn stage => optional_equality stage 0) instance of
             InstanceFalse theorem =>
