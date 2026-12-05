@@ -6522,7 +6522,10 @@ val _ = mf_test "a negated refute_simp clause keys on its head constant"
    clauses sent for the constant at its type count: a catch-all clause at
    [bool] leaves [zz_uc_p] capped at [one], a user [refute_psimp]
    restating a shipped [refute_simp] clause of [LHD] caps nothing, and
-   neither does a user clause for [LHD] at another type. *)
+   neither does a user clause for [LHD] at another type.  A variable
+   clause naming its own constant covers nothing, and a [refute_psimp]
+   set standing in for a specification is capped as a [refute_simp] set
+   is. *)
 local
   val _ = new_type ("zz_uc_q", 0)
   val _ = new_constant ("zz_uc_add", ``:zz_uc_q -> zz_uc_q -> zz_uc_q``)
@@ -6539,6 +6542,12 @@ local
                       simp [zz_uc_p_def])
   val lhd_bool = prove (``!h t. LHD (LCONS h t : bool llist) = SOME h``,
                         simp [])
+  val zz_uc_m_def = new_definition ("zz_uc_m_def",
+    ``zz_uc_m (n : num) = (n = 0)``)
+  val m_refl = prove (``!n. zz_uc_m n = zz_uc_m n``, simp [])
+  val m_step = prove (``!n. ~zz_uc_m (SUC n)``, simp [zz_uc_m_def])
+  val r_spec = new_specification ("zz_uc_r_spec", ["zz_uc_r"],
+    prove (``?f. !n. ~f (SUC n : num)``, qexists_tac `\n. F` >> simp []))
   fun with_set set clauses f =
     let val saved = #getDB set ()
     in
@@ -6568,6 +6577,12 @@ in
       with_set Refute_Core.refute_simp [at_bool, at_one] (fn () =>
         refute card2 ``zz_uc_p 0 () \/ ^lhd_goal``
         |> cex_where (uncovered "zz_uc_p")) andalso
+      with_set Refute_Core.refute_simp [m_refl, m_step] (fn () =>
+        refute card2 ``zz_uc_m 0 \/ ^lhd_goal``
+        |> cex_where (uncovered "zz_uc_m")) andalso
+      with_set Refute_Core.refute_psimp [r_spec] (fn () =>
+        refute card2 ``zz_uc_r 0 \/ ^lhd_goal``
+        |> cex_where (uncovered "zz_uc_r")) andalso
       with_set Refute_Core.refute_psimp [CONJUNCT1 llistTheory.LHD_THM]
         (fn () => refute card2 lhd_goal |> genuine) andalso
       with_set Refute_Core.refute_simp [lhd_bool]

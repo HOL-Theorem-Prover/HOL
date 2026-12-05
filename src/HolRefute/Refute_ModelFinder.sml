@@ -1268,8 +1268,9 @@ fun run_instance deadline started (config : Refute_Core.config)
                        certification got stuck), so it is always reported,
                        never discarded for want of potential budget.  The
                        exception is a problem where a constant's equations
-                       are circular, or a constant is sent with nothing to
-                       constrain it: that constant is free, so its
+                       are circular, its user clauses may not cover it, or
+                       it is sent with nothing to constrain it: that
+                       constant is free, so its
                        uncertified models may be spurious and each spends
                        a [max_potential] slot, or is dropped when none is
                        left.  Only a genuine model spends a [max_genuine]
