@@ -112,17 +112,15 @@ signature Refute_ModelFinder_HOL = sig
         circular *)
      definition_successors : (term, term list) Redblackmap.dict ref,
      underdetermined : term list ref,
-     (* the user clauses in use from theorems refuteTheory does not ship *)
-     foreign_clauses : term list,
+     (* the user clauses in use from theorems refuteTheory does not ship:
+        refute_simp's and refute_psimp's *)
+     foreign_clauses : term list * term list,
      (* the constants sent with no definition, specification or axiom
         (Refute_ModelFinder_Preproc) *)
      unsent_constants : term list ref,
      (* the constants whose user clauses may not cover all their
         arguments *)
      uncovered_constants : KernelSig.kernelname list ref,
-     (* the keys of the simp and psimp tables whose user clauses may not
-        cover their constant *)
-     uncovered_keys : KernelSig.kernelname list * KernelSig.kernelname list,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,

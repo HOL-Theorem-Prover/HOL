@@ -320,17 +320,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         circular *)
      definition_successors : (term, term list) Redblackmap.dict ref,
      underdetermined : term list ref,
-     (* the user clauses in use from theorems refuteTheory does not ship *)
-     foreign_clauses : term list,
+     (* the user clauses in use from theorems refuteTheory does not ship:
+        refute_simp's and refute_psimp's *)
+     foreign_clauses : term list * term list,
      (* the constants sent with no definition, specification or axiom
         (Refute_ModelFinder_Preproc) *)
      unsent_constants : term list ref,
      (* the constants whose user clauses may not cover all their
         arguments *)
      uncovered_constants : KernelSig.kernelname list ref,
-     (* the keys of the simp and psimp tables whose user clauses may not
-        cover their constant *)
-     uncovered_keys : KernelSig.kernelname list * KernelSig.kernelname list,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
@@ -1139,7 +1137,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           else true
       | NONE => true
 
-  fun def_props_for_const table constant =
+  fun def_entries_for_const table constant =
     if is_built_in_const constant then []
     else
       let
@@ -1163,10 +1161,13 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
              case matching_instantiations constant prop of
                  first :: _ =>
                    if has_matching_iterator_markers constant first then
-                     (use entry; SOME first)
+                     (use entry; SOME (entry, first))
                    else NONE
                | [] => NONE)
       end
+
+  fun def_props_for_const table constant =
+    map #2 (def_entries_for_const table constant)
 
   fun all_instantiations constant prop =
     let
@@ -2480,7 +2481,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        (Option.isSome (DefnBase.lookup_indn constant) andalso
         not (List.exists (fn equation =>
                List.exists (fn clause =>
-                 Lib.can (Term.match_term clause) equation) foreign_clauses)
+                 Lib.can (Term.match_term clause) equation)
+                 (#1 foreign_clauses @ #2 foreign_clauses))
              equations)) orelse
        not (on_definition_cycle context constant)
     then equations
@@ -2490,11 +2492,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      distinct variables they may leave the constant free on the arguments
      their patterns miss.  An interim cap until an uncovered argument is
      encoded as unknown. *)
-  fun note_uncovered_clauses ({uncovered_constants, ...} : mf_context) keys
-        constant equations =
-    let val key = original_const_key constant
+  fun note_uncovered_clauses ({uncovered_constants, ...} : mf_context)
+        foreign constant entries =
+    let
+      val key = original_const_key constant
+      val equations = map #2 entries
     in
-      if List.exists (same_key key) keys andalso
+      if List.exists (fn (entry, _) => List.exists (Term.aconv entry) foreign)
+           entries andalso
+         not (List.exists is_variable_equation equations) andalso
          not (List.exists (same_key key) (!uncovered_constants))
       then uncovered_constants := key :: !uncovered_constants
       else ();
@@ -2502,15 +2508,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     end
 
   fun equational_fun_axioms
-        (context as {simp_table, psimp_table, uncovered_keys, ...}
+        (context as {simp_table, psimp_table, foreign_clauses, ...}
            : mf_context) constant =
     if is_fixpoint_pred_const context constant then
       case_props_for_const context constant
     else
     note_circular_definition context constant
-    (case def_props_for_const (!simp_table) constant of
+    (case def_entries_for_const (!simp_table) constant of
         [] =>
-          (case def_props_for_const psimp_table constant of
+          (case def_entries_for_const psimp_table constant of
                [] =>
                  if is_fixpoint_bound_const constant then
                    substituted_fixpoint_axioms context constant
@@ -2523,10 +2529,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                            | NONE => [])
                     | NONE => [])
              | psimps =>
-                 note_uncovered_clauses context (#2 uncovered_keys) constant
+                 note_uncovered_clauses context (#2 foreign_clauses) constant
                    psimps)
       | simps =>
-          note_uncovered_clauses context (#1 uncovered_keys) constant simps)
+          note_uncovered_clauses context (#1 foreign_clauses) constant simps)
 
   fun term_mentions_const constant term =
     List.exists (fn candidate =>
@@ -8180,8 +8186,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     end
 
   val user_tables_key :
-      (const_table * const_table * term list *
-       (KernelSig.kernelname list * KernelSig.kernelname list))
+      (const_table * const_table * (term list * term list))
         Refute_Core.call_key =
     Refute_Core.call_key ()
 
@@ -8209,17 +8214,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         val simp_table = KNametab.fold (fn (key, clauses) =>
           KNametab.update (key, clauses)) (def_table_for simps)
           user_simp_table
-        fun uncovered clauses foreign =
-          let val table = def_table_for clauses
-          in
-            Lib.mk_set (map (#1 o pair_for_prop) foreign)
-            |> List.filter (fn key =>
-                 not (List.exists is_variable_equation
-                        (KNametab.lookup_list table key)))
-          end
       in
-        (simp_table, def_table_for psimps, foreign_simps @ foreign_psimps,
-         (uncovered simps foreign_simps, uncovered psimps foreign_psimps))
+        (simp_table, def_table_for psimps, (foreign_simps, foreign_psimps))
       end)
 
   fun make_context (mf : Refute_Core.mf_config) evals =
@@ -8228,7 +8224,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                      refute_psimp_props, choice_spec_table},
            nondefs, nondef_table} = empty_context_fields ()
       val registered_cases = case_names ()
-      val (simp_table, psimp_table, foreign_clauses, uncovered_keys) =
+      val (simp_table, psimp_table, foreign_clauses) =
         user_tables registered_cases user_simp_table refute_simp_props
           refute_psimp_props
       val max_bisim_depth = List.foldl Int.max (~1) (#bisim_depth mf)
@@ -8271,7 +8267,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        foreign_clauses = foreign_clauses,
        unsent_constants = ref [],
        uncovered_constants = ref [],
-       uncovered_keys = uncovered_keys,
        choice_empty_cache = ref (Redblackmap.mkDict Term.compare),
        choice_predicate_attempts = ref 0,
        prefix_origins = ref [],

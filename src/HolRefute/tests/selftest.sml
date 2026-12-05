@@ -6518,9 +6518,11 @@ val _ = mf_test "a negated refute_simp clause keys on its head constant"
     end)
 
 (* A user clause set that misses arguments caps its constant's models
-   also where the constant is reached retyped to a frac carrier, and only
-   the table that sends the equations counts: a user [refute_psimp]
-   restating a shipped [refute_simp] clause of [LHD] caps nothing. *)
+   also where the constant is reached retyped to a frac carrier.  Only the
+   clauses sent for the constant at its type count: a catch-all clause at
+   [bool] leaves [zz_uc_p] capped at [one], a user [refute_psimp]
+   restating a shipped [refute_simp] clause of [LHD] caps nothing, and
+   neither does a user clause for [LHD] at another type. *)
 local
   val _ = new_type ("zz_uc_q", 0)
   val _ = new_constant ("zz_uc_add", ``:zz_uc_q -> zz_uc_q -> zz_uc_q``)
@@ -6529,12 +6531,21 @@ local
   val _ = new_definition ("zz_uc_plus_def",
     ``zz_uc_plus (x : frac) (y : frac) = if zz_uc_h 0 x then x else y``)
   val step = prove (``!n x. ~zz_uc_h (SUC n) x``, simp [zz_uc_h_def])
-  fun with_set set clause f =
+  val zz_uc_p_def = new_definition ("zz_uc_p_def",
+    ``zz_uc_p (n : num) (x : 'a) = (n = 0)``)
+  val at_bool = prove (``!n (x : bool). zz_uc_p n x = (n = 0)``,
+                       simp [zz_uc_p_def])
+  val at_one = prove (``!n (x : one). ~zz_uc_p (SUC n) x``,
+                      simp [zz_uc_p_def])
+  val lhd_bool = prove (``!h t. LHD (LCONS h t : bool llist) = SOME h``,
+                        simp [])
+  fun with_set set clauses f =
     let val saved = #getDB set ()
     in
       Portable.finally (fn () => #temp_setDB set saved)
-        (fn () => (#temp_setDB set (clause :: saved); f ())) ()
+        (fn () => (#temp_setDB set (clauses @ saved); f ())) ()
     end
+  val lhd_goal = ``LHD (l : num llist) = SOME 0``
   fun uncovered name (c : counterexample) =
     case #certainty c of
         Potential reasons => List.exists (String.isSubstring
@@ -6551,12 +6562,16 @@ in
               [{original = {Thy = current_theory (), Name = "zz_uc_add"},
                 replacement =
                   {Thy = current_theory (), Name = "zz_uc_plus"}}]};
-         with_set Refute_Core.refute_simp step (fn () =>
+         with_set Refute_Core.refute_simp [step] (fn () =>
            refute card2 ``!a b : zz_uc_q. zz_uc_add a b = a``
            |> cex_where (uncovered "zz_uc_h")))) andalso
-      with_set Refute_Core.refute_psimp
-        (CONJUNCT1 llistTheory.LHD_THM) (fn () =>
-          refute card2 ``LHD (l : num llist) = SOME 0`` |> genuine))
+      with_set Refute_Core.refute_simp [at_bool, at_one] (fn () =>
+        refute card2 ``zz_uc_p 0 () \/ ^lhd_goal``
+        |> cex_where (uncovered "zz_uc_p")) andalso
+      with_set Refute_Core.refute_psimp [CONJUNCT1 llistTheory.LHD_THM]
+        (fn () => refute card2 lhd_goal |> genuine) andalso
+      with_set Refute_Core.refute_simp [lhd_bool]
+        (fn () => refute card2 lhd_goal |> genuine))
 end
 
 (* Kodkodi writes an external SAT solver's CNF file itself and never

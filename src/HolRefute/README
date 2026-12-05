@@ -86,10 +86,12 @@ Verdicts and trust
   a bare `new_constant` is capped too; refuteTheory's own constants are
   not.  A constant some sent axiom mentions is taken to be constrained by
   its axioms alone: one that also has a specification HOL did not store
-  would get through.  `max_potential` bounds models of the unsound liberal
-  problem and the uncertified models of these two kinds.  Of the other
-  models of a sound problem, a Genuine one spends a `max_genuine` slot and
-  a QuasiGenuine one is reported without spending either budget.
+  would get through.  Models are Potential too when user clauses sent for
+  a constant may not cover it (`refute_simp` below).  `max_potential`
+  bounds models of the unsound liberal problem and the uncertified models
+  of these three kinds.  Of the other models of a sound problem, a
+  Genuine one spends a `max_genuine` slot and a QuasiGenuine one is
+  reported without spending either budget.
   3948a7bed, 2db19131b and 92c24de7e required a certificate and were
   reverted.
 * A polymorphic goal never earns `NoCounterexample` on any engine; a
@@ -350,9 +352,10 @@ unless the constant has a registered induction theorem and the clause is
 one of its own equations or one `refuteTheory` ships.  The clauses that
 do act replace the definition, so they must cover the constant: `f 0 = 1` alone
 leaves `f` free on every other argument.  Until such an argument is
-encoded as unknown, a model is only Potential when no user clause of a
-constant it uses takes only distinct variables (refuteTheory's own sets
-are exempt), so a true goal such as `f 1 = 5` is never refuted as
+encoded as unknown, a model is only Potential when the clauses sent for
+a constant at the type it is used at include a user clause and none of
+them takes only distinct variables (refuteTheory's own clauses are
+exempt), so a true goal such as `f 1 = 5` is never refuted as
 `Genuine`.
 
 The `register_*` entry points and `abstract_generator` change Refute's
