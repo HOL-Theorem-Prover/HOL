@@ -190,9 +190,13 @@ struct
           val right' = recurse environment Util.Neut right
           val left_ty = Term.type_of left'
           val right_ty = Term.type_of right'
-          val common =
+          val kept =
             if def orelse type_size left_ty <= type_size right_ty then left_ty
             else right_ty
+          val common =
+            if def andalso MFH.binds_unboxed_function kept then
+              MFH.box_type context MFH.InExpr kept
+            else kept
         in
           boolSyntax.mk_eq
             (reference_coerce_term context common left_ty left',

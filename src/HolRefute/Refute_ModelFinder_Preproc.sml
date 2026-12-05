@@ -2417,9 +2417,19 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           val right' = recurse environment Util.Neut right
           val left_ty = Term.type_of left'
           val right_ty = Term.type_of right'
-          val common =
+          val kept =
             if def orelse type_size left_ty <= type_size right_ty then left_ty
             else right_ty
+          (* A definition's own function variable keeps its unboxed type
+             until late closure boxes it ([close_form_boxed]); compared at
+             that type, the coercion it gets there, or the one of the other
+             side here, binds an unboxed function.  Such an equation is
+             compared at the box type a variable of that type has outside
+             definitions. *)
+          val common =
+            if def andalso MFH.binds_unboxed_function kept then
+              MFH.box_type context MFH.InExpr kept
+            else kept
         in
           boolSyntax.mk_eq
             (MFH.coerce_term context common left_ty left',

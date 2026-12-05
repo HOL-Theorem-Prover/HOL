@@ -6310,6 +6310,63 @@ in
          ``?v. rf_pairfnpair_call v [0n]``,
          ``?v. rf_pair_call v [0n]``])
 
+  (* A definition's own function variable compared with [=] rather than
+     applied: [TYPE_DEFINITION]'s injectivity premise over a [WFREC] result,
+     a congruence premise between a specialization and the function itself,
+     also where the function's argument is a pair holding a function.  The
+     equation is compared at the box type, so late closure leaves no binder
+     over an unboxed function in it. *)
+  val rf_cong_def = TotalDefn.Define
+    `rf_cong (g : (num -> bool) -> bool) (SUC n) = g (\x. x = n)`
+  val rf_cong2_def = TotalDefn.Define
+    `rf_cong2 (g : ((((bool -> bool) -> bool) -> bool) # num) -> bool)
+       (SUC n) = g ((\k. k (\b. T)), n)`
+  val rf_cong3_def = TotalDefn.Define
+    `rf_cong3 (g : ((num -> bool) # num) -> bool) (SUC n) =
+       g ((\x. x = n), n)`
+  val _ = level2_test
+    "an equation on a definition's own function variable leaves no unboxed\
+    \ binder"
+    (fn () =>
+      List.all (fn goal =>
+        let val terms = preprocessed goal
+        in not (null terms) andalso null (unboxed_in terms) end)
+        [``?r h. WFREC (r : num -> num -> bool)
+                 (h : (num -> ((num -> bool) -> bool)) -> num ->
+                      ((num -> bool) -> bool)) 0 (\n. n = 0)``,
+         ``?r h. FST (WFREC (r : num -> num -> bool)
+                 (h : (num -> (((num -> bool) -> bool) # num)) -> num ->
+                      (((num -> bool) -> bool) # num)) 0) (\n. n = 0)``,
+         ``?r h. WFREC (r : num -> num -> bool)
+                 (h : (num -> (((((bool -> bool) -> bool) -> bool) # num) ->
+                               bool)) -> num ->
+                      (((((bool -> bool) -> bool) -> bool) # num) -> bool))
+                 0 ((\k. k (\b. T)), 0n)``,
+         ``?g. rf_cong g 1 <> rf_cong (\k. k 0) 1``,
+         ``?g. rf_cong2 g 1 <> rf_cong2 (\p. SND p = 0) 1``,
+         ``?g. rf_cong3 g 1 <> rf_cong3 (\p. FST p 0) 1``])
+  val _ = level2_test
+    "an equation on a definition's own function variable keeps its ratings"
+    (fn () =>
+      let val small = mf_short |> upd_card [(NONE, [2])] in
+        List.all (sound_and_solved o refute small)
+          [``!r h. WF r ==>
+                   (WFREC (r : num -> num -> bool)
+                      (h : (num -> ((num -> bool) -> bool)) -> num ->
+                           ((num -> bool) -> bool)) 0 (\n. n = 0) <=>
+                    h (RESTRICT (WFREC r h) r 0) 0 (\n. n = 0))``,
+           ``!h. EVERY (\g. rf_cong g 1) h ==> rf_cong (\k. k 0) 1``,
+           ``!h. EVERY (\g. rf_cong2 g 1) h ==>
+                 rf_cong2 (\p. SND p = 0) 1``] andalso
+        List.all (no_sound_model small)
+          [``?g. rf_cong g 1 <> rf_cong (\k. k 0) 1``,
+           ``?g. rf_cong2 g 1 <> rf_cong2 (\p. SND p = 0) 1``] andalso
+        List.all (genuine o refute small)
+          [``!h. EVERY (\g. rf_cong g 1) h ==> rf_cong (\k. k 1) 1``,
+           ``!h. EVERY (\g. rf_cong2 g 1) h ==>
+                 rf_cong2 (\p. SND p = 1) 1``]
+      end)
+
   (* Generated selectors number the flattened components of a constructor's
      pair arguments, so their projection skips such constructors; FST and
      SND number the pair's own two. *)

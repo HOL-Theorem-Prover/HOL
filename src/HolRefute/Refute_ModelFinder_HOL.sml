@@ -6574,6 +6574,31 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun tally ({lookups, ...} : sharing_counts) = lookups := !lookups + 1
   fun enter ({entered, ...} : sharing_counts) = entered := !entered + 1
 
+  (* Coercing a value from its box to [ty] binds a variable holding a
+     function, at any pair depth; [boxing_binds_unboxed_function], coercing
+     a value of [ty] to its box, which a function's argument is. *)
+  fun binds_unboxed_function ty =
+    if is_fun_type ty then
+      let val (domain, range) = Type.dom_rng ty
+      in
+        List.exists is_fun_type (factor_types domain) orelse
+        boxing_binds_unboxed_function domain orelse
+        binds_unboxed_function range
+      end
+    else
+      is_pair_type ty andalso
+      List.exists binds_unboxed_function (factor_types ty)
+  and boxing_binds_unboxed_function ty =
+    if is_fun_type ty then
+      let val (domain, range) = Type.dom_rng ty
+      in
+        binds_unboxed_function domain orelse
+        boxing_binds_unboxed_function range
+      end
+    else
+      is_pair_type ty andalso
+      List.exists boxing_binds_unboxed_function (factor_types ty)
+
   (* The binders of [term] that break the box
      invariant, one per distinct abstraction; every binder looked at is
      counted in [binder_checked]. *)

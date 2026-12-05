@@ -319,6 +319,7 @@ signature Refute_ModelFinder_HOL = sig
   val binder_checked : int ref
   val binder_unboxed : int ref
   val strict_binder_check : bool ref
+  val binds_unboxed_function : hol_type -> bool
   val unboxed_binders : term -> term list
   val check_boxed_binders : term list -> unit
   val reset_sharing_counts : unit -> unit
