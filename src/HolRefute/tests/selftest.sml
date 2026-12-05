@@ -6276,6 +6276,42 @@ in
                           ((bool -> bool) -> bool) -> bool) h (\f. T)
                  = 1n``])
 
+  (* A closed stand-in over a pair with a function component: its coercion
+     projects the pair, and late closure reduces the projections with the
+     redexes. *)
+  val rf_pair_call_def = TotalDefn.Define
+    `rf_pair_call (v : num -> (((num -> bool) -> bool) # num)) l =
+       EVERY (\x. FST (v x) (\n. n = 0)) l`
+  val _ = level2_test
+    "pair-typed stand-ins leave no unboxed binder after late closure"
+    (fn () =>
+      List.all (fn goal =>
+        let val terms = preprocessed goal
+        in not (null terms) andalso null (unboxed_in terms) end)
+        [``?r h. WFREC (r : (((num -> bool) -> bool) # num) ->
+                          (((num -> bool) -> bool) # num) -> bool) h
+                 ((\g. g 0), 0n) = 1n``,
+         ``?r h. WFREC (r : (((num -> bool) -> bool) # (num # num)) ->
+                          (((num -> bool) -> bool) # (num # num)) -> bool) h
+                 ((\g. g 0), (0n, 0n)) = 1n``,
+         ``?r h. WFREC (r : ((((bool -> bool) -> bool) -> bool) # num) ->
+                          ((((bool -> bool) -> bool) -> bool) # num) -> bool) h
+                 ((\k. k (\b. T)), 0n) = 1n``,
+         ``?r h. WFREC (r : (((((num -> bool) -> bool) # num) -> bool) # num) ->
+                          (((((num -> bool) -> bool) # num) -> bool) # num) ->
+                          bool) h ((\q. FST q (\n. T)), 0n) = 1n``,
+         ``?v. rf_pair_call v [0n]``])
+
+  (* Generated selectors number the flattened components of a constructor's
+     pair arguments, so their projection skips such constructors; FST and
+     SND number the pair's own two. *)
+  val _ = test "a pair projection reaches a component that is a pair"
+    (fn () =>
+      aconv (Refute_ModelFinder_Preproc.after_boxing
+               (Refute_ModelFinder_HOL.make_context (#mf mf) [])
+               ``FST ((f : num -> num), ((a : num), (b : num))) 1``)
+            ``(f : num -> num) 1``)
+
   (* A constructor or built-in taking a function, with no argument: the
      encoder would expand it over a binder of the signature's own, unboxed
      type.  Preprocessing expands it first, so that its binder is boxed. *)

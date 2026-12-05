@@ -112,84 +112,19 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
 
   fun close_form term = close_form_with boolSyntax.list_mk_forall term
 
-  (* Applies [function] to [operands] and contracts each application of an
-     abstraction among them that this exposes, in turn, but no redex that
-     was already there: fresh variables stand in for the abstractions until
-     the end.  [outer] maps the stand-ins of the enclosing calls. *)
-  fun apply_contracting outer (function, operands) =
+  (* The quantifier [close_form] puts on a schematic variable of function
+     type is over the box type of the variable, and the body reads the
+     variable through the coercion from the box to the function type, as it
+     reads a binder of the goal.  A coercion that is an abstraction over
+     unboxed arguments leaves redexes and pair projections where it is
+     substituted, so [simplify] then runs until nothing changes, or those
+     binders reach the encoder. *)
+  fun close_form_boxed context simplify term =
     let
-      val stand_ins = map (fn operand =>
-        if Term.is_abs operand then Term.genvar (Term.type_of operand)
-        else operand) operands
-      val own = List.filter (Term.is_abs o #2)
-        (ListPair.zip (stand_ins, operands))
-      val stood_for = own @ outer
-      (* a contraction puts the free variables of these under the binders
-         it is inside *)
-      val avoid = Term.free_varsl (map #2 stood_for)
-      fun recurse candidate =
-        if Term.is_abs candidate then
-          let
-            val (variable, body) = Term.dest_abs candidate
-            val fresh = Term.variant (avoid @ Term.free_vars candidate)
-              variable
-            val body' =
-              if Term.aconv fresh variable then body
-              else Term.subst [{redex = variable, residue = fresh}] body
-          in
-            Term.mk_abs (fresh, recurse body')
-          end
-        else
-          let val (head, arguments) = HolKernel.strip_comb candidate
-          in
-            case List.find (fn (stand_in, _) => Term.aconv stand_in head)
-                   stood_for of
-                SOME (_, abstraction) =>
-                  if null arguments then candidate
-                  else apply_contracting stood_for
-                    (abstraction, map recurse arguments)
-              | NONE => map_subterms recurse candidate
-          end
-    in
-      Term.subst (map (fn (stand_in, operand) =>
-          {redex = stand_in, residue = operand}) own)
-        (recurse (MFH.s_betapplys (function, stand_ins)))
-    end
-
-  (* Replacing a variable by its coercion from the box, an abstraction over
-     unboxed arguments, makes each application of it a redex; reducing it
-     removes the binders of the arguments it is applied to. *)
-  fun reduce_applications_of replacement term =
-    if not (Term.is_abs replacement) then term
-    else
-      let
-        val memo = ref (Redblackmap.mkDict Term.compare)
-        fun recurse candidate =
-          case Redblackmap.peek (!memo, candidate) of
-              SOME result => result
-            | NONE =>
-                let
-                  val (head, arguments) = HolKernel.strip_comb candidate
-                  val result =
-                    if not (null arguments) andalso
-                       Term.aconv head replacement then
-                      apply_contracting []
-                        (replacement, map recurse arguments)
-                    else map_subterms recurse candidate
-                in
-                  memo := Redblackmap.insert (!memo, candidate, result);
-                  result
-                end
-      in
-        recurse term
-      end
-
-  (* The quantifier [close_form] puts on a
-     schematic variable of function type is over the box type of the
-     variable, and the body reads the variable through the coercion from the
-     box to the function type, as it reads a binder of the goal. *)
-  fun close_form_boxed context =
-    let
+      fun simplify_fixpoint term =
+        let val term' = simplify term
+        in if Term.aconv term' term then term else simplify_fixpoint term' end
+      val needs_simplify = ref false
       fun quantify (variables, body) =
         List.foldr (fn (variable, body) =>
           let val ty = Term.type_of variable
@@ -200,16 +135,21 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                 val (name, _) = Term.dest_var variable
                 val variable' = Term.variant (Term.free_vars body)
                   (Term.mk_var (name, box_ty))
-                val replacement = Refute_Util.beta_normalize
-                  (MFH.coerce_term context ty box_ty variable')
+                val coercion = MFH.coerce_term context ty box_ty variable'
+                val replacement =
+                  if Term.is_abs coercion then
+                    (needs_simplify := true; simplify_fixpoint coercion)
+                  else coercion
               in
                 boolSyntax.mk_forall (variable',
-                  reduce_applications_of replacement
-                    (substitute variable replacement body))
+                  substitute variable replacement body)
               end
             else boolSyntax.mk_forall (variable, body)
           end) body variables
-    in close_form_with quantify end
+      val closed = close_form_with quantify term
+    in
+      if !needs_simplify then simplify_fixpoint closed else closed
+    end
 
   fun generated_or_constant_name term =
     case Lib.total Term.dest_thy_const term of
@@ -1089,7 +1029,10 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                  if MFH.is_free_constr constructor andalso
                     constructor_name =
                       MFH.constructor_name constructor andalso
-                    not (List.exists MFH.is_pair_type argument_tys) andalso
+                    (* FST and SND number the pair's own components;
+                       generated selectors number flattened ones *)
+                    (MFH.is_pair_constructor constructor orelse
+                     not (List.exists MFH.is_pair_type argument_tys)) andalso
                     index < length arguments then
                    SOME (MFH.s_betapplys
                      (List.nth (arguments, index), rest))
@@ -2686,7 +2629,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       |> simplify_constrs_and_sels context
       |> distribute_quantifiers
       |> push_quantifiers_inward
-      |> close_form_boxed context
+      |> close_form_boxed context (simplify_constrs_and_sels context)
     end
 
   (* A test sees each preprocessed problem: it is
