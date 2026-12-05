@@ -230,7 +230,7 @@ Theorem LAST_bits_of_num[local]:
   ∀n. LENGTH (bits_of_num n) <> 0 ==>
       EL (LENGTH (bits_of_num n) - 1) (bits_of_num n)
 Proof
-  ho_match_mp_tac (fetch "-" "bits_of_num_ind")
+  ho_match_mp_tac bits_of_num_ind
   \\ rpt strip_tac \\ once_rewrite_tac [bits_of_num_def]
   \\ Cases_on ‘n = 0’ \\ fs [EVAL “bits_of_num 0”]
   \\ Cases_on ‘bits_of_num (n DIV 2)’ \\ fs []

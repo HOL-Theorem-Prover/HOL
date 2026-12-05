@@ -122,14 +122,14 @@ Definition mw2i_def:
   (mw2i (T,xs) = - & (mw2n xs))
 End
 
-val n2mw_def = tDefine "n2mw" ‘
+Definition n2mw_def:
   n2mw n = if n = 0 then []:'a word list else
-             n2w (n MOD dimword (:'a)) :: n2mw (n DIV dimword(:'a))’
-   (WF_REL_TAC ‘measure I’
-    \\ simp_tac std_ss [MATCH_MP DIV_LT_X ZERO_LT_dimword,ONE_LT_dimword]
-    \\ decide_tac);
-
-val n2mw_ind = fetch "-" "n2mw_ind"
+             n2w (n MOD dimword (:'a)) :: n2mw (n DIV dimword(:'a))
+Termination
+  WF_REL_TAC ‘measure I’
+  \\ simp_tac std_ss [MATCH_MP DIV_LT_X ZERO_LT_dimword,ONE_LT_dimword]
+  \\ decide_tac
+End
 
 Definition i2mw_def:
   i2mw i = (i < 0,n2mw (Num (ABS i)))
@@ -544,13 +544,13 @@ QED
 
 (* fix and zerofix *)
 
-val mw_fix_def = tDefine "mw_fix" ‘
+Definition mw_fix_def:
   mw_fix xs = if xs = [] then [] else
-                   if LAST xs = 0w then mw_fix (BUTLAST xs) else xs’
-  (WF_REL_TAC ‘measure LENGTH’ \\ Cases
-   \\ simp_tac std_ss [LENGTH_BUTLAST,NOT_NIL_CONS,LENGTH]);
-
-val mw_fix_ind = fetch "-" "mw_fix_ind"
+                   if LAST xs = 0w then mw_fix (BUTLAST xs) else xs
+Termination
+  WF_REL_TAC ‘measure LENGTH’ \\ Cases
+  \\ simp_tac std_ss [LENGTH_BUTLAST,NOT_NIL_CONS,LENGTH]
+End
 
 Definition mw_zerofix_def:
   mw_zerofix x = if x = (T,[]) then (F,[]) else x
@@ -1291,13 +1291,15 @@ QED
 
 (* compare *)
 
-val mw_cmp_def = tDefine "mw_cmp" ‘
+Definition mw_cmp_def:
   mw_cmp xs ys = if xs = [] then NONE else
                  if LAST xs = LAST ys then
                    mw_cmp (BUTLAST xs) (BUTLAST ys)
-                 else SOME (LAST xs <+ LAST ys)’
-  (WF_REL_TAC ‘measure (LENGTH o FST)’ \\ Cases \\ Cases
-   \\ simp_tac std_ss [LENGTH_BUTLAST,NOT_NIL_CONS,LENGTH])
+                 else SOME (LAST xs <+ LAST ys)
+Termination
+  WF_REL_TAC ‘measure (LENGTH o FST)’ \\ Cases \\ Cases
+  \\ simp_tac std_ss [LENGTH_BUTLAST,NOT_NIL_CONS,LENGTH]
+End
 
 Definition mw_compare_def:
   mw_compare xs ys =
@@ -1427,7 +1429,7 @@ Theorem mw_cmp_CONS[local]:
       (mw_cmp (x::xs) (y::ys) =
         case mw_cmp xs ys of NONE => mw_cmp [x] [y] | t => t)
 Proof
-  ho_match_mp_tac (fetch "-" "mw_cmp_ind") \\ rpt strip_tac
+  ho_match_mp_tac mw_cmp_ind \\ rpt strip_tac
   \\ ‘(xs = []) \/ ∃x1 l1. xs = SNOC x1 l1’ by metis_tac [SNOC_CASES]
   \\ ‘(ys = []) \/ ∃x2 l2. ys = SNOC x2 l2’ by metis_tac [SNOC_CASES]
   \\ full_simp_tac (srw_ss()) [EVAL “mw_cmp [] []”]
@@ -1648,8 +1650,6 @@ Proof
   \\ full_simp_tac std_ss []
 QED
 
-val calc_d_def = tDefine "calc_d" ‘
-
 (* Following is an algorithm that computes the normalisation factor
    (named d in Knuth's discussion) by which both xs and ys are multiplied
    to ensure that the most significant figure of ys in greater or equal to
@@ -1659,19 +1659,20 @@ val calc_d_def = tDefine "calc_d" ‘
    we produce the factor by multiplying the mentioned figure by 2
    successively until b / 2 is reached.  *)
 
+Definition calc_d_def:
   calc_d (v1:'a word, d:'a word) =
     if (v1 = 0w) \/ word_msb(v1) then d else
-      calc_d (v1 * 2w, d * 2w)’
-  (WF_REL_TAC ‘measure (\(v1,d). w2n (word_reverse v1))’
-   \\ simp_tac std_ss [WORD_MUL_LSL |> Q.SPECL [‘w’,‘1’] |>
-          SIMP_RULE std_ss [Once WORD_MULT_COMM] |> GSYM]
-   \\ full_simp_tac std_ss [word_reverse_lsl,w2n_lsr]
-   \\ rpt strip_tac
-   \\ ‘~(word_reverse v1 = 0w)’ by full_simp_tac std_ss [word_reverse_EQ_ZERO]
-   \\ Cases_on ‘word_reverse v1’
-   \\ full_simp_tac (srw_ss()) [DIV_LT_X] \\ decide_tac);
-
-val calc_d_ind = fetch "-" "calc_d_ind"
+      calc_d (v1 * 2w, d * 2w)
+Termination
+  WF_REL_TAC ‘measure (\(v1,d). w2n (word_reverse v1))’
+  \\ simp_tac std_ss [WORD_MUL_LSL |> Q.SPECL [‘w’,‘1’] |>
+         SIMP_RULE std_ss [Once WORD_MULT_COMM] |> GSYM]
+  \\ full_simp_tac std_ss [word_reverse_lsl,w2n_lsr]
+  \\ rpt strip_tac
+  \\ ‘~(word_reverse v1 = 0w)’ by full_simp_tac std_ss [word_reverse_EQ_ZERO]
+  \\ Cases_on ‘word_reverse v1’
+  \\ full_simp_tac (srw_ss()) [DIV_LT_X] \\ decide_tac
+End
 
 (* Definition *)
 
@@ -1681,12 +1682,11 @@ Definition single_div_def:
    n2w ((w2n x1 * dimword (:'a) + w2n x2) MOD w2n y): 'a word))
 End
 
-val mw_div_by_single_def = tDefine "mw_div_by_single" ‘
-
 (* This algorithm forms the quotient of a multi-word number
    x_{1}x_{2}x_{3}...x_{n} by a single word y using the classic
    Euclidean division algorithm *)
 
+Definition mw_div_by_single_def:
   (mw_div_by_single [] (y:'a word) = [0w]:'a word list) /\
   (mw_div_by_single ([x]:'a word list) (y:'a word) = (\(a,b).if w2n x < w2n y then [b] else a::[b]) (single_div 0w x y)) /\
   (mw_div_by_single (x1::x2::xs:'a word list) (y:'a word) =
@@ -1694,17 +1694,16 @@ val mw_div_by_single_def = tDefine "mw_div_by_single" ‘
       then let (q,r) = single_div x1 x2 y in
       q::(mw_div_by_single (r::xs) y)
       else let (q,r) = single_div 0w x1 y in
-      q::(mw_div_by_single (r::x2::xs) y))’
-
-  (WF_REL_TAC‘measure(\(xs,y). if w2n (HD xs) < w2n y
-                             then 2 * LENGTH xs
-                             else 2 * LENGTH xs + 1)’ >>
-   lrw[single_div_def] >>
-   Cases_on ‘y = 0w’ >- metis_tac[] >>
-   ‘0 < w2n y’ by metis_tac[w2n_eq_0,NOT_ZERO_LT_ZERO] >>
-   metis_tac[MOD_LESS,MOD_LESS_EQ,ZERO_LT_dimword,LESS_EQ_LESS_TRANS])
-
-val mw_div_by_single_ind = fetch "-" "mw_div_by_single_ind"
+      q::(mw_div_by_single (r::x2::xs) y))
+Termination
+  WF_REL_TAC‘measure(\(xs,y). if w2n (HD xs) < w2n y
+                            then 2 * LENGTH xs
+                            else 2 * LENGTH xs + 1)’ >>
+  lrw[single_div_def] >>
+  Cases_on ‘y = 0w’ >- metis_tac[] >>
+  ‘0 < w2n y’ by metis_tac[w2n_eq_0,NOT_ZERO_LT_ZERO] >>
+  metis_tac[MOD_LESS,MOD_LESS_EQ,ZERO_LT_dimword,LESS_EQ_LESS_TRANS]
+End
 
 Definition mw_simple_div_def:
   (mw_simple_div x [] y = ([],x,T)) /\
@@ -1714,8 +1713,6 @@ Definition mw_simple_div_def:
      let (qs,r,c) = mw_simple_div r xs y in
        (q::qs,r,c /\ c1))
 End
-
-val mw_div_test_def = tDefine "mw_div_test" ‘
 
 (* This function encloses the 3rd step "D3" of Knuth's algorithm.  It
    is meant to take input q = u_{1}u_{2} / v_{1}, and either outputs Q
@@ -1728,6 +1725,7 @@ val mw_div_test_def = tDefine "mw_div_test" ‘
    and adding values on both sides of each equation to avoid
    substractions.  *)
 
+Definition mw_div_test_def:
   mw_div_test (q:'a word) (u1:'a word) (u2:'a word) (u3:'a word) (v1:'a word) (v2:'a word)  =
     if (mw_cmp [u3;u2;u1] (mw_mul_by_single q [v2;v1])) = SOME T
     then let q2 = n2w (w2n q - 1) in
@@ -1735,9 +1733,9 @@ val mw_div_test_def = tDefine "mw_div_test" ‘
           if (mw_cmp [u2;u1] (FST (mw_add [FST s; SND s] [0w;1w] F))) = SOME T
           then mw_div_test q2 u1 u2 u3 v1 v2
           else q2
-    else q’
-
-  (WF_REL_TAC ‘measure (\(q,u1,u2,u3,v1,v2). w2n q)’ >>
+    else q
+Termination
+  WF_REL_TAC ‘measure (\(q,u1,u2,u3,v1,v2). w2n q)’ >>
   rpt strip_tac >>
   Cases_on ‘w2n q’ >- (
   qsuff_tac ‘mw_cmp [u3; u2; u1] (mw_mul_by_single 0w [v2; v1]) <> SOME T’ >- fs[] >>
@@ -1748,11 +1746,8 @@ val mw_div_test_def = tDefine "mw_div_test" ‘
   fs[mw_cmp_thm]) >>
   rw[SUC_SUB1] >>
   ‘n < dimword(:'a)’ by metis_tac[w2n_lt,DECIDE “n < SUC n”,LESS_TRANS] >>
-  rw[]);
-
-val mw_div_test_ind = fetch "-" "mw_div_test_ind"
-
-val mw_div_loop_def = tDefine "mw_div_loop"
+  rw[]
+End
 
 (* This algorithm encloses the steps between the 3rd "D3" and the
    seventh "D7" which are repeated m + 1 times, where the initial
@@ -1772,8 +1767,8 @@ val mw_div_loop_def = tDefine "mw_div_loop"
        else              quotient digit is q
                          and input X's becomes X's - q * ys     *)
 
- ‘mw_div_loop (zs:'a word list) (ys:'a word list) =
-
+Definition mw_div_loop_def:
+  mw_div_loop (zs:'a word list) (ys:'a word list) =
   if LENGTH ys < LENGTH zs
   then let (us:'a word list) = TAKE (SUC(LENGTH ys)) zs in
        let q = if w2n (HD us) < w2n (HD ys)
@@ -1789,30 +1784,28 @@ val mw_div_loop_def = tDefine "mw_div_loop"
             q3::(mw_div_loop zs2 ys)
        else let zs2 = (REVERSE (FRONT (FST(mw_sub (REVERSE us) q2ys T)))) ++ DROP (SUC(LENGTH ys)) zs in
             q2::(mw_div_loop zs2 ys)
-  else zs’
-
-(WF_REL_TAC ‘measure (LENGTH o FST)’ >>
- rpt strip_tac >>
- qpat_abbrev_tac ‘us = (TAKE (SUC (LENGTH ys)) zs)’ >>
- qpat_abbrev_tac ‘q = (if w2n (HD us) < w2n (HD ys) then
-                          FST (single_div (HD us) (HD (TL us)) (HD ys))
-                        else
-                          n2w (dimword (:'a) - 1))’ >>
- qpat_abbrev_tac ‘q2 =(mw_div_test q (HD us) (HD (TL us))
-                       (HD (TL (TL us))) (HD ys) (HD (TL ys)))’ >>
+  else zs
+Termination
+  WF_REL_TAC ‘measure (LENGTH o FST)’ >>
+  rpt strip_tac >>
+  qpat_abbrev_tac ‘us = (TAKE (SUC (LENGTH ys)) zs)’ >>
+  qpat_abbrev_tac ‘q = (if w2n (HD us) < w2n (HD ys) then
+                           FST (single_div (HD us) (HD (TL us)) (HD ys))
+                         else
+                           n2w (dimword (:'a) - 1))’ >>
+  qpat_abbrev_tac ‘q2 =(mw_div_test q (HD us) (HD (TL us))
+                        (HD (TL (TL us))) (HD ys) (HD (TL ys)))’ >>
   ‘LENGTH us = SUC (LENGTH ys)’ by metis_tac[LENGTH_TAKE,LESS_EQ] >>
- qpat_abbrev_tac ‘qys = (mw_mul_by_single _ (REVERSE ys))’ >>
- ‘LENGTH (REVERSE us) = LENGTH qys’ by metis_tac[LENGTH_REVERSE,Abbr‘qys’,mw_mul_by_single_lemma,ADD1] >>
- qpat_abbrev_tac ‘ws = FST (mw_sub (REVERSE us) qys T)’ >>
-
- ‘LENGTH ws = LENGTH (REVERSE us)’ by metis_tac[PAIR,mw_sub_lemma,Abbr‘ws’] >>
- lrw[] >>
- qsuff_tac ‘ws <> []’ >- metis_tac[rich_listTheory.LENGTH_BUTLAST,LENGTH_REVERSE,prim_recTheory.PRE,DECIDE “n < SUC n”] >-
- metis_tac[NULL,rich_listTheory.LENGTH_NOT_NULL,DECIDE “0 < SUC n”,LENGTH_REVERSE] >-
- metis_tac[rich_listTheory.LENGTH_BUTLAST,LENGTH_REVERSE,prim_recTheory.PRE,DECIDE “n < SUC n”] >>
- metis_tac[NULL,rich_listTheory.LENGTH_NOT_NULL,DECIDE “0 < SUC n”,LENGTH_REVERSE])
-
-val mw_div_loop_ind = fetch "-" "mw_div_loop_ind"
+  qpat_abbrev_tac ‘qys = (mw_mul_by_single _ (REVERSE ys))’ >>
+  ‘LENGTH (REVERSE us) = LENGTH qys’ by metis_tac[LENGTH_REVERSE,Abbr‘qys’,mw_mul_by_single_lemma,ADD1] >>
+  qpat_abbrev_tac ‘ws = FST (mw_sub (REVERSE us) qys T)’ >>
+  ‘LENGTH ws = LENGTH (REVERSE us)’ by metis_tac[PAIR,mw_sub_lemma,Abbr‘ws’] >>
+  lrw[] >>
+  qsuff_tac ‘ws <> []’ >- metis_tac[rich_listTheory.LENGTH_BUTLAST,LENGTH_REVERSE,prim_recTheory.PRE,DECIDE “n < SUC n”] >-
+  metis_tac[NULL,rich_listTheory.LENGTH_NOT_NULL,DECIDE “0 < SUC n”,LENGTH_REVERSE] >-
+  metis_tac[rich_listTheory.LENGTH_BUTLAST,LENGTH_REVERSE,prim_recTheory.PRE,DECIDE “n < SUC n”] >>
+  metis_tac[NULL,rich_listTheory.LENGTH_NOT_NULL,DECIDE “0 < SUC n”,LENGTH_REVERSE]
+End
 
 (* calc_d Lemmas  *)
 
@@ -3039,7 +3032,7 @@ Definition mw_div_adjust_def:
     if mw_cmp zs (mw_mul_by_single q ys) = SOME T then n2w (w2n q - 1) else q
 End
 
-val mw_div_aux_def = tDefine "mw_div_aux" ‘
+Definition mw_div_aux_def:
   mw_div_aux zs1 zs2 ys =
     if zs1 = [] then ([],zs2) else
       let zs2 = (LAST zs1) :: zs2 in
@@ -3048,12 +3041,12 @@ val mw_div_aux_def = tDefine "mw_div_aux" ‘
       let q = mw_div_adjust q zs2 ys in
       let zs2 = FST (mw_sub zs2 (mw_mul_by_single q ys) T) in
       let (qs,rs) = mw_div_aux zs1 (FRONT zs2) ys in
-        (q::qs,rs)’
-  (WF_REL_TAC ‘measure (\(zs1,zs2,ys). LENGTH zs1)’
-   \\ simp_tac std_ss [LENGTH_FRONT,DECIDE “PRE n = n - 1”]
-   \\ simp_tac std_ss [GSYM LENGTH_NIL] \\ decide_tac);
-
-val mw_div_aux_ind = fetch "-" "mw_div_aux_ind"
+        (q::qs,rs)
+Termination
+  WF_REL_TAC ‘measure (\(zs1,zs2,ys). LENGTH zs1)’
+  \\ simp_tac std_ss [LENGTH_FRONT,DECIDE “PRE n = n - 1”]
+  \\ simp_tac std_ss [GSYM LENGTH_NIL] \\ decide_tac
+End
 
 Theorem mw_div_loop_alt_lemma[local]:
   mw_div_loop zs ys =
@@ -3535,7 +3528,7 @@ Proof
          \\ full_simp_tac std_ss [] \\ EVAL_TAC \\ ‘F’ by decide_tac)
 QED
 
-val mw_to_dec_def = tDefine "mw_to_dec" ‘
+Definition mw_to_dec_def:
   mw_to_dec (xs:'a word list) =
     if dimword (:'a) <= 10 then ([],F) else
       let (qs,r,c1) = mw_simple_div 0w (REVERSE xs) 10w in
@@ -3544,8 +3537,9 @@ val mw_to_dec_def = tDefine "mw_to_dec" ‘
           ([r + 48w],c1)
         else
           let (result,c2) = mw_to_dec qs in
-            (result ++ [r + 48w],c1 /\ c2)’
- (WF_REL_TAC ‘measure (mw2n)’ \\ rpt strip_tac
+            (result ++ [r + 48w],c1 /\ c2)
+Termination
+  WF_REL_TAC ‘measure (mw2n)’ \\ rpt strip_tac
   \\ qpat_x_assum ‘(xx,yy) = zz’ (assume_tac o GSYM)
   \\ full_simp_tac std_ss [GSYM NOT_LESS]
   \\ ‘0x0w <+ 10w’ by full_simp_tac (srw_ss()) [WORD_LO]
@@ -3554,7 +3548,8 @@ val mw_to_dec_def = tDefine "mw_to_dec" ‘
   \\ full_simp_tac std_ss [DIV_LT_X,mw_fix_NIL]
   \\ qpat_x_assum ‘10 < dimword (:'a)’ assume_tac
   \\ full_simp_tac std_ss [DIV_EQ_X,NOT_LESS]
-  \\ decide_tac);
+  \\ decide_tac
+End
 
 Definition mwi_to_dec_def:
   mwi_to_dec (s,xs) =
