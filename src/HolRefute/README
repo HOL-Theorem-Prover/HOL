@@ -73,6 +73,9 @@ Verdicts and trust
   size at the replay's start; other threads' allocations count too, so
   concurrent backends can stop a replay early, leaving its model
   uncertified as a deadline would.
+  With `certify = false` nothing is replayed, model-finder values
+  included: each result keeps its substrate or encoding certainty with
+  `cert = NONE`.
 * SETTLED, do not revisit without the owner: Refute trusts Kodkodi exactly
   as Nitpick trusts Kodkod and is never stricter.  A model-finder verdict is
   decided by the encoding (`Refute_ModelFinder_Model.fallback_certainty`),

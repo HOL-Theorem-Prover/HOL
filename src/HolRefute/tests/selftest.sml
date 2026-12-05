@@ -4970,6 +4970,16 @@ val _ = mf_test "only sent equations close a definition cycle" (fn () =>
          not (List.exists (circular_reason "zoo_cyc_alias") cexs)
      | _ => false))
 
+(* [upd_certify false] switches off the model finder's replay too: a model
+   keeps the certainty its encoding gives, with no certificate. *)
+val _ = mf_test "certify false leaves model-finder results unreplayed"
+  (fn () =>
+    genuine_certified (refute mf ``!n. n < 2``) andalso
+    genuine_uncertified (refute (mf |> upd_certify false) ``!n. n < 2``)
+    andalso
+    cex_where (fn c => is_potential c andalso uncertified c)
+      (refute mf_unreplayed ``!b. zoo_self b``))
+
 (* A pair binder of a quantifier, a lambda or a definition stays flat with
    each function in it boxed: at card 5, flat with [num -> num] and
    [num -> num -> num] unboxed, it has 31 columns.  [UNCURRY]'s definition

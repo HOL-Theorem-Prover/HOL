@@ -943,7 +943,8 @@ fun run_instance deadline started (config : Refute_Core.config)
             else (check_deadline deadline; refill_batches ();
                   next_scope_batch ())
     val real_frees = free_variables [original]
-    val executable = not (Option.isSome (#qc_gate instance)) andalso
+    val executable = #certify (#qc config) andalso
+      not (Option.isSome (#qc_gate instance)) andalso
       #falsify mf andalso
       List.all MFM.has_literal_values all_types
     val genuine_formula = MFM.genuine_means_genuine
@@ -1823,7 +1824,7 @@ fun kodkod_certainty_ceiling (config : Refute_Core.config) instances =
   let
     val mf = #mf config
     val certification_reachable =
-      #falsify mf andalso
+      #certify (#qc config) andalso #falsify mf andalso
       List.exists Refute_Core.instance_is_executable instances
     val flags_allow_genuine =
       none_true (#wf mf) andalso none_true (#finitize mf) andalso
