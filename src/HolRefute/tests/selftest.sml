@@ -6286,6 +6286,14 @@ in
   val rf_pair_call_def = TotalDefn.Define
     `rf_pair_call (v : num -> (((num -> bool) -> bool) # num)) l =
        EVERY (\x. FST (v x) (\n. n = 0)) l`
+  val rf_order3_pair_call_def = TotalDefn.Define
+    `rf_order3_pair_call (v : ((((bool -> bool) -> bool) -> bool) # num) ->
+                              bool) l =
+       EVERY (\n. v ((\k. k (\b. T)), n)) l`
+  val rf_pairfnpair_call_def = TotalDefn.Define
+    `rf_pairfnpair_call
+       (v : (((((num -> bool) -> bool) # num) -> bool) # num) -> bool) l =
+       EVERY (\n. v ((\q. FST q (\x. T)), n)) l`
   val _ = level2_test
     "pair-typed stand-ins leave no unboxed binder after late closure"
     (fn () =>
@@ -6298,13 +6306,8 @@ in
          ``?r h. WFREC (r : (((num -> bool) -> bool) # (num # num)) ->
                           (((num -> bool) -> bool) # (num # num)) -> bool) h
                  ((\g. g 0), (0n, 0n)) = 1n``,
-         ``?r h. WFREC (r : ((((bool -> bool) -> bool) -> bool) # num) ->
-                          ((((bool -> bool) -> bool) -> bool) # num) -> bool) h
-                 ((\k. k (\b. T)), 0n) = 1n``,
-         ``?r h. WFREC
-              (r : (((((num -> bool) -> bool) # num) -> bool) # num) ->
-                   (((((num -> bool) -> bool) # num) -> bool) # num) -> bool)
-              h ((\q. FST q (\n. T)), 0n) = 1n``,
+         ``?v. rf_order3_pair_call v [0n]``,
+         ``?v. rf_pairfnpair_call v [0n]``,
          ``?v. rf_pair_call v [0n]``])
 
   (* Generated selectors number the flattened components of a constructor's
