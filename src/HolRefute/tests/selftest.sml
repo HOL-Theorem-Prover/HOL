@@ -6517,6 +6517,48 @@ val _ = mf_test "a negated refute_simp clause keys on its head constant"
         (refute card2 ``zoo_simp_neg 0 \/ LHD (l : num llist) = SOME 0``)
     end)
 
+(* A user clause set that misses arguments caps its constant's models
+   also where the constant is reached retyped to a frac carrier, and only
+   the table that sends the equations counts: a user [refute_psimp]
+   restating a shipped [refute_simp] clause of [LHD] caps nothing. *)
+local
+  val _ = new_type ("zz_uc_q", 0)
+  val _ = new_constant ("zz_uc_add", ``:zz_uc_q -> zz_uc_q -> zz_uc_q``)
+  val zz_uc_h_def = new_definition ("zz_uc_h_def",
+    ``zz_uc_h (n : num) (x : frac) = (n = 0)``)
+  val _ = new_definition ("zz_uc_plus_def",
+    ``zz_uc_plus (x : frac) (y : frac) = if zz_uc_h 0 x then x else y``)
+  val step = prove (``!n x. ~zz_uc_h (SUC n) x``, simp [zz_uc_h_def])
+  fun with_set set clause f =
+    let val saved = #getDB set ()
+    in
+      Portable.finally (fn () => #temp_setDB set saved)
+        (fn () => (#temp_setDB set (clause :: saved); f ())) ()
+    end
+  fun uncovered name (c : counterexample) =
+    case #certainty c of
+        Potential reasons => List.exists (String.isSubstring
+          ("user clauses of " ^ name ^ " may not cover")) reasons
+      | _ => false
+  val card2 = mf |> upd_card [(NONE, [2])]
+in
+  val _ = mf_test "user clauses that miss arguments cap a frac carrier"
+    (fn () =>
+      registration_context (fn () =>
+        (register_frac_type
+           {tyop = {Thy = current_theory (), Tyop = "zz_uc_q"},
+            ersatz =
+              [{original = {Thy = current_theory (), Name = "zz_uc_add"},
+                replacement =
+                  {Thy = current_theory (), Name = "zz_uc_plus"}}]};
+         with_set Refute_Core.refute_simp step (fn () =>
+           refute card2 ``!a b : zz_uc_q. zz_uc_add a b = a``
+           |> cex_where (uncovered "zz_uc_h")))) andalso
+      with_set Refute_Core.refute_psimp
+        (CONJUNCT1 llistTheory.LHD_THM) (fn () =>
+          refute card2 ``LHD (l : num llist) = SOME 0`` |> genuine))
+end
+
 (* Kodkodi writes an external SAT solver's CNF file itself and never
    deletes it, so nothing may be left where the user started HOL. *)
 val external_sat_solvers =

@@ -119,7 +119,10 @@ signature Refute_ModelFinder_HOL = sig
      unsent_constants : term list ref,
      (* the constants whose user clauses may not cover all their
         arguments *)
-     uncovered_constants : term list ref,
+     uncovered_constants : KernelSig.kernelname list ref,
+     (* the keys of the simp and psimp tables whose user clauses may not
+        cover their constant *)
+     uncovered_keys : KernelSig.kernelname list * KernelSig.kernelname list,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,

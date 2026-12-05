@@ -223,9 +223,8 @@ fun underdetermined_reasons (context : MFH.mf_context) =
   map (fn constant => "no definition or specification of " ^
                       Parse.term_to_string constant ^ " is sent")
     (rev (!(#unsent_constants context))) @
-  map (fn constant => "the user clauses of " ^
-                      Parse.term_to_string constant ^
-                      " may not cover all its arguments")
+  map (fn {Name, ...} => "the user clauses of " ^ Name ^
+                         " may not cover all its arguments")
     (rev (!(#uncovered_constants context)))
 
 fun none_true assignments =
