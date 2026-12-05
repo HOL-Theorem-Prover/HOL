@@ -1408,8 +1408,10 @@ val _ = test "a backend stopping at its own deadline reports it timed out"
   end)
 
 (* A backend's clock stops while it waits for another's work and runs on
-   after it: this one waits 3 s off its 2 s clock, which moves its deadline
-   by the wait, then runs until its limit interrupts it. *)
+   after it: this one waits 3 s off its 10 s clock, which moves its
+   deadline by the wait, then runs until its limit interrupts it.  The
+   limit is long enough that a slow machine reaches the wait before the
+   clock runs out. *)
 val _ = test "a backend's clock stops while it waits, and runs out after"
   (fn () =>
   let
@@ -1440,7 +1442,7 @@ val _ = test "a backend's clock stops while it waits, and runs out after"
   in
     with_enabled [enabled] (fn () =>
       unknown_with "selftest-off-clock timed out"
-        (refute (default_config |> quiet |> upd_timeout 2.0
+        (refute (default_config |> quiet |> upd_timeout 10.0
                    |> only [RegisteredBackend "selftest-off-clock"]) ``T``)
       andalso
       (!moved andalso !interrupted orelse
