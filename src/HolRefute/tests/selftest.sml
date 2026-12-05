@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Eighteen deliberate reaches outside the [Refute] signature.  One is a
+(* Nineteen deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -88,7 +88,11 @@ local open byteTheory in end
    verdict.  The eighteenth is [Refute_ModelFinder_Model.certify], called
    by "a map completed by replay that evaluates true keeps the model":
    whether a value replay chose itself made the goal true depends on the
-   solver's model, which no goal fixes. *)
+   solver's model, which no goal fixes.  The nineteenth is the
+   preprocessor's simplification ([Refute_ModelFinder_Preproc.after_boxing]
+   on a [Refute_ModelFinder_HOL.make_context]), called by "FST and SND
+   reduce on a pair with a pair component": a projection left unreduced
+   gives the same verdict. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -6297,20 +6301,26 @@ in
          ``?r h. WFREC (r : ((((bool -> bool) -> bool) -> bool) # num) ->
                           ((((bool -> bool) -> bool) -> bool) # num) -> bool) h
                  ((\k. k (\b. T)), 0n) = 1n``,
-         ``?r h. WFREC (r : (((((num -> bool) -> bool) # num) -> bool) # num) ->
-                          (((((num -> bool) -> bool) # num) -> bool) # num) ->
-                          bool) h ((\q. FST q (\n. T)), 0n) = 1n``,
+         ``?r h. WFREC
+              (r : (((((num -> bool) -> bool) # num) -> bool) # num) ->
+                   (((((num -> bool) -> bool) # num) -> bool) # num) -> bool)
+              h ((\q. FST q (\n. T)), 0n) = 1n``,
          ``?v. rf_pair_call v [0n]``])
 
   (* Generated selectors number the flattened components of a constructor's
      pair arguments, so their projection skips such constructors; FST and
      SND number the pair's own two. *)
-  val _ = test "a pair projection reaches a component that is a pair"
+  val _ = test "FST and SND reduce on a pair with a pair component"
     (fn () =>
-      aconv (Refute_ModelFinder_Preproc.after_boxing
-               (Refute_ModelFinder_HOL.make_context (#mf mf) [])
-               ``FST ((f : num -> num), ((a : num), (b : num))) 1``)
-            ``(f : num -> num) 1``)
+      let
+        val simplify = Refute_ModelFinder_Preproc.after_boxing
+          (Refute_ModelFinder_HOL.make_context (#mf mf) [])
+      in
+        aconv (simplify ``FST ((f : num -> num), ((a : num), (b : num))) 1``)
+              ``(f : num -> num) 1`` andalso
+        aconv (simplify ``SND ((f : num -> num), ((a : num), (b : num)))``)
+              ``((a : num), (b : num))``
+      end)
 
   (* A constructor or built-in taking a function, with no argument: the
      encoder would expand it over a binder of the signature's own, unboxed

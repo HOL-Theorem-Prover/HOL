@@ -115,10 +115,10 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
   (* The quantifier [close_form] puts on a schematic variable of function
      type is over the box type of the variable, and the body reads the
      variable through the coercion from the box to the function type, as it
-     reads a binder of the goal.  A coercion that is an abstraction over
-     unboxed arguments leaves redexes and pair projections where it is
-     substituted, so [simplify] then runs until nothing changes, or those
-     binders reach the encoder. *)
+     reads a binder of the goal.  A coercion that is an abstraction with
+     unboxed binders, in its arguments or in a pair it returns, leaves
+     redexes and pair projections where it is substituted, so [simplify]
+     then runs until nothing changes, or those binders reach the encoder. *)
   fun close_form_boxed context simplify term =
     let
       fun simplify_fixpoint term =
@@ -1070,16 +1070,47 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                            NONE
                        end
                  | NONE => NONE)
+      (* Memoized, and an unchanged subterm keeps its pointer, so a term
+         that shares subterms stays shared and a pass that changes nothing
+         returns its argument. *)
+      val memo = ref (Redblackmap.mkDict Term.compare)
       fun recurse candidate =
+        if Term.is_comb candidate orelse Term.is_abs candidate then
+          (case Redblackmap.peek (!memo, candidate) of
+               SOME NONE => candidate
+             | SOME (SOME result) => result
+             | NONE =>
+                 let
+                   val result = step candidate
+                   val changed =
+                     if Portable.pointer_eq (result, candidate) then NONE
+                     else SOME result
+                 in
+                   memo := Redblackmap.insert (!memo, candidate, changed);
+                   result
+                 end)
+        else candidate
+      and step candidate =
         if Term.is_abs candidate then
-          let val (variable, body) = Term.dest_abs candidate
-          in Term.mk_abs (variable, recurse body) end
-        else if Term.is_comb candidate then
+          let
+            val (variable, body) = Term.dest_abs candidate
+            val body' = recurse body
+          in
+            if Portable.pointer_eq (body', body) then candidate
+            else Term.mk_abs (variable, body')
+          end
+        else
           let
             val (head, arguments) = HolKernel.strip_comb candidate
             val head' = recurse head
             val arguments' = map recurse arguments
-            val rebuilt = MFH.s_betapplys (head', arguments')
+            val applied = MFH.s_betapplys (head', arguments')
+            val rebuilt =
+              if Portable.pointer_eq (head', head) andalso
+                 ListPair.allEq Portable.pointer_eq (arguments', arguments)
+                 andalso Term.aconv applied candidate
+              then candidate
+              else applied
           in
             if MFH.is_nonfree_constr head' andalso
                length arguments' =
@@ -1093,8 +1124,6 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                       (selector_projection head' first rest, rebuilt)
                 | [] => rebuilt
           end
-        else
-          candidate
     in
       recurse term
     end
