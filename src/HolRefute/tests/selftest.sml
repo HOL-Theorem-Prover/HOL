@@ -5754,23 +5754,27 @@ local
 in
   val _ = mf_test "an exact atom of an inconcrete codatatype is one value"
     (fn () =>
-      List.all (fn config => some_genuine (refute config
-          ``!t : (num, bool, num) itreeTau$itree. t <> itreeTau$Tau t``))
-        [wide, upd_card [(NONE, [1])] mf, at_card_2] andalso
-      List.all (some_genuine o refute wide)
-        [``!t : (num, bool, num) itreeTau$itree.
-             t <> itreeTau$Tau (itreeTau$Tau t)``,
-         ``!r (t : (num, bool, num) itreeTau$itree) u.
-             t = itreeTau$Tau t /\ u = itreeTau$Ret r ==> t = u``,
-         ``!e (t : (bool, bool, num) itreeTau$itree).
-             t <> itreeTau$Vis e (\a. t)``] andalso
-      List.all (fn config =>
-        List.all (sound o refute config)
-          [``zz_exact_closure 0 <> zz_exact_closure 1``,
-           ``zz_exact_box 0 <> zz_exact_box 1``])
-        [wide, at_card_2] andalso
-      sound (refute (wide |> upd_box [(NONE, SOME false)])
-        ``zz_exact_box 0 <> zz_exact_box 1``))
+      some_genuine (refute wide
+        ``!t : (num, bool, num) itreeTau$itree. t <> itreeTau$Tau t``) andalso
+      List.all (sound o refute wide)
+        [``zz_exact_closure 0 <> zz_exact_closure 1``,
+         ``zz_exact_box 0 <> zz_exact_box 1``] andalso
+      (selftest_level < 2 orelse
+       List.all (fn config => some_genuine (refute config
+           ``!t : (num, bool, num) itreeTau$itree. t <> itreeTau$Tau t``))
+         [upd_card [(NONE, [1])] mf, at_card_2] andalso
+       List.all (some_genuine o refute wide)
+         [``!t : (num, bool, num) itreeTau$itree.
+              t <> itreeTau$Tau (itreeTau$Tau t)``,
+          ``!r (t : (num, bool, num) itreeTau$itree) u.
+              t = itreeTau$Tau t /\ u = itreeTau$Ret r ==> t = u``,
+          ``!e (t : (bool, bool, num) itreeTau$itree).
+              t <> itreeTau$Vis e (\a. t)``] andalso
+       List.all (sound o refute at_card_2)
+         [``zz_exact_closure 0 <> zz_exact_closure 1``,
+          ``zz_exact_box 0 <> zz_exact_box 1``] andalso
+       sound (refute (wide |> upd_box [(NONE, SOME false)])
+         ``zz_exact_box 0 <> zz_exact_box 1``)))
 end
 
 (* [abs] is a typedef's constructor and [rep] its selector, so the
