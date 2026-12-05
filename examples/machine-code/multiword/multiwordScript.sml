@@ -396,7 +396,7 @@ Proof
   >- (once_rewrite_tac [n2mw_def]
     \\ asm_simp_tac std_ss [mw_ok_def,LAST_DEF,n2w_11,ZERO_LT_dimword])
   \\ full_simp_tac std_ss [mw_ok_def,NOT_NIL_CONS,LAST_DEF]
-  \\ reverse (sg ‘¬(n2mw (n DIV dimword (:'a)) = ([]:'a word list))’)
+  \\ reverse (have ‘¬(n2mw (n DIV dimword (:'a)) = ([]:'a word list))’)
   >- metis_tac []
   \\ ‘0 < n DIV dimword (:'a)’ by (full_simp_tac std_ss [X_LT_DIV,ZERO_LT_dimword] \\ decide_tac)
   \\ once_rewrite_tac [n2mw_def] \\ full_simp_tac std_ss [DECIDE “0<n ⇔ ¬(n = 0)”]
@@ -526,7 +526,7 @@ Proof
   ho_match_mp_tac n2mw_ind
   \\ rpt strip_tac \\ Cases_on ‘m = 0’ \\ Cases_on ‘n = 0’
   \\ once_rewrite_tac [n2mw_def] \\ asm_simp_tac std_ss [LENGTH] >- decide_tac
-  \\ reverse (sg ‘m DIV dimword (:'a) ≤ n DIV dimword (:'a)’) >- metis_tac []
+  \\ reverse (have ‘m DIV dimword (:'a) ≤ n DIV dimword (:'a)’) >- metis_tac []
   \\ simp_tac std_ss [X_LE_DIV,ZERO_LT_dimword]
   \\ match_mp_tac (DECIDE “∀p. m + p ≤ n ⇒ m ≤ n”)
   \\ qexists ‘m MOD dimword (:'a)’
@@ -721,7 +721,7 @@ Proof
   \\ asm_simp_tac std_ss [single_add_def,w2n_n2w,LESS_MOD,b2w_def] \\ strip_tac
   \\ Cases_on ‘dimword (:'a) ≤ n + n' + b2n c’
   \\ full_simp_tac std_ss [word_add_n2w,GSYM NOT_LESS,w2n_n2w,b2n_def]
-  \\ reverse (sg ‘(n + n' + b2n c) DIV dimword (:'a) = 1’)
+  \\ reverse (have ‘(n + n' + b2n c) DIV dimword (:'a) = 1’)
   >- metis_tac [DIVISION,MULT_CLAUSES,ADD_COMM,ZERO_LT_dimword]
   \\ ‘b2n c < 2’ by (Cases_on ‘c’ \\ simp_tac std_ss [b2n_def])
   \\ ‘n + n' + b2n c - dimword (:'a) < dimword (:'a)’ by decide_tac
@@ -1351,7 +1351,7 @@ Proof
   \\ Cases_on ‘x = z’ \\ asm_simp_tac std_ss [FRONT_SNOC]
   >- asm_simp_tac std_ss [SNOC_APPEND,mw2n_APPEND]
   \\ Cases_on ‘x <+ z’ \\ asm_simp_tac std_ss [] >-
-   (reverse (sg ‘mw2n (SNOC x xs) < mw2n (SNOC z zs)’) >- decide_tac
+   (reverse (have ‘mw2n (SNOC x xs) < mw2n (SNOC z zs)’) >- decide_tac
     \\ metis_tac [LAST_IMP_mw2n_LESS_mw2n,LENGTH_SNOC,LAST_SNOC,NOT_NIL_SNOC])
   \\ match_mp_tac (DECIDE “n < m ⇒ m ≠ n ∧ ¬(m < n:num)”)
   \\ metis_tac [LAST_IMP_mw2n_LESS_mw2n,LENGTH_SNOC,LAST_SNOC,NOT_NIL_SNOC,
@@ -2600,7 +2600,7 @@ Proof
     ‘test ≠ dimword(:'a)’ by metis_tac[w2n_lt,prim_recTheory.LESS_NOT_EQ] >>
     ‘test ≤ w2n q’ by metis_tac[mw_div_test_lemma1] >>
     decide_tac) >>
-  reverse (sg ‘mw_cmp [u3; u2; u1] (mw_mul_by_single q [v2; v1]) = SOME T’)
+  reverse (have ‘mw_cmp [u3; u2; u1] (mw_mul_by_single q [v2; v1]) = SOME T’)
   >- (qpat_abbrev_tac‘test = w2n (mw_div_test q u1 u2 u3 v1 v2)’ >>
       ‘test ≤ w2n q - 1’ by( qunabbrev_tac ‘test’ >>
                               rpt (qpat_x_assum ‘w2n q = xxx’ kall_tac) >>
@@ -2610,7 +2610,7 @@ Proof
                               srw_tac[][] >- metis_tac[LESS_EQ_REFL,LESS_EQ_TRANS,mw_div_test_lemma1] >>
                               decide_tac) >>
       decide_tac) >>
-  reverse (sg ‘w2n u1 * dimword(:'a) * dimword(:'a) + w2n u2 * dimword(:'a) + w2n u3 < w2n q * (w2n v1 * dimword(:'a) + w2n v2)’)
+  reverse (have ‘w2n u1 * dimword(:'a) * dimword(:'a) + w2n u2 * dimword(:'a) + w2n u3 < w2n q * (w2n v1 * dimword(:'a) + w2n v2)’)
   >-
    (qsuff_tac ‘mw2n [u3;u2;u1] < mw2n (mw_mul_by_single q [v2;v1])’
     >-( ‘LENGTH [u3;u2;u1] = LENGTH (mw_mul_by_single q [v2;v1])’ by metis_tac[mw_mul_by_single_lemma,LENGTH,ADD1] >>
@@ -2812,7 +2812,7 @@ Proof
      pop_assum (fn x => lrw[x,mw2n_msf,dimwords_dimword]) >>
      ‘0 < dimword(:'a) DIV 2’ by metis_tac[TWO,DIV_GT0,DECIDE“0<2”,TWO,LESS_EQ,ONE_LT_dimword] >>
      metis_tac[LESS_LESS_EQ_TRANS,ZERO_LT_EXP,ZERO_LT_dimword,LESS_EQ_ADD,ZERO_LESS_MULT,ADD_COMM]) >>
-  sg ‘w2n q3 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)’
+  have ‘w2n q3 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)’
   (* 4 subgoals here *)
   THENL[‘(w2n q2 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)) ∨(w2n q2 = SUC (mw2n (REVERSE us) DIV mw2n (REVERSE ys)))’ by tac_div_loop_test
         >-(‘mw2n (REVERSE us) < mw2n (mw_mul_by_single q2 (REVERSE ys))’ by full_simp_tac std_ss[ADD1,LENGTH,LENGTH_REVERSE,mw_mul_by_single_lemma,mw_cmp_thm] >>
@@ -2964,7 +2964,7 @@ Proof
        by metis_tac[TWO,DIV_GT0,DECIDE“0<2”,TWO,LESS_EQ,ONE_LT_dimword] >>
      metis_tac[LESS_LESS_EQ_TRANS,ZERO_LT_EXP,ZERO_LT_dimword,LESS_EQ_ADD,
                ZERO_LESS_MULT, ADD_COMM]) >>
-  sg ‘w2n q3 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)’
+  have ‘w2n q3 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)’
   THENL[‘(w2n q2 = mw2n (REVERSE us) DIV mw2n (REVERSE ys)) ∨
          (w2n q2 = SUC (mw2n (REVERSE us) DIV mw2n (REVERSE ys)))’
           by tac_div_loop_test
@@ -3297,7 +3297,7 @@ Proof
     \\ pop_assum mp_tac \\ full_simp_tac std_ss [mw_ok_def,LENGTH_NIL]
     \\ Cases_on ‘LAST (mw_fix ys)’ \\ srw_tac [] [] \\ decide_tac)
   \\ ‘FRONT (mw_mul_by_single d (mw_fix ys)) ≠ []’ by
-   (sg ‘mw_mul_by_single d (mw_fix ys) ≠ []’
+   (have ‘mw_mul_by_single d (mw_fix ys) ≠ []’
     \\ simp_tac std_ss [GSYM LENGTH_NIL,LENGTH_FRONT,mw_mul_by_single_def,
          LENGTH_mw_mul_pass] \\ decide_tac)
   \\ ‘(mw2n ys1 = mw2n ys * w2n d) ∧
@@ -3999,7 +3999,7 @@ Proof
          \\ Cases_on ‘n'’ \\ fs [MULT_CLAUSES])
        \\ fs [LESS_EQ_EXISTS, ENC] \\ rfs [ENC]
        \\ fs [EXP,GSYM ADD1,ENC])
-    \\ sg ‘w2n (m << 1) = 2 * w2n m’ \\ fs []
+    \\ have ‘w2n (m << 1) = 2 * w2n m’ \\ fs []
     \\ Cases_on ‘m’ \\ fs [WORD_MUL_LSL,word_mul_n2w]
     \\ fs [LESS_EQ_EXISTS,ENC] \\ rfs [dimword_def,ENC]
     \\ fs [EXP,GSYM ADD1,ADD_CLAUSES,EXP_ADD,ENC]
@@ -4014,17 +4014,17 @@ Proof
    (imp_res_tac LENGTH_mw_sub \\ fs [LENGTH_mw_shift]
     \\ Cases_on ‘m’ \\ fs [WORD_MUL_LSL,word_mul_n2w,word_add_n2w]
     \\ fs [LESS_EQ_EXISTS,ENC] \\ rfs [dimword_def,EXP_ADD,ENC]
-    \\ sg ‘2 * n + 1 < 2 * (2 ** k * 2 ** p) ∧
+    \\ have ‘2 * n + 1 < 2 * (2 ** k * 2 ** p) ∧
         2 * n + 1 < 2 * 2 ** p’ \\ fs []
     \\ Cases_on ‘2 ** k’ \\ fs []
     \\ Cases_on ‘n'’ \\ fs [MULT_CLAUSES])
-  \\ sg ‘w2n (m << 1 + 1w) = 2 * w2n m + 1’ \\ fs []
+  \\ have ‘w2n (m << 1 + 1w) = 2 * w2n m + 1’ \\ fs []
   >-
    (Cases_on ‘m’ \\ fs [WORD_MUL_LSL,word_mul_n2w,word_add_n2w]
     \\ fs [LESS_EQ_EXISTS,ENC] \\ rfs [dimword_def,EXP_ADD,ENC]
     \\ Cases_on ‘2 ** k’ \\ fs []
     \\ Cases_on ‘n'’ \\ fs [MULT_CLAUSES])
-  \\ sg ‘mw2n q = mw2n is - mw2n ns DIV 2’ \\ fs []
+  \\ have ‘mw2n q = mw2n is - mw2n ns DIV 2’ \\ fs []
   \\ ‘q = FST (mw_sub is (mw_shift ns) T)’ by fs []
   \\ pop_assum (fn th => fs [th])
   \\ fs [GSYM mw_shift_thm]
