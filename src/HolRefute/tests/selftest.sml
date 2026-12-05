@@ -1424,14 +1424,17 @@ val _ = test "a backend's clock stops while it waits, and runs out after"
         val started = Time.now ()
         val _ = Refute_Core.off_the_clock (fn () =>
           OS.Process.sleep (Time.fromReal 3.0))
-        val waited = Time.- (Time.now (), started)
-        val shift = Time.- (#deadline context (), deadline)
       in
-        moved := (Time.>= (shift, Time.fromReal 3.0) andalso
-                  Time.<= (shift, waited));
-        OS.Process.sleep (Time.fromReal 30.0)
-        handle Interrupt => (interrupted := true; raise Interrupt);
-        Unknown ["no interrupt within 30 s"]
+        (let
+           val waited = Time.- (Time.now (), started)
+           val shift = Time.- (#deadline context (), deadline)
+         in
+           moved := (Time.>= (shift, Time.fromReal 3.0) andalso
+                     Time.<= (shift, waited));
+           OS.Process.sleep (Time.fromReal 30.0);
+           Unknown ["no interrupt within 30 s"]
+         end)
+        handle Interrupt => (interrupted := true; raise Interrupt)
       end
     val _ = register_backend (stub "selftest-off-clock" ~68 enabled run)
   in
@@ -1439,7 +1442,10 @@ val _ = test "a backend's clock stops while it waits, and runs out after"
       unknown_with "selftest-off-clock timed out"
         (refute (default_config |> quiet |> upd_timeout 2.0
                    |> only [RegisteredBackend "selftest-off-clock"]) ``T``)
-      andalso !moved andalso !interrupted)
+      andalso
+      (!moved andalso !interrupted orelse
+       (print ("moved " ^ Bool.toString (!moved) ^ ", interrupted " ^
+               Bool.toString (!interrupted) ^ "\n"); false)))
   end)
 
 (* Interrupting the caller ends the waits off their clocks of backends
@@ -6960,7 +6966,7 @@ val _ = mf_test "finite maps reach replay" (fn () =>
   List.all (fn goal => refute mf goal |> cex_where (certifies goal))
     [``!(l : (num |-> num) list). l <> [] ==> FDOM (HD l) = {}``,
      ``!(fm : num |-> (num |-> num)). FDOM fm = {}``] andalso
-  List.all (sound_and_solved o refute mf_short)
+  List.all (sound_and_solved o refute (mf_short |> upd_card [(NONE, [3])]))
     [``!(fm : num |-> num) k v. FLOOKUP (fm |+ (k, v)) k = SOME v``,
      ``!(fm : num |-> (num |-> num)) k.
          k IN FDOM fm ==> ?m. FLOOKUP fm k = SOME m``])
