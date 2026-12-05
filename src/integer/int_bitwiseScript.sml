@@ -87,7 +87,7 @@ Theorem MOD2[local]:
   ∀n. n MOD 2 = if ODD n then 1 else 0
 Proof
   srw_tac [] [] \\ fs [ODD_EVEN,EVEN_MOD2]
-  \\ strip_assume_tac (Q.SPEC ‘n’ (MATCH_MP DIVISION (DECIDE “0<2:num”)))
+  \\ qspec_then ‘n’ strip_assume_tac (MATCH_MP DIVISION (DECIDE “0<2:num”))
   \\ decide_tac
 QED
 
@@ -100,7 +100,7 @@ Proof
   \\ Cases_on ‘ODD n’ \\ fs [num_of_bits_def]
   \\ ‘n DIV 2 < n’ by (fs [DIV_LT_X] \\ decide_tac)
   \\ res_tac \\ fs []
-  \\ strip_assume_tac (Q.SPEC ‘n’ (MATCH_MP DIVISION (DECIDE “0<2:num”)))
+  \\ qspec_then ‘n’ strip_assume_tac (MATCH_MP DIVISION (DECIDE “0<2:num”))
   \\ qpat_x_assum ‘n = kkk:num’ (fn th => CONV_TAC
        (RAND_CONV (ONCE_REWRITE_CONV [th])))
   \\ assume_tac MOD2
@@ -201,17 +201,17 @@ Proof
     \\ rpt strip_tac
     \\ Cases_on ‘bits_bitwise f ([],p_2) (p_1',p_2')’
     \\ fs [LET_DEF] \\ Cases_on ‘n’ \\ fs []
-    \\ first_x_assum (mp_tac o Q.SPECL [‘p_2’,‘p_2'’,‘f’,‘n'’])
+    \\ first_x_assum (qspecl_then [‘p_2’,‘p_2'’,‘f’,‘n'’] mp_tac)
     \\ fs [])
   \\ Cases_on ‘p_1'’
   \\ fs [bits_bitwise_def] \\ rpt strip_tac >-
    (Cases_on ‘bits_bitwise f (p_1,p_2) ([],p_2')’
     \\ fs [LET_DEF] \\ Cases_on ‘n’ \\ fs []
-    \\ first_x_assum (mp_tac o Q.SPECL [‘p_2’,‘[]’,‘p_2'’,‘f’,‘n'’]) \\ fs [])
+    \\ first_x_assum (qspecl_then [‘p_2’,‘[]’,‘p_2'’,‘f’,‘n'’] mp_tac) \\ fs [])
   >-
    (Cases_on ‘bits_bitwise f (p_1,p_2) (t,p_2')’
     \\ fs [LET_DEF] \\ Cases_on ‘n’ \\ fs []
-    \\ first_x_assum (mp_tac o Q.SPECL [‘p_2’,‘t’,‘p_2'’,‘f’,‘n'’]) \\ fs [])
+    \\ first_x_assum (qspecl_then [‘p_2’,‘t’,‘p_2'’,‘f’,‘n'’] mp_tac) \\ fs [])
 QED
 
 Theorem int_bit_and =
@@ -273,24 +273,24 @@ Proof
   \\ fs [int_bit_int_of_bits,int_of_bits_11_lemma]
   \\ srw_tac [] [] \\ Cases_on ‘bits_of_int i’ \\ Cases_on ‘bits_of_int j’
   \\ fs [] \\ eq_tac \\ reverse (srw_tac [] [])
-  \\ ‘r' = r’ by (pop_assum (mp_tac o Q.SPEC ‘LENGTH (q:bool list) +
-                                              LENGTH (q':bool list)’)
+  \\ ‘r' = r’ by (pop_assum (qspec_then ‘LENGTH (q:bool list) +
+                                           LENGTH (q':bool list)’ mp_tac)
          \\ fs [DECIDE “~(m+n<n) ∧ ~(m+n<m:num)”])
   \\ srw_tac [] []
   \\ ‘LENGTH q' = LENGTH q’ suffices_by
   (strip_tac \\ fs [] \\ match_mp_tac LIST_EQ
          \\ fs [] \\ rpt strip_tac
-         \\ first_x_assum (mp_tac o Q.SPEC ‘x’)
+         \\ first_x_assum (qspec_then ‘x’ mp_tac)
          \\ fs [])
   \\ CCONTR_TAC
   \\ qmatch_assum_rename_tac ‘LENGTH bs2 <> LENGTH bs1’
   \\ ‘LENGTH bs1 < LENGTH bs2 \/ LENGTH bs2 < LENGTH bs1’ by decide_tac
   \\ imp_res_tac bits_of_int_LAST
   >- (Cases_on ‘bs2 = []’ \\ fs [LENGTH]
-    \\ first_x_assum (mp_tac o Q.SPEC ‘LENGTH (bs2:bool list) - 1’)
+    \\ first_x_assum (qspec_then ‘LENGTH (bs2:bool list) - 1’ mp_tac)
     \\ fs [] \\ srw_tac [] [] \\ ‘F’ by intLib.COOPER_TAC)
   >- (Cases_on ‘bs1 = []’ \\ fs [LENGTH]
-    \\ first_x_assum (mp_tac o Q.SPEC ‘LENGTH (bs1:bool list) - 1’)
+    \\ first_x_assum (qspec_then ‘LENGTH (bs1:bool list) - 1’ mp_tac)
     \\ fs [] \\ srw_tac [] [] \\ ‘F’ by intLib.COOPER_TAC)
 QED
 

@@ -2085,7 +2085,7 @@ Theorem single_div_thm_bis:
 Proof
 
     rpt strip_tac >> imp_res_tac single_div_lemma1 >>
-    qpat_x_assum ‘∀xs. xxx’ (fn x => (assume_tac (RW[Once ADD_COMM,Once MULT_COMM] (SPEC “x2:'a word” x)))) >>
+    qpat_x_assum ‘∀xs. xxx’ (assume_tac o RW [Once ADD_COMM,Once MULT_COMM] o SPEC “x2:'a word”) >>
     Cases_on ‘y = 0w’ >- full_simp_tac (srw_ss())[word_0_n2w] >>
     imp_res_tac single_div_thm >> ‘0 < w2n y’ by decide_tac >>
     metis_tac[DIVISION]
