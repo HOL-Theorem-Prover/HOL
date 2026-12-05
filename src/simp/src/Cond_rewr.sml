@@ -478,11 +478,15 @@ val TF_EQ_F = PROVE_HYP (UNDISCH_ALL (NOT_ELIM (CONJUNCT1 BOOL_EQ_DISTINCT)))
 val FT_EQ_F = PROVE_HYP (UNDISCH_ALL (NOT_ELIM (CONJUNCT2 BOOL_EQ_DISTINCT)))
                         (UNDISCH_ALL x_eq_false)
 
+fun in_hypotheses th v =
+  isSome (HOLset.find (Term.var_occurs v) (hypset th))
+
+fun in_term_or_hypotheses th tm v =
+  Term.var_occurs v tm orelse in_hypotheses th v
+
 fun IMP_EQ_CANON (thm,bnd) = let
   val (conditions, undisch_thm) = undisch_conditions thm []
   val conc = concl undisch_thm
-  fun in_hypotheses v =
-    isSome (HOLset.find (Term.var_occurs v) (hypset thm))
   fun IMP_EQ_CANONb th = IMP_EQ_CANON (th, bnd)
   val undisch_rewrites =
       case total dest_eq conc of
@@ -500,12 +504,21 @@ fun IMP_EQ_CANON (thm,bnd) = let
             let
               fun safelhs t =
                 not (is_var t) orelse type_of t <> bool orelse
-                bnd <> BoundedRewrites.UNBOUNDED orelse in_hypotheses t
-              val rhs_fvs = FVL [r] empty_tmset
+                bnd <> BoundedRewrites.UNBOUNDED orelse in_hypotheses thm t
+              fun available v = in_term_or_hypotheses thm l v
+              val rhs_bound =
+                if is_var r then available r
+                else
+                  let val rhs_fvs = FVL [r] empty_tmset
+                  in
+                    case HOLset.numItems rhs_fvs of
+                        0 => true
+                      | 1 => HOLset.foldl (fn (v,_) => available v) true rhs_fvs
+                      | _ =>
+                          HOLset.isSubset (rhs_fvs, FVL [l] (hyp_frees thm))
+                  end
               val base =
-                  if (HOLset.isEmpty rhs_fvs orelse
-                      HOLset.isSubset (rhs_fvs, FVL [l] (hyp_frees thm)))
-                     andalso safelhs l
+                  if rhs_bound andalso safelhs l
                   then undisch_thm
                   else
                     (trace(1,IGNORE("rewrite with existential vars (adding \
@@ -535,7 +548,7 @@ fun IMP_EQ_CANON (thm,bnd) = let
         in
           if is_eq n then
             [(EQF_INTRO undisch_thm, bnd), (EQF_INTRO (GSYM undisch_thm), bnd)]
-          else if is_var n andalso not (in_hypotheses n) then
+          else if is_var n andalso not (in_hypotheses thm n) then
             (trace(1, IGNORE ("boolean variable conclusion", thm)); [])
           else
             [(EQF_INTRO undisch_thm, bnd)]
@@ -564,7 +577,7 @@ fun IMP_EQ_CANON (thm,bnd) = let
             end
           else []
         end
-      else if is_var conc andalso not (in_hypotheses conc) then
+      else if is_var conc andalso not (in_hypotheses thm conc) then
         (trace(1, IGNORE ("boolean variable conclusion", thm)); [])
       else
         [(EQT_INTRO undisch_thm, bnd)]
@@ -578,14 +591,25 @@ fun QUANTIFY_CONDITIONS (thm, bnd) =
       SOME (condition, consequent) =>
       let
         val condition_fvs = FVL [condition] empty_tmset
-        val candidates =
-            if HOLset.isEmpty condition_fvs then condition_fvs
-            else HOLset.difference
-                     (condition_fvs, FVL [consequent] empty_tmset)
         val free_in_conditions =
-            if HOLset.isEmpty candidates then []
-            else HOLset.listItems
-                     (HOLset.difference (candidates, hyp_frees thm))
+            case HOLset.numItems condition_fvs of
+                0 => []
+              | 1 =>
+                  (* A single occurrence test can stop at the first hit. *)
+                  HOLset.foldl
+                    (fn (v,_) =>
+                       if in_term_or_hypotheses thm consequent v
+                       then [] else [v])
+                    [] condition_fvs
+              | _ =>
+                  let
+                    val candidates = HOLset.difference
+                          (condition_fvs, FVL [consequent] empty_tmset)
+                  in
+                    if HOLset.isEmpty candidates then []
+                    else HOLset.listItems
+                           (HOLset.difference (candidates, hyp_frees thm))
+                  end
         fun quantify fv = CONV_RULE (HO_REWR_CONV LEFT_FORALL_IMP_THM) o GEN fv
         val quan_thm = itlist quantify free_in_conditions thm
       in

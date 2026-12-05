@@ -410,7 +410,7 @@ fun candidate_entries cmap =
       if Consttab.size cmap = 1 then Consttab.min cmap else NONE
   in
     case only_bucket of
-        SOME (_,entries as [(key_head,_)]) =>
+        SOME (_,entries as (key_head,_) :: _) =>
           (fn head => if same_const key_head head then entries else [])
       | _ => indexed
   end
@@ -645,15 +645,23 @@ fun asm_eq candidates asm =
 fun split_asm_tac cmap =
   let
     val candidates = candidate_entries cmap
-    val heads = Consttab.fold
-      (fn (_,entries) => fn acc => foldl (fn ((head,_),acc) => head::acc)
-                                       acc entries) cmap []
+    val empty = Consttab.is_empty cmap
     fun indexed_head head = Consttab.defined cmap (const_id head)
     (* A short list avoids a table lookup at each constant. *)
     val has_head =
-      if length heads <= 8 then
-        fn head => List.exists (fn key_head => same_const key_head head) heads
-      else indexed_head
+      if Consttab.size cmap > 8 then indexed_head
+      else
+        let
+          val heads = Consttab.fold
+            (fn (_,(head,_) :: _) => (fn acc => head :: acc)
+              | (_,[]) => I) cmap []
+        in
+          case heads of
+              [key_head] => same_const key_head
+            | _ =>
+                fn head =>
+                  List.exists (fn key_head => same_const key_head head) heads
+        end
     fun contains_head tm =
       if is_const tm then has_head tm
       else if is_comb tm then
@@ -681,7 +689,7 @@ fun split_asm_tac cmap =
 
     fun tac (asms, goal) =
       let
-        val (asm, eq) = first_split (if null heads then [] else asms)
+        val (asm, eq) = first_split (if empty then [] else asms)
         val cases = EQ_MP eq (ASSUME asm)
       in
         PRED_ASSUM (aconv asm) (K (STRIP_ASSUME_TAC cases)) (asms, goal)

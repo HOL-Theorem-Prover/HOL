@@ -552,11 +552,16 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
         case policy of
             ParentFirst =>
               let
+                (* Without a limit, an exhausted reducer list already
+                   raises the same failure as an empty weakening
+                   conversion. *)
+                val low_or_weaken =
+                  if plain andalso not (isSome limit) andalso null weakenprocs'
+                  then low_priority
+                  else low_priority ORELSEC weaken
                 val after_change =
-                  (high_priority ORELSEC low_priority ORELSEC weaken)
-                  THENCQC loop
-                val after_no_change =
-                  (low_priority ORELSEC weaken) THENCQC loop
+                  (high_priority ORELSEC low_or_weaken) THENCQC loop
+                val after_no_change = low_or_weaken THENCQC loop
               in
                 REPEATQC high_priority THENQC
                 (descend IFCQC
