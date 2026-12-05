@@ -349,9 +349,11 @@ A circular clause whose left side takes only variables, such as
 unless the constant has a registered induction theorem and the clause is
 one of its own equations or one `refuteTheory` ships.  The clauses that
 do act replace the definition, so they must cover the constant: `f 0 = 1` alone
-leaves `f` free on every other argument, and a true goal such as
-`f 1 = 5` then gets models that only the kernel check rejects, or an
-uncertified `Genuine` when that check runs out of time.
+leaves `f` free on every other argument.  Until such an argument is
+encoded as unknown, a model is only Potential when no user clause of a
+constant it uses takes only distinct variables (refuteTheory's own sets
+are exempt), so a true goal such as `f 1 = 5` is never refuted as
+`Genuine`.
 
 The `register_*` entry points and `abstract_generator` change Refute's
 state in the HOL context, which is not stored with the theory; the

@@ -6486,15 +6486,30 @@ val _ = mf_test "published counterexamples retain rejection stats on timeout"
 
 
 (* [zoo_simp_neg]'s negated [refute_simp] clause restates it, replacing the
-   DefnBase equations, so [zoo_simp_neg 0] is unconstrained and models of
-   this true goal are found and then discarded.  Keyed on [bool$~] instead
+   DefnBase equations, so [zoo_simp_neg 0] is unconstrained: the clause
+   covers only [SUC n], and models of this true goal are Potential and
+   then discarded, leaving it Unknown.  With a lazy list in scope nothing
+   is replayed and the Potential model stands.  Keyed on [bool$~] instead
    the restatement goes unrecognised, the definition survives, and the goal
    reduces to [0 = 0] -- [NoCounterexample], which is what this pin
    excludes.  One card keeps the search under a second, so the answer here
    is never a timeout. *)
 val _ = mf_test "a negated refute_simp clause keys on its head constant"
-  (fn () => unknown_with "discarded"
-              (refute (mf |> upd_card [(NONE, [2])]) ``zoo_simp_neg 0``))
+  (fn () =>
+    let
+      val card2 = mf |> upd_card [(NONE, [2])]
+      fun uncovered (c : counterexample) =
+        case #certainty c of
+            Potential reasons => List.exists (String.isSubstring
+              "user clauses of zoo_simp_neg may not cover") reasons
+          | _ => false
+    in
+      (case refute card2 ``zoo_simp_neg 0`` of
+           Unknown _ => true
+         | _ => false) andalso
+      cex_where uncovered
+        (refute card2 ``zoo_simp_neg 0 \/ LHD (l : num llist) = SOME 0``)
+    end)
 
 (* Kodkodi writes an external SAT solver's CNF file itself and never
    deletes it, so nothing may be left where the user started HOL. *)

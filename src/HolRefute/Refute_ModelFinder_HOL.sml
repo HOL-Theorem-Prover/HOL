@@ -325,6 +325,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      (* the constants sent with no definition, specification or axiom
         (Refute_ModelFinder_Preproc) *)
      unsent_constants : term list ref,
+     (* the constants whose user clauses may not cover all their
+        arguments *)
+     uncovered_constants : term list ref,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
@@ -2480,6 +2483,23 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     then equations
     else (underdetermined := constant :: !underdetermined; equations)
 
+  (* User clauses replace the definition, so unless one of them takes only
+     distinct variables they may leave the constant free on the arguments
+     their patterns miss.  An interim cap until an uncovered argument is
+     encoded as unknown. *)
+  fun note_uncovered_clauses
+        ({uncovered_constants, foreign_clauses, ...} : mf_context) constant
+        equations =
+    (if List.exists (fn equation =>
+          List.exists (fn clause =>
+            Lib.can (Term.match_term clause) equation) foreign_clauses)
+          equations andalso
+        not (List.exists is_variable_equation equations) andalso
+        not (List.exists (Term.same_const constant) (!uncovered_constants))
+     then uncovered_constants := constant :: !uncovered_constants
+     else ();
+     equations)
+
   fun equational_fun_axioms
         (context as {simp_table, psimp_table, ...} : mf_context) constant =
     if is_fixpoint_pred_const context constant then
@@ -2500,8 +2520,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                              SOME equation => [equation]
                            | NONE => [])
                     | NONE => [])
-             | psimps => psimps)
-      | simps => simps)
+             | psimps => note_uncovered_clauses context constant psimps)
+      | simps => note_uncovered_clauses context constant simps)
 
   fun term_mentions_const constant term =
     List.exists (fn candidate =>
@@ -8234,6 +8254,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        underdetermined = ref [],
        foreign_clauses = foreign_clauses,
        unsent_constants = ref [],
+       uncovered_constants = ref [],
        choice_empty_cache = ref (Redblackmap.mkDict Term.compare),
        choice_predicate_attempts = ref 0,
        prefix_origins = ref [],

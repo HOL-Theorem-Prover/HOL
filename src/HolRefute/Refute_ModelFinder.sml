@@ -212,16 +212,21 @@ fun unproved_conditions (context : MFH.mf_context) =
     (rev (!(#fixpoint_checks context)))
 
 (* [deviation from upstream] The reasons a model is only Potential because
-   a constant's equations are circular (MFH.note_circular_definition), or
+   a constant's equations are circular (MFH.note_circular_definition),
    because a constant was sent with nothing to constrain it
-   (Refute_ModelFinder_Preproc). *)
+   (Refute_ModelFinder_Preproc), or because its user clauses may not cover
+   it (MFH.note_uncovered_clauses). *)
 fun underdetermined_reasons (context : MFH.mf_context) =
   map (fn constant => "equations of " ^ Parse.term_to_string constant ^
                       " are circular, not a definition")
     (rev (!(#underdetermined context))) @
   map (fn constant => "no definition or specification of " ^
                       Parse.term_to_string constant ^ " is sent")
-    (rev (!(#unsent_constants context)))
+    (rev (!(#unsent_constants context))) @
+  map (fn constant => "the user clauses of " ^
+                      Parse.term_to_string constant ^
+                      " may not cover all its arguments")
+    (rev (!(#uncovered_constants context)))
 
 fun none_true assignments =
   List.all (fn (_, value) => value <> SOME true) assignments
