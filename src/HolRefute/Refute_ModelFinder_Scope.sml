@@ -114,47 +114,61 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
       | NONE =>
           raise err "constr_spec" "constructor has no scope specification"
 
-  fun is_complete_type (scope : scope) facto ty =
+  (* Completeness and concreteness, with a data type's two flags looked
+     up by [data_flags]: the scope's specs, or, while those specs are
+     built, the data type walk. *)
+  fun complete_with (card_assigns, data_flags) facto ty =
     case Lib.total Type.dom_rng ty of
         SOME (domain, range) =>
-          is_concrete_type scope facto domain andalso
-          is_complete_type scope facto range
+          concrete_with (card_assigns, data_flags) facto domain andalso
+          complete_with (card_assigns, data_flags) facto range
       | NONE =>
           if MFH.is_pair_type ty then
             let val (left, right) = pairSyntax.dest_prod ty
             in
-              is_complete_type scope facto left andalso
-              is_complete_type scope facto right
+              complete_with (card_assigns, data_flags) facto left andalso
+              complete_with (card_assigns, data_flags) facto right
             end
           else if is_asymmetric_non_data_type ty orelse
                   MFH.is_bitword_type ty then
             false
           (* A word type below its exact card
              stands for a list of some of its values: incomplete. *)
-          else if MFH.is_word_fragment (#card_assigns scope) ty then
+          else if MFH.is_word_fragment card_assigns ty then
             false
           else
-            (case data_type_spec (#data_types scope) ty of
-                 SOME spec => Util.fun_from_pair (#complete spec) facto
+            (case data_flags ty of
+                 SOME (complete, _) => complete facto
                | NONE => true)
-  and is_concrete_type (scope : scope) facto ty =
+  and concrete_with (card_assigns, data_flags) facto ty =
     case Lib.total Type.dom_rng ty of
         SOME (domain, range) =>
-          is_complete_type scope facto domain andalso
-          is_concrete_type scope facto range
+          complete_with (card_assigns, data_flags) facto domain andalso
+          concrete_with (card_assigns, data_flags) facto range
       | NONE =>
           if MFH.is_pair_type ty then
             let val (left, right) = pairSyntax.dest_prod ty
             in
-              is_concrete_type scope facto left andalso
-              is_concrete_type scope facto right
+              concrete_with (card_assigns, data_flags) facto left andalso
+              concrete_with (card_assigns, data_flags) facto right
             end
           else if MFH.is_bitword_type ty then
             true
           else
-            (case data_type_spec (#data_types scope) ty of
-                 SOME spec => Util.fun_from_pair (#concrete spec) facto
+            (case data_flags ty of
+                 SOME (_, concrete) => concrete facto
                | NONE => true)
+
+  fun scope_data_flags (scope : scope) ty =
+    Option.map (fn spec =>
+                  (Util.fun_from_pair (#complete spec),
+                   Util.fun_from_pair (#concrete spec)))
+      (data_type_spec (#data_types scope) ty)
+
+  fun is_complete_type (scope : scope) =
+    complete_with (#card_assigns scope, scope_data_flags scope)
+  fun is_concrete_type (scope : scope) =
+    concrete_with (#card_assigns scope, scope_data_flags scope)
 
   fun is_exact_type (scope : scope) facto ty =
     is_complete_type scope facto ty andalso
@@ -890,50 +904,37 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
       val num_self_recs = length (List.filter I self_recs)
       val num_non_self_recs = length self_recs - num_self_recs
       val self_rec = num_self_recs > 0
-      fun is_complete facto = exact_card facto ty
-      (* Concreteness asks whether each atom of the encoding denotes one
-         definite value, not whether the encoding covers the whole type --
-         that is [is_complete].  A function merges values that agree on
-         the scope when its domain is inexactly represented, and so does a
-         type holding such a function anywhere in its fields, through
-         pairs and nested data types.  A data type already being checked
-         is assumed concrete (a greatest fixed point), so first-order
-         recursion imposes no condition.  Demanding an exact cardinality
-         of every field instead makes every recursive data type over an
-         infinite type inconcrete, and [choose_reps_in_nut] then
-         translates every positive equality on it to False: with [:num]
-         capped, ``xs = [0]`` becomes unsatisfiable and its counterexample
-         is lost. *)
-      fun concrete_field facto assumed field_ty =
-        case Lib.total Type.dom_rng field_ty of
-            SOME (domain, range) =>
-              exact_card facto domain andalso
-              concrete_field facto assumed range
-          | NONE =>
-              if MFH.is_funbox_type field_ty then
-                let val args = MFH.boxed_type_args field_ty
-                in
-                  exact_card facto (List.nth (args, 0)) andalso
-                  concrete_field facto assumed (List.nth (args, 1))
-                end
-              else if MFH.is_pairbox_type field_ty then
-                List.all (concrete_field facto assumed)
-                  (MFH.boxed_type_args field_ty)
-              else if MFH.is_pair_type field_ty then
-                let val (left, right) = pairSyntax.dest_prod field_ty
-                in
-                  concrete_field facto assumed left andalso
-                  concrete_field facto assumed right
-                end
-              else if MFH.is_bitword_type field_ty orelse
-                      not (MFH.is_data_type field_ty) orelse
-                      Util.member_type field_ty assumed then true
-              else
-                List.all (concrete_field facto (field_ty :: assumed))
-                  (List.concat (map MFH.constructor_arg_types
-                    (MFH.binarized_and_boxed_data_type_constrs context
-                       binarize field_ty)))
-      fun is_concrete facto = concrete_field facto [] ty
+      (* A data type's completeness and concreteness are [complete_with]
+         and [concrete_with] read over its fields, its exact card besides
+         for completeness: the scope's specs do not exist yet, so nested
+         data types and boxes are walked.  A box at its exact card over a
+         bitword (a pair box of [num # bool]) is not complete: a pair
+         beyond the bitword has no atom.  A data type already on the walk
+         is assumed concrete and complete (a greatest fixed point), so
+         first-order recursion imposes no condition.  Demanding an exact
+         cardinality of every field instead makes every recursive data
+         type over an infinite type inconcrete, and [choose_reps_in_nut]
+         then translates every positive equality on it to False: with
+         [:num] capped, ``xs = [0]`` becomes unsatisfiable and its
+         counterexample is lost. *)
+      fun flags assumed data_ty =
+        let
+          fun fields check facto =
+            Util.member_type data_ty assumed orelse
+            List.all
+              (check (card_assigns, walk_flags (data_ty :: assumed)) facto)
+              (List.concat (map MFH.constructor_arg_types
+                (MFH.binarized_and_boxed_data_type_constrs context binarize
+                   data_ty)))
+        in
+          (fn facto => exact_card facto data_ty andalso
+                       fields complete_with facto,
+           fields concrete_with)
+        end
+      and walk_flags assumed data_ty =
+        if MFH.is_data_type data_ty then SOME (flags assumed data_ty)
+        else NONE
+      val (is_complete, is_concrete) = flags [] ty
       val complete = Util.pair_from_fun is_complete
       val concrete = Util.pair_from_fun is_concrete
       fun sum_dom_cards maximum =

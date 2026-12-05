@@ -5637,9 +5637,13 @@ end
 
 (* Two values whose functions over [num] agree on the scope's numbers but
    not beyond are different, however deeply the function sits in the
-   value: their disequality has only Potential models, at the default
-   scopes and at card 2.  Over [bool -> bool] the same shape is concrete,
-   and its equation has a Genuine model. *)
+   value: their disequality is never Genuine, at the default scopes and at
+   card 2, with [num] unary or binary.  So are two functions over a pair
+   holding [num], boxed or not: a box of [num # bool] at its exact card is
+   not complete.  A [num -> bool] box with one atom per function on the
+   scope's numbers is, and the equation over it has a Genuine model.  Over
+   [bool -> bool] the same shape is concrete, and its equation has a
+   Genuine model. *)
 local
   val _ = Datatype.Datatype `zz_ncd = ZzNcD (('a -> bool) option) | ZzNcE`
   val _ = Datatype.Datatype `zz_ncp = ZzNcP ((('a -> bool) # num) option)`
@@ -5662,32 +5666,41 @@ local
   fun differ name mk (lo, hi) =
     let
       val c = mk_var (name, numSyntax.num --> type_of (mk lo))
-      val th = Define `(^c 0 = ^(mk lo)) /\ (^c (SUC n) = ^(mk hi))`
-      val k = rator (lhs (hd (strip_conj (concl th))))
+      val th = Define `^c n = if n = 0 then ^(mk lo) else ^(mk hi)`
+      val k = rator (lhs (concl (SPEC_ALL th)))
     in
       mk_neg (mk_eq (mk_comb (k, numSyntax.zero_tm),
                      mk_comb (k, numSyntax.term_of_int 1)))
     end
   fun bool_ret t =
     Term.inst (map (fn v => v |-> bool) (type_vars_in_term t)) t
-  fun one_value (name, mk) =
+  val binaries = [upd_binary_ints (SOME true), upd_binary_ints (SOME false)]
+  val box_card_4 = upd_card [(SOME ``:num``, [2]), (NONE, [4])]
+  fun llist_of f = ``LCONS (SOME (SOME ^f)) LNIL``
+  fun one_value_with name mk extra inexact exact =
     let
-      val true_goal = differ ("zz_ncn_" ^ name) mk
-        (``\a:num. a < 9``, ``\a:num. T``)
-      val same = dest_neg (differ ("zz_ncb_" ^ name) mk
-        (``\a:bool. a \/ ~a``, ``\a:bool. T``))
+      val true_goal = differ ("zz_ncn_" ^ name) mk inexact
+      val same = dest_neg (differ ("zz_ncb_" ^ name) mk exact)
     in
-      List.all (fn config =>
-        let val outcome = refute config true_goal
-        in never_genuine outcome andalso potential outcome end)
-        [mf_short, mf_short |> upd_card [(NONE, [2])]] andalso
-      (case refute (mf |> upd_falsify false) same of
-           Model (c :: _) => is_genuine c
-         | _ => false)
+      List.all (fn binary =>
+        List.all (fn update =>
+          let val outcome = refute (binary (update mf_short)) true_goal
+          in
+            never_genuine outcome andalso
+            (potential outcome orelse solver_ran outcome)
+          end)
+          (I :: upd_card [(NONE, [2])] :: extra) andalso
+        (case refute (binary mf |> upd_falsify false) same of
+             Model models => List.exists is_genuine models
+           | _ => false)) binaries
     end
+  fun one_value (name, mk) =
+    one_value_with name mk []
+      (``\a:num. a < 9``, ``\a:num. T``)
+      (``\a:bool. a \/ ~a``, ``\a:bool. T``)
   val shapes =
     [("datatype", fn f => ``ZzNcD (SOME ^f)``),
-     ("llist", fn f => ``LCONS (SOME (SOME ^f)) LNIL``)] @
+     ("llist", llist_of)] @
     (if selftest_level >= 2 then
        [("pair", fn f => ``ZzNcP (SOME (^f, 0))``),
         ("field_range", fn f => ``ZzNcR (\b. SOME ^f)``),
@@ -5699,6 +5712,18 @@ local
 in
   val _ = mf_test "one atom never stands for two nested functions" (fn () =>
     List.all one_value shapes)
+  val _ = mf_test "one atom never stands for two functions over a box"
+    (fn () =>
+      one_value_with "pair_domain" llist_of
+        [box_card_4 o upd_box [(SOME ``:num # bool``, SOME true)]]
+        (``\(a:num, b:bool). a < 9``, ``\(a:num, b:bool). T``)
+        (``\(a:bool, b:bool). a \/ ~a``, ``\(a:bool, b:bool). T``) andalso
+      (case refute (mf |> upd_binary_ints (SOME true) |> box_card_4
+                       |> upd_falsify false)
+              (dest_neg (differ "zz_ncc_function_domain" llist_of
+                 (``\g:num -> bool. g 0 \/ ~g 0``, ``\g:num -> bool. T``))) of
+           Model models => List.exists is_genuine models
+         | _ => false))
 end
 
 (* [abs] is a typedef's constructor and [rep] its selector, so the
