@@ -7170,7 +7170,8 @@ val _ = mf_test "type variables the scope leaves out are certified" (fn () =>
 
 (* The certification view completes an unspecified map with [FEMPTY]; if
    that choice makes the goal true, the model stays, uncertified.  Without
-   a completion the same replay refutes the model. *)
+   a completion the same replay refutes the model, which is counted only
+   if the encoding rated it Genuine. *)
 val _ = test "a map completed by replay that evaluates true keeps the model"
   (fn () =>
     let
@@ -7182,21 +7183,27 @@ val _ = test "a map completed by replay that evaluates true keeps the model"
       val model =
         {bindings = [(m, ``FEMPTY : num |-> num``)], evals = [],
          skolems = [], consts = [], types = [], codatatypes_ok = true}
-      fun certify completed =
+      fun certify_rated sound genuine completed =
         Refute_ModelFinder_Model.certify
           {executable = true, original = ``FLOOKUP ^m 0 = NONE``,
            eval_terms = [], reconstruction = model, certification = model,
            replay_sidecar = {holes = [], completed = completed},
-           replay_hints = [], cex = cex, sound = true,
-           genuine_means_genuine = true, reasons = [], deadline = NONE}
+           replay_hints = [], cex = cex, sound = sound,
+           genuine_means_genuine = genuine, reasons = [], deadline = NONE}
+      fun dropped (sound, genuine) =
+        case certify_rated sound genuine false of
+            Refute_ModelFinder_Model.Drop => true
+          | Refute_ModelFinder_Model.Keep _ => false
+      val refuted = refuted_models ()
     in
-      (case certify true of
+      (case certify_rated true true true of
            Refute_ModelFinder_Model.Keep c => is_genuine c andalso
                                               uncertified c
          | Refute_ModelFinder_Model.Drop => false) andalso
-      (case certify false of
-           Refute_ModelFinder_Model.Drop => true
-         | Refute_ModelFinder_Model.Keep _ => false)
+      List.all dropped [(false, true), (true, false)] andalso
+      refuted_models () = refuted andalso
+      dropped (true, true) andalso
+      refuted_models () = refuted + 1
     end)
 
 val _ = mf_test "finite-map application off the domain is unspecified"
@@ -9933,6 +9940,12 @@ val _ = mf_test
 
 val _ = mf_test "every shared nut expanded to the tree pass's"
   (fn () => !Refute_ModelFinder_Kodkod.sharing_checks > 0)
+
+(* A model the encoding rates Genuine that replay refutes marks an unsound
+   encoding, whatever the goal or the outcome; the only one counted here is
+   the certify test's own. *)
+val _ = test "no call met a Genuine-rated model that replay refutes"
+  (fn () => refuted_models () = 1)
 
 val _ =
   if null (!failed_tests) then ()

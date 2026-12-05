@@ -4,6 +4,7 @@ structure Refute :> Refute = struct
      in Refute_Core and one in Refute.sig, and none here. *)
   open Refute_Core
   val op |> = Lib.|>
+  val refuted_models = Private.refuted_models
 
   type goal = term list * term
   type custom_gen = Refute_Gen.custom_gen

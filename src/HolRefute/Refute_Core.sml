@@ -2560,6 +2560,15 @@ structure Refute_Core :> Refute_Core = struct
     fun warn origin function message =
       emit (fn () => Feedback.HOL_WARNING origin function message)
 
+    (* Counted whatever the trace level, so a quiet caller can read it: a
+       model the encoding rates Genuine that kernel evaluation refutes can
+       only come from an unsound encoding. *)
+    val refuted = Synchronized.var "refuted models" 0
+
+    fun note_refuted_model () = Synchronized.change refuted (fn n => n + 1)
+
+    fun refuted_models () = Synchronized.value refuted
+
     fun expectation_to_string NoExpectation = "NoExpectation"
       | expectation_to_string ExpectNone = "ExpectNone"
       | expectation_to_string ExpectUnknown = "ExpectUnknown"

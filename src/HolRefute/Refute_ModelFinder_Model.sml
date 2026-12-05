@@ -2375,14 +2375,19 @@ fun certify {executable, original, eval_terms,
                  policy = Refute_Cert_Model.default_policy 10000,
                  deadline = deadline}
             (* A value the certification view chose itself (a finite map's
-               unspecified base) may be what made the goal true. *)
+               unspecified base) may be what made the goal true.  A
+               refuted model is counted before any tracing. *)
             val replay =
               case replay of
                   Refute_Cert_Model.DiscardedByWholeFormulaEval =>
                     if #completed replay_sidecar then
                       Refute_Cert_Model.NoCertificate
                         "chosen completion evaluated true"
-                    else replay
+                    else
+                      ((if sound andalso genuine then
+                          Refute_Core.Private.note_refuted_model ()
+                        else ());
+                       replay)
                 | _ => replay
             fun trace_candidates () =
               let

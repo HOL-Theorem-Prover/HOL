@@ -402,6 +402,10 @@ A `counterexample` records its `backend`, `substrate`, `certainty`,
         ([], ``(n : num) < 3``));
 ```
 
+`refuted_models ()` counts the models rated Genuine by the model finder's
+encoding that replay has refuted in this process, quiet calls included;
+each marks an unsound encoding, whatever the call's outcome.
+
 ### Extending Refute
 
 These registrations last for the session; each reference entry gives
