@@ -4936,6 +4936,17 @@ val _ = test "hole completions get search caps of their own" (fn () =>
       | _ => false
   end)
 
+(* Six of the seven witnesses are 0.  Merged into one hint, five
+   quantifiers lost theirs and tried the model's 1 first, and replay
+   gave up without a certificate. *)
+val _ = mf_test "equal witnesses keep a hint per quantifier" (fn () =>
+  let
+    val goal =
+      ``!a b c d e f g : num. ~(a = 1 /\ a + b + c + d + e + f + g = 1)``
+  in
+    refute mf goal |> cex_where (certifies goal)
+  end)
+
 val _ = mf_test "circular presentations are not definitions" (fn () =>
   refute mf_short
     ``!x y z. zoo_circ_lt x y /\ zoo_circ_lt y z ==> zoo_circ_lt x z``

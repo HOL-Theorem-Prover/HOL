@@ -529,14 +529,18 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
               "a quantifier remains outside the prenex prefix"
 
           val binding_pool = Util.distinct_terms (map #2 env)
+          (* Equal values of different quantifiers are distinct hints:
+             each stays its quantifier's first candidate. *)
           fun add_hint_unique
-                (hint as {term, ...} : replay_hint, accumulated) =
-            if List.exists (fn ({term = old, ...} : replay_hint) =>
-                 Term.aconv old term) accumulated then accumulated
+                (hint as {term, provenance, ...} : replay_hint, accumulated) =
+            if List.exists (fn ({term = old, provenance = known, ...}
+                                : replay_hint) =>
+                 known = provenance andalso Term.aconv old term) accumulated
+            then accumulated
             else hint :: accumulated
           val hint_pool = rev (List.foldl add_hint_unique [] hints)
-          val hint_pool_terms = map #term hint_pool
-          val pool_base = binding_pool @ hint_pool_terms
+          val pool_base =
+            Util.distinct_terms (binding_pool @ map #term hint_pool)
           val base_avoids = Util.distinct_terms (List.concat
             (map Term.all_vars
               (original :: map #1 env @ map #2 env @ hint_terms)))
@@ -1158,7 +1162,8 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
             NoCertificate "chosen completion evaluated true"
         | attempt_outcome _ result = result
 
-      val pool = map #2 env @ map #term (hints : replay_hint list)
+      val pool =
+        Util.distinct_terms (map #2 env @ map #term (hints : replay_hint list))
       fun hole_free tm = null (Term.free_vars_lr tm)
       val closed_pool = List.filter hole_free pool
       val raw_resolve = constructor_resolver ()

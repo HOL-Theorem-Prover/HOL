@@ -2189,7 +2189,6 @@ fun certification_copy scope types original eval_terms bindings replay_hints
        provenance = NONE}) frac_hints
     fun finish copied_original copied_evals env copied_holes copy copy_type =
       let
-        val initial = map #2 env
         val declared = map #variable copied_holes
         val copied_hints = List.mapPartial (fn
           ({value, provenance, ...} : replay_hint) =>
@@ -2210,18 +2209,7 @@ fun certification_copy scope types original eval_terms bindings replay_hints
           length bindings - length env +
           length replay_hints - length copied_hints +
           length type_values - length copied_types
-        fun already_seen term accumulated =
-          Util.aconv_member term initial orelse
-          List.exists (fn
-            ({term = old, ...} : Refute_Cert_Model.replay_hint) =>
-              Term.aconv old term) accumulated
-        fun add_unique
-              (hint as {term, ...} : Refute_Cert_Model.replay_hint,
-               accumulated) =
-          if already_seen term accumulated then accumulated
-          else hint :: accumulated
-        val hints = rev (List.foldl add_unique []
-          (copied_hints @ copied_types @ frac_hint_records))
+        val hints = copied_hints @ copied_types @ frac_hint_records
       in
         SOME
           {original = copied_original, eval_terms = copied_evals,
