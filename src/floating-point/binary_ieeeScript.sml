@@ -548,8 +548,20 @@ End
 Definition float_round_to_integral_def[nocompute]:
    float_round_to_integral mode (x: ('t, 'w) float) =
       case float_value x of
-         Float r => integral_round mode r
+         Float r =>
+            let y = integral_round mode r in
+               if float_is_zero y
+                  then if x.Sign = 1w
+                          then float_minus_zero (:'t # 'w)
+                       else float_plus_zero (:'t # 'w)
+               else y
+       | NaN => x with Significand := x.Significand || INT_MINw
        | _ => x
+End
+
+Definition float_round_to_integral_with_flags_def:
+   float_round_to_integral_with_flags mode (x: ('t, 'w) float) =
+      (check_for_signalling [x], float_round_to_integral mode x)
 End
 
 Definition float_to_int_def[nocompute]:
@@ -581,7 +593,9 @@ Definition float_sqrt_def:
       else if x = float_minus_zero (:'t # 'w) then
         (clear_flags, float_minus_zero (:'t # 'w))
       else
-        (invalidop_flags, float_some_qnan (FP_Sqrt mode x))
+        case float_value x of
+           NaN => (check_for_signalling [x], float_some_qnan (FP_Sqrt mode x))
+         | _ => (invalidop_flags, float_some_qnan (FP_Sqrt mode x))
 End
 
 Definition float_add_def[nocompute]:
@@ -733,7 +747,7 @@ Definition float_mul_sub_def[nocompute]:
          else if float_is_infinite x /\ float_is_zero y \/
                  float_is_zero x /\ float_is_infinite y \/
                  float_is_infinite z /\ infP /\ (signP = z.Sign) then
-            (invalidop_flags, float_some_qnan (FP_MulAdd mode x y z))
+            (invalidop_flags, float_some_qnan (FP_MulSub mode x y z))
          else if float_is_infinite z /\ (z.Sign = 1w) \/ infP /\ (signP = 0w)
             then (clear_flags, float_plus_infinity (:'t # 'w))
          else if float_is_infinite z /\ (z.Sign = 0w) \/ infP /\ (signP = 1w)
@@ -743,9 +757,11 @@ Definition float_mul_sub_def[nocompute]:
             and r2 = float_to_real z
             in
               float_round_with_flags mode
-                (if (r1 = 0) /\ (r2 = 0) /\ signP <> z.Sign then
-                   signP = 1w
-                 else mode = roundTowardNegative) (r1 - r2)
+                ((r1 - r2 = 0) /\
+                 (if (r1 = 0) /\ (r2 = 0) /\ signP <> z.Sign then
+                    signP = 1w
+                  else mode = roundTowardNegative) \/
+                 r1 - r2 < 0) (r1 - r2)
 End
 
 (* ------------------------------------------------------------------------
@@ -3851,6 +3867,13 @@ QED
 
 (* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -  *)
 
+Theorem word_msb_or_INT_MINw[local]:
+  word_msb ((w: 'a word) || INT_MINw) /\
+  (word_msb w ==> (w || INT_MINw = w) /\ (INT_MINw || w = w))
+Proof
+  srw_tac [WORD_BIT_EQ_ss] [word_msb_def] >> metis_tac []
+QED
+
 Theorem float_round_to_integral_compute:
     (!m. float_round_to_integral m (float_minus_infinity (:'t # 'w)) =
          float_minus_infinity (:'t # 'w)) /\
@@ -3860,7 +3883,96 @@ Theorem float_round_to_integral_compute:
          float_round_to_integral m (float_some_qnan fp_op) =
          float_some_qnan fp_op)
 Proof
-   simp [float_round_to_integral_def, float_values]
+   simp [float_round_to_integral_def, float_values] >> rpt gen_tac >>
+   ‘word_msb (float_some_qnan fp_op).Significand’
+     by metis_tac [some_nan_properties, float_is_signalling_def] >>
+   simp [word_msb_or_INT_MINw]
+QED
+
+Theorem float_round_to_integral_nan:
+  !mode x: ('t, 'w) float.
+    float_is_nan x ==>
+    float_is_nan (float_round_to_integral mode x) /\
+    ~float_is_signalling (float_round_to_integral mode x)
+Proof
+  rpt gen_tac >>
+  Cases_on ‘float_value x’ >> simp [float_is_nan_def] >>
+  ‘word_msb (x.Significand || INT_MINw)’
+     by rewrite_tac [word_msb_or_INT_MINw] >>
+  ‘x.Significand || INT_MINw <> 0w’ by (strip_tac >> fs []) >>
+  fs [float_round_to_integral_def, float_is_signalling_def, float_is_nan_def,
+      float_value_def, AllCaseEqs()]
+QED
+
+Theorem float_is_integral_abs[local]:
+  float_is_integral (a: ('t, 'w) float) ==> ?n. abs (float_to_real a) = &n
+Proof
+  rw [float_is_integral_def, is_integral_def] >>
+  Cases_on ‘float_value a’ >> fs [] >>
+  ‘r = float_to_real a’ by fs [float_value_def, AllCaseEqs()] >>
+  metis_tac []
+QED
+
+Theorem integral_round_zero:
+  (abs r <= 1 / 2 /\ abs r < threshold (:'t # 'w) ==>
+   float_is_zero (integral_round roundTiesToEven r : ('t, 'w) float)) /\
+  (abs r < 1 /\ abs r <= largest (:'t # 'w) ==>
+   float_is_zero (integral_round roundTowardZero r : ('t, 'w) float)) /\
+  (-1 < r /\ r <= 0 /\ abs r <= largest (:'t # 'w) ==>
+   float_is_zero (integral_round roundTowardPositive r : ('t, 'w) float)) /\
+  (0 <= r /\ r < 1 /\ abs r <= largest (:'t # 'w) ==>
+   float_is_zero (integral_round roundTowardNegative r : ('t, 'w) float))
+Proof
+  rpt conj_tac >> strip_tac
+  >- (‘2 * abs r <= 1’ by (fs [REAL_LE_RDIV_EQ] >> REAL_ASM_ARITH_TAC) >>
+      ‘~(r <= -threshold (:'t # 'w)) /\ ~(r >= threshold (:'t # 'w))’
+        by REAL_ASM_ARITH_TAC >>
+      ‘is_closest float_is_integral r (float_plus_zero (:'t # 'w))’
+        by (rw [is_closest_def, SPECIFICATION, zero_properties] >>
+            drule float_is_integral_abs >> strip_tac >>
+            ‘(n = 0) \/ 1r <= &n’ by (Cases_on ‘n’ >> simp [ADD1]) >>
+            TRY (REAL_ASM_ARITH_TAC >> NO_TAC) >> gvs [ABS_ZERO]) >>
+      simp [integral_round_def, closest_such_def] >>
+      SELECT_ELIM_TAC >> conj_tac
+      >- (qexists_tac ‘float_plus_zero (:'t # 'w)’ >> simp [] >>
+          qexists_tac ‘0’ >> simp []) >>
+      rw [float_is_zero_to_real] >> rename1 ‘float_to_real a = 0’ >>
+      first_x_assum (qspec_then ‘float_plus_zero (:'t # 'w)’ mp_tac) >>
+      impl_tac >- (simp [] >> qexists_tac ‘0’ >> simp []) >>
+      strip_tac >>
+      ‘abs (float_to_real a - r) <= abs r’
+        by (fs [is_closest_def, SPECIFICATION] >>
+            first_x_assum (qspec_then ‘float_plus_zero (:'t # 'w)’ mp_tac) >>
+            simp [zero_properties]) >>
+      ‘&n <= 1r’ by REAL_ASM_ARITH_TAC >>
+      ‘(n = 0) \/ (n = 1)’ by (fs [REAL_OF_NUM_LE] >> decide_tac) >>
+      gvs [ABS_ZERO]) >>
+  ‘!a: ('t, 'w) float.
+     float_is_integral a /\ abs (float_to_real a) < 1 ==> float_is_zero a’
+    by (rw [float_is_zero_to_real] >> drule float_is_integral_abs >>
+        rw [] >> gvs [REAL_OF_NUM_LT, ABS_ZERO]) >>
+  ‘~(r < -largest (:'t # 'w)) /\ ~(r > largest (:'t # 'w))’
+    by REAL_ASM_ARITH_TAC >>
+  simp [integral_round_def, closest_def, closest_such_def] >>
+  SELECT_ELIM_TAC >> conj_tac >>
+  TRY (irule is_closest_exists >> simp [EXTENSION] >>
+       qexists_tac ‘float_plus_zero (:'t # 'w)’ >> simp [zero_properties] >>
+       REAL_ASM_ARITH_TAC >> NO_TAC) >>
+  rw [is_closest_def] >> first_x_assum irule >> simp [] >>
+  first_x_assum (qspec_then ‘float_plus_zero (:'t # 'w)’ mp_tac) >>
+  simp [zero_properties] >> REAL_ASM_ARITH_TAC
+QED
+
+Theorem float_round_to_integral_zero:
+  !mode x: ('t, 'w) float.
+    float_is_zero x ==> (float_round_to_integral mode x = x)
+Proof
+  rpt strip_tac >>
+  ‘(x = float_plus_zero (:'t # 'w)) \/ (x = float_minus_zero (:'t # 'w))’
+    by fs [float_is_zero_to_real, float_to_real_EQ0] >>
+  ‘float_is_zero (integral_round mode 0 : ('t, 'w) float)’
+    by (Cases_on ‘mode’ >> simp [integral_round_zero]) >>
+  gvs [float_round_to_integral_def]
 QED
 
 (* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -  *)
