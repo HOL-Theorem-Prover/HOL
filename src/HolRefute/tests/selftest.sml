@@ -4845,7 +4845,9 @@ fun never_genuine (Counterexample cexs) = not (List.exists is_genuine cexs)
 (* A true goal's [never_genuine] holds vacuously if preprocessing gives up
    or only the liberal problems give models, so the soundness tests also
    need a model from a sound problem, or the solver to have finished a
-   problem and the search to have used its result. *)
+   problem and the search to have used its result.  A deadline can land
+   while a later model is replayed ("certification"); one cutting the
+   first replay leaves no result used. *)
 fun count_after label text =
   let val (_, rest) = Substring.position label (Substring.full text)
   in
@@ -4865,7 +4867,8 @@ fun solver_ran (Counterexample cexs) = not (List.all from_liberal cexs)
   | solver_ran NoCounterexample = true
   | solver_ran outcome =
       List.exists (fn reason =>
-        String.isSubstring "phase reached: solving" reason andalso
+        (String.isSubstring "phase reached: solving;" reason orelse
+         String.isSubstring "phase reached: certification;" reason) andalso
         (case (count_after ", finished " reason,
                count_after "finished but unused " reason) of
              (SOME finished, SOME unused) => finished > unused
@@ -6706,24 +6709,48 @@ in
 
 end
 
-(* The postprocessor blocks while the first model is displayed, so the
-   deadline always arrives in the certification phase, with the one sound
-   problem offered and finished. *)
-val _ = mf_test "a goal stopped by its deadline names the phase and counts"
-  (fn () => registration_context (fn () =>
-    let
-      val never = Synchronized.var "progress deadline test" ()
-      fun display tm =
-        (Synchronized.guarded_access never (fn _ => NONE); tm)
-      val _ = register_term_postprocessor ``:'a`` display
-      val result = refute
-        (arity_config |> upd_card [(NONE, [2])] |> upd_timeout 10.0)
-        arity_goal
-    in
-      unknown_with "timed out" result andalso
-      progress_has ["phase reached: certification",
-                    "problems offered 1, finished 1"] result
-    end))
+(* The postprocessor blocks while a model is displayed, so the deadline
+   arrives in the certification phase. *)
+local
+  fun refute_with_blocked_display config goal =
+    registration_context (fn () =>
+      let
+        val never = Synchronized.var "progress deadline test" ()
+        fun display tm =
+          (Synchronized.guarded_access never (fn _ => NONE); tm)
+        val _ = register_term_postprocessor ``:'a`` display
+      in
+        refute config goal
+      end)
+in
+  val _ = mf_test "a goal stopped by its deadline names the phase and counts"
+    (fn () =>
+      let
+        val result = refute_with_blocked_display
+          (arity_config |> upd_card [(NONE, [2])] |> upd_timeout 10.0)
+          arity_goal
+      in
+        unknown_with "timed out" result andalso
+        progress_has ["phase reached: certification",
+                      "problems offered 1, finished 1"] result andalso
+        not (solver_ran result)
+      end)
+
+  (* Equality holds at card 1; at card 2 the solver's model blocks. *)
+  val _ = mf_test "a deadline in a later replay keeps the earlier scope"
+    (fn () =>
+      let
+        val result = refute_with_blocked_display
+          (arity_config |> upd_card [(NONE, [1, 2])] |> upd_batch_size 1
+                        |> upd_timeout 10.0)
+          ``(a : 'a) = b``
+      in
+        unknown_with "timed out" result andalso
+        progress_has ["phase reached: certification",
+                      "scopes completed 1 of 2 emitted"] result andalso
+        sound_and_solved result
+      end)
+end
 
 val _ = mf_test "rejected scopes do not hide a genuine counterexample"
   (fn () =>
