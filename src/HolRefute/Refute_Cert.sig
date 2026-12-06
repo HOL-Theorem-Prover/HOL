@@ -19,6 +19,7 @@ signature Refute_Cert = sig
   val trusted : Thm.thm -> bool
   val conform_conclusion : string -> term -> Thm.thm -> Thm.thm
   val eval : term -> Thm.thm
+  val eval_rebuilding : int -> term -> Thm.thm
   val eval_original : term -> Thm.thm
   val head_name : term -> string
   val equality_portfolio :

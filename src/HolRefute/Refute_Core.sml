@@ -76,6 +76,11 @@ structure Refute_Core :> Refute_Core = struct
       size_mode : bound_mode,
       iterations : int,
       depth : int,
+      (* Rewrite steps one candidate's evaluation may take on the Compute
+         substrate before it stops and the candidate counts as stuck
+         (never as a counterexample or as exhausted).  At least 1;
+         default 1000000. *)
+      max_steps : int,
       finite_types : bool,
       finite_type_size : int,
       default_type : hol_type list,
@@ -140,6 +145,8 @@ structure Refute_Core :> Refute_Core = struct
       debug : bool,
       overlord : bool,
       max_threads : int,
+      (* Maximum size of each file written by Kodkodi, in MiB. *)
+      max_file_size : int,
       tac_timeout : real,
       specialize : bool,
       box : (hol_type option * bool option) list,
@@ -155,6 +162,7 @@ structure Refute_Core :> Refute_Core = struct
 
   type config =
     { timeout : real,
+      backend_timeouts : (string * real) list,
       backends : string list option,
       sequential : bool,
       genuine_only : bool,
@@ -223,6 +231,7 @@ structure Refute_Core :> Refute_Core = struct
       size_mode = IterativeDeepening,
       iterations = 100,
       depth = 10,
+      max_steps = 1000000,
       finite_types = true,
       finite_type_size = 3,
       default_type = [``:num``],
@@ -264,6 +273,7 @@ structure Refute_Core :> Refute_Core = struct
       debug = false,
       overlord = false,
       max_threads = 0,
+      max_file_size = 1024,
       tac_timeout = 0.5,
       specialize = true,
       box = [(NONE, NONE)],
@@ -279,6 +289,7 @@ structure Refute_Core :> Refute_Core = struct
 
   val default_config : config =
     { timeout = 10.0,
+      backend_timeouts = [],
       backends = NONE,
       sequential = false,
       genuine_only = false,
@@ -304,6 +315,7 @@ structure Refute_Core :> Refute_Core = struct
 
   datatype config_update =
       ConfigTimeout of real
+    | ConfigBackendTimeouts of (string * real) list
     | ConfigBackends of string list option
     | ConfigSequential of bool
     | ConfigGenuineOnly of bool
@@ -321,6 +333,8 @@ structure Refute_Core :> Refute_Core = struct
   fun change_config update (cfg : config) =
     { timeout = (case update of ConfigTimeout value => value
                  | _ => #timeout cfg),
+      backend_timeouts = (case update of ConfigBackendTimeouts value => value
+                          | _ => #backend_timeouts cfg),
       backends = (case update of ConfigBackends value => value
                   | _ => #backends cfg),
       sequential = (case update of ConfigSequential value => value
@@ -350,13 +364,34 @@ structure Refute_Core :> Refute_Core = struct
   fun time_is_representable value =
     (ignore (Time.fromReal value); true) handle Time.Time => false
 
-  fun upd_timeout value =
+  fun valid_timeout function value =
     if Real.isFinite value andalso value >= 0.0 andalso
-       time_is_representable value then
-      change_config (ConfigTimeout value)
+       time_is_representable value then value
     else
-      raise Feedback.mk_HOL_ERR "Refute_Core" "upd_timeout"
+      raise Feedback.mk_HOL_ERR "Refute_Core" function
         "timeout: must be a nonnegative representable real"
+
+  (* Every backend's limit: it also clears the limits
+     [upd_backend_timeout] set. *)
+  fun upd_timeout value =
+    let val value = valid_timeout "upd_timeout" value
+    in
+      change_config (ConfigBackendTimeouts []) o
+      change_config (ConfigTimeout value)
+    end
+
+  fun upd_backend_timeout name value (cfg : config) =
+    let val value = valid_timeout "upd_backend_timeout" value
+    in
+      change_config (ConfigBackendTimeouts ((name, value) ::
+        List.filter (fn (other, _) => other <> name)
+          (#backend_timeouts cfg))) cfg
+    end
+
+  fun backend_timeout (cfg : config) name =
+    case Lib.assoc1 name (#backend_timeouts cfg) of
+        SOME (_, value) => value
+      | NONE => #timeout cfg
   fun upd_backends value = change_config (ConfigBackends value)
   fun upd_sequential value = change_config (ConfigSequential value)
   fun upd_genuine_only value = change_config (ConfigGenuineOnly value)
@@ -381,6 +416,7 @@ structure Refute_Core :> Refute_Core = struct
       QcSize of int * bound_mode
     | QcIterations of int
     | QcDepth of int
+    | QcMaxSteps of int
     | QcFiniteTypes of bool
     | QcFiniteTypeSize of int
     | QcDefaultType of hol_type list
@@ -404,6 +440,8 @@ structure Refute_Core :> Refute_Core = struct
       iterations = (case update of QcIterations value => value
                     | _ => #iterations qc),
       depth = (case update of QcDepth value => value | _ => #depth qc),
+      max_steps = (case update of QcMaxSteps value => value
+                   | _ => #max_steps qc),
       finite_types = (case update of QcFiniteTypes value => value
                       | _ => #finite_types qc),
       finite_type_size = (case update of QcFiniteTypeSize value => value
@@ -459,6 +497,11 @@ structure Refute_Core :> Refute_Core = struct
       val _ = if #iterations qc < 0 then invalid "iterations" else ()
       val _ = bounded "depth" (#depth qc)
       val _ =
+        if #max_steps qc >= 1 then ()
+        else raise Feedback.mk_HOL_ERR "Refute_Core" "validate_qc_config"
+          ("max_steps: must be at least 1; got " ^
+           Int.toString (#max_steps qc))
+      val _ =
         if #finite_type_size qc < 1 orelse #finite_type_size qc > 6 then
           raise Feedback.mk_HOL_ERR "Refute_Core" "validate_qc_config"
             "finite_type_size: must lie between 1 and 6"
@@ -506,6 +549,7 @@ structure Refute_Core :> Refute_Core = struct
     update_qc (QcSize (value, IterativeDeepening))
   fun upd_iterations value = update_qc (QcIterations value)
   fun upd_depth value = update_qc (QcDepth value)
+  fun upd_max_steps value = update_qc (QcMaxSteps value)
   fun upd_finite_types value = update_qc (QcFiniteTypes value)
   fun upd_finite_type_size value = update_qc (QcFiniteTypeSize value)
   fun upd_default_type value = update_qc (QcDefaultType value)
@@ -629,6 +673,11 @@ structure Refute_Core :> Refute_Core = struct
       val _ = if #kodkod_sym_break mf < 0 then
                 range_error "kodkod_sym_break" "must not be negative"
               else ()
+      val _ = if #max_file_size mf < 1 then
+                range_error "max_file_size"
+                  ("must be at least 1 MiB; got " ^
+                   Int.toString (#max_file_size mf))
+              else ()
       val _ = if #max_threads mf < 0 then
                 range_error "max_threads" "must not be negative"
               else ()
@@ -660,6 +709,7 @@ structure Refute_Core :> Refute_Core = struct
     | MfDebug of bool
     | MfOverlord of bool
     | MfMaxThreads of int
+    | MfMaxFileSize of int
     | MfTacTimeout of real
     | MfSpecialize of bool
     | MfBox of (hol_type option * bool option) list
@@ -727,6 +777,8 @@ structure Refute_Core :> Refute_Core = struct
                   | _ => #overlord mf),
       max_threads = (case update of MfMaxThreads value => value
                      | _ => #max_threads mf),
+      max_file_size = (case update of MfMaxFileSize value => value
+                       | _ => #max_file_size mf),
       tac_timeout = (case update of MfTacTimeout value => value
                      | _ => #tac_timeout mf),
       specialize = (case update of MfSpecialize value => value
@@ -778,6 +830,7 @@ structure Refute_Core :> Refute_Core = struct
   fun upd_debug value = update_mf (MfDebug value)
   fun upd_overlord value = update_mf (MfOverlord value)
   fun upd_max_threads value = update_mf (MfMaxThreads value)
+  fun upd_max_file_size value = update_mf (MfMaxFileSize value)
   fun upd_tac_timeout value = update_mf (MfTacTimeout value)
   fun upd_specialize value = update_mf (MfSpecialize value)
   fun upd_box value = update_mf (MfBox value)
@@ -793,11 +846,13 @@ structure Refute_Core :> Refute_Core = struct
 
   fun strip_outer_forall_body tm = #2 (boolSyntax.strip_forall tm)
 
-  (* Three consumers: [Refute_Cert.eval_original] uses this list
-     directly; [Refute_Cert.normalize_to_pnf] and [Refute_Core.normalize]
-     reach it only via [normal_conv] below.  Ablating any one
-     consumer, or [normal_rewrites] alone, is not decisive; only disabling
-     entries here cuts all three. *)
+  (* [Refute_Cert.eval_original] and [Refute_Extract.definition_body_conv]
+     use this list directly; [Refute_Cert.normalize_to_pnf],
+     [Refute_Core.normalize] and [rebuild_instance] reach it only via
+     [bounded_conv] in [normal_pass] below, never among the prenex
+     rewrites.  Ablating any
+     one consumer is not decisive; only disabling entries here cuts them
+     all. *)
   val bounded_rewrites =
     [ refuteTheory.bounded_forall_less,
       refuteTheory.bounded_exists_less,
@@ -838,8 +893,6 @@ structure Refute_Core :> Refute_Core = struct
       optionTheory.SOME_11 ] @
     Drule.CONJUNCTS boolTheory.PULL_EXISTS @
     Drule.CONJUNCTS boolTheory.PULL_FORALL
-
-  val normal_rewrites = prenex_rewrites @ bounded_rewrites
 
   fun has_bounded_quantifier tm =
     let
@@ -961,38 +1014,81 @@ structure Refute_Core :> Refute_Core = struct
        !xs. ~(e = C xs /\ P)        becomes  case e of C xs => ~P | _ => T
 
      where [xs] are distinct binders of the prefix and [e] mentions none
-     of them; binders outside [xs] are quantified outside the case, so
-     the prefix stays prenex.  A binder that another conjunct fixes by a
-     plain equation is not split on: [UNWIND_ss] substitutes it, in all
-     three shapes; one that a second constructor equation fixes stays
-     quantified.  A pair
+     of them; binders outside [xs] are quantified in the branch, where a
+     later step (a plain equation, a second constructor equation, a pair,
+     a nested pattern's test) may unwind them, and [unwind_conv]'s last
+     pass lifts any left at the head of the branch out of the case, so
+     the prefix stays prenex.  A pair
      equation whose binder sits inside a component, [?a. p = (a, f b)],
      has no constructor match; it is split into [FST p = a /\ SND p = f b]
      for [UNWIND_ss] to substitute.  Each rewrite is proved by a case
      split on [e]. *)
   local
     fun is_binder binders tm = List.exists (Term.aconv tm) binders
-    fun constructor_match binders (e, pattern) =
+    fun mentions binders tm = List.exists (fn b => Term.free_in b tm) binders
+    (* [C a1 .. an], [C] a TypeBase constructor applied fully, at a
+       datatype that is neither a type variable nor a function. *)
+    fun constructor_application pattern =
       let
         val (constructor, arguments) = boolSyntax.strip_comb pattern
       in
         if Term.is_const constructor andalso not (null arguments) andalso
            not (Type.is_vartype (Term.type_of pattern)) andalso
            not (Lib.can Type.dom_rng (Term.type_of pattern)) andalso
-           Refute_TypeBase.is_constructor constructor andalso
-           List.all (is_binder binders) arguments andalso
-           length (Refute_Util.distinct_terms arguments) =
-             length arguments andalso
-           not (List.exists (fn b => Term.free_in b e) binders)
-        then SOME (e, constructor, arguments)
+           Refute_TypeBase.is_constructor constructor
+        then SOME (constructor, arguments)
         else NONE
       end
-    fun constructor_equation binders conj =
+    (* A binder, a term that mentions no binder, or a constructor
+       applied to such patterns. *)
+    fun is_pattern binders tm =
+      is_binder binders tm orelse not (mentions binders tm) orelse
+      (case constructor_application tm of
+           SOME (_, arguments) => List.all (is_pattern binders) arguments
+         | NONE => false)
+    (* [e = C p1 .. pn] matches with case variables [vs] and tests: a
+       binder's first occurrence among the [pi] is its own case variable;
+       any other [pi] (a nested pattern, a binder-free term, a repeated
+       binder) gets a fresh case variable [v] and the test [v = pi], or
+       [pi = v] when [flipped] (the pattern on the equation's left), so
+       that the case split leaves it as the test reads.  An outer pair
+       with such an argument is left to [pair_split_equation]. *)
+    fun constructor_match avoid binders flipped (e, pattern) =
+      case constructor_application pattern of
+          NONE => NONE
+        | SOME (constructor, arguments) =>
+            if mentions binders e orelse not (mentions binders pattern) orelse
+               not (List.all (is_pattern binders) arguments)
+            then NONE
+            else
+              let
+                val avoid = ref (avoid @ binders)
+                fun variable (argument, (vs, tests)) =
+                  if is_binder binders argument andalso
+                     not (is_binder vs argument)
+                  then (vs @ [argument], tests)
+                  else
+                    let
+                      val v = Term.variant (!avoid)
+                                (Term.mk_var ("v", Term.type_of argument))
+                    in
+                      avoid := v :: !avoid;
+                      (vs @ [v],
+                       tests @ [if flipped then boolSyntax.mk_eq (argument, v)
+                                else boolSyntax.mk_eq (v, argument)])
+                    end
+                val (vs, tests) = List.foldl variable ([], []) arguments
+              in
+                if not (null tests) andalso pairSyntax.is_pair pattern
+                then NONE
+                else SOME (e, constructor, vs, tests)
+              end
+    fun constructor_equation avoid binders conj =
       case Lib.total boolSyntax.dest_eq conj of
           NONE => NONE
         | SOME (left, right) =>
-            (case constructor_match binders (left, right) of
-                 NONE => constructor_match binders (right, left)
+            (case constructor_match avoid binders false (left, right) of
+                 NONE => constructor_match avoid binders true (right, left)
                | found => found)
     fun pair_split_equation binders conj =
       case Lib.total boolSyntax.dest_eq conj of
@@ -1006,13 +1102,6 @@ structure Refute_Core :> Refute_Core = struct
             in
               splits (left, right) orelse splits (right, left)
             end
-    fun fixes binders conj =
-      case Lib.total boolSyntax.dest_eq conj of
-          NONE => false
-        | SOME (left, right) =>
-            (is_binder binders left andalso not (Term.free_in left right))
-            orelse
-            (is_binder binders right andalso not (Term.free_in right left))
     fun split_at index others =
       (List.nth (others, index),
        List.take (others, index) @ List.drop (others, index + 1))
@@ -1067,9 +1156,148 @@ structure Refute_Core :> Refute_Core = struct
           Tactical.THEN
             (Tactic.STRUCT_CASES_TAC
                (Drule.ISPEC v (Refute_TypeBase.nchotomy_of ty)),
-             simpLib.SIMP_TAC ss []))
+             (* conjunctions nested one way: unwinding a repeated binder
+                flattens the tests it leaves *)
+             simpLib.SIMP_TAC ss [Conv.GSYM boolTheory.CONJ_ASSOC]))
       in
         Thm.INST [{redex = v, residue = e}] th
+      end
+    (* [body = middle], where [body] is a quantifier's matrix: a
+       conjunction (an existential), or an implication from one or the
+       negation of one (a universal), of [equation] and [rest] in any
+       order; [middle] is [equation /\ branch] or [equation ==> branch],
+       with [branch] built from [rest] as [shape]'s [assemble] builds it.
+       Proved by the laws of conjunction alone, in this process. *)
+    fun rearrange existential body equation rest middle =
+      if Term.aconv body middle then Thm.REFL body
+      else
+        let
+          fun reorder conjunction =
+            Drule.EQT_ELIM
+              (Conv.AC_CONV (boolTheory.CONJ_ASSOC, boolTheory.CONJ_COMM)
+                 (boolSyntax.mk_eq
+                    (conjunction,
+                     boolSyntax.mk_conj
+                       (equation, boolSyntax.list_mk_conj rest))))
+          fun clause n th = List.nth (Drule.CONJUNCTS th, n)
+        in
+          if existential then
+            if null rest then
+              (* [equation = equation /\ T] *)
+              Thm.SYM (clause 1 (Thm.SPEC equation boolTheory.AND_CLAUSES))
+            else reorder body
+          else if boolSyntax.is_neg body then
+            if null rest then
+              (* [~equation = (equation ==> F)] *)
+              Thm.SYM (clause 4 (Thm.SPEC equation boolTheory.IMP_CLAUSES))
+            else
+              let
+                val others = boolSyntax.list_mk_conj rest
+              in
+                (* [~(equation /\ others) = (equation ==> ~others)] *)
+                Thm.TRANS
+                  (Thm.AP_TERM boolSyntax.negation
+                     (reorder (boolSyntax.dest_neg body)))
+                  (Thm.TRANS
+                     (clause 0
+                        (Drule.SPECL [equation, others]
+                           boolTheory.DE_MORGAN_THM))
+                     (Thm.SYM
+                        (Drule.SPECL [equation, boolSyntax.mk_neg others]
+                           boolTheory.IMP_DISJ_THM)))
+              end
+          else
+            let
+              val (antecedent, consequent) = boolSyntax.dest_imp body
+            in
+              (* [(equation /\ others ==> c) = (equation ==> others ==> c)] *)
+              Thm.TRANS
+                (Thm.AP_THM
+                   (Thm.AP_TERM boolSyntax.implication (reorder antecedent))
+                   consequent)
+                (Thm.SYM
+                   (Drule.SPECL
+                      [equation, boolSyntax.list_mk_conj rest, consequent]
+                      boolTheory.AND_IMP_INTRO))
+            end
+        end
+    (* [tm = target], where [tm] quantifies [binders] over a matrix
+       holding [equation], [e = C ps], [branch] is the matrix without it
+       and [make tested] is [target].  Proving [tm = target] by cases
+       itself could unwind an argument of [C] by another equation of the
+       matrix ([n = f y] beside [e = C n]) on the left side only, and
+       leave the sides different.  So the split is proved with the branch
+       a variable [P], where [equation] is the only equation to unwind
+       by, and [P] is then instantiated to the branch; [tm] is the
+       instance's left side up to rearranging its matrix ([rearrange]).
+       With [tests] (a nested pattern's), the split's branch is [tests]
+       connected to [P], under the binders [inner] left in the branch,
+       and is rearranged to [tested] once [P] is instantiated. *)
+    fun prove_case existential binders equation rest branch tests inner
+                   tested make e tm target =
+      let
+        val (connect, quantify, strip) =
+          if existential then
+            (boolSyntax.mk_conj, boolSyntax.list_mk_exists,
+             boolSyntax.strip_exists)
+          else
+            (boolSyntax.mk_imp, boolSyntax.list_mk_forall,
+             boolSyntax.strip_forall)
+        val P = Term.variant (binders @ Term.free_varsl [tm, target])
+          (Term.mk_var ("P", boolSyntax.list_mk_fun
+                               (map Term.type_of binders, Type.bool)))
+        val applied = Term.list_mk_comb (P, binders)
+        fun connect_tests body =
+          if null tests then body
+          else connect (boolSyntax.list_mk_conj tests, body)
+        val schema =
+          prove_by_cases e (boolSyntax.mk_eq
+            (quantify (binders, connect (equation, applied)),
+             make (connect_tests applied)))
+        val instance =
+          Thm.INST [{redex = P, residue = Term.list_mk_abs (binders, branch)}]
+            schema
+        (* Both sides beta-normalised, so a redex [tm] holds already is
+           reduced alike and never told apart from the instance's. *)
+        val normalise = Conv.QCONV (Conv.REDEPTH_CONV Thm.BETA_CONV)
+        val middle = connect (equation, branch)
+        val expected =
+          boolSyntax.mk_eq (quantify (binders, middle),
+                            make (connect_tests branch))
+        val instance =
+          Thm.EQ_MP
+            (Thm.TRANS (normalise (Thm.concl instance))
+               (Thm.SYM (normalise expected)))
+            instance
+        val instance =
+          if null tests then instance
+          else
+            let
+              fun quantify_inner t =
+                if null inner then t else quantify (inner, t)
+              val quantify_eq =
+                if existential then Drule.EXISTS_EQ else Drule.FORALL_EQ
+              val bridge =
+                List.foldr (fn (v, th) => quantify_eq v th)
+                  (Thm.SYM (rearrange existential tested
+                              (boolSyntax.list_mk_conj tests) rest
+                              (connect_tests branch)))
+                  inner
+              val from = quantify_inner (connect_tests branch)
+              fun replace t =
+                if Term.aconv t from then Thm.TRANS (Thm.ALPHA t from) bridge
+                else Conv.NO_CONV t
+            in
+              Conv.CONV_RULE (Conv.RAND_CONV (Conv.ONCE_DEPTH_CONV replace))
+                instance
+            end
+        val body = #2 (strip tm)
+        val rearranged =
+          List.foldr (fn (v, th) =>
+              (if existential then Drule.EXISTS_EQ else Drule.FORALL_EQ) v th)
+            (rearrange existential body equation rest middle) binders
+      in
+        Thm.TRANS rearranged instance
       end
     (* The binders of [tm]'s prefix, its matrix, and how to rebuild a
        branch: [conjuncts] are the matrix's conjuncts that the equation
@@ -1120,34 +1348,43 @@ structure Refute_Core :> Refute_Core = struct
       case shape tm of
           NONE => raise Conv.UNCHANGED
         | SOME (binders, conjuncts, assemble, default, requantify) =>
-            (case Lib.get_first (fn (index, conj) =>
-                     Option.map (fn found => (index, found))
-                       (constructor_equation binders conj))
-                   (Lib.enumerate 0 conjuncts) of
-                 SOME (index, (e, constructor, arguments)) =>
+            let
+              val avoid = Term.free_vars tm
+              val found =
+                List.mapPartial (fn (index, conj) =>
+                    Option.map (fn found => (index, found))
+                      (constructor_equation avoid binders conj))
+                  (Lib.enumerate 0 conjuncts)
+              (* a flat match first: it unwinds without tests *)
+              val (flat, nested) =
+                List.partition (fn (_, (_, _, _, tests)) => null tests) found
+            in
+              case flat @ nested of
+                 (index, (e, constructor, variables, tests)) :: _ =>
                    let
-                     val (_, rest) = split_at index conjuncts
+                     val (equation, rest) = split_at index conjuncts
                      val others =
-                       List.filter (not o is_binder arguments) binders
-                     val _ = if List.exists (fixes others) rest
-                             then raise Conv.UNCHANGED else ()
-                     val target =
-                       case_term e (constructor, arguments) (assemble rest)
+                       List.filter (not o is_binder variables) binders
+                     fun make body =
+                       case_term e (constructor, variables)
+                         (if null others then body
+                          else requantify (others, body))
                          default
-                     (* outside the case, so the prefix stays prenex *)
-                     val target =
-                       if null others then target
-                       else requantify (others, target)
+                     val branch = assemble rest
+                     val tested = assemble (tests @ rest)
                    in
-                     prove_by_cases e (boolSyntax.mk_eq (tm, target))
+                     prove_case (boolSyntax.is_exists tm) binders equation
+                       rest branch tests others tested make e tm
+                       (make tested)
                    end
-               | NONE =>
+               | [] =>
                    if List.exists (pair_split_equation binders) conjuncts
                    then
                      matrix_conv tm
                        (first_conj_conv (pair_split_equation binders)
                           pair_split_conv) tm
-                   else raise Conv.UNCHANGED)
+                   else raise Conv.UNCHANGED
+            end
   end
 
   local
@@ -1167,79 +1404,140 @@ structure Refute_Core :> Refute_Core = struct
          rewrs = [], filter = NONE, ac = [], dprocs = [], congs = []}
   end
 
+  (* A binder the unwinding leaves quantified at the head of a case
+     branch is lifted out of the case, so the prefix stays prenex for
+     narrowing, which turns a quantifier under a case into a choice:
+
+       case e of C xs => ?y. P xs y | D => Q
+         becomes  ?y. case e of C xs => P xs y | D => Q
+
+     since the other branches don't mention [y] and HOL types are
+     nonempty; [!] alike.  Bottom-up, so the lifted quantifier reaches an
+     enclosing case's branch head and is lifted from there too.  Each
+     lift is proved by a case split on [e] of a schema with the branches
+     as variables; a lift that fails leaves the case as it is.
+
+     A case over literals, [literal_case (\v. ?y. P v y) e], has one
+     branch: it becomes [?y. literal_case (\v. P v y) e], proved from
+     [literal_case]'s definition. *)
+  local
+    (* a case constant applied to its scrutinee and one branch per
+       constructor, no more *)
+    fun case_parts tm =
+      let
+        val (constant, arguments) = boolSyntax.strip_comb tm
+      in
+        if Term.type_of tm = Type.bool andalso Term.is_const constant andalso
+           not (null arguments) andalso
+           (case Option.mapPartial (Lib.total TypeBasePure.case_const_of)
+                   (Refute_TypeBase.fetch (Term.type_of (hd arguments))) of
+              SOME case_const =>
+                Term.same_const constant case_const andalso
+                length arguments =
+                  length (#1 (boolSyntax.strip_fun
+                                (Term.type_of case_const)))
+            | NONE => false)
+        then SOME (constant, hd arguments, tl arguments)
+        else NONE
+      end
+    fun leading_quantifier branch =
+      let val body = #2 (boolSyntax.strip_abs branch)
+      in boolSyntax.is_exists body orelse boolSyntax.is_forall body end
+    (* lift the quantifier heading branch [index] *)
+    fun lift_at (constant, e, branches) tm index =
+      let
+        val (xs, body) = boolSyntax.strip_abs (List.nth (branches, index))
+        val (quantify, (y, _)) =
+          if boolSyntax.is_exists body
+          then (boolSyntax.mk_exists, boolSyntax.dest_exists body)
+          else (boolSyntax.mk_forall, boolSyntax.dest_forall body)
+        (* apart from the branch's own variables, which [y] may shadow *)
+        val y = Term.variant xs y
+        val ty = Term.type_of e
+        val e' = Term.genvar ty
+        val branches' = map (Term.genvar o Term.type_of) branches
+        val P = Term.genvar
+          (boolSyntax.list_mk_fun
+             (map Term.type_of xs @ [Term.type_of y], Type.bool))
+        val applied = Term.list_mk_comb (P, xs @ [y])
+        fun case_with branch =
+          Term.list_mk_comb (constant, e' ::
+            Lib.mapi (fn i => fn b => if i = index then branch else b)
+              branches')
+        val schema =
+          Tactical.prove
+            (boolSyntax.mk_eq
+               (case_with (Term.list_mk_abs (xs, quantify (y, applied))),
+                quantify (y, case_with (Term.list_mk_abs (xs, applied)))),
+             Tactical.THEN
+               (Tactic.STRUCT_CASES_TAC
+                  (Drule.ISPEC e' (Refute_TypeBase.nchotomy_of ty)),
+                simpLib.SIMP_TAC
+                  (simpLib.++ (boolSimps.bool_ss, simpLib.type_ssfrag ty))
+                  []))
+      in
+        Conv.HO_REWR_CONV schema tm
+      end
+    (* lift [Q y] out of [literal_case (\v. Q y. P v y) e] *)
+    fun lift_literal tm =
+      let
+        val (f, e) = boolSyntax.dest_literal_case tm
+        val (v, body) = Term.dest_abs f
+        val (quantify, (y, _)) =
+          if boolSyntax.is_exists body
+          then (boolSyntax.mk_exists, boolSyntax.dest_exists body)
+          else (boolSyntax.mk_forall, boolSyntax.dest_forall body)
+        val y = Term.variant [v] y
+        val e' = Term.genvar (Term.type_of e)
+        val P = Term.genvar
+          (boolSyntax.list_mk_fun ([Term.type_of v, Term.type_of y],
+                                  Type.bool))
+        val applied = Term.list_mk_comb (P, [v, y])
+        fun case_with body =
+          boolSyntax.mk_literal_case (Term.mk_abs (v, body), e')
+        (* both sides unfold [literal_case] to [Q y. P e y] *)
+        val unfold =
+          Conv.THENC (Conv.REWR_CONV boolTheory.literal_case_THM,
+                      Thm.BETA_CONV)
+        val schema =
+          Thm.TRANS (unfold (case_with (quantify (y, applied))))
+            (Thm.SYM (Conv.QUANT_CONV unfold
+                        (quantify (y, case_with applied))))
+      in
+        Conv.HO_REWR_CONV schema tm
+      end
+    (* the first quantified branch whose lift succeeds *)
+    fun lift tm =
+      case case_parts tm of
+          NONE =>
+            if boolSyntax.is_literal_case tm andalso
+               Term.type_of tm = Type.bool andalso
+               leading_quantifier (#1 (boolSyntax.dest_literal_case tm))
+            then lift_literal tm
+                 handle Feedback.HOL_ERR _ => raise Conv.UNCHANGED
+            else raise Conv.UNCHANGED
+        | SOME (parts as (_, _, branches)) =>
+            Lib.tryfind (lift_at parts tm)
+              (List.filter
+                 (fn i => leading_quantifier (List.nth (branches, i)))
+                 (List.tabulate (length branches, Lib.I)))
+            handle Feedback.HOL_ERR _ => raise Conv.UNCHANGED
+    (* after a lift the case sits under the new binder, where the next
+       branch's quantifier (or the next binder of [?y z. P]) is lifted *)
+    fun lift_top tm =
+      Conv.TRY_CONV (Conv.THENC (lift, Conv.BINDER_CONV lift_top)) tm
+    fun lift_conv tm = Conv.THENC (Conv.SUB_CONV lift_conv, lift_top) tm
+  in
+    val lift_case_quantifiers_conv = lift_conv
+  end
+
   val unwind_conv =
-    simpLib.SIMP_CONV
-      (simpLib.++ (simpLib.++ (pureSimps.pure_ss, boolSimps.UNWIND_ss),
-                   constructor_unwind_ss))
-      [pairTheory.PAIR_EQ, optionTheory.SOME_11]
-
-  (* The quantifiers are pulled into the prefix first, so that none is
-     left inside a case split the unwinding makes; one under a
-     disjunction is not pulled out, so it stays in the branch.  The
-     unwinding comes before [bounded_rewrites], so that a bounded
-     existential whose bound is not its first conjunct is unwound rather
-     than turned into a list search over its bound. *)
-  fun normal_pass tm =
-    Conv.EVERY_CONV
-      [Ho_Rewrite.REWRITE_CONV prenex_rewrites,
-       Conv.STRIP_BINDER_CONV (SOME boolSyntax.universal) unwind_conv,
-       (* built per call, so that implicit rewrites registered
-          after this module loaded count *)
-       Ho_Rewrite.REWRITE_CONV normal_rewrites] tm
-
-  val normal_conv = Conv.QCONV (Conv.REPEATC (Conv.CHANGED_CONV normal_pass))
-
-  fun normalize tm =
-    #2 (boolSyntax.dest_eq (Thm.concl (normal_conv tm)))
-    handle Interrupt => raise Interrupt
-         | _ => tm
-
-  fun expand_quantifiers tm =
-    let
-      fun expand tm =
-        if boolSyntax.is_forall tm then
-          let
-            val (variable, body) = boolSyntax.dest_forall tm
-            val body = expand body
-          in
-            case Refute_Gen.enumerate (Term.type_of variable) of
-                NONE => boolSyntax.mk_forall (variable, body)
-              | SOME values =>
-                  boolSyntax.list_mk_conj
-                    (map (fn value => Term.subst
-                      [{redex = variable, residue = value}] body)
-                      values)
-          end
-        else if boolSyntax.is_exists tm then
-          let
-            val (variable, body) = boolSyntax.dest_exists tm
-            val body = expand body
-          in
-            case Refute_Gen.enumerate (Term.type_of variable) of
-                NONE => boolSyntax.mk_exists (variable, body)
-              | SOME values =>
-                  boolSyntax.list_mk_disj
-                    (map (fn value => Term.subst
-                      [{redex = variable, residue = value}] body)
-                      values)
-          end
-        else if Term.is_comb tm then
-          let
-            val (left, right) = Term.dest_comb tm
-          in
-            Term.mk_comb (expand left, expand right)
-          end
-        else if Term.is_abs tm then
-          let
-            val (variable, body) = Term.dest_abs tm
-          in
-            Term.mk_abs (variable, expand body)
-          end
-        else
-          tm
-    in
-      expand tm
-    end
+    Conv.THENC
+      (simpLib.SIMP_CONV
+         (simpLib.++ (simpLib.++ (pureSimps.pure_ss, boolSimps.UNWIND_ss),
+                      constructor_unwind_ss))
+         [pairTheory.PAIR_EQ, optionTheory.SOME_11],
+       lift_case_quantifiers_conv)
 
   fun has_unexpanded_binder tm =
     if boolSyntax.is_forall tm orelse boolSyntax.is_exists tm orelse
@@ -1255,6 +1553,375 @@ structure Refute_Core :> Refute_Core = struct
       end
     else
       false
+
+  (* Expanding a quantifier copies its body once
+     per value, so quantifiers in a chain multiply the copies: the 31
+     boolean variables that [pairTheory.EXISTS_PROD] makes of one
+     existential over a 31-tuple would be 2^31 copies.  A quantifier is
+     expanded only while the copies it makes, times those of the quantifiers
+     around it, stay within [expansion_cap]; one past the cap is left for the
+     model finder, which does not enumerate. *)
+  val expansion_cap = 4096
+
+  fun expand_quantifiers tm =
+    let
+      fun expand budget tm =
+        if boolSyntax.is_forall tm then
+          let
+            val (variable, body) = boolSyntax.dest_forall tm
+          in
+            case Refute_Gen.enumerate (Term.type_of variable) of
+                SOME values =>
+                  if length values <= budget then
+                    let val body = expand (budget div Int.max (1, length
+                      values)) body
+                    in
+                      boolSyntax.list_mk_conj
+                        (map (fn value => Term.subst
+                          [{redex = variable, residue = value}] body)
+                          values)
+                    end
+                  else boolSyntax.mk_forall (variable, expand budget body)
+              | NONE => boolSyntax.mk_forall (variable, expand budget body)
+          end
+        else if boolSyntax.is_exists tm then
+          let
+            val (variable, body) = boolSyntax.dest_exists tm
+          in
+            case Refute_Gen.enumerate (Term.type_of variable) of
+                SOME values =>
+                  if length values <= budget then
+                    let val body = expand (budget div Int.max (1, length
+                      values)) body
+                    in
+                      boolSyntax.list_mk_disj
+                        (map (fn value => Term.subst
+                          [{redex = variable, residue = value}] body)
+                          values)
+                    end
+                  else boolSyntax.mk_exists (variable, expand budget body)
+              | NONE => boolSyntax.mk_exists (variable, expand budget body)
+          end
+        else if Term.is_comb tm then
+          let
+            val (left, right) = Term.dest_comb tm
+          in
+            Term.mk_comb (expand budget left, expand budget right)
+          end
+        else if Term.is_abs tm then
+          let
+            val (variable, body) = Term.dest_abs tm
+          in
+            Term.mk_abs (variable, expand budget body)
+          end
+        else
+          tm
+    in
+      expand expansion_cap tm
+    end
+
+  (* The definition [finite_set_conv] unfolds a constant by, if no other
+     constant is defined with it (mutually recursively): set further down,
+     from [normalized_definition] and [theory_definition_group]. *)
+  val set_definition : (term -> thm option) ref = ref (fn _ => NONE)
+
+  (* [tm] rewritten by the equation of its head's [set_definition] that
+     matches it, when no equation calls the head again: the one unfolding
+     [finite_set_conv] and [finite_argument_conv] make. *)
+  fun unfold_nonrecursive_conv tm =
+    let
+      fun ERR message =
+        Feedback.mk_HOL_ERR "Refute_Core" "unfold_nonrecursive_conv" message
+      val (head, _) = boolSyntax.strip_comb tm
+      val _ = Term.is_const head orelse raise ERR "no constant to unfold"
+      val definition =
+        case Lib.total (!set_definition) head of
+          SOME (SOME definition) => definition
+        | _ => raise ERR "no definition to unfold"
+      val equations =
+        map Drule.SPEC_ALL (Drule.CONJUNCTS (Drule.SPEC_ALL definition))
+      val _ =
+        List.exists (fn equation =>
+          Lib.can (HolKernel.find_term (Term.same_const head))
+            (boolSyntax.rhs (Thm.concl equation))) equations andalso
+        raise ERR "a recursive definition"
+    in
+      Conv.FIRST_CONV (map Conv.REWR_CONV equations) tm
+    end
+
+  (* A quantifier over the members of a set the goal or a non-recursive
+     definition spells out, [!x. x IN S ==> P x] or [?x. x IN S /\ P x],
+     is a finite conjunction or disjunction.  The native substrate
+     represents a set by its characteristic function, so no run-time
+     search can enumerate [S]: the expansion is syntactic.  [S] is followed
+     through [{}], [INSERT], [set l], beta-redexes, [UNCURRY],
+     [if]-[then]-[else] and datatype cases (the quantifier is distributed
+     into each branch), and constants a non-recursive definition gives;
+     anything else (a set variable, [UNIV], a set comprehension) fails, so
+     a quantifier over it stays unexpanded and the gate still refuses it.
+     A membership that is the first of a conjunction of guards, as a
+     normalized definition folds them, is separated from the rest first. *)
+  local
+    fun ERR message = Feedback.mk_HOL_ERR "Refute_Core" "finite_set_conv"
+      message
+    (* how many definitions one expansion may unfold *)
+    val unfold_limit = 32
+    val curry_conv =
+      Conv.REPEATC (Conv.REWR_CONV (Conv.GSYM boolTheory.AND_IMP_INTRO))
+    val associate_conv =
+      Conv.REPEATC (Conv.REWR_CONV (Conv.GSYM boolTheory.CONJ_ASSOC))
+    (* [(x, S, B)] of [!x. x IN S ==> B] or [?x. x IN S /\ B] *)
+    fun parts tm =
+      let
+        val (variable, body) =
+          if boolSyntax.is_forall tm then boolSyntax.dest_forall tm
+          else boolSyntax.dest_exists tm
+        val (guard, rest) =
+          if boolSyntax.is_forall tm then boolSyntax.dest_imp_only body
+          else boolSyntax.dest_conj body
+        val (element, set) = pred_setSyntax.dest_in guard
+      in
+        if Term.aconv element variable andalso
+           not (Term.free_in variable set)
+        then (variable, set, rest)
+        else raise ERR "not a membership in a set without the bound variable"
+      end
+    fun set_conv conv =
+      Conv.BINDER_CONV (Conv.LAND_CONV (Conv.RAND_CONV conv))
+    fun under_abs conv tm =
+      if Term.is_abs tm then Conv.ABS_CONV (under_abs conv) tm else conv tm
+    (* [conv] on every argument of [tm]'s head but the first *)
+    fun branches_conv conv tm =
+      let
+        fun last 0 = Conv.ALL_CONV
+          | last k = Conv.THENC (Conv.RATOR_CONV (last (k - 1)),
+                                 Conv.RAND_CONV conv)
+      in
+        last (length (#2 (boolSyntax.strip_comb tm)) - 1) tm
+      end
+    fun is_uncurry set =
+      case boolSyntax.strip_comb set of
+        (head, [_, _]) => Term.same_const head pairSyntax.uncurry_tm
+      | _ => false
+    (* [distribution] is [f (K ..) = K' .. (f ..) ..] for the [K] heading
+       [set]: [COND_RAND], or a datatype's case distribution *)
+    fun distribution set =
+      if boolSyntax.is_cond set then SOME boolTheory.COND_RAND
+      else if Refute_TypeBase.is_case set then
+        let
+          (* the scrutinee is the first argument; [dest_case] would also
+             read the rows, and refuses one that is not an abstraction,
+             such as a pair pattern's [UNCURRY] *)
+          val ty = Term.type_of (hd (#2 (boolSyntax.strip_comb set)))
+        in
+          SOME (Prim_rec.prove_case_rand_thm
+                  {case_def = Refute_TypeBase.case_def_of ty,
+                   nchotomy = Refute_TypeBase.nchotomy_of ty})
+        end
+      else NONE
+    fun expand budget tm =
+      let
+        val (variable, set, rest) = parts tm
+        val forall = boolSyntax.is_forall tm
+        fun again conv = Conv.THENC (set_conv conv, expand budget)
+      in
+        if pred_setSyntax.is_empty set then
+          Conv.HO_REWR_CONV
+            (if forall then refuteTheory.bounded_forall_in_empty
+             else refuteTheory.bounded_exists_in_empty) tm
+        else if pred_setSyntax.is_insert set then
+          Conv.THENC
+            (Conv.HO_REWR_CONV
+               (if forall then pred_setTheory.FORALL_IN_INSERT
+                else pred_setTheory.EXISTS_IN_INSERT),
+             Conv.RAND_CONV (expand budget)) tm
+        else if listSyntax.is_list_to_set set then
+          (* [x IN set l] is [MEM x l] *)
+          Conv.HO_REWR_CONV
+            (if forall then refuteTheory.bounded_forall_mem
+             else refuteTheory.bounded_exists_mem) tm
+        else if Term.is_comb set andalso
+                Term.is_abs (#1 (boolSyntax.strip_comb set)) then
+          again Drule.LIST_BETA_CONV tm
+        else if is_uncurry set then
+          again (Conv.THENC
+                   (Conv.REWR_CONV pairTheory.UNCURRY,
+                    Conv.TRY_CONV (Conv.RATOR_CONV Thm.BETA_CONV))) tm
+        else if boolSyntax.is_literal_case set then
+          (* a case over literals: [literal_case f x] is [f x], a tree of
+             [if]s once beta-reduced *)
+          again (Conv.REWR_CONV boolTheory.literal_case_THM) tm
+        else
+          case distribution set of
+            SOME theorem =>
+              let
+                val hole = Term.genvar (Term.type_of set)
+                val guard = pred_setSyntax.mk_in (variable, hole)
+                val predicate = Term.mk_abs (hole,
+                  if forall then
+                    boolSyntax.mk_forall (variable,
+                      boolSyntax.mk_imp (guard, rest))
+                  else
+                    boolSyntax.mk_exists (variable,
+                      boolSyntax.mk_conj (guard, rest)))
+                val applied = Term.mk_comb (predicate, set)
+                val generic = Drule.SPEC_ALL theorem
+                val distributed = Drule.INST_TY_TERM
+                  (Term.match_term (boolSyntax.lhs (Thm.concl generic))
+                     applied) generic
+                fun reduce t =
+                  if Term.is_comb t andalso
+                     Term.aconv (Term.rator t) predicate
+                  then Thm.BETA_CONV t
+                  else raise Conv.UNCHANGED
+              in
+                Conv.THENC
+                  (Lib.K (Thm.TRANS (Thm.SYM (Thm.BETA_CONV applied))
+                                    distributed),
+                   Conv.THENC
+                     (Conv.QCONV (Conv.DEPTH_CONV reduce),
+                      branches_conv (under_abs (expand budget)))) tm
+              end
+          | NONE =>
+              if budget > 0 then
+                Conv.THENC (set_conv unfold_nonrecursive_conv,
+                            expand (budget - 1)) tm
+              else raise ERR "the unfolding limit is reached"
+      end
+  in
+    fun finite_set_conv tm =
+      let
+        val shape =
+          if boolSyntax.is_forall tm then curry_conv
+          else if boolSyntax.is_exists tm then associate_conv
+          else raise ERR "not a quantifier"
+      in
+        Conv.THENC (Conv.BINDER_CONV shape, expand unfold_limit) tm
+      end
+  end
+
+  (* A predicate applied to a set the goal spells out, [separated {a; b}],
+     whose definition quantifies over that argument: unfolded when that
+     makes the quantifier finite, so that [finite_set_conv] can expand it.
+     [normalize] is the bounded pass applied to the unfolded body; the
+     unfolding is kept only if it changed that body, and [bounded_conv]'s
+     guard keeps it only if no binder is left. *)
+  fun finite_argument_conv normalize tm =
+    let
+      fun ERR message =
+        Feedback.mk_HOL_ERR "Refute_Core" "finite_argument_conv" message
+      fun is_literal set =
+        pred_setSyntax.is_empty set orelse
+        (pred_setSyntax.is_insert set andalso
+         is_literal (#2 (pred_setSyntax.dest_insert set)))
+      val (head, arguments) = boolSyntax.strip_comb tm
+      (* a membership is no predicate to unfold, and looking its
+         definition up would read all of bool's at every [x IN {..}] *)
+      val _ =
+        Term.type_of tm = Type.bool andalso Term.is_const head andalso
+        not (Term.same_const head pred_setSyntax.in_tm) andalso
+        List.exists is_literal arguments orelse
+        raise ERR "no set literal argument"
+      val unfolded = unfold_nonrecursive_conv tm
+      val normalized = Conv.RIGHT_CONV_RULE normalize unfolded
+    in
+      if Term.aconv (boolSyntax.rhs (Thm.concl unfolded))
+                    (boolSyntax.rhs (Thm.concl normalized))
+      then raise ERR "the unfolded body is unchanged"
+      else normalized
+    end
+
+  (* A bounded quantifier becomes a list search only when its body is
+     left with no binder that [visible] still shows:
+     [EVERY (\x. ?y:num. P x y) l] traps [?y] where no prenexing reaches
+     it, and its extraction meets [@].  Bottom-up, so an inner bound is
+     expanded before the guard looks at the outer one.
+     [has_unexpanded_binder] looks through [?!]'s abstraction, so [?!] is
+     refused on its own.  The same guard keeps a finite-set expansion
+     ([finite_set_conv], [finite_argument_conv]), after the bounded pass
+     has run on its result; these nest at most [depth] deep.  Without
+     [numeric], only a set is expanded. *)
+  fun bounded_conv_within numeric depth visible =
+    let
+      val rewrite = Ho_Rewrite.GEN_REWRITE_CONV Lib.I bounded_rewrites
+      fun guarded conv tm =
+        let
+          val th = conv tm
+          val body = boolSyntax.rhs (Thm.concl th)
+        in
+          if has_unexpanded_binder (visible body) orelse
+             Lib.can (HolKernel.find_term boolSyntax.is_exists1) body
+          then
+            raise Feedback.mk_HOL_ERR "Refute_Core" "bounded_conv"
+              "the body keeps a binder"
+          else th
+        end
+      val inner =
+        if depth <= 0 then Conv.ALL_CONV
+        else
+          Conv.QCONV
+            (Conv.DEPTH_CONV
+               (bounded_conv_within true (depth - 1) visible))
+      val unfold =
+        if depth <= 0 then
+          fn _ => raise Feedback.mk_HOL_ERR "Refute_Core" "bounded_conv"
+            "the unfolding depth is reached"
+        else finite_argument_conv inner
+      (* an inner quantifier whose set the expansion substituted, as in
+         [?s. s IN {{0}} /\ ?x. x IN s /\ P x], is bounded only now *)
+      val expand = Conv.THENC (finite_set_conv, inner)
+    in
+      Conv.FIRST_CONV
+        ((if numeric then [guarded rewrite] else []) @
+         [guarded expand, guarded unfold])
+    end
+
+  fun bounded_conv visible = bounded_conv_within true 8 visible
+
+  (* The quantifiers are pulled into the prefix first, so that none is
+     left inside a case split the unwinding makes; one under a
+     disjunction is not pulled out, so it stays in the branch.  The
+     unwinding comes before [bounded_conv], so that a bounded existential
+     whose bound is not its first conjunct is unwound rather than turned
+     into a list search over its bound.  The bounded rewrites run once
+     the antecedents are folded, and again after the prenexing the
+     unwinding may have enabled.  A quantifier over a finite set is
+     expanded before any of this, while it still sits where the goal
+     puts it: the prenexing would pull an inner binder out past it, or
+     a conjunct in front of its membership guard. *)
+  fun normal_pass visible tm =
+    let
+      val bounded = Conv.QCONV (Conv.DEPTH_CONV (bounded_conv visible))
+      val sets =
+        Conv.QCONV (Conv.DEPTH_CONV (bounded_conv_within false 8 visible))
+    in
+      Conv.EVERY_CONV
+        [sets,
+         Ho_Rewrite.REWRITE_CONV prenex_rewrites,
+         Conv.STRIP_BINDER_CONV (SOME boolSyntax.universal) unwind_conv,
+         bounded,
+         (* built per call, so that implicit rewrites registered
+            after this module loaded count *)
+         Ho_Rewrite.REWRITE_CONV prenex_rewrites,
+         bounded] tm
+    end
+
+  (* Narrowing and the certificates search a prenex form, so no binder
+     may stay inside a list search.  An instance's goal, which exhaustive
+     and random search test, keeps a list search whose binders
+     [expand_quantifiers] enumerates ([EVERY (\x. ?b:bool. P x b) l]), as
+     [rebuild_instance] expands them. *)
+  fun normal_conv_with visible =
+    Conv.QCONV (Conv.REPEATC (Conv.CHANGED_CONV (normal_pass visible)))
+  val normal_conv = normal_conv_with Lib.I
+  val instance_conv = normal_conv_with expand_quantifiers
+
+  fun normalize_with conv tm =
+    #2 (boolSyntax.dest_eq (Thm.concl (conv tm)))
+    handle Interrupt => raise Interrupt
+         | _ => tm
+
+  val normalize = normalize_with normal_conv
 
   (* Optional literal support returns the constants that still need an
      evaluator; SOME [] denotes an already-decided value. *)
@@ -1293,37 +1960,309 @@ structure Refute_Core :> Refute_Core = struct
 
   (* [{}] is a value, as a datatype constructor is, so the compset keys
      no rule on it.  [INSERT] has [INSERT_CONV], and [FEMPTY]/[FUPDATE]
-     are family constructors. *)
-  val data_constants = [pred_setSyntax.empty_tm]
+     are family constructors.  Integers are built from [&] the same way:
+     [&n] over a numeral is a literal the integer rules evaluate, and
+     native code compiles [&] as the identity ([Refute_Extract]). *)
+  val data_constants = [pred_setSyntax.empty_tm, intSyntax.int_injection]
 
-  fun nonexecutable_constants terms =
+  (* Bounded quantifiers inside a definition's right-hand side, read the
+     same way by extraction and by [definition_closure] below.
+     [normalize] rewrites a goal's bounded quantifiers into
+     list searches, but a definition's equations reach the clause compiler
+     as [DefnBase] presents them, so [!x. MEM x l ==> P x] in a body
+     compiled through [FORALL_DEF] as a function equality.  The same
+     rewrites are applied to each equation's right side here, after
+     currying the antecedents ([a /\ b ==> c] to [a ==> b ==> c]) and
+     pushing a binder past the antecedents and conjuncts that do not
+     mention it, so that [!x y. MEM x l /\ MEM y (f x) ==> P] becomes
+     [!x. MEM x l ==> !y. MEM y (f x) ==> P] before the bound of each
+     binder is read.  The two-index shape [!i j. i < j ==> j < n ==> P i j]
+     is a nested count, [refuteTheory.forall_lt_lt_count_list].  Patterns
+     on the left side are untouched. *)
+  fun definition_body_conv tm =
     let
-      val comp_items = computeLib.listItems (computeLib.the_compset ())
-      val executable_keys =
-        List.foldl (fn ((key, transforms), keys) =>
-          if null transforms then keys else Redblackset.add (keys, key))
-          (Redblackset.empty
-            (Portable.pair_compare (String.compare, String.compare)))
-          comp_items
-      fun executable_constant constant =
+      fun pass theorems = Ho_Rewrite.REWRITE_CONV theorems
+    in
+      (* Curried first: the pair lemma needs [i < j] and [j < n] as
+         separate antecedents, and an interval rule applied to the raw
+         conjunction would consume the inner binder and leave [!i] with
+         no bound.  The bounded rules run on the curried form, where
+         [n < e ==> P n] takes any P, then again refolded, where the
+         interval shapes are conjunctions. *)
+      Conv.EVERY_CONV
+        [pass [Conv.GSYM boolTheory.AND_IMP_INTRO],
+         pass [refuteTheory.forall_lt_lt_count_list],
+         pass [boolTheory.RIGHT_FORALL_IMP_THM,
+               boolTheory.RIGHT_EXISTS_AND_THM],
+         pass bounded_rewrites,
+         pass [boolTheory.AND_IMP_INTRO],
+         pass bounded_rewrites] tm
+    end
+
+  (* Only a right side with a quantifier is rewritten; any other equation
+     stays as [DefnBase] presents it. *)
+  fun normalize_definition theorem =
+    let
+      fun quantified tm =
+        boolSyntax.is_forall tm orelse boolSyntax.is_exists tm
+      fun rhs_of tm =
+        case Lib.total boolSyntax.dest_eq tm of
+            SOME (_, right) => right
+          | NONE => boolSyntax.T
+      fun equations tm =
+        if boolSyntax.is_forall tm then
+          Conv.STRIP_QUANT_CONV equations tm
+        else if boolSyntax.is_conj tm then
+          Conv.BINOP_CONV equations tm
+        else if Lib.can (HolKernel.find_term quantified) (rhs_of tm) then
+          Conv.RAND_CONV definition_body_conv tm
+        else Conv.ALL_CONV tm
+    in
+      Conv.CONV_RULE (Conv.QCONV equations) theorem
+    end
+
+  type constant_key = string * string
+
+  fun constant_key constant =
+    let val {Name, Thy, ...} = Term.dest_thy_const constant
+    in (Name, Thy) end
+
+  fun executable_keys compset =
+    List.foldl (fn ((key, transforms), keys) =>
+      if null transforms then keys else Redblackset.add (keys, key))
+      (Redblackset.empty
+        (Portable.pair_compare (String.compare, String.compare)))
+      (computeLib.listItems compset)
+
+  (* The definitions of [constant] in the theory
+     that created it, oldest first, at their own types and cut to the
+     conjuncts headed by [constant]: what [Definition.new_definition] and
+     [Prim_rec.new_recursive_definition] leave there without adding the
+     constant to [DefnBase] or the compset.  A recursive definition with
+     no termination proof has only its [WFREC] primitive there, which
+     nothing evaluates, so none. *)
+  fun stored_theory_entries constant =
+    let
+      val {Name, Thy, ...} = Term.dest_thy_const constant
+      val entries =
+        (* A script run with [hol run] has no current theory. *)
+        if Lib.total Theory.current_theory () = SOME Thy then
+          Theory.current_definitions ()
+        else DB.definitions Thy
+      fun is_primitive equation =
+        case Lib.total Term.dest_thy_const (#1 (boolSyntax.strip_comb
+               (boolSyntax.rhs (#2 (boolSyntax.strip_forall
+                  (Thm.concl equation)))))) of
+          SOME {Name = "WFREC", Thy = "relation", ...} => true
+        | _ => false
+      fun usable (_, theorem) =
+        if not (Theory.uptodate_thm theorem) then NONE
+        else
+          let
+            val equations = DefnBase.defn_eqns theorem
+              handle DefnBase.nonstdform => []
+          in
+            if List.exists (fn (key, _) => key = {Name = Name, Thy = Thy})
+                 equations andalso
+               not (List.exists (is_primitive o #2) equations)
+            then SOME equations
+            else NONE
+          end
+    in
+      List.mapPartial usable entries
+    end
+
+  (* Executable equations read in place of a constant's theory
+     definition, which nothing evaluates: [OWHILE_def] reads [?] and
+     [LEAST].  Only Refute's own evaluation reads them; added to the
+     global compset, [OWHILE_THM] would make [EVAL] loop on a symbolic or
+     non-ending loop. *)
+  val executable_equations =
+    [({Name = "OWHILE", Thy = "While"}, "OWHILE_THM")]
+
+  fun theory_entries constant =
+    let
+      val {Name, Thy, ...} = Term.dest_thy_const constant
+      val key = {Name = Name, Thy = Thy}
+    in
+      case Lib.assoc1 key executable_equations of
+        SOME (_, name) => [[(key, DB.fetch Thy name)]]
+      | NONE => stored_theory_entries constant
+    end
+
+  (* The executable equations of the theories loaded; evaluation adds them
+     to its own compset ([Refute_Cert.default_compset]), so a constant
+     reached through a compset rule (a [Define]d wrapper) evaluates too. *)
+  fun executable_equation_theorems () =
+    List.mapPartial (fn ({Thy, ...}, name) => Lib.total (DB.fetch Thy) name)
+      executable_equations
+
+  fun theory_definitions constant =
+    let val {Name, Thy, ...} = Term.dest_thy_const constant
+    in
+      map (fn equations =>
+             Drule.LIST_CONJ (map #2 (List.filter
+               (fn (key, _) => key = {Name = Name, Thy = Thy}) equations)))
+        (theory_entries constant)
+    end
+
+  (* The constants the theorem behind [theory_definition constant] defines
+     together with [constant], at its type instance: those that call it
+     and that it calls, through that theorem's equations.  A
+     [Prim_rec.new_recursive_definition] over a mutually recursive
+     datatype defines several at once; one that neither calls the other
+     is compiled on its own. *)
+  fun theory_definition_group constant =
+    case theory_entries constant of
+      [] => [constant]
+    | entries =>
+        let
+          val equations =
+            map (#2 o boolSyntax.strip_forall o Thm.concl o #2)
+              (List.last entries)
+          fun head equation =
+            #1 (boolSyntax.strip_comb (boolSyntax.lhs equation))
+          fun member c = List.exists (Term.same_const c)
+          val heads = List.foldl (fn (equation, heads) =>
+              if member (head equation) heads then heads
+              else heads @ [head equation]) [] equations
+          fun calls c =
+            List.filter (fn h => List.exists (fn equation =>
+                Term.same_const c (head equation) andalso
+                Lib.can (HolKernel.find_term (Term.same_const h))
+                  (boolSyntax.rhs equation)) equations) heads
+          fun reach seen [] = seen
+            | reach seen (c :: rest) =
+                if member c seen then reach seen rest
+                else reach (c :: seen) (calls c @ rest)
+          val generic = valOf (List.find (Term.same_const constant) heads)
+          val called = reach [] [generic]
+          val group = List.filter (fn h =>
+              member h called andalso member generic (reach [] [h])) heads
+          val theta =
+            Type.match_type (Term.type_of generic) (Term.type_of constant)
+        in
+          map (Term.inst theta) group
+        end
+
+  fun theory_definition constant =
+    case theory_definitions constant of
+      [] => NONE
+    | definitions => SOME (List.last definitions)
+
+  (* [theory_definition] and its normalization, kept per constant until a
+     theory changes.  Finding a constant's definition reads every definition
+     of its theory ([theory_entries]), a quarter of a second on a large one,
+     and evaluation asks for the same constants for every candidate
+     ([Refute_Cert.default_compset]).  The definition depends only on the
+     constant's name and theory and on the theories, so it is session state: a
+     restored context brings back the entries made in it, and a pinned proof's
+     entries stay in its pin.  Normalizing also reads the implicit rewrites,
+     so a normalized theorem is reused only under the same set, and is redone
+     from the stored one otherwise.  A lookup that began before a theory
+     changed is not stored. *)
+  local
+    type entry =
+      {stored : thm option, rewrites : thm list, normalized : thm option}
+    type table =
+      {generation : unit ref,
+       entries : (constant_key, entry) Redblackmap.dict}
+    fun empty () : table =
+      {generation = ref (),
+       entries = Redblackmap.mkDict
+         (Portable.pair_compare (String.compare, String.compare))}
+    val table = Refute_Session.state "theory_definitions" (empty ())
+    val _ = Theory.register_hook ("Refute_Core.normalized_definition",
+      fn _ => Refute_Session.publish table (fn _ => empty ()))
+  in
+    fun normalized_definition constant =
+      let
+        val key = constant_key constant
+        val {generation, entries} = Refute_Session.read table
+        val rewrites = Ho_Rewrite.implicit_rewrites ()
+        fun keep stored =
+          let
+            val normalized = Option.map normalize_definition stored
+            val entry =
+              {stored = stored, rewrites = rewrites, normalized = normalized}
+          in
+            Refute_Session.update table (fn current : table =>
+              if #generation current = generation then
+                {generation = generation,
+                 entries = Redblackmap.insert (#entries current, key, entry)}
+              else current);
+            normalized
+          end
+      in
+        case Redblackmap.peek (entries, key) of
+          SOME (entry : entry) =>
+            if PolyML.pointerEq (#rewrites entry, rewrites) then
+              #normalized entry
+            else keep (#stored entry)
+        | NONE => keep (theory_definition constant)
+      end
+  end
+
+  val _ = set_definition := (fn constant =>
+    case normalized_definition constant of
+      NONE => NONE
+    | SOME definition =>
+        (case theory_definition_group constant of
+           [_] => SOME definition
+         | _ => NONE))
+
+  (* The constants [terms] reach that [known]
+     doesn't hold: those with a theory definition ([defined], with
+     [definitions]), whose right sides are followed in turn, and those
+     with none ([missing]).  A definition is read as extraction reads it,
+     its bounded quantifiers rewritten ([normalize_definition]), so a
+     binder left on a right side is one nothing bounds.  [known] holds the
+     compset's keys, so a
+     constant evaluation already reduces is never unfolded.  The binders
+     are never unfolded either: [bool] defines [!] as [\P. P = \x. T],
+     which nothing evaluates, and the search handles them itself. *)
+  fun definition_closure known terms =
+    let
+      val binders =
+        [boolSyntax.universal, boolSyntax.existential, boolSyntax.exists1,
+         boolSyntax.select]
+      fun definition constant =
+        if List.exists (fn binder => Term.same_const binder constant) binders
+        then NONE
+        else normalized_definition constant
+      fun executable constant =
         Refute_TypeBase.is_constructor constant orelse
         List.exists (fn data => Term.same_const data constant)
           data_constants orelse
-        Refute_Gen.is_family_constructor constant orelse
-        let
-          val {Name, Thy, ...} = Term.dest_thy_const constant
-        in
-          Redblackset.member (executable_keys, (Name, Thy))
-        end
-      fun add (term, constants) =
-        List.foldl (fn (constant, collected) =>
-          if List.exists (fn old => Term.same_const old constant) collected
-          then collected
-          else constant :: collected) constants (term_constants term)
-      val constants = List.foldl add [] terms
+        Refute_Gen.is_family_constructor constant
+      fun right_constants theorem =
+        List.concat (map (term_constants o boolSyntax.rhs o #2 o
+                          boolSyntax.strip_forall)
+                       (boolSyntax.strip_conj (Thm.concl theorem)))
+      fun visit (constant, state as (seen, defined, definitions, missing)) =
+        if Redblackset.member (seen, constant_key constant) orelse
+           executable constant then state
+        else
+          let val seen = Redblackset.add (seen, constant_key constant)
+          in
+            case definition constant of
+              SOME theorem =>
+                List.foldl visit
+                  (seen, constant :: defined, theorem :: definitions, missing)
+                  (right_constants theorem)
+            | NONE => (seen, defined, definitions, constant :: missing)
+          end
+      val (_, defined, definitions, missing) =
+        List.foldl visit (known, [], [], [])
+          (List.concat (map term_constants terms))
     in
-      List.filter (not o executable_constant) constants
+      {defined = List.rev defined, definitions = List.rev definitions,
+       missing = List.rev missing}
     end
+
+  fun nonexecutable_constants terms =
+    #missing (definition_closure
+      (executable_keys (computeLib.the_compset ())) terms)
 
   fun show_constants constants =
     String.concatWith ", "
@@ -1396,7 +2335,7 @@ structure Refute_Core :> Refute_Core = struct
   fun rebuild_instance {original, raw_goal, evals_for, card, transport} =
     let
       val goal = expand_quantifiers
-        (strip_outer_forall_body (normalize raw_goal))
+        (strip_outer_forall_body (normalize_with instance_conv raw_goal))
       val evals = evals_for goal
     in
       {original = original, goal = goal,
@@ -1621,6 +2560,15 @@ structure Refute_Core :> Refute_Core = struct
     fun warn origin function message =
       emit (fn () => Feedback.HOL_WARNING origin function message)
 
+    (* Counted whatever the trace level, so a quiet caller can read it: a
+       model the encoding rates Genuine that kernel evaluation refutes can
+       only come from an unsound encoding. *)
+    val refuted = Synchronized.var "refuted models" 0
+
+    fun note_refuted_model () = Synchronized.change refuted (fn n => n + 1)
+
+    fun refuted_models () = Synchronized.value refuted
+
     fun expectation_to_string NoExpectation = "NoExpectation"
       | expectation_to_string ExpectNone = "ExpectNone"
       | expectation_to_string ExpectUnknown = "ExpectUnknown"
@@ -1645,7 +2593,8 @@ structure Refute_Core :> Refute_Core = struct
 
   fun show_config () =
     let
-      val {timeout, backends, sequential, genuine_only, abort_potential,
+      val {timeout, backend_timeouts, backends, sequential, genuine_only,
+           abort_potential,
            quiet, no_assms, evals, expect, max_counterexamples, tag, widths,
            qc, mf} =
         config_of (Context.snapshot ())
@@ -1678,6 +2627,8 @@ structure Refute_Core :> Refute_Core = struct
     in
       List.app show
         [ "timeout = " ^ Real.toString timeout ^ "\n",
+          "backend_timeouts = " ^ list_to_string (fn (name, value) =>
+            name ^ " => " ^ Real.toString value) backend_timeouts ^ "\n",
           "backends = " ^ Private.option_to_string
             (String.concatWith ", ") backends ^ "\n",
           "sequential = " ^ Bool.toString sequential ^ "\n",
@@ -1695,6 +2646,7 @@ structure Refute_Core :> Refute_Core = struct
             "\n",
           "iterations = " ^ Int.toString (#iterations q) ^ "\n",
           "depth = " ^ Int.toString (#depth q) ^ "\n",
+          "max_steps = " ^ Int.toString (#max_steps q) ^ "\n",
           "finite_types = " ^ Bool.toString (#finite_types q) ^
             "\n",
           "finite_type_size = " ^ Int.toString (#finite_type_size q) ^
@@ -1752,6 +2704,7 @@ structure Refute_Core :> Refute_Core = struct
           "mf.debug = " ^ Bool.toString (#debug m) ^ "\n",
           "mf.overlord = " ^ Bool.toString (#overlord m) ^ "\n",
           "mf.max_threads = " ^ Int.toString (#max_threads m) ^ "\n",
+          "mf.max_file_size = " ^ Int.toString (#max_file_size m) ^ "\n",
           "mf.tac_timeout = " ^ Real.toString (#tac_timeout m) ^ "\n",
           "mf.specialize = " ^ Bool.toString (#specialize m) ^ "\n",
           "mf.box = " ^ type_bools (#box m) ^ "\n",
@@ -2124,28 +3077,83 @@ structure Refute_Core :> Refute_Core = struct
   fun no_generator_reason (ty, reason) =
     "no generator for " ^ Parse.type_to_string ty ^ ": " ^ reason
 
+  (* A context's clock stops while its backend waits for another's
+     compile ([off_the_clock]).  [deadline] is the deadline moved by the
+     waits that ended; [waits] counts those under way, the first started
+     at [since]; [timer] is the thread [within] runs and its pending
+     interrupt, cancelled while a wait lasts; [fired] says the interrupt
+     went off before a wait could cancel it. *)
+  type clock =
+    { deadline : Time.time, waits : int, since : Time.time,
+      timer : (Thread.thread * Event_Timer.request option) option,
+      fired : bool }
+
   type search_context =
     { started : Time.time,
-      deadline : Time.time,
+      deadline : unit -> Time.time,
       expired : unit -> bool,
       remaining : unit -> Time.time,
-      memo : Universal.universal list Synchronized.var }
+      memo : Universal.universal list Synchronized.var,
+      clock : clock Synchronized.var }
+
+  fun clock_deadline ({deadline, waits, since, ...} : clock) =
+    if waits > 0 then deadline + (Time.now () - since) else deadline
 
   fun make_search_context_with memo timeout : search_context =
     let
       val started = Time.now ()
       val budget =
         if timeout <= 0.0 then Time.zeroTime else Time.fromReal timeout
-      val deadline = started + budget
-      fun expired () = Time.now () >= deadline
-      fun remaining () = Refute_Util.remaining deadline
+      val clock = Synchronized.var "search_clock"
+        {deadline = started + budget, waits = 0, since = started,
+         timer = NONE, fired = false}
+      fun deadline () = clock_deadline (Synchronized.value clock)
+      fun expired () = Time.now () >= deadline ()
+      fun remaining () = Refute_Util.remaining (deadline ())
     in
-      {started = started, deadline = deadline,
-       expired = expired, remaining = remaining, memo = memo}
+      {started = started, deadline = deadline, expired = expired,
+       remaining = remaining, memo = memo, clock = clock}
     end
 
   fun make_search_context timeout =
     make_search_context_with (Synchronized.var "call_memo" []) timeout
+
+  fun interrupt_at deadline thread =
+    SOME (Event_Timer.request deadline
+      (fn () => Standard_Thread.interrupt_unsynchronized thread))
+
+  (* Timeout.apply, with the pending interrupt kept in the context's
+     clock, where [off_the_clock] cancels it and requests it again. *)
+  fun within (context : search_context) f x =
+    Thread_Attributes.with_attributes Thread_Attributes.no_interrupts
+      (fn orig_atts =>
+    let
+      val self = Thread.self ()
+      val start = Time.now ()
+      val _ = Synchronized.change (#clock context)
+        (fn {deadline, waits, since, ...} =>
+          {deadline = deadline, waits = waits, since = since,
+           timer = SOME (self, if waits > 0 then NONE
+                               else interrupt_at deadline self),
+           fired = false})
+      val result = Exn.capture (fn () =>
+        Thread_Attributes.with_attributes orig_atts (fn _ => f x)) ()
+      val stop = Time.now ()
+      val was_timeout = Synchronized.change_result (#clock context)
+        (fn {deadline, waits, since, timer, fired} =>
+          (fired orelse
+           (case timer of
+                SOME (_, SOME request) => not (Event_Timer.cancel request)
+              | _ => false),
+           {deadline = deadline, waits = waits, since = since,
+            timer = NONE, fired = false}))
+      val test = Exn.capture Thread_Attributes.expose_interrupt ()
+    in
+      if was_timeout andalso
+         (Exn.is_interrupt_exn result orelse Exn.is_interrupt_exn test)
+      then raise Timeout.TIMEOUT (stop - start)
+      else (Exn.release test; Exn.release result)
+    end)
 
   val active_search_context : search_context Thread_Data.var =
     Thread_Data.var ()
@@ -2154,6 +3162,61 @@ structure Refute_Core :> Refute_Core = struct
   val active_backend_diagnostics :
       ((unit -> string list) * (outcome -> outcome)) ref Thread_Data.var =
     Thread_Data.var ()
+  (* In a backend's run, the backends its call runs at once with it, its
+     own included. *)
+  val active_concurrent_backends : string list Thread_Data.var =
+    Thread_Data.var ()
+  val active_backend_name : string Thread_Data.var = Thread_Data.var ()
+
+  (* [off_the_clock wait] runs [wait], a wait for another backend's
+     work, with the running backend's clock stopped; outside a backend it
+     just runs it.  A clock whose deadline has passed is not stopped: its
+     interrupt ends the wait. *)
+  fun off_the_clock wait =
+    case Thread_Data.get active_search_context of
+        NONE => wait ()
+      | SOME (context : search_context) =>
+        let
+          fun pause (clock as {deadline, waits, since, timer, fired}) =
+            let
+              val now = Time.now ()
+              fun stop timer =
+                (true, {deadline = deadline, waits = waits + 1,
+                        since = if waits = 0 then now else since,
+                        timer = timer, fired = false})
+            in
+              if fired orelse (waits = 0 andalso now >= deadline)
+              then (false, clock)
+              else
+                case timer of
+                    SOME (thread, SOME request) =>
+                      if Event_Timer.cancel request
+                      then stop (SOME (thread, NONE))
+                      else (false, {deadline = deadline, waits = waits,
+                                    since = since,
+                                    timer = SOME (thread, NONE),
+                                    fired = true})
+                  | _ => stop timer
+            end
+          fun resume {deadline, waits, since, timer, fired} =
+            if waits > 1 then
+              {deadline = deadline, waits = waits - 1, since = since,
+               timer = timer, fired = fired}
+            else
+              let val moved = deadline + (Time.now () - since)
+              in
+                {deadline = moved, waits = 0, since = since,
+                 timer = Option.map (fn (thread, _) =>
+                   (thread, interrupt_at moved thread)) timer,
+                 fired = fired}
+              end
+        in
+          Thread_Attributes.uninterruptible (fn restore => fn () =>
+            if Synchronized.change_result (#clock context) pause then
+              Exn.release (Exn.capture (restore wait) ()
+                before Synchronized.change (#clock context) resume)
+            else restore wait ()) ()
+        end
 
   fun set_backend_diagnostics reasons report =
     case Thread_Data.get active_backend_diagnostics of
@@ -2188,18 +3251,27 @@ structure Refute_Core :> Refute_Core = struct
   fun publish_counterexamples cexs = publish_found Counterexample cexs
   fun publish_models models = publish_found Model models
 
-  fun search_context_for (cfg : config) =
+  (* A substrate that hands its problem on takes back what it published:
+     its candidates are not the backend's. *)
+  fun withdraw_published () =
+    case Thread_Data.get active_backend_result of
+        NONE => ()
+      | SOME published => published := NONE
+
+  (* Outside a call, the backend [name] runs on its own limit. *)
+  fun search_context_for (cfg : config) name =
     case Thread_Data.get active_search_context of
         SOME context => context
-      | NONE => make_search_context (#timeout cfg)
+      | NONE => make_search_context (backend_timeout cfg name)
 
-  fun with_search_context (cfg : config) action argument =
+  fun with_search_context (cfg : config) name action argument =
     case Thread_Data.get active_search_context of
         SOME _ => action argument
       | NONE => Thread_Data.setmp active_search_context
-          (SOME (make_search_context (#timeout cfg))) action argument
+          (SOME (make_search_context (backend_timeout cfg name)))
+          action argument
 
-  fun search_expired cfg = #expired (search_context_for cfg) ()
+  fun search_expired cfg name = #expired (search_context_for cfg name) ()
 
   datatype 'a memo_slot = Unclaimed | Building | Built of 'a
   type 'a call_key = 'a memo_slot Synchronized.var Universal.tag
@@ -2240,33 +3312,47 @@ structure Refute_Core :> Refute_Core = struct
                   end
           end
 
+  (* The backends of the call that let the others waiting on them go;
+     made in one step, so an interrupt can't leave it half made for a
+     later [settle_backend] to wait on. *)
+  val settled_key : string list Synchronized.var Universal.tag =
+    Universal.tag ()
+
+  fun settled () =
+    let fun make () = Synchronized.var "settled backends" []
+    in
+      case Thread_Data.get active_search_context of
+          NONE => make ()
+        | SOME {memo, ...} => Synchronized.change_result memo (fn entries =>
+            case List.find (Universal.tagIs settled_key) entries of
+                SOME entry => (Universal.tagProject settled_key entry, entries)
+              | NONE =>
+                  let val names = make ()
+                  in (names, Universal.tagInject settled_key names :: entries)
+                  end)
+    end
+
+  fun settle_backend name =
+    Synchronized.change (settled ()) (fn names => name :: names)
+
+  fun await_backend name =
+    if Thread_Data.get active_backend_name <> SOME name andalso
+       Lib.mem name
+         (Option.getOpt (Thread_Data.get active_concurrent_backends, []))
+    then
+      off_the_clock (fn () => Synchronized.guarded_access (settled ())
+        (fn names =>
+           if Lib.mem name names then SOME ((), names) else NONE))
+    else ()
+
+  (* An eligible backend carries its certainty ceiling, computed in its
+     admission. *)
   datatype admission =
-      Eligible of backend
+      Eligible of backend * certainty
     | Excluded of backend
     | Unconfigured of backend
     | AdmissionTimeout of string
     | AdmissionError of string * exn
-
-  (* Concurrent backends share the call's absolute deadline: because they
-     run at once, each can use all of the remaining time without extending
-     the call.  Sequential backends take half what remains while reserving
-     the rest for later backends; the last takes the remainder. *)
-  datatype backend_budget =
-      SharedBudget of search_context
-    | SplitBudget of {context : search_context, unstarted : int ref}
-
-  fun budget_context (SharedBudget context) = context
-    | budget_context (SplitBudget {context, unstarted}) =
-        let
-          (* A backend that exhausts or declines early leaves its unspent
-             time to the backends behind it. *)
-          val left = Int.max (1, !unstarted)
-          val share = Time.toReal (#remaining context ()) /
-            (if left > 1 then 2.0 else 1.0)
-          val _ = unstarted := left - 1
-        in
-          make_search_context_with (#memo context) share
-        end
 
   (* Append-if-absent, order preserved: the shared spelling for every
      Refute reason list, whether held plainly or behind a ref. *)
@@ -2275,21 +3361,26 @@ structure Refute_Core :> Refute_Core = struct
 
   fun add_reasons (more, reasons) = List.foldl add_reason reasons more
 
-  fun run_backend context budget (cfg : config) ceiling forms
+  (* Each backend's run has its own clock, started when it starts,
+     whatever the others or the work before it took; it shares only the
+     call's memo. *)
+  fun run_backend context memo (cfg : config) ceiling forms selected
         (backend, result_ref) =
     let
-      val search_context = budget_context budget
+      val search_context =
+        make_search_context_with memo (backend_timeout cfg (#name backend))
+      val concurrent =
+        if #sequential cfg then [#name backend] else selected
     in
     Refute_Session.bind context (fn () =>
-    Thread_Data.setmp active_search_context (SOME search_context) (fn () =>
+    Thread_Data.setmp active_concurrent_backends (SOME concurrent) (fn () =>
+    Thread_Data.setmp active_backend_name (SOME (#name backend)) (fn () =>
+    Thread_Data.setmp active_search_context (SOME search_context)
+      (Portable.finally (fn () => settle_backend (#name backend)) (fn () =>
     let
       val name = #name backend
       val instances = instances_for_form (#input backend) forms
-      val _ = Private.say 2
-        ("Refute backend started (weight " ^ Int.toString (#weight backend) ^
-         "): " ^ name ^ "\n")
-      fun timed_run () = Timeout.apply (#remaining search_context ())
-        (#run backend cfg) instances
+      fun timed_run () = within search_context (#run backend cfg) instances
       val backend_diagnostics = ref ((fn () => [] : string list), Lib.I)
       val raw_result = Thread_Data.setmp active_backend_diagnostics
         (SOME backend_diagnostics) (Thread_Data.setmp active_backend_result
@@ -2307,6 +3398,16 @@ structure Refute_Core :> Refute_Core = struct
                | Interrupt => raise Interrupt
                | e => (#2 (!backend_diagnostics))
                    (Unknown [name ^ ": " ^ exception_reason e]))) ()
+      (* A backend that polls its clock stops on its own at the deadline,
+         often before the timer interrupts it; it ran out its limit all
+         the same. *)
+      val raw_result =
+        case raw_result of
+            Unknown reasons =>
+              if #expired search_context () then
+                Unknown (add_reason (name ^ " timed out", reasons))
+              else raw_result
+          | _ => raw_result
       val _ = case raw_result of
           Unknown _ => ()
         | _ => List.app (fn reason => Private.say 2
@@ -2317,7 +3418,7 @@ structure Refute_Core :> Refute_Core = struct
       val _ = result_ref := SOME result
     in
       if decisive cfg ceiling result then SOME result else NONE
-    end) ()) ()
+    end)) ()) ()) ()) ()
     end
 
   fun unknown_results jobs =
@@ -2351,8 +3452,15 @@ structure Refute_Core :> Refute_Core = struct
       | ExecutableGoalUnless predicate =>
           executable orelse predicate cfg instances
 
-  fun admit_backend context search_context (cfg : config) forms
-        (backend : backend) =
+  (* Admission has a clock of its own, with the backend's limit: the
+     backends' runs start only once every admission has ended.  The
+     backend's certainty ceiling is computed on that clock too, so a slow
+     ceiling costs only its own backend. *)
+  fun admit_backend context memo (cfg : config) forms (backend : backend) =
+    let
+      val search_context =
+        make_search_context_with memo (backend_timeout cfg (#name backend))
+    in
     Refute_Session.bind context (fn () =>
     Thread_Data.setmp active_search_context (SOME search_context) (fn () =>
       let
@@ -2365,15 +3473,18 @@ structure Refute_Core :> Refute_Core = struct
             in
               if meets_requirement cfg
                    (instances_are_executable instances) backend instances
-              then Eligible backend
+              then
+                Eligible
+                  (backend, #certainty_ceiling backend cfg instances)
               else Excluded backend
             end
       in
-        Timeout.apply (#remaining search_context ()) attempt ()
+        within search_context attempt ()
         handle Timeout.TIMEOUT _ => AdmissionTimeout name
              | Interrupt => raise Interrupt
              | error => AdmissionError (name, error)
       end) ()) ()
+    end
 
   fun certainty_expectation Genuine = ExpectGenuine
     | certainty_expectation (QuasiGenuine _) = ExpectQuasiGenuine
@@ -2414,28 +3525,64 @@ structure Refute_Core :> Refute_Core = struct
        ", got " ^ actual_name result ^ "\n" ^
        format_outcome cfg result)
 
+  (* TAC_PROOF refuses every proof while no theory is current (a bare
+     [hol run] script sets none), unless the trace
+     [Tactics.TAC_PROOF-requires-CT] is off.  The case lifts, the
+     unwinding and the certificates are tactic proofs whose failure is
+     caught, so in that case those steps are silently left undone.  A
+     call says so instead: in its output, and among an Unknown result's
+     reasons.  Nothing is refused. *)
+  val no_current_theory_reason =
+    "no current theory, so HOL refuses Refute's proofs (case lifts, \
+    \unwinding, certificates); set one first (new_theory)"
+
   fun refute_problem_unquiet (cfg : config) (problem : problem) =
     let
-      val search_context = make_search_context (#timeout cfg)
-      fun finish result =
-        (report_outcome cfg result; check_expect cfg result; result)
-      fun execute () =
-        let
-          val (candidates, unknown) =
-            resolve_backend_registrations (#backends cfg)
+      val memo = Synchronized.var "call_memo" []
+      val (candidates, unknown) =
+        resolve_backend_registrations (#backends cfg)
+      (* A call has no deadline of its own.  Preprocessing, which every
+         backend waits for, runs on a clock with the longest of their
+         limits. *)
+      val preprocessing = make_search_context_with memo
+        (case map (backend_timeout cfg o #name) candidates of
+             [] => #timeout cfg
+           | limits => List.foldl Real.max 0.0 limits)
+      val theory_missing =
+        let val context = Refute_Session.context ()
         in
+          not (Option.isSome (Context.current_thy context)) andalso
+          HOLFlags.gen_get_trace_C context
+            {group = "Tactics", name = "TAC_PROOF-requires-CT"} <> 0
+        end
+      val _ =
+        if theory_missing then
+          Private.say 1 ("Refute: " ^ no_current_theory_reason ^ "\n")
+        else ()
+      fun finish result =
+        let
+          val result =
+            case result of
+                Unknown reasons =>
+                  if theory_missing then
+                    Unknown (add_reason (no_current_theory_reason, reasons))
+                  else result
+              | _ => result
+        in
+          report_outcome cfg result; check_expect cfg result; result
+        end
+      fun execute () =
           if not (null unknown) then
             Unknown (map (fn name => "unknown requested backend: " ^ name)
               unknown)
           else
             let
-          val forms = Timeout.apply (#remaining search_context ())
-            (preprocess_forms cfg) problem
+          val forms = within preprocessing (preprocess_forms cfg) problem
           fun registration_instances registration =
             instances_for_form (#input registration) forms
           val context = Refute_Session.current ()
           fun admit registration =
-            admit_backend context search_context cfg forms registration
+            admit_backend context memo cfg forms registration
           (* Admission only checks eligibility; compilation happens in the
              backend's run.  In the default profile every registration gets
              its own local worker, independently of the process-global
@@ -2447,9 +3594,10 @@ structure Refute_Core :> Refute_Core = struct
                   [] => []
                 | _ => ParList.map_with_workers (length candidates) admit
                     candidates
-          val selected = List.mapPartial (fn admission =>
-            case admission of Eligible registration => SOME registration
+          val eligible = List.mapPartial (fn admission =>
+            case admission of Eligible eligible => SOME eligible
                             | _ => NONE) admissions
+          val selected = map #1 eligible
           val configured = List.exists
             (fn Unconfigured _ => false | _ => true) admissions
           fun gate_reasons registration reasons =
@@ -2478,26 +3626,17 @@ structure Refute_Core :> Refute_Core = struct
             excluded_reasons
         in
           if not (null admission_errors) then
-            Unknown (admission_errors @ excluded_reasons @
-              (if #expired search_context () then ["search timed out"]
-               else []))
+            Unknown (admission_errors @ excluded_reasons)
           else if not configured then Unknown ["no configured backend"]
-          else if #expired search_context () then
-            Unknown (excluded_reasons @ ["search timed out"])
           else if null selected then Unknown excluded_reasons
           else
             let
-              fun higher (registration : backend, best) =
-                let
-                  val candidate = #certainty_ceiling registration cfg
-                    (registration_instances registration)
-                in
-                  if certainty_rank candidate > certainty_rank best then
-                    candidate
-                  else best
-                end
+              fun higher ((_, candidate), best) =
+                if certainty_rank candidate > certainty_rank best then
+                  candidate
+                else best
               val ceiling = List.foldl higher
-                (Potential ["no selected backend"]) selected
+                (Potential ["no selected backend"]) eligible
               val jobs = map (fn registration =>
                 (registration, ref NONE : outcome option ref)) selected
               fun noncounterexample_result () =
@@ -2510,31 +3649,28 @@ structure Refute_Core :> Refute_Core = struct
                         else
                           let
                             val reasons = excluded_reasons @
-                              unknown_results jobs @
-                              (if #expired search_context () then
-                                 ["search timed out"]
-                               else [])
+                              unknown_results jobs
                           in
                             if null reasons then
                               Unknown
                                 ["all selected backends returned no result"]
                             else Unknown reasons
                           end
+              fun announce (backend : backend) = Private.say 2
+                ("Refute backend started (weight " ^
+                 Int.toString (#weight backend) ^ "): " ^ #name backend ^
+                 "\n")
+              (* Announced before forking: a worker that announced itself
+                 could be interrupted by a faster winner before its line. *)
+              val run = run_backend (Refute_Session.current ()) memo cfg
+                ceiling forms (map #name selected)
               val winner =
                 if #sequential cfg then
-                  let
-                    val budget = SplitBudget
-                      {context = search_context,
-                       unstarted = ref (length jobs)}
-                  in
-                    ParList.get_first
-                      (run_backend (Refute_Session.current ())
-                        budget cfg ceiling forms) jobs
-                  end
+                  ParList.get_first (fn job => (announce (#1 job); run job))
+                    jobs
                 else
-                  ParList.get_some_with_workers (length jobs)
-                    (run_backend (Refute_Session.current ())
-                      (SharedBudget search_context) cfg ceiling forms) jobs
+                  (List.app announce selected;
+                   ParList.get_some_with_workers (length jobs) run jobs)
             in
               case winner of
                   SOME result => result
@@ -2544,23 +3680,72 @@ structure Refute_Core :> Refute_Core = struct
                        | NONE => noncounterexample_result ())
             end
             end
-        end
       fun attempt () =
         execute ()
         handle Refute_Gen.NoGenerator pair =>
           Unknown [no_generator_reason pair]
              | InstantiateError message => Unknown [message]
-             | Timeout.TIMEOUT _ => Unknown ["search timed out"]
+             | Timeout.TIMEOUT _ => Unknown ["preprocessing timed out"]
              | Interrupt => raise Interrupt
              | e => Unknown [exception_reason e]
       val result = Thread_Data.setmp active_search_context
-        (SOME search_context)
+        (SOME preprocessing)
         (Portable.finally release_run_resources attempt) ()
     in
       finish result
     end
 
-  val quiet_mutex = Mutex.mutex ()
+  (* The output scope is owned by one thread for a
+     whole call, but a call the caller's timeout cannot stop is ended with
+     [Thread.kill], which neither unwinds a mutex held across the call nor
+     restores [Feedback]'s output flags.  A mutex held that way stayed
+     locked for good, and every later call in the process waited on it until
+     its own timeout.  The owner is recorded under a mutex held only for the
+     check, and a call that finds its owner dead takes the scope over and
+     puts the flags back as the owner found them. *)
+  val quiet_guard = Mutex.mutex ()
+  val quiet_owner =
+    ref (NONE : {thread : Thread.thread, messages : bool, warnings : bool}
+                option)
+
+  fun claim_quiet_scope () =
+    Multithreading.synchronized "Refute quiet output" quiet_guard (fn () =>
+      let
+        fun take () =
+          (quiet_owner :=
+             SOME {thread = Thread.self (), messages = !Feedback.emit_MESG,
+                   warnings = !Feedback.emit_WARNING};
+           true)
+      in
+        case !quiet_owner of
+            NONE => take ()
+          | SOME {thread, messages, warnings} =>
+              if Thread.isActive thread then false
+              else (Feedback.emit_MESG := messages;
+                    Feedback.emit_WARNING := warnings;
+                    take ())
+      end)
+
+  (* The scope is claimed and its release installed with interrupts
+     masked, so an interrupt can't leave a claim nobody releases; the wait
+     for the scope and [f] itself stay interruptible. *)
+  fun with_quiet_scope f =
+    let
+      fun release () =
+        Multithreading.synchronized "Refute quiet output" quiet_guard
+          (fn () => quiet_owner := NONE)
+      fun attempt () =
+        Thread_Attributes.uninterruptible (fn restore => fn () =>
+          if claim_quiet_scope () then
+            SOME (Portable.finally release (restore f) ())
+          else NONE) ()
+      fun wait () =
+        case attempt () of
+            SOME result => result
+          | NONE => (OS.Process.sleep (Time.fromMilliseconds 10); wait ())
+    in
+      wait ()
+    end
 
   fun refute_problem ctxt (cfg : config) problem =
     let
@@ -2586,8 +3771,7 @@ structure Refute_Core :> Refute_Core = struct
             raise Feedback.mk_HOL_ERR "Refute" "refute"
               "Refute was called from a backend of a running Refute call"
         | NONE =>
-            Multithreading.synchronized "Refute quiet output" quiet_mutex
-              in_context
+            with_quiet_scope in_context
     end
 
   fun refute ctxt cfg tm =

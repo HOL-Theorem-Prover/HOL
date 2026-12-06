@@ -49,6 +49,10 @@ signature Refute = sig
   val refute_goal_with : config_update list -> goal -> outcome
   val refute_top    : unit -> outcome
   val try_refute    : config -> goal -> (string * outcome) option
+  (* Models the Kodkod encoding rated Genuine that kernel evaluation
+     refuted, in this process so far, quiet calls included: each marks an
+     unsound encoding, whatever the call's outcome. *)
+  val refuted_models : unit -> int
   (* [NONE] derives a QC-only configuration from the stored one.  [SOME cfg]
      supplies the base configuration and preserves its backend selection.
      Every probe forces a sequential, quiet, abort-potential,

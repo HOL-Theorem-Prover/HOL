@@ -141,7 +141,9 @@ three) or `Only choices`, a nonempty list of `Exhaustive`, `Random`,
 `Narrowing`, `ModelFinder` and `RegisteredBackend name`.  By default
 backends race; `upd_sequential true` runs them in weight order.  A
 search stops at the first result as certain as the best any selected
-backend could give, and one `timeout` covers the whole call.
+backend could give.  Each backend has its own time limit, `timeout`
+unless `upd_backend_timeout` sets another, and there is none over the
+whole call.
 
 `exhaustive` and `random` run a compiled test plan on a substrate:
 `NativeSML` compiles the goal's executable fragment to SML, and
@@ -149,7 +151,7 @@ backend could give, and one `timeout` covers the whole call.
 `NativeSML`, then `Compute`.  Both draw from the same random stream,
 so a seed reproduces the same candidates on either.
 
-`narrowing` deepens from 0 up to `size`, or until the deadline in the
+`narrowing` deepens from 0 up to `size`, or until its limit in the
 default iterative mode.  With `allow_existentials` it also handles
 prenex existentials; with `finite_functions` it represents function
 inputs as finite update chains.  Unrefined parts of a value print as
@@ -187,11 +189,17 @@ val it =
 ```
 
 With `upd_falsify false`, `kodkod` searches for a model of the goal
-instead, reporting `Model` or `NoModel`.  A word of width `w` is
-encoded exactly as `2^w` atoms, up to 1024 (width 10); `:char` as 256
-atoms.  Word constants other than literals, `n2w`, `w2n`, arithmetic,
-bitwise operations, shifts and comparisons are refused, as is a word
-or character goal with binary integers forced on.
+instead, reporting `Model` or `NoModel`.  A word of any width, and
+`:char`, is searched on a value-list carrier: `k` atoms stand for the
+`k` values nearest 0 and the goal's literals of that type, and where
+all `2^w` values fit in 1024 atoms (256 for `:char`) the exact carrier
+is searched last.  A word operation with a row in the registry
+`Refute_ModelFinder_Words` (arithmetic, division, bitwise operations,
+shifts, comparisons, `n2w`, `w2n`, `ORD`, `CHR` and more) is computed
+from a table over the carrier's values; any other word constant is an
+unknown value, named in the reasons.  Only an exact carrier can give
+`NoCounterexample`.  A word or character goal with binary integers
+forced on is refused.
 
 ### What testing can reach
 
@@ -272,7 +280,8 @@ The reference entry `Refute.config` gives the validation rules.
 
 | Updater | Default | Meaning |
 |---|---:|---|
-| `upd_timeout` | `10.0` | Seconds for the whole call. |
+| `upd_timeout` | `10.0` | Seconds for each backend's admission and for its run; clears the `upd_backend_timeout` limits. |
+| `upd_backend_timeout name` | none | Seconds for the backend `name` (`exhaustive`, `random`, `narrowing`, `kodkod`, or a registered backend's name), in place of `timeout`. |
 | `upd_search` | `AllBackends` | Backend selection. |
 | `upd_sequential` | `false` | Run backends in weight order instead of racing. |
 | `upd_genuine_only` | `false` | Skip potential results and keep searching for genuine ones. |
@@ -289,7 +298,7 @@ The reference entry `Refute.config` gives the validation rules.
 
 | Updater | Default | Meaning |
 |---|---:|---|
-| `upd_iterative_size` | `10` | Start at this size and deepen until the deadline. |
+| `upd_iterative_size` | `10` | Start at this size and deepen until the backend's limit. |
 | `upd_size` | | Fix the maximum size and narrowing depth instead. |
 | `upd_iterations` | `100` | Random draws per size. |
 | `upd_depth` | `10` | Bound for each smart generator. |
@@ -324,7 +333,7 @@ for key `k`; a Boolean value of `NONE` lets Refute choose.
 
 | Updater | Default | Meaning |
 |---|---:|---|
-| `upd_iterative_card` | `[1,...,10]` | Start with these cardinalities, by type, and grow them until the deadline. |
+| `upd_iterative_card` | `[1,...,10]` | Start with these cardinalities, by type, and grow them until the backend's limit. |
 | `upd_card` | | Fix the cardinalities instead. |
 | `upd_max` | `[~1]` | Constructor multiplicities; `~1` is automatic. |
 | `upd_mono` | `NONE` | Monotonicity, by type. |
@@ -347,7 +356,8 @@ for key `k`; a Boolean value of `NONE` lets Refute choose.
 | `upd_show_consts` | `false` | Show constant tables. |
 | `upd_debug` | `false` | Debug output, one problem per batch. |
 | `upd_overlord` | `false` | Keep the solver's files. |
-| `upd_max_threads` | `0` | Kodkodi threads; `0` leaves it to Kodkodi. |
+| `upd_max_threads` | `0` | Kodkodi threads; `0` starts one per problem of the batch, so that no scope waits behind others until the deadline. |
+| `upd_max_file_size` | `1024` | Per-file Kodkodi disk limit in MiB (at least 1), including temporary CNFs. Stdout/stderr reads stop at 16 MiB each. |
 | `upd_tac_timeout` | `0.5` | Seconds for internal proofs. |
 | `upd_specialize` | `true` | Specialize constants at fixed arguments. |
 | `upd_box` | `NONE` | Box function and pair types, by type. |
@@ -392,6 +402,10 @@ A `counterexample` records its `backend`, `substrate`, `certainty`,
         ([], ``(n : num) < 3``));
 ```
 
+`refuted_models ()` counts the models rated Genuine by the model finder's
+encoding that replay has refuted in this process, quiet calls included;
+each marks an unsound encoding, whatever the call's outcome.
+
 ### Extending Refute
 
 These registrations last for the session; each reference entry gives
@@ -407,13 +421,21 @@ its conditions.
 Three theorem attributes give the model finder equations that persist
 with the theory.  Each conjunct of the theorem, under its universal
 quantifiers, must be an equation `c t1 ... tn = u` for a constant
-`c`; `refute_simp` and `refute_psimp` also accept premises and the
-forms `c t1 ... tn` and `~(c t1 ... tn)`.
+`c`; `refute_simp` and `refute_psimp` also accept the forms
+`c t1 ... tn` and `~(c t1 ... tn)`.  A `refute_simp` or
+`refute_psimp` theorem acts only if no conjunct has a premise or a
+conditional conclusion and each applies a constant the model finder
+may define (not a built-in, constructor, `case` constant, description,
+inductive predicate, set comprehension or word operation it cannot
+encode) to variables, literals and constructor patterns; otherwise
+its conjuncts, and every other conjunct of either attribute for the
+constants it names, are ignored, and the `"Refute"` trace reports
+them at level 1.
 
 | Attribute | Use of the conjuncts for `c` |
 |---|---|
 | `refute_simp` | Replace the equations of `c`'s definition. |
-| `refute_psimp` | Define `c` if it has no equations from its definition or `refute_simp`. |
+| `refute_psimp` | Define `c` if neither `refute_simp` nor the equations `Define` gave do, in place of a definition made with `new_definition`. |
 | `refute_unfold` | Unfold `c` during preprocessing. |
 
 ### Installing Kodkodi
@@ -447,8 +469,9 @@ directory; there are none for Apple Silicon.
 * Smart generators do not complement recursive relations; function
   inversion covers only self-recursive functions.
 * `upd_use_subtype` does not reach inside other types, such as `t list`.
-* The model finder refuses word widths above 10 and unsupported word
-  constants.  `WF`, `CARD`, `SUM_IMAGE`, `WFREC`, `FAPPLY` and Hilbert
+* The model finder searches a word wider than 10 bits on a partial
+  carrier, which never gives `NoCounterexample`, and treats a word
+  constant with no registry row as an unknown value.  `WF`, `CARD`, `SUM_IMAGE`, `WFREC`, `FAPPLY` and Hilbert
   choice are encoded approximately, which can cost a goal its
   `NoCounterexample` or its `Genuine` certainty.
 

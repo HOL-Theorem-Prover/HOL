@@ -121,6 +121,7 @@ signature Refute_Core = sig
     | MfDebug of bool
     | MfOverlord of bool
     | MfMaxThreads of int
+    | MfMaxFileSize of int
     | MfTacTimeout of real
     | MfSpecialize of bool
     | MfBox of (hol_type option * bool option) list
@@ -136,13 +137,29 @@ signature Refute_Core = sig
 
   val change_mf : mf_update -> mf_config -> mf_config
   val bounded_rewrites : thm list
-  val normal_rewrites : thm list
+  (* a definition's bounded quantifiers rewritten into list searches, its
+     left sides untouched *)
+  val normalize_definition : thm -> thm
   (* The rewrites and the unwinding conversions together. *)
   val normal_conv : term -> thm
+  (* A quantifier heading a boolean case's branch lifted out in front of
+     the case, at any depth. *)
+  val lift_case_quantifiers_conv : term -> thm
   val has_bounded_quantifier : term -> bool
   val normalize : term -> term
   val has_unexpanded_binder : term -> bool
   val register_literal_constants : (term -> term list option) -> unit
+  (* the compset's keys, the theory definitions
+     of a constant outside the compset, and what a term reaches through
+     them *)
+  type constant_key = string * string
+  val constant_key : term -> constant_key
+  val executable_keys : computeLib.compset -> constant_key Redblackset.set
+  val theory_definitions : term -> thm list
+  val executable_equation_theorems : unit -> thm list
+  val theory_definition_group : term -> term list
+  val definition_closure : constant_key Redblackset.set -> term list ->
+    {defined : term list, definitions : thm list, missing : term list}
   val nonexecutable_constants : term list -> term list
   val show_constants : term list -> string
   val rebuild_instance :
@@ -173,12 +190,15 @@ signature Refute_Core = sig
   val type_name : hol_type -> string
   val report_outcome : config -> outcome -> unit
 
+  (* A backend's clock, stopped while it waits for another's compile *)
+  type clock
   type search_context =
     { started : Time.time,
-      deadline : Time.time,
+      deadline : unit -> Time.time,
       expired : unit -> bool,
       remaining : unit -> Time.time,
-      memo : Universal.universal list Synchronized.var }
+      memo : Universal.universal list Synchronized.var,
+      clock : clock Synchronized.var }
 
   (* [call_memo key build] runs [build] once per key for the running
      Refute call, backends included; outside a call it just runs it. *)
@@ -188,12 +208,31 @@ signature Refute_Core = sig
 
   val publish_counterexamples : counterexample list -> unit
   val publish_models : counterexample list -> unit
+  (* A substrate that hands its problem on takes back what it
+     published. *)
+  val withdraw_published : unit -> unit
   (* Retain current backend diagnostics across an outer deadline. *)
   val set_backend_diagnostics :
     (unit -> string list) -> (outcome -> outcome) -> unit
-  val search_context_for : config -> search_context
-  val with_search_context : config -> ('a -> 'b) -> 'a -> 'b
-  val search_expired : config -> bool
+  (* The backend's name gives the limit of the context made when no
+     call is running. *)
+  val search_context_for : config -> string -> search_context
+  val with_search_context : config -> string -> ('a -> 'b) -> 'a -> 'b
+  val search_expired : config -> string -> bool
+  (* [off_the_clock wait] runs [wait], a wait for another backend's work,
+     with the running backend's clock stopped; outside a backend it just
+     runs it. *)
+  val off_the_clock : (unit -> 'a) -> 'a
+  (* [await_backend name] waits off the running backend's clock until
+     backend [name] of its call has run [settle_backend name] (as every
+     backend does when it ends); it waits for nothing when [name] is the
+     running backend or doesn't run at once with it.  Backends' awaits
+     must not form a cycle, or each waits for the other until the call
+     is interrupted. *)
+  val settle_backend : string -> unit
+  val await_backend : string -> unit
+  (* The limit of the backend [name] in [config]. *)
+  val backend_timeout : config -> string -> real
   val add_reason : ''a * ''a list -> ''a list
   val instance_is_executable : instance -> bool
   val refute_problem : Context.t -> config -> problem -> outcome
@@ -204,6 +243,8 @@ signature Refute_Core = sig
     val enabled : int -> bool
     val say : int -> string -> unit
     val warn : string -> string -> string -> unit
+    val note_refuted_model : unit -> unit
+    val refuted_models : unit -> int
     val trace : HOLFlags.flag
   end
 end

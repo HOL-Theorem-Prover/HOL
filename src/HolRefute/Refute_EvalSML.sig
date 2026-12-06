@@ -3,9 +3,15 @@ signature Refute_EvalSML = sig
 
   exception Stuck of string
 
+  (* The most iterations a native [OWHILE] runs. *)
+  val owhile_iterations : int
+
   exception Hole of int list
 
   val lazy_hole : int list -> 'a Susp.susp
+
+  (* The stub of a constant with no equations. *)
+  val unextractable : string -> 'a
 
   type reconstruction = unit -> term
 
@@ -64,4 +70,12 @@ signature Refute_EvalSML = sig
        Refute_Core.config -> Refute_Eval.strategy -> Refute_Eval.plan list ->
        term list -> string list} ->
     unit
+  (* For the selftests: [before_extract] runs before each native
+     extraction, given its strategy; by default it does nothing. *)
+  structure Private : sig
+    val before_extract : (Refute_Eval.strategy -> unit) ref
+    (* [with_compiler_lock action] runs [action] holding the lock the
+       native compiles take. *)
+    val with_compiler_lock : (unit -> 'a) -> 'a
+  end
 end

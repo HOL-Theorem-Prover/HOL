@@ -20,6 +20,7 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
     | TrustRejected
     | FuelExhausted
     | DeadlineExhausted
+    | MemoryExhausted
     | InternalFailure
 
   type failure =
@@ -91,6 +92,7 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
     | failure_kind_name TrustRejected = "trust-rejected"
     | failure_kind_name FuelExhausted = "fuel-exhausted"
     | failure_kind_name DeadlineExhausted = "deadline-exhausted"
+    | failure_kind_name MemoryExhausted = "memory-exhausted"
     | failure_kind_name InternalFailure = "internal-failure"
 
   fun render_failure ({kind, stage, depth, detail} : failure) =
@@ -126,8 +128,82 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
           then Tactical.TRY tactic goal
           else Tactical.ALL_TAC goal
 
+  (* A replay step during which the live heap
+     grows more than [replay_live_heap_limit] bytes above what it was when
+     the replay started is interrupted, the way the deadline interrupts one
+     that runs too long.  A leaf evaluation that diverges grows its terms
+     until the heap is full and the collector thrashes to the deadline,
+     which on a goal whose model is found early costs the rest of the call
+     and every later goal in the same process.  What the session already
+     held when the replay started does not count.  The heap is the
+     process's, though: what other threads (a backend or another
+     certification running at the same time) allocate during the replay
+     counts too, so under such load a replay can stop early.  Its model
+     then stays uncertified, as after a deadline, and keeps the certainty
+     its encoding gave it.  The heap is only
+     inspected when it is larger than the limit, after a full collection,
+     so garbage does not count either. *)
+  val replay_live_heap_limit = Int.toLarge 3 * 1024 * 1024 * 1024
+
+  fun live_heap () =
+    let val stats = PolyML.Statistics.getLocalStats ()
+    in #sizeHeap stats - #sizeHeapFreeLastGC stats end
+
+  fun live_heap_exceeds limit =
+    #sizeHeap (PolyML.Statistics.getLocalStats ()) > limit andalso
+    (PolyML.fullGC ();
+     let val stats = PolyML.Statistics.getLocalStats ()
+     in #sizeHeap stats - #sizeHeapFreeLastGC stats > limit end)
+
+  exception HeapLimit
+
+  fun with_heap_limit limit operation input =
+    let
+      val self = Thread.self ()
+      val finished = ref false
+      val interrupted = ref false
+      val lock = Mutex.mutex ()
+      (* A replay worker killed outright never sets [finished]. *)
+      fun stopped () = !finished orelse not (Thread.isActive self)
+      fun watch () =
+        if stopped () then ()
+        else
+          (OS.Process.sleep (Time.fromMilliseconds 500);
+           if stopped () then ()
+           else if live_heap_exceeds limit then
+             (Mutex.lock lock;
+              (if !finished then ()
+               else (interrupted := true;
+                     Standard_Thread.interrupt_unsynchronized self));
+              Mutex.unlock lock)
+           else watch ())
+      (* The watcher is started and stopped with
+         interrupts masked, so no interrupt can leave it running after the
+         operation; only the operation runs unmasked.  A pending interrupt
+         is consumed only when the watcher sent one. *)
+      val result =
+        Thread_Attributes.uninterruptible (fn restore => fn () =>
+          let
+            val _ =
+              Thread.fork (watch, [Thread.EnableBroadcastInterrupt false])
+            val result = Exn.capture (restore operation) input
+          in
+            Mutex.lock lock; finished := true; Mutex.unlock lock; result
+          end) ()
+      val _ = if !interrupted then
+                (Thread.testInterrupt () handle Interrupt => ())
+              else ()
+    in
+      case result of
+          Exn.Res value => value
+        | Exn.Exn Interrupt =>
+            if !interrupted then raise HeapLimit else raise Interrupt
+        | Exn.Exn error => raise error
+    end
+
   fun resource_failure ({kind, ...} : failure) =
-    kind = DeadlineExhausted orelse kind = FuelExhausted
+    kind = DeadlineExhausted orelse kind = FuelExhausted orelse
+    kind = MemoryExhausted
 
   fun theorem_acceptable expected theorem =
     null (Thm.hyp theorem) andalso trusted theorem andalso
@@ -264,6 +340,7 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
         {original, env, hints, policy, budget, deadline} =
     let
       val hint_terms = map #term (hints : replay_hint list)
+      val heap_limit = live_heap () + replay_live_heap_limit
       val {remaining, generated_candidates, function_states,
            attempted_candidates, case_branches, induction_attempts,
            candidate_trace, ...} = budget : budget
@@ -298,8 +375,8 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
         let
           val _ = check_deadline stage depth
           val result =
-            case deadline of
-                NONE => operation input
+            (case deadline of
+                NONE => with_heap_limit heap_limit operation input
               | SOME limit =>
                   let val allowance = Time.- (limit, Time.now ())
                   in
@@ -307,11 +384,15 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
                       fail DeadlineExhausted stage depth
                         "replay deadline exhausted"
                     else
-                      Timeout.apply allowance operation input
+                      Refute_ModelFinder_Util.apply_within_wall_time
+                        allowance (with_heap_limit heap_limit operation) input
                   end
                   handle Timeout.TIMEOUT _ =>
                     fail DeadlineExhausted stage depth
-                      "proof operation timed out"
+                      "proof operation timed out")
+            handle HeapLimit =>
+              fail MemoryExhausted stage depth
+                "proof operation exceeded the replay heap limit"
           val _ = check_deadline stage depth
         in
           result
@@ -407,6 +488,10 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
         end
 
       fun whole_formula () =
+        if List.exists (fn variable => Term.free_in variable instance)
+             variables
+        then NONE
+        else
         case evaluate_instance (#max_leaf_rounds policy)
           (fn stage => optional_equality stage 0) instance of
             InstanceFalse theorem =>
@@ -1018,10 +1103,12 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
       (outcome, budget_diagnostics policy budget (!reported_failure))
     end
 
-  (* Every completion attempt shares the run's [budget] and the absolute
-     deadline, so neither resource can reset between candidates.  Each
-     attempt's diagnostics are therefore the run's totals to that point,
-     including the fuel the portfolio itself spends below. *)
+  (* Every completion attempt shares the run's fuel, the completions' search
+     caps and the absolute deadline, so no resource can reset between
+     candidates.  A completion's diagnostics give fuel, attempt counts and
+     the candidate trace as run totals to that point, including the fuel
+     the portfolio itself spends below, and the search counts as the
+     completions' own. *)
   fun certify_portfolio_detailed_rich
         {original, env, hints, holes, policy, deadline} =
     let
@@ -1029,14 +1116,27 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
       val remaining = #remaining budget
       val completion_attempts = #completion_attempts budget
 
-      fun run env hints =
+      fun run budget env hints =
         certify_detailed_rich
           {original = original, env = env, hints = hints,
            policy = policy, budget = budget, deadline = deadline}
 
       (* The schematic attempt is made once, ahead of any completion. *)
       val _ = #schematic_attempts budget := 1
-      val (schematic_result, schematic_stats) = run env hints
+      val (schematic_result, schematic_stats) = run budget env hints
+      (* The completions get search caps of their own: the schematic
+         attempt alone can spend the shared ones, and then every completion
+         tries no witness.  Fuel stays shared. *)
+      val completion_budget =
+        {remaining = remaining,
+         generated_candidates = ref 0,
+         function_states = ref 0,
+         attempted_candidates = ref 0,
+         case_branches = ref 0,
+         induction_attempts = ref 0,
+         schematic_attempts = #schematic_attempts budget,
+         completion_attempts = completion_attempts,
+         candidate_trace = #candidate_trace budget} : budget
       (* [null holes] below means "every env value is closed", not just "no
          hole was declared" - callers (e.g. [certification_env_with_holes])
          must drop, never authorize, a binding with a stray free variable
@@ -1098,8 +1198,6 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
           !values
         end
 
-      val choices = map (fn hole =>
-        candidates (Term.type_of hole) (#max_constructor_depth policy)) holes
       val vectors = ref ([] : term list list)
       val vector_limit = #max_completion_vectors policy
       fun same_vector (left, right) =
@@ -1110,14 +1208,24 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
            List.exists (fn old => same_vector (old, vector)) (!vectors)
         then ()
         else vectors := !vectors @ [vector]
-      val diagonal_count =
-        if null choices then 0
-        else List.foldl Int.min vector_limit (map length choices)
-      val _ = List.app (fn index =>
-        add_vector (map (fn options => List.nth (options, index)) choices))
-        (List.tabulate (diagonal_count, fn index => index))
-      val _ = ignore (app_combinations_bounded
-        vector_limit add_vector choices)
+      (* Synthesizing the completions is not free, so it runs only once an
+         attempt is known to need them; a replay that already ran out of
+         its deadline must not spend more time here before returning. *)
+      fun fill_vectors () =
+        let
+          val choices = map (fn hole =>
+            candidates (Term.type_of hole) (#max_constructor_depth policy))
+            holes
+          val diagonal_count =
+            if null choices then 0
+            else List.foldl Int.min vector_limit (map length choices)
+          val _ = List.app (fn index =>
+            add_vector (map (fn options => List.nth (options, index))
+                          choices))
+            (List.tabulate (diagonal_count, fn index => index))
+        in
+          ignore (app_combinations_bounded vector_limit add_vector choices)
+        end
 
       fun completed_inputs vector =
         let
@@ -1133,16 +1241,16 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
           (env, hints)
         end
 
-      (* Diagnostics always come from the shared budget, so [search] need
+      (* Diagnostics always come from [completion_budget], so [search] need
          only carry the failure the last attempt reported. *)
       fun search [] issue =
             (NoCertificate
                "model replay exhausted bounded hole completions",
-             budget_diagnostics policy budget issue)
+             budget_diagnostics policy completion_budget issue)
         | search (vector :: rest) issue =
             if !remaining <= 0 then
               (NoCertificate "model replay fuel exhausted",
-               budget_diagnostics policy budget issue)
+               budget_diagnostics policy completion_budget issue)
             else
               let
                 val _ = remaining := !remaining - 1
@@ -1150,7 +1258,7 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
                 val (completed_env, completed_hints) =
                   completed_inputs vector
                 val (raw_result, attempt_stats) =
-                  run completed_env completed_hints
+                  run completion_budget completed_env completed_hints
                 val result = attempt_outcome ChosenCompletion raw_result
               in
                 case result of
@@ -1176,6 +1284,7 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
             if null holes orelse resource_exhausted schematic_stats then
               (schematic_result, schematic_stats)
             else
-              search (!vectors) (#failure schematic_stats)
+              (fill_vectors ();
+               search (!vectors) (#failure schematic_stats))
     end
 end

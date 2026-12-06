@@ -23,14 +23,27 @@ and `current_config` build configurations from update lists.
 Backend selection is `upd_search`: `AllBackends`, `QuickcheckBackends`, or
 `Only [Exhaustive | Random | Narrowing | ModelFinder | RegisteredBackend s]`.
 
-One call owns one absolute deadline (default 10 s) consumed by
-preprocessing, admission, every backend and Kodkodi; cleanup may finish
-after it.  Backends run concurrently in a pool local to the call, each
-seeing the whole remainder, unless `upd_sequential true`, which runs them
-in turn, by weight or in the order an `Only` list gives, each with half of
-the remainder while others wait and the last with the rest.  Either
-way the search stops at `NoCounterexample` or at a counterexample reaching
-the highest certainty any selected backend declares reachable.
+A call has no deadline of its own: each backend has a limit (default
+10 s; `upd_timeout` sets every backend's, `upd_backend_timeout` one
+backend's), and its admission and its run each get the whole limit on a
+clock that starts when they do.  Preprocessing runs on the longest limit
+of the selected backends.  Cleanup may finish after a limit.  Backends
+run concurrently in a pool local to the call unless `upd_sequential
+true`, which runs them in turn, by weight or in the order an `Only` list
+gives.  Either way the search stops at `NoCounterexample` or at a
+counterexample reaching the highest certainty any selected backend
+declares reachable.  The native backends (random, exhaustive, narrowing)
+compile one at a time, and a backend's wait for another's compile is off
+its clock: its run can outlast its limit by the time the others
+compiled, which counts against their own limits.  Exhaustive's
+extraction also waits, off its clock, until random's extraction ends
+(or random's run, if random never extracts), which counts against
+random's limit.  A parallel call can so last up to its longest limit in
+preprocessing, again in admission, and in the run its longest limit plus
+the other native backends' limits, before cleanup.  This holds when
+nothing outside the call compiles natively at the same time: a native
+compile of another call in the same process, or a direct
+`Refute_QC.compile_selected`, adds its own length to the run.
 
 QC `size` and model-finder `card` deepen iteratively from an initial window
 of 10.  `upd_size` / `upd_card` pin fixed bounds; `upd_iterative_size` /
@@ -55,17 +68,36 @@ Verdicts and trust
   values are replayed by `Refute_Cert_Model` (Skolem provenance, bindings,
   bounded synthesis, one-layer cases, single-property induction, tautology,
   Presburger, `REAL_ARITH`); replay is deterministic and fail-closed and
-  never weakens the encoding-derived certainty.
+  never weakens the encoding-derived certainty.  A model replay stops as
+  `memory-exhausted` when the process's live heap grows 3 GiB above its
+  size at the replay's start; other threads' allocations count too, so
+  concurrent backends can stop a replay early, leaving its model
+  uncertified as a deadline would.
+  With `certify = false` nothing is replayed, model-finder values
+  included: each result keeps its substrate or encoding certainty with
+  `cert = NONE`.
 * SETTLED, do not revisit without the owner: Refute trusts Kodkodi exactly
   as Nitpick trusts Kodkod and is never stricter.  A model-finder verdict is
   decided by the encoding (`Refute_ModelFinder_Model.fallback_certainty`),
-  never by whether a certificate was built.  The one exception is a
-  problem where a constant's equations are circular (that constant is left
-  free): its models are Potential, and only a replay that certifies one
-  makes it Genuine.  `max_potential` bounds models of the unsound liberal
-  problem and those uncertified circular-constant models.  Of the other
-  models of a sound problem, a Genuine one spends a `max_genuine` slot and
-  a QuasiGenuine one is reported without spending either budget.
+  never by whether a certificate was built.  One exception is a problem
+  where a constant's equations are circular (that constant is left free):
+  its models are Potential, and only a replay that certifies one makes it
+  Genuine.  So are the models of a problem that sends nothing for a
+  constant: no definition, specification or axiom.  HOL records no
+  constant as unspecified, and a typedef's bijections (`llist_rep`,
+  `REP_num`) or a specification a theory does not store look the same, so
+  a bare `new_constant` is capped too; refuteTheory's own constants are
+  not.  A constant some sent axiom mentions is taken to be constrained by
+  its axioms alone: one that also has a specification HOL did not store
+  would get through.  Models are Potential too when user clauses sent for
+  a constant may not cover it (`refute_simp` below), and those of a
+  problem where a definition's variable is boxed at a type that misses
+  values of the defined constant's argument (only under a `boxes`
+  setting): the definition leaves the constant unconstrained on those
+  values.  `max_potential` bounds models of the unsound liberal problem
+  and the uncertified models of these four kinds.  Of the other models of
+  a sound problem, a Genuine one spends a `max_genuine` slot and a
+  QuasiGenuine one is reported without spending either budget.
   3948a7bed, 2db19131b and 92c24de7e required a certificate and were
   reverted.
 * A polymorphic goal never earns `NoCounterexample` on any engine; a
@@ -96,11 +128,67 @@ chain's entries, and sets as membership functions (`{}`, `INSERT`,
 `{ x | P x }`; a comprehension of images is refused by name).  Compute
 decides `=` between ground
 `FEMPTY`-rooted update chains through `Refute_EvalFmap` (the stock compset
-only reduces the identical pair).  Both substrates take every word width,
+only reduces the identical pair).  `fset` is a generator family the same
+way (`fEMPTY`, `fINSERT`), with extensional equality and native `fIN`,
+`fUNION`, `fDELETE`, `fIMAGE`, `fBIGUNION`, `fset_ABS` and `fCARD`.  On
+Compute, `Refute_EvalFset` replaces finite_set's quotient-lift rules for
+these constants with rules on `fEMPTY`/`fINSERT` chains and decides `=`
+between ground chains.  Rules compiled before Refute loads still use the
+lifts: through them `fEMPTY` and `fINSERT` fold back into chains
+(`fset_ABS_REP`), and the other operations stay unreduced, so such a goal
+is `Unknown`.  Both substrates take every word width,
 exhaustively and in random draws.  Past the exhaustive range they add the
 boundary values (`Refute_Eval.word_boundary_values`: the ends of the
 unsigned and signed ranges and each single-bit value), and half of the
 random draws pick one, so a wrap at `2 ** w - 1` shows at any width.
+
+A constant NativeSML finds no equations for (`@`, `CHOICE`) is compiled
+as a stub.  Under `Auto`, with a substrate after NativeSML in the chain,
+the first sample reaching a stub hands the problem to that substrate,
+which searches from the start in the remaining time; nothing NativeSML
+found is reported, and an `Unknown` says it handed over and at which
+constant.  With NativeSML chosen explicitly, last in the chain, or
+narrowing, a sample reaching a stub is stuck, the search is incomplete,
+and the final `Unknown` names the constant.  Constants whose equations
+are refused for their shape still make NativeSML decline the problem.
+Native Quickcheck's `/\`, `\/` and `==>` decide when the other operand
+alone fixes the value, as Compute's rewriting does, so a stuck operand of
+these connectives doesn't leave a sample stuck that Compute decides
+(strict NativeSML code still evaluates arguments Compute leaves
+unreduced, and is stuck on them); narrowing keeps left-to-right
+connectives.
+
+`OWHILE` runs by `OWHILE_THM` (its definition reads `?` and `LEAST`,
+which nothing evaluates): the executability gate and Compute read it in
+place of the definition (`Refute_Core.executable_equations`), Compute
+adding it to its own copy of the compset only, and NativeSML has a
+primitive.  A loop that hasn't ended after 1,000,000 native
+iterations, or within Compute's evaluation-step budget (1,000,000 by
+default), leaves its sample stuck.  Each certification and display
+evaluation stops unfolding it after 100,000 iterations and leaves it
+unreduced, so a counterexample whose loop needs more may be reported
+uncertified; rebuilding a value native code computed allows 1,000,000
+unfoldings for each `OWHILE` written in it.
+Each unfolding is a kernel step, and a stuck sample takes all of them
+in every evaluation: at 1,000,000 that is about 9 s per evaluation on
+the standard kernel, at 100,000 about 1 s, while native code runs
+1,000,000 iterations in milliseconds.
+
+A quantifier over the members of a set the goal spells out,
+`!x. x IN S ==> P x` or `?x. x IN S /\ P x`, is expanded before the
+executability gate into a conjunction or a disjunction: `S` is followed
+through `{}`, `INSERT` and `set l`, `if`, datatype cases (pair patterns
+included), cases over literals and constants with a non-recursive
+definition
+(`Refute_Core.finite_set_conv`, by kernel rewrites); a quantifier the
+expansion leaves over a set it substituted is expanded in turn.  The
+expansion runs before the goal is put in prenex form, so that nested
+and guarded quantifiers are still where the goal puts them.  A
+predicate applied to a set literal is unfolded when that makes its
+definition's quantifiers finite.  Sets are characteristic functions on
+both substrates, so a quantifier over a set variable, `UNIV`, a set
+comprehension or a recursively (or mutually recursively) defined set
+stays unexpanded and the gate refuses it.
 
 Smart generators (default on) serve exhaustive testing only; random
 testing keeps generate-and-guard plans.  They mode-compile `Hol_reln`
@@ -114,12 +202,22 @@ constructors, variables and self-calls rather than approximate.
 `upd_depth` is the per-`Enum` fuel; fuel-bounded exhaustion is always
 incomplete.
 
+`upd_max_steps n` (at least 1, default 1000000) bounds the rewrite steps
+of each evaluation on Compute (a test, a guard, an enumerator's input).
+An evaluation still unfinished after them is stuck, like any undecided
+one: the search ends incomplete instead of evaluating until the
+deadline, and a candidate whose test is stuck is at most a Potential
+counterexample.
+
 `upd_instantiate` pins type variables of QC and narrowing; word-width
 variables take fcp numerals from `upd_widths`.  `upd_use_subtype true`
 transports a typedef-typed variable to its guarded representation (never
 certifies).  `upd_finite_functions true` (default) gives narrowing
 function inputs as `ffun` update chains, or `cfun` constants for a
-function-typed domain.
+domain that finitization changes (a function type, or a record holding
+a function).  A non-recursive single-constructor type (a record) whose
+fields hold functions is narrowed as a balanced product of its
+finitized fields and rebuilt by its constructor.
 
 Model finder
 ------------
@@ -149,21 +247,123 @@ and deadline results include each distinct reason with its rejection
 count. Successful searches print these summaries at verbosity 2;
 counterexample statistics include `problems_rejected`.
 
-Native carriers: a word of concrete width `w` has exactly `2^w` atoms
-(refused above 1024), `:char` 256; both are exact, never scope-searched,
-and turn smart binarization off (forcing it refuses by name).  Every word
-constant outside the encoded tier is refused by name.  A typedef over
-`:num` or `:int` also disables smart binarization.
+Native carriers: a word of concrete width `w` is on a value-list
+carrier: `k` atoms stand for the `k` values nearest 0 and the goal's word
+literals of that type on the two-sided ring, nearest first.  `:char` is
+the same carrier at width 8 (values around code 0 and the goal's
+character literals), and turns smart binarization off (forcing it
+refuses by name).  `k` comes from the card
+window (1 to 10 by default), with the exact `2^w` carrier last where it
+fits 1024 atoms (256 for `:char`); an explicit `upd_card` entry is
+honoured as given.  A
+literal outside the list is unrepresentable.  On a carrier below its
+exact size, an operation with a row in `Refute_ModelFinder_Words`
+(`ORD`, `CHR` and the character orders included) is computed from its
+table, and one without (or a result outside the list) is an unknown
+value, named in the reasons.  On an exact carrier, addition,
+subtraction, multiplication, the bitwise and shift operations, the
+orders, `n2w`/`w2n` and `ORD`/`CHR` keep Kodkod's integer encoding, and
+the other rows (division, remainder, `word_log2`, ...) are read from
+their tables.  So is `word_exp` with an exponent above 1024, never
+computed.  A carrier below its exact size never supports
+`NoCounterexample`, nor does a table entry HOL leaves unspecified
+(`word_log2 0w`).
+A typedef over `:num` or `:int` also disables smart binarization.
+
+Encodings.  A model is Genuine only if each atom of an encoded type can
+stand for a value of that type, distinct atoms for distinct values.  The
+axioms that make this so are sent as ordinary formulas, read in the
+sound polarity; only a quantifier over atom variables (reserved names
+`refute$atom<k>$`), at any depth, ranges over the atoms without a
+guard.  A marked binder ranges over the atoms under `!` and
+`?` alike, since a pass may rewrite `!x. ~φ` to `~?x. φ`.  The mark
+matters only for `!` at positive and `?` at negative polarity; the guard
+does not weaken the other two.  A quantifier node drops its guard only
+when every variable it binds is marked; each HOL binder is its own node,
+so an unmarked variable keeps its guard.  Passes only rename a marked
+binder, keeping the mark (a primed name keeps it), and a user goal
+binding one is refused.
+- Datatypes and boxes: each atom is a constructor applied to its
+  selectors' values, and two atoms with the same constructor and the
+  same selector values are one atom.
+- Typedefs are datatypes whose one constructor is `abs`, with `rep` its
+  selector.  The membership axiom `!a. P (rep a)` makes each atom's
+  representation definitely a member of `P`, so the atom is
+  `abs (rep a)`.  The bijection laws are not sent: they pin nothing the
+  constructor does not.  `abs r` with no atom for its value is unknown.
+  The encoder bounds the type by its representation type's cardinality,
+  so a scope treats it as complete only when its atoms are every value
+  of the representation type, and then membership makes `P` hold
+  everywhere.
+- Quotients are datatypes over normal forms.  Each atom's representation
+  is its own normal form, and the relation between two representations
+  with known normal forms forces those to be equal.  So two atoms'
+  representations are never related, and they are different classes.
+  The `is_unknown` premises only weaken this where a normal form has no
+  value, which never holds at an atom's own representation.  Normal
+  forms are compared as atom variables, so these equations are exact
+  even where the representation type is not concrete.
+- Codatatypes: two atoms bisimilar to the iterator's depth are one atom.
+  A step compares a field whose type is a codatatype, or a function
+  into one, by the previous depth's bisimulation, a function pointwise
+  (`!p. bisim n' (f p) (g p)`), and any other field by `=`.  Read
+  soundly, two atoms with the same unfolding are forced bisimilar at
+  every depth, so distinct atoms are distinct values.  The step is a
+  premise, so its `!p` is read toward "bisimilar" in both problems:
+  false only if an atom `p` separates the two, and an unknown `f p`
+  leaves it possibly true.  `=` would keep two atoms with the same
+  unfolding apart where the type being axiomatized is reachable from
+  the field's type (through type arguments, constructor fields and
+  typedef representations), so such a field declines the problem; no
+  built-in codatatype has one, which a selftest checks.  An equation
+  between two atom variables is identity of atoms at any type: each
+  denotes its atom's one value.
+
+A predicate's quantifiers follow the rule of any nondefinition and its
+equalities stay ordinary ones.  Read as a definition, a typedef such as
+`\x. x = 0 \/ !n. n < 2` gave true goals Genuine models.
+`refute$is_unknown`, `refute$definite` and `refute$sound_definite` are
+read relative to the scope, not by their HOL meaning.  A goal that names
+one, or binds a reserved variable, is refused, and so is a problem that
+uses a fact naming one: a definition, a clause, a fixpoint theorem or a
+registration's theorem.
 
 Only the equations a user wrote are harvested for a function: HOL4
 completes a non-exhaustive pattern set with `ARB`, but that completion
 stays in the raw definition, which `raw_standard_props` skips for a
 constant that has a DefnBase presentation.  A goal whose truth depends
 on the completed value can therefore get a spurious counterexample, as
-in Nitpick.  A `refute_simp`/`refute_psimp`/`refute_unfold` clause is
-keyed on the head constant under its conclusion, looking through a
-negation; one with no constant head is dropped with a warning when the
-tables are built rather than aborting harvesting.
+in Nitpick.  A `refute_simp` or `refute_psimp` theorem is split into
+clauses at every conjunction, also under its quantifiers; a
+`refute_unfold` theorem only at its top-level conjunctions.  Each clause
+is keyed on the head constant under its conclusion, looking through a
+negation; one with no constant head is dropped when the tables are
+built rather than aborting harvesting, and in a `refute_simp` or
+`refute_psimp` theorem takes the whole theorem with it.  A constant's
+`refute_simp` clauses replace its DefnBase equations, and its
+`refute_psimp` clauses stand in for a constant without either, ahead of
+its raw definition.  Either set
+acts only if every clause of every theorem contributing a clause to the
+constant is an unconditional equation whose left side applies a
+definable constant (not a built-in, constructor, `case` constant,
+inductive predicate, description, `GSPEC` or word operation with no
+encoding) to variables, literals and constructor patterns.  A theorem
+with a clause that is not has all its clauses left out, and so is every
+clause, from any theorem, of each constant it keys or mentions; they are
+reported at trace level 1, and those constants keep their definitions
+(or their specifications).  A conditional clause is never a definition.
+A circular clause whose left side takes only variables, such as
+`f n = f (n - 1)`, leaves its constant free (models are only Potential),
+unless the constant has a registered induction theorem and the clause is
+one of its own equations or one `refuteTheory` ships.  The clauses that
+do act replace the definition, so they must cover the constant: `f 0 = 1` alone
+leaves `f` free on every other argument.  Until such an argument is
+encoded as unknown, a model is only Potential when the clauses sent for
+a constant at the type it is used at include a user clause and either
+not all of them take only distinct variables or the constant is reached
+retyped to a frac carrier; refuteTheory's own clauses are exempt, and a
+set of variable clauses alone is left to the circularity check above.
+So a true goal such as `f 1 = 5` is never refuted as `Genuine`.
 
 The `register_*` entry points and `abstract_generator` change Refute's
 state in the HOL context, which is not stored with the theory; the
@@ -174,11 +374,28 @@ once.  `refuteTheory` supplies ersatz definitions (`wf'`, `wfrec'`,
 `card'`, `sum'`, fmap rows, `safe_The`) for second-order or badly-unfolding
 constants; a value-position `unknown` in any harvested axiom vetoes
 `NoCounterexample` (`unknown_value`, `Refute_ModelFinder_Kodkod.sml`).
-Hilbert choice is guarded per occurrence as `if ?x. P x then @P else
-unknown` (`unfold_defs_in_term`), a deliberate deviation from Isabelle,
-which leaves each `Eps` occurrence unguarded and constrains it only
-through the witness-conditional `Eps_psimp`; an inserted guard vetoes
-`NoCounterexample`.
+Hilbert choice.  `$@` is an open constant
+with no clause.  It is specialized per fixed predicate, and the
+congruence axioms between its copies make them one choice function.
+Each occurrence `$@ P`, with `P` fixed, bound or eta-expanded, is read
+as `if definite (P c) \/ sound_definite (~?x. P x) then c else unknown`
+(`unfold_defs_in_term`), where `c` is that occurrence.  At a Boolean
+result the reading is `(g /\ c) \/ (~g /\ unknown)`, since a Boolean
+`COND` is harvested through a definition that reads `$@`.
+`definite φ` and `sound_definite φ` are built-ins that Nut translates as
+φ in positive polarity with its guards, whatever the context: in the
+sound problem each holds only where φ holds in every extension of the
+model.  `definite` reads φ by the problem's mode, so the liberal problem
+keeps every model with a real witness; `sound_definite` reads it soundly
+in the liberal problem too, so no witness among the atoms is never taken
+for an empty predicate, and a scope too small to hold a witness gives
+`unknown`.  Preprocessing treats their arguments as neutral and rewrites
+them only to equivalent formulas.  They are never specialized, harvested
+or part of a definition cycle.  A model resting on an `unknown` branch
+never supports `NoCounterexample`.  A predicate
+that is provably empty takes no guard.  Isabelle's Nitpick leaves `Eps`
+unguarded and constrains it through the witness-conditional
+`Eps_psimp`; here no clause is sent and `$@` stays open.
 
 Kodkodi setup: Unix only, needs Java, `setsid` and `/bin/sleep`.  Set
 `HOL4_KODKODI` to an unpacked `kodkodi-1.5.7` component (from
@@ -190,6 +407,28 @@ prefers a configured native or external solver and falls back to SAT4J
 solvers, then SAT4J); JNI solvers are offered when their libraries exist
 under `jni/<platform>`, and Isabelle's `*_HOME` variables select external
 solvers.  No JVM is started at load or build time.
+
+`upd_max_file_size n` sets `mf.max_file_size`, the maximum size in MiB of
+each regular file Kodkodi or its solver writes (positive; default 1024).
+This includes temporary DIMACS CNFs and captured stdout/stderr. A
+50-problem batch can therefore use up to 50 GiB for CNFs alone; choose
+this limit together with `batch_size` for the available disk space. The
+limit is per file, not an aggregate disk quota. Each stdout/stderr read
+still stops at 16 MiB and reports truncation, retaining completed results
+from that prefix. Large CNFs do not consume the transcript read budget.
+
+The model finder talks to Kodkodi through a session (`Refute_Forl.submit`):
+one batch goes in, one event comes out per finished problem (`Sat`, `Unsat`),
+then `Ended` (the solver finished, was cut at the deadline, or failed, with
+its errors counted by message); `cancel` stops the solver and `close` removes
+its files.  The search uses each result as it arrives, stops and cancels on a
+model, and reports in `Unknown` the batches where problems that never
+finished starved the ones behind them.  A model that has arrived when the
+deadline fires is not reconstructed, since that would run past the deadline:
+`Unknown` counts it as "finished but unused".  With `upd_max_threads 0`
+(the default) the session starts one solver thread per problem of the
+batch, at most two per scope of `batch_size`, so that no scope waits
+behind others until the deadline; a positive value caps it.
 
 Module layout
 -------------
@@ -209,6 +448,8 @@ Module layout
   `Refute_EvalEnum`: shared enumerator compiler;
   `Refute_EvalRat`, `Refute_EvalReal`: built-in generators and compsets;
   `Refute_EvalFmap`: compset decision of ground finite-map equality.
+  `Refute_EvalFset`: finite-set chain rules and compset decision of
+  ground finite-set equality.
 * `Refute_QC`, `Refute_QC_Narrow`, `Refute_Narrow`: planning, execution,
   native narrowing.
 * `Refute_Cert`, `Refute_Cert_Narrow`, `Refute_Cert_Model`: certification.
