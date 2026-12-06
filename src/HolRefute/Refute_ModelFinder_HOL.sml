@@ -905,8 +905,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        binary_type num_type num_type), 0),
      (({Thy = "arithmetic", Name = "DIV"},
        binary_type num_type num_type), 0),
-     (* MOD has no nut primitive.  It must remain unfoldable rather than
-        entering the built-in table and becoming an untranslatable leaf. *)
+     (* MOD has no nut primitive: it unfolds through the refute_simp
+        clause num_mod_simp (refuteScript.sml). *)
      (({Thy = "integer", Name = "int_of_num"},
        fun_type (num_type, int_type)), 0),
      (({Thy = "integer", Name = "int_add"},
@@ -917,7 +917,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        binary_type int_type int_type), 0),
      (({Thy = "integer", Name = "int_div"},
        binary_type int_type int_type), 0),
-     (* As above, int_mod is deliberately unfolded in M3. *)
+     (* int_mod, int_quot and int_rem have ersatz rows (builtin_ersatz). *)
      (({Thy = "integer", Name = "int_neg"},
        fun_type (int_type, int_type)), 0)] @
     map (fn (key, ty, _) => ((key, binary_type ty Type.bool), 2))
@@ -6178,7 +6178,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      {original = {Thy = "finite_map", Name = "FAPPLY"},
       replacement = {Thy = "refute", Name = "fapply'"}},
      {original = {Thy = "finite_map", Name = "FDOM"},
-      replacement = {Thy = "refute", Name = "fdom'"}}]
+      replacement = {Thy = "refute", Name = "fdom'"}},
+     (* Specifications the sound problem cannot send; the ersatz bodies
+        agree with them at every nonzero divisor (refuteScript.sml). *)
+     {original = {Thy = "integer", Name = "int_mod"},
+      replacement = {Thy = "refute", Name = "int_mod'"}},
+     {original = {Thy = "integer", Name = "int_quot"},
+      replacement = {Thy = "refute", Name = "int_quot'"}},
+     {original = {Thy = "integer", Name = "int_rem"},
+      replacement = {Thy = "refute", Name = "int_rem'"}}]
 
   fun register_ersatz replacement =
     with_registration (fn () =>

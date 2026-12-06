@@ -165,6 +165,44 @@ Definition wfrec'_def:
     if WF R then wf_wfrec' R Fn x else unknown
 End
 
+(* int_mod, int_quot and int_rem are specifications over all of int, so
+   the sound problem cannot send them.  These agree with them wherever
+   they are specified and are unknown at a zero divisor. *)
+Definition int_mod'_def:
+  int_mod' (i : int) j = if j = 0 then unknown else i - i / j * j
+End
+
+Definition int_quot'_def:
+  int_quot' (i : int) j =
+    if j = 0 then unknown
+    else if 0 < j then
+      if 0 <= i then &(Num i DIV Num j) else -&(Num (-i) DIV Num j)
+    else if 0 <= i then -&(Num i DIV Num (-j))
+    else &(Num (-i) DIV Num (-j))
+End
+
+Definition int_rem'_def:
+  int_rem' (i : int) j = if j = 0 then unknown else i - int_quot' i j * j
+End
+
+Theorem int_mod'_agrees:
+  j <> 0 ==> int_mod' i j = int_mod i j
+Proof
+  simp [int_mod'_def, integerTheory.int_mod]
+QED
+
+Theorem int_quot'_agrees:
+  j <> 0 ==> int_quot' i j = int_quot i j
+Proof
+  simp [int_quot'_def, integerTheory.int_quot]
+QED
+
+Theorem int_rem'_agrees:
+  j <> 0 ==> int_rem' i j = int_rem i j
+Proof
+  simp [int_rem'_def, int_quot'_agrees, integerTheory.int_rem]
+QED
+
 (* Not a [refute_psimp] clause: each Hilbert choice is guarded where it
    occurs (README, "Hilbert choice"). *)
 Theorem Eps_psimp:
@@ -215,6 +253,20 @@ Theorem num_pre_simp[refute_simp]:
   PRE n = if n = 0 then 0 else n - 1
 Proof
   Cases_on `n` >> simp []
+QED
+
+(* MOD_def reaches OT_MOD, whose specification OT_DIVISION quantifies
+   over num and so is False in the sound problem; this reads MOD through
+   the built-in DIV instead. *)
+Theorem num_mod_simp[refute_simp]:
+  m MOD n = m - m DIV n * n
+Proof
+  Cases_on `n = 0`
+  >- simp [arithmeticTheory.MOD_def, arithmeticTheory.DIV_def]
+  >> `0 < n` by simp []
+  >> drule arithmeticTheory.DIVISION
+  >> disch_then (qspec_then `m` strip_assume_tac)
+  >> decide_tac
 QED
 
 Theorem list_length_simp[refute_simp]:

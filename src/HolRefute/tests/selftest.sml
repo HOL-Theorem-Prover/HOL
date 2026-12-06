@@ -5193,6 +5193,38 @@ in
          ``!p : (num, bool) path. first p = 0``])
 end
 
+(* MOD reached OT_DIVISION, a specification over num that the sound
+   problem cannot send, and int_mod, int_quot and int_rem are
+   specifications over int: without replay their false goals were only
+   liberal Potential.  At a zero divisor int_mod is unspecified, so neither
+   side of [int_mod 5 0 = 5] may be Genuine or NoCounterexample. *)
+local
+  val unreplayed = mf |> upd_timeout 20.0 |> upd_certify false
+  val replayed = mf |> upd_timeout 20.0
+  fun outcomes goal = [refute unreplayed goal, refute replayed goal]
+in
+  val _ = mf_test "MOD and the int divisions are Genuine without replay"
+    (fn () =>
+      List.all (genuine o refute unreplayed)
+        [``1 MOD 2 = 0``, ``MOD_2EXP 1 1 = 0``, ``BITS 0 0 1 = 0``,
+         ``BIT 0 1 = F``, ``int_mod 5 2 = 0``,
+         ``int_quot (int_neg 5) 2 = int_neg 3``,
+         ``int_rem (int_neg 1) 2 = 1``])
+
+  val _ = mf_test "MOD and the int divisions keep true goals from Genuine"
+    (fn () =>
+      List.all (List.all sound_and_solved o outcomes)
+        [``1 MOD 2 = 1``, ``n MOD 0 = n``, ``!n. n MOD 2 < 2``,
+         ``int_mod 5 2 = 1``, ``int_quot (int_neg 5) 2 = int_neg 2``,
+         ``int_rem (int_neg 5) 2 = int_neg 1``,
+         ``int_mod i 0 = int_mod i 0``,
+         ``!i j. j <> 0 ==> int_mod i j = i - i / j * j``] andalso
+      List.all (List.all (fn outcome =>
+                  sound_and_solved outcome andalso
+                  outcome =/= NoCounterexample) o outcomes)
+        [``int_mod 5 0 = 5``, ``int_mod 5 0 <> 5``])
+end
+
 (* A user clause set acts only if all its theorems' clauses are
    unconditional pattern equations; otherwise the definitions stand. *)
 local

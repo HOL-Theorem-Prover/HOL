@@ -371,9 +371,11 @@ state in the HOL context, which is not stored with the theory; the
 quotient metadata is harvested lazily on first demand;
 `harvest_registrations ()` sweeps the ancestry and the current theory
 once.  `refuteTheory` supplies ersatz definitions (`wf'`, `wfrec'`,
-`card'`, `sum'`, fmap rows, `safe_The`) for second-order or badly-unfolding
-constants; a value-position `unknown` in any harvested axiom vetoes
-`NoCounterexample` (`unknown_value`, `Refute_ModelFinder_Kodkod.sml`).
+`card'`, `sum'`, fmap rows, `int_mod'`, `int_quot'`, `int_rem'`,
+`safe_The`) for second-order or badly-unfolding constants, and
+`num_mod_simp` reads `MOD` through `DIV`; a value-position `unknown` in
+any harvested axiom vetoes `NoCounterexample` (`unknown_value`,
+`Refute_ModelFinder_Kodkod.sml`).
 Hilbert choice.  `$@` is an open constant
 with no clause.  It is specialized per fixed predicate, and the
 congruence axioms between its copies make them one choice function.
