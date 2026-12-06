@@ -3771,26 +3771,26 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   val builtin_codatatype_cache =
     Refute_Session.state "builtin_codatatypes" ([] : codatatype_info list)
 
-  (* The descriptor test goes first: [theory_is_available] walks the
-     whole ancestry, and almost every operator asked about is not here. *)
-  fun builtin_codatatype_for (operator as {Thy, ...} : type_operator) =
+  (* [theory_is_available] walks the whole ancestry, so it runs last:
+     only on a builtin operator the cache doesn't hold yet, inside
+     [builtin_codatatype_info].  An entry is cached only while its theory
+     is available. *)
+  fun builtin_codatatype_for (operator : type_operator) =
     case List.find (fn {Thy, Tyop, ...} =>
            same_type_operator {Thy = Thy, Tyop = Tyop} operator)
            builtin_codatatypes of
         NONE => NONE
       | SOME descriptor =>
-          if not (theory_is_available Thy) then NONE
-          else
-            case List.find (fn {tyop, ...} => same_type_operator tyop operator)
-                   (Refute_Session.read builtin_codatatype_cache) of
-                SOME info => SOME info
-              | NONE =>
-                  (case builtin_codatatype_info descriptor of
-                       NONE => NONE
-                     | SOME info =>
-                         (Refute_Session.update builtin_codatatype_cache
-                            (fn cache => info :: cache);
-                          SOME info))
+          case List.find (fn {tyop, ...} => same_type_operator tyop operator)
+                 (Refute_Session.read builtin_codatatype_cache) of
+              SOME info => SOME info
+            | NONE =>
+                (case builtin_codatatype_info descriptor of
+                     NONE => NONE
+                   | SOME info =>
+                       (Refute_Session.update builtin_codatatype_cache
+                          (fn cache => info :: cache);
+                        SOME info))
 
   val fmap_operator = {Thy = "finite_map", Tyop = "fmap"}
 
