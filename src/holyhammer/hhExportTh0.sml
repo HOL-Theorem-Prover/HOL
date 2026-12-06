@@ -1,6 +1,6 @@
 (* ========================================================================= *)
 (* FILE          : hhExportTh0.sml                                           *)
-(* DESCRIPTION   :                                                           *)
+(* DESCRIPTION   : Export of HOL4 theories to TPTP TH0                       *)
 (* AUTHOR        : (c) Thibault Gauthier, Czech Technical University         *)
 (* DATE          : 2018                                                      *)
 (* ========================================================================= *)
@@ -27,21 +27,20 @@ fun name_obj_mono cv =
   handle HOL_ERR _ => raise ERR "name_obj_mono" (term_to_string cv)
 
 (* -------------------------------------------------------------------------
-   TF0 types
+   TH0 types
    ------------------------------------------------------------------------- *)
 
 fun name_tyu_mono_and_o ty =
   if ty = bool then "$o" else name_tyu_mono ty
 
 fun name_ty_mono ty =
-  if is_vartype ty then raise ERR "name_ty_mono" "" else
-    let val {Args, Thy, Tyop} = dest_thy_type ty in
-      if Thy = "min" andalso Tyop = "fun" then
-        let val (ty1,ty2) = pair_of_list Args in
-          "(" ^ name_ty_mono ty1 ^ " > " ^ name_ty_mono ty2 ^ ")"
-        end
-      else name_tyu_mono_and_o ty
-    end
+  let val {Args, Thy, Tyop} = dest_thy_type ty in
+    if Thy = "min" andalso Tyop = "fun" then
+      let val (ty1,ty2) = pair_of_list Args in
+        "(" ^ name_ty_mono ty1 ^ " > " ^ name_ty_mono ty2 ^ ")"
+      end
+    else name_tyu_mono_and_o ty
+  end
 
 fun th0def_name_ttype oc th0name =
   osn oc (thfpar ^ th0name ^ ",type," ^ th0name ^ ":" ^ ttype ^ ").")
@@ -69,7 +68,7 @@ fun th0_ty_poly oc ty =
     end
 
 (* -------------------------------------------------------------------------
-   TF0 quantifier
+   TH0 quantifier
    ------------------------------------------------------------------------- *)
 
 fun th0_forall_tyvarl_tm oc tm =
@@ -85,10 +84,6 @@ fun th0_quantv_mono oc v =
   let val ty = type_of v in
     os oc (name_v v ^ ":"); os oc (name_ty_mono ty)
   end
-
-fun th0_quant_vl_mono oc s vl =
-  if null vl then () else
-  (os oc s; os oc "["; oiter oc ", " th0_quantv_mono vl; os oc "]: ")
 
 (* poly *)
 fun th0_quantv_poly oc v =
@@ -113,7 +108,7 @@ fun th0_quant_vl oc s vl =
   (os oc s; os oc "["; oiter oc ", " th0_quantv vl; os oc "]: ")
 
 (* -------------------------------------------------------------------------
-   TF0 term
+   TH0 term
    ------------------------------------------------------------------------- *)
 
 fun iname oc ty = os oc ("i_" ^ name_tyu_mono ty)
@@ -181,7 +176,7 @@ th0_term_poly TextIO.stdOut tm;
 *)
 
 (* -------------------------------------------------------------------------
-   TF0 formula
+   TH0 formula
    ------------------------------------------------------------------------- *)
 
 fun th0_pred oc tm =
@@ -296,7 +291,7 @@ fun th0def_ji_axiom oc ty =
    ji_axiom oc ty; osn oc ").")
 
 (* -------------------------------------------------------------------------
-   TF0 definitions
+   TH0 definitions
    ------------------------------------------------------------------------- *)
 
 (* Types *)
@@ -328,8 +323,6 @@ fun th0def_objnamed_mono oc (name,ty) =
 
 fun th0def_obj_mono oc tm =
   th0def_objnamed_mono oc (name_obj_mono tm, type_of tm)
-
-fun rw_conv conv tm = (rhs o concl o conv) tm
 
 fun th0def_thm role oc (thy,name) =
   let
@@ -436,15 +429,14 @@ fun th0def_arityeq oc (cv,a) =
    ------------------------------------------------------------------------- *)
 
 fun th0def_monoapp oc (app,a) =
-  if a <> 2 then raise ERR "th0def_monoapp" "" else
-    let
-      val th0name = escape "monoapp." ^ name_obj_mono app
-      val (tm,l) = apply_cva (app,a)
-      val (fv,xv) = pair_of_list l
-      val formula = list_mk_forall ([fv,xv], mk_eq (tm,mk_comb (fv,xv)))
-    in
-      os oc (thfpar ^ th0name ^ ",axiom,"); th0_formula oc formula; osn oc ")."
-    end
+  let
+    val th0name = escape "monoapp." ^ name_obj_mono app
+    val (tm,l) = apply_cva (app,a)
+    val (fv,xv) = pair_of_list l
+    val formula = list_mk_forall ([fv,xv], mk_eq (tm,mk_comb (fv,xv)))
+  in
+    os oc (thfpar ^ th0name ^ ",axiom,"); th0_formula oc formula; osn oc ")."
+  end
 
 (* -------------------------------------------------------------------------
    Export
@@ -514,14 +506,13 @@ fun prepare_tyopl_poly tyal =
 
 (* different from tf0 *)
 fun extract_ho_tyu ty =
-  if is_vartype ty then raise ERR "extract_ho_tyu" "" else
-    let val {Args, Thy, Tyop} = dest_thy_type ty in
-      if Thy = "min" andalso Tyop = "fun" then
-        let val (ty1,ty2) = pair_of_list Args in
-          extract_ho_tyu ty1 @ extract_ho_tyu ty2
-        end
-      else [ty]
-    end
+  let val {Args, Thy, Tyop} = dest_thy_type ty in
+    if Thy = "min" andalso Tyop = "fun" then
+      let val (ty1,ty2) = pair_of_list Args in
+        extract_ho_tyu ty1 @ extract_ho_tyu ty2
+      end
+    else [ty]
+  end
 
 fun fo_subterms tm =
   let val (oper,argl) = strip_comb tm in
