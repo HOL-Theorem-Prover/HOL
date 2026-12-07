@@ -123,14 +123,24 @@ Verdicts and trust
 * Why a sound problem's Genuine model is a real counterexample: two
   conditions on the translation.  (1) Every definite value the
   three-valued translation gives a term in a model, a truth value or an
-  atom, holds in every total extension of the model, whatever values its
-  unknowns are completed with.  `refute$definite`,
+  atom, holds in every total extension of the model in which each free
+  variable of the goal and each nullary skolem is false wherever an
+  argument has no atom, whatever values its other unknowns are completed
+  with.  `refute$definite`,
   `refute$sound_definite` and `is_unknown` are tests on the partial
   model, not HOL functions, and (1) is argued for the formulas they
   guard.  A quantifier, `FINITE`, `TC` or `O` over a type the scope
   represents in part ranges over values no atom shows, so it is definite
   only where the atoms settle it: a witness or a path found among them,
-  never its absence, and never `FINITE`.  (2) Some total extension gives
+  never its absence, and never `FINITE`.  A free variable or nullary
+  skolem has no real meaning: its values outside the atoms are the
+  counterexample's choice: false.
+  So over a concrete type three reads of one are exact in that extension
+  and definite: `TC` and `RTC` of it, a path's absence among the atoms;
+  `O` of two, a middle value's absence; `FINITE` of it, true.  Every
+  other definite value holds whatever the variable is outside the atoms.
+  A constant, lambda, bound variable or definition parameter keeps the
+  strict reading.  (2) Some total extension gives
   every constant and type its real meaning: each atom denotes a distinct
   real value of its type, and each sent constant's definite values are
   its real ones.  The sent axioms are asserted, never given a truth

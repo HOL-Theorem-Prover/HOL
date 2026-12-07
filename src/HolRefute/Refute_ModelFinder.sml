@@ -747,7 +747,7 @@ fun run_instance deadline started (config : Refute_Core.config)
         (nondef_ts, def_ts, need_ts, got_all_mono_user_axioms,
          no_poly_user_axioms, binarize) =
       MFP.preprocess_formulas_noting (preprocessing_pass progress deadline)
-        context [] negated
+        context negated
     (* a test's check of the result *)
     val _ = (!MFP.preprocess_check) fresh_context context negated preprocessed
     val _ = check_deadline deadline

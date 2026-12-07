@@ -61,10 +61,6 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           MFN.is_reserved_name name andalso not (is_schematic_var term)
       | NONE => false
 
-  fun is_user_free term =
-    Term.is_var term andalso
-    not (MFN.is_reserved_name (variable_name term))
-
   fun is_bound_or_value_var bound term =
     is_schematic_var term orelse Util.aconv_member term bound
 
@@ -1909,26 +1905,6 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         pass1 original triples) groups)
     end
 
-  fun defined_free_by_assumption term =
-    if boolSyntax.is_eq term then
-      let val (left, right) = boolSyntax.dest_eq term
-      in
-        if is_user_free left andalso
-           not (Term.free_in left right) then SOME left
-        else NONE
-      end
-    else
-      NONE
-
-  fun assumption_exclusively_defines_free assumptions term =
-    case defined_free_by_assumption term of
-        NONE => false
-      | SOME variable =>
-          length (List.filter (fn assumption =>
-            case defined_free_by_assumption assumption of
-                SOME other => Term.aconv variable other
-              | NONE => false) assumptions) = 1
-
   fun is_trivial_equation term =
     case Lib.total boolSyntax.dest_eq term of
         SOME (left, right) => Term.aconv left right
@@ -1936,18 +1912,10 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
 
   fun axioms_for_term
         (context as {user_axioms, evals, nondefs, nondef_table, ...}
-          : context) assumptions negated =
+          : context) negated =
     let
-      val (def_assumptions, nondef_assumptions) =
-        List.partition
-          (assumption_exclusively_defines_free assumptions) assumptions
-      val def_assumption_table = map (fn assumption =>
-        (valOf (defined_free_by_assumption assumption), assumption))
-        def_assumptions
       val mono_nondefs = List.filter (not o MFH.is_poly_term) nondefs
       val poly_nondefs = List.filter MFH.is_poly_term nondefs
-      fun lookup_def variable =
-        AList.lookup (Lib.uncurry Term.aconv) def_assumption_table variable
       (* Term.compare is alpha-invariant (src/0/Term.sml: the Abs case
          compares binder types and de Bruijn bodies only), so these HOLsets
          decide exactly what the old linear Term.aconv scans decided.  The
@@ -2116,22 +2084,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
               end
           end
         else if Term.is_var term then
-          let
-            val with_definition =
-              if Util.aconv_member term bound orelse
-                 is_generated_const term orelse
-                 HOLset.member (seen, term) then
-                accumulator
-              else
-                (case lookup_def term of
-                     SOME axiom => add_axiom true depth axiom
-                       (HOLset.add (seen, term), definitions, def_set,
-                        nondefinitions, nondef_set)
-                   | NONE => accumulator)
-          in
-            add_axioms_for_type depth (Term.type_of term)
-              with_definition
-          end
+          add_axioms_for_type depth (Term.type_of term) accumulator
         else if Term.is_comb term then
           let
             val (function, argument) = Term.dest_comb term
@@ -2155,12 +2108,9 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       val eval_axioms = map eval_axiom (Lib.enumerate 0 evals)
       val initial = add_axioms_for_term 1 [] negated
         (no_terms, [], no_terms, [], no_terms)
-      val with_assumptions = List.foldr
-        (fn (axiom, result) => add_axiom false 1 axiom result)
-        initial nondef_assumptions
       val with_evals = List.foldr
         (fn (axiom, result) => add_axiom true 1 axiom result)
-        with_assumptions eval_axioms
+        initial eval_axioms
       val (final_seen, clauses, _, selected_nondefs, _) =
         if user_axioms = SOME true then
           (List.app MFH.use_fact mono_nondefs;
@@ -2818,7 +2768,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
   fun preprocess_formulas_noting (note : string -> unit)
         (context as
           {binary_ints, destroy_constrs, needs, ...} : context)
-        assumptions negated =
+        negated =
     let
       (* a pass reports to [note] *)
       fun pass text = (note text; !pass_observer text)
@@ -2846,7 +2796,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       val _ = pass "collecting axioms"
       val (nondefinitions, definitions, got_all_mono_user_axioms,
            no_poly_user_axioms) =
-        axioms_for_term context assumptions prepared
+        axioms_for_term context prepared
       val _ = pass ("choosing binary integers over " ^
         Int.toString (length nondefinitions) ^ " axioms and " ^
         Int.toString (length definitions) ^ " definitions")
@@ -2943,6 +2893,6 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
     end
 
   (* the unnoted form *)
-  fun preprocess_formulas context assumptions negated =
-    preprocess_formulas_noting (fn _ => ()) context assumptions negated
+  fun preprocess_formulas context negated =
+    preprocess_formulas_noting (fn _ => ()) context negated
 end

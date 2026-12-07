@@ -1824,6 +1824,17 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
          atoms may exist.  The liberal problem reads the atoms alone. *)
       fun open_carrier ty =
         not unsound andalso not (MFS.is_complete_type scope true ty)
+      (* A free variable of the goal, or a nullary skolem, has no real
+         meaning: the counterexample picks it false wherever an argument
+         has no atom.  A read exact in that extension is definite. *)
+      fun chosen_outside ty nut =
+        MFS.is_concrete_type scope true ty andalso
+        not (MFR.is_opt_rep (rep_of nut)) andalso
+        (case nut of
+             FreeName _ => true
+           | ConstName (name, _, _) =>
+               String.isPrefix (MFN.skolem_prefix ^ "0@") name
+           | _ => false)
       fun unknown_boolean constant ty polarity =
         let val effective_polarity =
           if unsound then Util.flip_polarity polarity else polarity
@@ -2102,7 +2113,10 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                completely. *)
             | Op1 (Finite, ty, _, first) =>
                 if MFS.is_complete_type scope true
-                     (domain_type (type_of first)) then
+                     (domain_type (type_of first)) orelse
+                   not unsound andalso
+                   chosen_outside (domain_type (type_of first)) (sub first)
+                then
                   aux table polarity (Cst (True, ty, MFR.Any))
                 else if not unsound then unknown_boolean Unknown ty polarity
                 else
@@ -2126,9 +2140,12 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
             | Op1 (operator, ty, _, first) =>
                 let
                   val first' = sub first
+                  fun open_closure carrier =
+                    open_carrier carrier andalso
+                    not (chosen_outside carrier first')
                   val optional = MFR.is_opt_rep (rep_of first') orelse
                     (operator = Closure andalso
-                     open_carrier (#1 (MFR.binary_rel_types (type_of first))))
+                     open_closure (#1 (MFR.binary_rel_types (type_of first))))
                   val representation =
                     if optional then MFR.best_opt_set_rep_for_type scope ty
                     else MFR.best_non_opt_set_rep_for_type scope ty
@@ -2343,10 +2360,13 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                     val first' = sub binder
                     val second' = sub body
                     val base = MFR.best_non_opt_set_rep_for_type scope ty
+                    fun open_composition middle =
+                      open_carrier middle andalso
+                      not (List.all (chosen_outside middle) [first', second'])
                     val optional = List.exists
                       (MFR.is_opt_rep o rep_of) [first', second'] orelse
                       (operator = Composition andalso
-                       open_carrier
+                       open_composition
                          (#2 (MFR.binary_rel_types (type_of binder))))
                     val representation =
                       if optional then MFR.opt_rep ofs ty base else base

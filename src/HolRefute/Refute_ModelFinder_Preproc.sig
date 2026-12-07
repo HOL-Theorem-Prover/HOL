@@ -20,7 +20,7 @@ signature Refute_ModelFinder_Preproc = sig
      term list * term list * term list * bool * bool * bool -> unit) ref
 
   val preprocess_formulas :
-    context -> term list -> term ->
+    context -> term ->
     term list * term list * term list * bool * bool * bool
 
   (* The same, reporting each pass, and each
@@ -28,6 +28,6 @@ signature Refute_ModelFinder_Preproc = sig
      the observer of a test sees the text after it. *)
   val pass_observer : (string -> unit) ref
   val preprocess_formulas_noting :
-    (string -> unit) -> context -> term list -> term ->
+    (string -> unit) -> context -> term ->
     term list * term list * term list * bool * bool * bool
 end

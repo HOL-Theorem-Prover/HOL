@@ -457,7 +457,7 @@ val _ = Refute_ModelFinder_Preproc.preprocess_check :=
       val _ = #lookups reference := refuteLookupReference.scanning reference
       val expected =
         SOME (Refute_ModelFinder_Preproc.preprocess_formulas
-                reference [] negated)
+                reference negated)
         handle Interrupt => raise Interrupt | _ => NONE
       fun same_terms (left, right) =
         ListPair.allEq (fn (l, r) => Term.aconv l r) (left, right)
@@ -5676,6 +5676,29 @@ in
          ``~TC (\x y : num. x = 0 /\ y = 1 \/ x = 1 /\ y = 2) 0 2``,
          ``~((\x y : num. x = 1 /\ y = 2) O (\x y : num. x = 0 /\ y = 1))
              0 2``])
+  (* A free relation or set is the counterexample's to choose: false
+     wherever an argument has no atom, so a path, middle value or element
+     outside the atoms doesn't exist. *)
+  val _ = mf_test "TC, O and FINITE over a free variable are definite"
+    (fn () =>
+      List.all (List.all genuine o outcomes)
+        [``RTC (r : num -> num -> bool) x y``,
+         ``TC (r : num -> num -> bool) x y``,
+         ``(r1 O (r2 : num -> num -> bool)) x y``,
+         ``~FINITE (s : num set)``])
+  val _ = TotalDefn.Define `zz_tc q (x : num) y = TC q x y`
+  (* A parameter, a lambda or an applied skolem is no free choice; 6 has
+     no atom at cards up to 6. *)
+  val _ = mf_test "TC through a parameter or a fixed relation is not definite"
+    (fn () =>
+      List.all (List.all (fn outcome => never_genuine outcome andalso
+                            (solver_ran outcome orelse liberal outcome)) o
+                outcomes)
+        [``(r : num -> num -> bool) 0 6 /\ r 6 1 ==> TC r 0 1``,
+         ``zz_tc (\x y. x = 0 /\ 5 < y \/ 5 < x /\ y = 1) 0 1``,
+         ``?k : num. !r : num -> num -> bool.
+             (!x y. r x y = (x = k /\ 5 < y \/ 5 < x /\ y = k + 1)) ==>
+             TC r k (k + 1)``])
   (* A finite map's atom is a function on the represented keys, and any
      such function is a finite map's restriction: no FINITE is read. *)
   val _ = mf_test "a finite map over a partial key type is definite"
@@ -5822,7 +5845,7 @@ in
                 (Refute_ModelFinder_HOL.const_key ``zz_neg_premise``,
                  [premised]) (!table)
               val (nondefs, defs, _, _, _, _) =
-                Refute_ModelFinder_Preproc.preprocess_formulas context []
+                Refute_ModelFinder_Preproc.preprocess_formulas context
                   negated
             in
               result := SOME (nondefs, defs)
@@ -10531,7 +10554,7 @@ val _ = test "preprocessing enumerates no registry per occurrence" (fn () =>
   let
     val context = fresh_context ()
     val start = scans context
-    val _ = MFP.preprocess_formulas context []
+    val _ = MFP.preprocess_formulas context
       (boolSyntax.mk_neg (occurrences 20 template))
   in
     scans context = start
