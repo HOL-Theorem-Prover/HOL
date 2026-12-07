@@ -6784,10 +6784,12 @@ in
     List.concat (map (fn goal => [(mf_short, goal), (unreplayed, goal)]) goals)
   (* The scopes where the tautology came back Genuine. *)
   val taut_scopes = upd_card [(NONE, [3, 4])]
+  (* A liberal model could end a search before the sound problems ran. *)
   val _ = mf_test
     "a congruence between copies with no assignment is never Genuine"
     (fn () =>
-      List.all (fn (config, goal) => sound_and_solved (refute config goal))
+      List.all (fn (config, goal) =>
+          sound_and_solved (refute (upd_genuine_only true config) goal))
         ((taut_scopes mf_short, taut) :: (taut_scopes unreplayed, taut) ::
          with_and_without_replay
            [``(HD (MAP ($@) [\f : bool -> bool -> bool. f T T \/ f T F]) =
