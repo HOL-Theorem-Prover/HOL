@@ -2181,7 +2181,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           val arity = List.foldl Int.max 0
             (List.mapPartial (Lib.total MFA.clause_arity) members)
           val matched = map (fn clause =>
-            (clause, MFA.clause_of context is_schematic_var arity clause)) members
+            (clause, MFA.clause_of context is_schematic_var arity clause))
+            members
         in
           {head = head, arity = arity,
            clauses = List.mapPartial #2 matched,

@@ -1280,7 +1280,8 @@ fun run_instance deadline started (config : Refute_Core.config)
                        raises [discarded_sound_model] on each of its own
                        rejection paths. *)
                     val _ = check_deadline deadline
-                    val underdetermined = not (null (underdetermined_reasons context))
+                    val underdetermined =
+                      not (null (underdetermined_reasons context))
                     val (results, spent_potential) =
                       case reconstruct problem bounds of
                           NONE => ([], 0)

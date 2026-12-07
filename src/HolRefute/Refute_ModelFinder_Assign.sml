@@ -355,7 +355,8 @@ struct
                   let
                     val allowed = allowed_premises @ guards
                     val callee_predicate = predicate_of callee
-                    fun hypothesis_follows (bound, hyp_guards, (hyp_head, hyp_arguments)) =
+                    fun hypothesis_follows
+                          (bound, hyp_guards, (hyp_head, hyp_arguments)) =
                       aconv hyp_head callee_predicate andalso
                       let
                         val fresh = List.foldl (fn (variable, made) =>

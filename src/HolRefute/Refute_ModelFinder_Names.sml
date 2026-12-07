@@ -385,7 +385,8 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
                 let val {Thy, Name, ...} = Term.dest_thy_const candidate
                 in
                   Thy = "refute" andalso
-                  Lib.mem Name ["is_unknown", "definite", "sound_definite", "assign"]
+                  Lib.mem Name
+                    ["is_unknown", "definite", "sound_definite", "assign"]
                 end)) term
 
   fun marker_name term =
