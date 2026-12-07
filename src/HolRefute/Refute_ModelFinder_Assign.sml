@@ -262,6 +262,35 @@ struct
           (successors index)) graph indices)
     end
 
+  (* The edges of one simple cycle among nodes [0, count). *)
+  fun cycle_of edges count =
+    let
+      fun successors node =
+        List.mapPartial (fn (from, to) =>
+          if from = node then SOME to else NONE) edges
+      fun walk component path node =
+        if Lib.mem node path then
+          let
+            val cycle = rev (List.take (path,
+              Lib.index (fn other => other = node) path + 1))
+          in
+            ListPair.zip (cycle, tl cycle @ [node])
+          end
+        else
+          walk component (node :: path)
+            (valOf (List.find (fn next => Lib.mem next component)
+                      (successors node)))
+    in
+      case List.find (op =) edges of
+          SOME edge => SOME [edge]
+        | NONE =>
+            case List.find (fn component => length component > 1)
+                   (components successors count) of
+                SOME (component as first :: _) =>
+                  SOME (walk component [] first)
+              | _ => NONE
+    end
+
   fun follows theorem keys (members : (term * clause list) list) =
     let
       val ordered = map (fn key =>
@@ -637,37 +666,11 @@ struct
             in
               if size kept = size choice then choice else classify kept
             end
-          (* The edges of one simple cycle of flat calls. *)
           fun flat_cycle choice =
-            let
-              val edges =
-                map (fn {caller, callee, ...} : call => (caller, callee))
-                (List.filter (is_flat choice) calls)
-              fun successors member =
-                List.mapPartial (fn (from, to) =>
-                  if from = member then SOME to else NONE) edges
-              fun walk component path member =
-                if Lib.mem member path then
-                  let
-                    val cycle = rev (List.take (path,
-                      Lib.index (fn other => other = member) path + 1))
-                  in
-                    ListPair.zip (cycle, tl cycle @ [member])
-                  end
-                else
-                  walk component (member :: path)
-                    (valOf (List.find (fn next => Lib.mem next component)
-                              (successors member)))
-            in
-              case List.find (op =) edges of
-                  SOME edge => SOME [edge]
-                | NONE =>
-                    case List.find (fn component => length component > 1)
-                           (components successors (length members)) of
-                        SOME (component as first :: _) =>
-                          SOME (walk component [] first)
-                      | _ => NONE
-            end
+            cycle_of
+              (map (fn {caller, callee, ...} : call => (caller, callee))
+                 (List.filter (is_flat choice) calls))
+              (length members)
           (* A choice without a flat cycle must make every flat call of
              some edge of the cycle strict, which keeps only the columns
              where each passes a proper chain. *)
@@ -700,6 +703,82 @@ struct
           search (Vector.fromList (map #columns assigned))
         end
         handle Unusable => false
+      (* Branch 4: each member's value at its parameters has a codatatype
+         type T with the finder's own description. Members occur only in
+         right sides, as calls with all their parameters and member-free
+         arguments. Each branch of a right side, through [if]s with
+         member-free conditions, is member-free, a call, or a constructor
+         of T whose fields are, through constructors of T, member-free or
+         calls. The calls that are a whole branch are acyclic. *)
+      fun corecursive members =
+        let
+          fun arity index =
+            case Vector.sub (nodes, index) of
+                {key = Item _, clauses = {proper, ...} :: _,
+                 properties = [], ...} => length proper
+              | _ => raise Unusable
+          fun free term = null (member_calls members term)
+          fun call term =
+            let val (function, arguments) = strip_comb term
+            in
+              case member_of members function of
+                  SOME callee =>
+                    if length arguments = arity callee andalso
+                       List.all free arguments
+                    then SOME callee else NONE
+                | NONE => NONE
+            end
+          fun constructed constructors ty term =
+            let val (function, arguments) = strip_comb term
+            in
+              type_of term = ty andalso
+              List.exists (same_const function) constructors andalso
+              List.all (fn field =>
+                  free field orelse Option.isSome (call field) orelse
+                  constructed constructors ty field) arguments
+            end
+          (* The callees of the calls that are a whole branch. *)
+          fun branch constructors ty term =
+            if free term then []
+            else
+              case call term of
+                  SOME callee => [callee]
+                | NONE =>
+                    case total dest_cond term of
+                        SOME (condition, left, right) =>
+                          if free condition
+                          then branch constructors ty left @
+                               branch constructors ty right
+                          else raise Unusable
+                      | NONE =>
+                          if constructed constructors ty term then []
+                          else raise Unusable
+          fun position member = Lib.index (fn other => other = member) members
+          fun edges index =
+            let
+              val {clauses, ...} = Vector.sub (nodes, index)
+              val {head, ...} = hd clauses
+              val ty =
+                type_of (list_mk_comb (head, parameters head (arity index)))
+              val constructors =
+                case MFH.builtin_codatatype_constructors ty of
+                    SOME constructors => constructors
+                  | NONE => raise Unusable
+            in
+              List.concat (map (fn {condition, right, source, ...} : clause =>
+                if free condition andalso
+                   List.all free (#4 (split_clause source))
+                then
+                  map (fn callee => (position index, position callee))
+                    (branch constructors ty right)
+                else raise Unusable) clauses)
+            end
+        in
+          not (Option.isSome
+            (cycle_of (List.concat (map edges members)) (length members)))
+        end
+        handle Unusable => false
+             | HOL_ERR _ => false
       fun fixpoint member_nodes =
         List.all (fn {key = Predicate _, ...} => true | _ => false)
           member_nodes
@@ -754,13 +833,11 @@ struct
           else if not self_edge then SOME (heads, true)
           else if descends members then SOME (heads, true)
           else
-            case induction_members () handle HOL_ERR _ => NONE of
-                NONE => SOME (heads, false)
-              | SOME group =>
-                  (case induction group of
-                       Evidence => SOME (heads, true)
-                     | Schematic => SOME (heads, false)
-                     | NoEvidence => SOME (heads, false))
+            SOME (heads,
+                  (case induction_members () handle HOL_ERR _ => NONE of
+                       SOME group => induction group = Evidence
+                     | NONE => false) orelse
+                  corecursive members)
         end
       val decided =
         List.mapPartial decide

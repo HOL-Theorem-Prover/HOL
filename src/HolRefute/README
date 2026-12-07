@@ -112,8 +112,26 @@ Verdicts and trust
   follow a registered induction theorem (`DefnBase.lookup_indn`) call by
   call, unless the theorem has free variables (a schematic definition), is
   not proved by the kernel alone, or does not conclude each predicate at
-  all its arguments; or a component of inductive predicates only, which
-  are sent as fixpoints.  Structural descent is evidence because the
+  all its arguments; a component of inductive predicates only, which
+  are sent as fixpoints; or guarded corecursion, tried last.  Guarded
+  corecursion: every member is an assignment whose value at its
+  parameters has a type T whose active codatatype description is the
+  finder's own (the built-in case constant and constructor set), members
+  possibly with different T, and only T's constructors count; a member
+  occurs in a member's clauses only in a right side, as a call with all
+  its assignment's parameters, none of which contains a member; each right
+  side, read through `if` whose conditions contain no member, is in every
+  branch a term without members, a call, or a constructor of its T whose
+  arguments are, through constructors of T only, terms without members or
+  calls; and the calls that are a whole branch form no cycle among the
+  members.  Guarded corecursion is evidence because every value the
+  assignment defines is the constant's value at those arguments: the pairs
+  of a defined value and the real constant's value at the same arguments,
+  closed under constructors, are a bisimulation.  Not covered: a member
+  partly applied in a function field (`itree_unfold` with `Vis`), a bare
+  self-call that ends only through a measure (`LFLATTEN`, `LFILTER`), a
+  member passed to an unspecialized corecursive function, and a codatatype
+  the caller described.  Structural descent is evidence because the
   largest constructor depth among a member's chosen arguments drops on a
   strict call and doesn't grow on a flat one.  The chosen sets are
   searched from the largest one whose every call passes such parts,
@@ -123,7 +141,11 @@ Verdicts and trust
   by hand as a datatype whose constructors are not free and inductive is
   trusted like an axiom; a registered induction theorem is taken to
   describe a well-founded relation that contains the definition's calls,
-  and one registered by hand is trusted like an axiom.  A component
+  and one registered by hand is trusted like an axiom; the built-in
+  codatatypes under their built-in descriptions, at any type arguments and
+  taken together, have the coinduction principle for equality that the
+  encoding's bisimulation axioms already state, in which every constructor
+  field of such a type is a recursive position.  A component
   without evidence (any cycle through a `wf_wfrec'` copy among them)
   leaves its constants underdetermined: its models are Potential, which
   kernel replay may still promote.

@@ -98,8 +98,8 @@ val lookup_term_postprocessor =
 
 local
   open sortingTheory realTheory ratTheory lbtreeTheory pathTheory
-       llistTheory finite_mapTheory alistTheory finite_setTheory
-       refuteHarvestTypeTheory refuteHarvestAbsTheory wordsLib stringLib
+       llistTheory ltreeTheory itreeTauTheory finite_mapTheory alistTheory
+       finite_setTheory refuteHarvestTypeTheory refuteHarvestAbsTheory wordsLib stringLib
 in end
 
 (* [hol run] starts with no current theory; [no_theory] keeps that
@@ -5299,6 +5299,21 @@ local
   val znd_def = TotalDefn.Define `zz_mc_nd (x : num list) (l : num list) = 0n`
   val zp_def = TotalDefn.Define `zz_mc_p (x : num list) (y : num list) = 0n`
   val zq_def = TotalDefn.Define `zz_mc_q (x : num list) (y : num list) = 0n`
+  val zspin_def = TotalDefn.Define
+    `zz_co_spin = itreeTau$itree_unfold (\u : unit. itreeTau$Tau' u) ()
+                  : (num, num, num) itreeTau$itree`
+  val zspin = prove (``zz_co_spin = itreeTau$Tau zz_co_spin``,
+    rw [zspin_def] >>
+    CONV_TAC (LAND_CONV (ONCE_REWRITE_CONV [itreeTauTheory.itree_unfold])) >>
+    simp [])
+  val zcs_def = TotalDefn.Define `zz_co_s (x : num) = LNIL : num llist`
+  val zcg_co_def = TotalDefn.Define `zz_co_g (x : num) = LNIL : num llist`
+  val zcd_def = TotalDefn.Define `zz_co_d (x : num) = LCONS x LNIL`
+  val zcc_def = TotalDefn.Define `zz_co_c (x : num) = LNIL : num llist`
+  val _ = TotalDefn.Define `zz_co_t (b : num) = Lf : num lbtree`
+  val zcC_def = TotalDefn.Define `zz_co_C (t : 'a lbtree) = t`
+  val _ = TotalDefn.Define
+    `zz_co_case (t : 'a lbtree) (f : 'a lbtree -> 'b) = f t`
   val _ = TotalDefn.Define
     `(zz_as_even 0 = T) /\ (zz_as_even (SUC n) = zz_as_odd n) /\
      (zz_as_odd 0 = F) /\ (zz_as_odd (SUC n) = zz_as_even n)`
@@ -5588,6 +5603,90 @@ in
          ([prove (``!x y. zz_mc_p x y = zz_mc_q y x``, simp [zp_def, zq_def]),
            prove (``!x y. zz_mc_q x y = zz_mc_p y x``, simp [zp_def, zq_def])],
           ``zz_mc_p [] [] = 0``)])
+  (* Each false goal's counterexample is a finite or cyclic value a small
+     scope holds, Genuine without replay only through the evidence;
+     [zz_co_spin] is an assignment with no parameters. *)
+  val _ = mf_test "guarded corecursion has evidence"
+    (fn () =>
+      List.all (fn (config, (simps, false_goal, true_goal)) =>
+          let
+            val falsity = under simps (fn () => refute config false_goal)
+            val truth = under simps (fn () => refute config true_goal)
+          in
+            cex_where is_genuine falsity andalso
+            never_genuine truth andalso solver_ran truth
+          end)
+        (List.concat (map (fn config => map (pair config)
+           [([], ``LUNFOLD (\n. if n = 0 then NONE else SOME (n - 1, n)) 1 =
+                   LNIL``,
+             ``LUNFOLD (\n. if n = 0 then NONE else SOME (n - 1, n)) 0 =
+               LNIL``),
+            ([], ``(xs = LCONS (a : num) xs /\ ys = LUNFOLD (\x. SOME (a, x)) b)
+                   ==> xs = ys``,
+             ``(xs = LCONS (a : num) xs /\ ys = LUNFOLD (\x. SOME (a, x)) a)
+               ==> xs = ys``),
+            ([], ``LMAP SUC (l : num llist) = l``, ``LMAP I (l : num llist) = l``),
+            ([], ``LAPPEND (LCONS (1 : num) LNIL) l = l``,
+             ``LAPPEND LNIL (l : num llist) = l``),
+            ([], ``LZIP (l1 : num llist, l2 : num llist) = LNIL``,
+             ``LZIP (LNIL, l : num llist) = LNIL``),
+            ([], ``LGENLIST (\n : num. n) (SOME 1) = LNIL``,
+             ``LGENLIST (\n : num. n) (SOME 0) = LNIL``),
+            ([], ``ltree$ltree_map SUC (t : num ltree$ltree) = t``,
+             ``ltree$ltree_map I (t : num ltree$ltree) = t``),
+            ([zspin], ``zz_co_spin = itreeTau$Ret 0``,
+             ``zz_co_spin <> itreeTau$Ret 0``)] @
+           [(config |> upd_card [(NONE, [1, 2, 3])] |> upd_timeout 30.0,
+             ([], ``LREPEAT ([] : num list) = LCONS 0 LNIL``,
+              ``LREPEAT ([] : num list) = LNIL``))])
+           [unreplayed, replayed])) andalso
+      (* fromSeq's counterexample needs [f o SUC = f], which no scope
+         decides, so its evidence is read directly. *)
+      has_evidence [[concl (GEN_ALL llistTheory.fromSeq_LCONS)]])
+  (* Clause sets with more than one solution, each of whose true goals a
+     wrong solution refutes: a cycle of whole-branch calls, a call under a
+     destructor, a member in a condition.  Preprocessing drops the trivial
+     [zz_co_s x = zz_co_s x], so it is read directly. *)
+  val _ = mf_test "unguarded corecursion is no evidence"
+    (fn () =>
+      not (has_evidence [[``!x. zz_co_s x = zz_co_s x``]]) andalso
+      not (has_evidence [[``!x. zz_co_s x = zz_co_g x``],
+                         [``!x. zz_co_g x = zz_co_s x``]]) andalso
+      List.all (fn (config, (simps, goal)) =>
+          let val outcome = under simps (fn () => refute config goal)
+          in never_genuine outcome andalso solver_ran outcome end)
+        (List.concat (map (fn config => map (pair config)
+           [([prove (``!x. zz_co_s x = zz_co_g x``,
+                     simp [zcs_def, zcg_co_def]),
+              prove (``!x. zz_co_g x = zz_co_s x``,
+                     simp [zcs_def, zcg_co_def])],
+             ``zz_co_s 0 = LNIL``),
+            ([prove (``!x. zz_co_d x = LCONS x (THE (LTL (zz_co_d x)))``,
+                     simp [zcd_def])], ``zz_co_d 0 = LCONS 0 LNIL``),
+            ([prove (``!x. zz_co_c x =
+                           if zz_co_c x = LNIL then LNIL else LCONS x LNIL``,
+                     simp [zcc_def])], ``zz_co_c 0 = LNIL``)])
+           [unreplayed, replayed])))
+  (* [zz_co_C t = t] makes [lbtree] cyclic with one constructor, as a
+     caller's description with a witness: under it, a call guarded by
+     [zz_co_C], or by [Nd], which is no longer a constructor, fixes
+     nothing. *)
+  val _ = mf_test "guarded corecursion counts only the finder's own description"
+    (fn () =>
+      let
+        val cyclic = [``!b. zz_co_t b = Nd b (zz_co_t b) Lf``]
+        val outside = [``!b. zz_co_t b = zz_co_C (zz_co_t b)``]
+      in
+        has_evidence [cyclic] andalso not (has_evidence [outside]) andalso
+        registration_context (fn () =>
+          (register_codatatype
+             {tyop = {Thy = "lbtree", Tyop = "lbtree"},
+              case_const = ``zz_co_case``, constructors = [``zz_co_C``],
+              witness = SOME (prove (``?t : 'a lbtree. t = zz_co_C t``,
+                                     simp [zcC_def]))};
+           not (has_evidence [cyclic]) andalso
+           not (has_evidence [outside])))
+      end)
   val _ = mf_test "cycles that do not descend leave true goals short of Genuine"
     (fn () =>
       let
@@ -9639,11 +9738,9 @@ val _ = mf_group "Manual_Nits" (cards ten) [
    manual_num 4, V ExpectGenuine, CNone),
   ("llist cyclic", ``(xs : num llist) <> llist$LCONS a xs``, I,
    V ExpectGenuine, CNone),
-  (* True: both sides are the constant stream of [a].  LUNFOLD's
-     corecursive equation is not a definition, so the model is Potential. *)
   ("llist iterates",
    ``(xs = llist$LCONS (a : num) xs /\ ys = zoo_manual_iterates (\b. a) b) ==>
-     xs = ys``, I, V ExpectPotential, CNone),
+     xs = ys``, I, V ExpectGenuine, CNone),
   ("bisim disabled", bisim_goal, upd_bisim_depth [~1] o upd_show_types true,
    V ExpectQuasiGenuine, CAny),
   ("bisim checked", bisim_goal, cards [1, 2, 3, 4, 5], V ExpectUnknown, CAny),

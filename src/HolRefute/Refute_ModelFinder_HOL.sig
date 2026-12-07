@@ -254,6 +254,7 @@ signature Refute_ModelFinder_HOL = sig
   val boxes_anything : mf_context -> bool
   val box_type : mf_context -> box_position -> hol_type -> hol_type
   val is_codatatype : hol_type -> bool
+  val builtin_codatatype_constructors : hol_type -> term list option
   val is_quot_type : hol_type -> bool
   val typedef_for_type : hol_type -> typedef_info option
   val is_typedef : hol_type -> bool
