@@ -277,11 +277,7 @@ Proof
   >> decide_tac
 QED
 
-Theorem list_length_simp[refute_simp]:
-  LENGTH [] = 0 /\ LENGTH (h::t) = SUC (LENGTH t)
-Proof
-  simp []
-QED
+Theorem list_length_simp[refute_simp] = listTheory.LENGTH
 
 Theorem list_take_simp[refute_simp]:
   TAKE 0 xs = [] /\ TAKE (SUC n) [] = [] /\

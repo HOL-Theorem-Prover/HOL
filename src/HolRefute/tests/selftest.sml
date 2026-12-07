@@ -5696,6 +5696,7 @@ in
     (fn () =>
       List.all (List.all sound_and_solved o sound_outcomes)
         [``~zz_isfin 0``, ``(if FINITE {n : num | T} then 1 else 0) = 0n``,
+         ``~FINITE {f : num -> bool | f 0}``,
          ``TC (\x y : num. x = 0 /\ 5 < y \/ 5 < x /\ y = 1) 0 1``,
          ``((\x y : num. 5 < x /\ y = 1) O (\x y : num. x = 0 /\ 5 < y))
              0 1``,
@@ -5707,7 +5708,7 @@ in
   val _ = mf_test
     "FINITE, TC and O are definite over a complete type or a found path"
     (fn () =>
-      List.all (genuine o refute unreplayed)
+      List.all (List.all genuine o outcomes)
         [``(if FINITE (s : 'a set) then 1 else 0) = 0n``,
          ``TC (r : 'a -> 'a -> bool) x y``,
          ``(r1 O (r2 : 'a -> 'a -> bool)) x y``,

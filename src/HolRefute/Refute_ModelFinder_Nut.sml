@@ -2125,11 +2125,11 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
             | Op1 (SoundDefinite, ty, _, first) =>
                 Op1 (SoundDefinite, ty, MFR.Formula Util.Neut,
                   choose_reps_with NONE scope false table first)
-            (* FINITE ranges over every value of the element type, which
-               the atoms show only when the scope represents it
-               completely. *)
+            (* FINITE is true of every set over a type with finitely
+               many values: one whose atoms each stand for one value and
+               show every value. *)
             | Op1 (Finite, ty, _, first) =>
-                if MFS.is_complete_type scope true
+                if MFS.is_exact_type scope true
                      (domain_type (type_of first)) orelse
                    not unsound andalso
                    chosen_outside (domain_type (type_of first)) (sub first)
