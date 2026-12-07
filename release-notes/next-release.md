@@ -21,6 +21,9 @@ Contents
 New features
 ------------
 
+-   `sptree$size_upto t k` counts entries in a sparse tree up to a cutoff.
+    It returns the exact size if it is at most `k`, or a value above `k`.
+
 -   `SOSLib.with_csdp_launcher` lets callers choose how CSDP is run during a nonlinear arithmetic proof.
 
 -   Proof traces can be converted to version 0.1.0 binary PFT files and replayed in HOL4 or Candle.

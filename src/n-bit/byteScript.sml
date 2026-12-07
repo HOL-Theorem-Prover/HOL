@@ -475,6 +475,20 @@ Proof
   \\ simp[EL_APPEND2]
 QED
 
+Theorem word_to_bytes_aux_0w:
+  word_to_bytes_aux n (0w:'a word) be = REPLICATE n (0w:word8)
+Proof
+  Induct_on `n` >>
+  simp[word_to_bytes_aux_def, get_byte_def, ZERO_SHIFT, w2w_0,
+       GSYM listTheory.SNOC_APPEND, SNOC_REPLICATE]
+QED
+
+Theorem word_to_bytes_0w:
+  word_to_bytes (0w:'a word) be = REPLICATE (dimindex(:'a) DIV 8) (0w:word8)
+Proof
+  simp[word_to_bytes_def, word_to_bytes_aux_0w]
+QED
+
 Theorem byte_index_cycle:
   8 <= dimindex (:'a) ==>
   byte_index (n2w ((w2n (a:'a word)) MOD (dimindex (:'a) DIV 8)):'a word) be = byte_index a be
@@ -930,6 +944,22 @@ Proof
   srw_tac[wordsLib.WORD_BIT_EQ_ss][word_slice_alt_def]
 QED
 
+Theorem word_of_bytes_REPLICATE_0w:
+  word_of_bytes be a (REPLICATE n (0w:word8)) = (0w:'a word)
+Proof
+  qid_spec_tac `a` >> Induct_on `n` >>
+  simp[word_of_bytes_def, REPLICATE, set_byte_def, word_slice_alt_zero,
+       w2w_0, WORD_OR_CLAUSES, ZERO_SHIFT]
+QED
+
+Theorem word_of_bytes_APPEND_REPLICATE_0w:
+  word_of_bytes be a (bs ++ REPLICATE n (0w:word8)) =
+  (word_of_bytes be a bs:'a word)
+Proof
+  qid_spec_tac `a` >> Induct_on `bs` >>
+  simp[word_of_bytes_def, word_of_bytes_REPLICATE_0w]
+QED
+
 Theorem word_slice_alt_empty:
   h <= l ==> word_slice_alt h l w = 0w
 Proof
@@ -1033,6 +1063,26 @@ Proof
   \\ Induct \\ rw[bytes_of_num_def]
   \\ Cases_on `i` \\ gvs[]
   \\ simp[DIV_DIV_DIV_MULT, EXP]
+QED
+
+Theorem bytes_of_num_ext:
+  (!n. bytes_of_num n x = bytes_of_num n y) ==> x = y
+Proof
+  `!n x. x < 256 ** n ==> num_of_bytes (bytes_of_num n x) = x` by
+    (Induct >- simp[bytes_of_num_def, num_of_bytes_def] >>
+     rw[EXP] >>
+     `x DIV 256 < 256 ** n` by simp[DIV_LT_X] >>
+     simp[bytes_of_num_def, num_of_bytes_def, w2n_n2w, dimword_8] >>
+     qspec_then `256` mp_tac DIVISION >> simp[] >>
+     disch_then (qspec_then `x` mp_tac) >>
+     simp[ADD_COMM, MULT_COMM]) >>
+  strip_tac >>
+  qspec_then `256` mp_tac EXP_ALWAYS_BIG_ENOUGH >> simp[] >>
+  disch_then (qspec_then `SUC (x + y)` (qx_choose_then `n` assume_tac)) >>
+  `x < 256 ** n /\ y < 256 ** n` by decide_tac >>
+  qpat_x_assum `!n. bytes_of_num n x = _` (qspec_then `n` mp_tac) >>
+  disch_then (mp_tac o AP_TERM ``num_of_bytes``) >>
+  simp[]
 QED
 
 Theorem LENGTH_be_bytes:
@@ -1199,6 +1249,38 @@ Proof
   \\ DEP_REWRITE_TAC[get_byte_set_byte_irrelevant]
   \\ simp[]
   \\ gvs[LESS_MOD, X_LT_DIV, dimindex_lt_dimword]
+QED
+
+Theorem word_to_bytes_aux_word_of_bytes:
+  LENGTH bs <= dimindex(:'a) DIV 8 ==>
+  word_to_bytes_aux (LENGTH bs) (word_of_bytes be (0w:'a word) bs) be = bs
+Proof
+  rw[listTheory.LIST_EQ_REWRITE] >>
+  `x < dimindex(:'a) DIV 8` by decide_tac >>
+  `8 <= dimindex(:'a)` by gvs[X_LT_DIV] >>
+  `dimindex(:'a) DIV 8 <= dimword(:'a)`
+    by simp[DIV_LE_X, dimindex_lt_dimword, LESS_IMP_LESS_OR_EQ] >>
+  Cases_on `be` >>
+  simp[EL_word_to_bytes_aux, get_byte_word_of_bytes_le,
+       get_byte_word_of_bytes_be, first_byte_at_0w, X_LT_DIV]
+QED
+
+Theorem word_to_bytes_word_of_bytes:
+  LENGTH bs = dimindex(:'a) DIV 8 ==>
+  word_to_bytes (word_of_bytes be (0w:'a word) bs) be = bs
+Proof
+  strip_tac >>
+  `LENGTH bs <= dimindex(:'a) DIV 8` by simp[] >>
+  drule word_to_bytes_aux_word_of_bytes >>
+  simp[word_to_bytes_def]
+QED
+
+Theorem word_of_bytes_11:
+  LENGTH bs = LENGTH cs /\ LENGTH bs <= dimindex(:'a) DIV 8 ==>
+  (word_of_bytes be (0w:'a word) bs = word_of_bytes be 0w cs <=> bs = cs)
+Proof
+  strip_tac >> eq_tac >- metis_tac[word_to_bytes_aux_word_of_bytes] >>
+  simp[]
 QED
 
 (* get_byte extracts the right byte from a word (little-endian) *)
