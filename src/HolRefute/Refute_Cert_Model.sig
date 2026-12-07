@@ -77,10 +77,11 @@ signature Refute_Cert_Model = sig
      policy : policy} ->
     result * diagnostics
 
-  (* A universe over the largest replay type is cut to the elements free in
-     the values, at least one; [restriction] says so.  [restricted_result]
-     keeps a replay at a cut uncertified where it fails or the evaluation
-     contradicts the cut model. *)
+  (* A universe over 6 is cut to the elements free in the values, at least
+     one; [restriction] names the universes the cut made smaller.  A cut
+     universe over 10, the largest replay type, is [Oversized].
+     [restricted_result] keeps a replay at a cut uncertified where it fails
+     or the evaluation contradicts the cut model. *)
   datatype replay_universes =
       Within of {universes : (Type.hol_type * term list) list,
                  restriction : string option}

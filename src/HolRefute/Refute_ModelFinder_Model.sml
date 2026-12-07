@@ -2173,8 +2173,8 @@ fun certification_copy scope types original eval_terms bindings replay_hints
           (case (universe tyvar, universes rest) of
                (SOME row, SOME rows) => SOME (row :: rows)
              | _ => NONE)
-    (* A universe over the largest replay type is cut to the atoms the
-       replayed values mention; the certificate's scope has the cut sizes. *)
+    (* A universe over 6 is cut to the atoms the replayed values mention;
+       the certificate's scope has the cut sizes. *)
     fun cut rows =
       let
         val atoms = List.concat (map #2 rows)

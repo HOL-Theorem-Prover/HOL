@@ -5034,8 +5034,9 @@ end
    raw: the variable misses argument values, where the definition says
    nothing.  A true goal gets no sound model, and through a lazy list,
    where no replay runs, its model is Potential and names the variable; a
-   false goal is certified, beside such a Potential model.  The setting leaves function binders unboxed on
-   purpose, so the binder check is off for these calls. *)
+   false goal is certified, beside such a Potential model.  The setting
+   leaves function binders unboxed on purpose, so the binder check is off
+   for these calls. *)
 local
   val _ = TotalDefn.Define
     `rf_cur_pair (p : (bool -> bool -> bool) # num) =
@@ -8677,7 +8678,7 @@ val _ = mf_group "Core_Nits"
    V ExpectUnknown, CAny),
   ("subset", ``(A : 'a set) SUBSET B``, cards [100], V ExpectGenuine, CNone),
   ("self complement", ``(A : 'a set) = COMPL A``, cards [10], V ExpectGenuine,
-   CNone),
+   CSome),
   ("union complement", ``(A : 'a set) UNION COMPL A = UNIV``, I,
    V ExpectUnknown, CAny),
   ("intersection complement", ``(A : 'a set) INTER COMPL A = {}``, I,
@@ -9197,6 +9198,57 @@ val _ = mf_level2 "a cut universe that is no model stays uncertified"
       String.isSubstring "2 of its 8 elements): the kernel's evaluation \
         \contradicts the restricted model" text
     end)
+
+(* Values that mention 7 to 10 atoms are replayed at [rf7] to [rf10]: a cut
+   that keeps every atom restricts nothing, and one still over 10 has no
+   replay. *)
+local
+  fun atoms n = List.tabulate (n, fn i =>
+    mk_var ("x" ^ Int.toString (i + 1), alpha))
+  fun pairs [] = []
+    | pairs (x :: rest) = map (fn y => mk_eq (x, y)) rest @ pairs rest
+  fun two_equal n = list_mk_forall (atoms n, list_mk_disj (pairs (atoms n)))
+  fun universes values n =
+    Refute_Cert_Model.replay_universes values [(alpha, atoms n)]
+  fun kept_whole n = test
+    ("a cut that keeps all " ^ Int.toString n ^ " atoms is no restriction")
+    (fn () =>
+      case universes (atoms n) n of
+          Refute_Cert_Model.Within {universes = [(_, kept)],
+                                    restriction = NONE} => length kept = n
+        | _ => false)
+  fun dropped_one n = test
+    ("a cut to " ^ Int.toString n ^ " atoms that drops one says so")
+    (fn () =>
+      case universes (atoms n) (n + 1) of
+          Refute_Cert_Model.Within {universes = [(_, kept)],
+                                    restriction = SOME text} =>
+            length kept = n andalso
+            String.isSubstring (Int.toString n ^ " of its " ^
+                                Int.toString (n + 1) ^ " elements") text
+        | _ => false)
+  fun certified_at n = mf_level2
+    ("values that mention " ^ Int.toString n ^ " atoms are certified at rf" ^
+     Int.toString n)
+    (fn () =>
+      refute (mf |> cards [n]) (two_equal n) |> cex_where (fn c =>
+        is_genuine c andalso Option.isSome (#cert c) andalso
+        scope_of c alpha = SOME n))
+in
+  val _ = List.app (fn n => (kept_whole n; dropped_one n)) [7, 10]
+  val _ = test "values that mention 11 atoms have no replay" (fn () =>
+    case universes (atoms 11) 11 of
+        Refute_Cert_Model.Oversized text =>
+          String.isSubstring "largest replay type has (10): " text andalso
+          String.isSubstring "11 of its 11 elements" text
+      | _ => false)
+  val _ = List.app certified_at [7, 10]
+  val _ = mf_level2 "values that mention 11 atoms stay uncertified"
+    (fn () =>
+      refute (mf |> cards [11]) (two_equal 11) |> cex_where (fn c =>
+        is_genuine c andalso uncertified c andalso
+        scope_of c alpha = SOME 11))
+end
 
 val _ = mf_level2 "type variables share a scope" (fn () =>
   refute (mf |> cards [1, 2] |> upd_max_potential 0)

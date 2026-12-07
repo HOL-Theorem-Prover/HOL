@@ -1293,11 +1293,13 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
                search (!vectors) (#failure schematic_stats))
     end
 
-  (* The universes a model is replayed at.  One
-     larger than the largest replay type is cut to the elements free in the
-     replayed values, at least one: a certificate there is a kernel proof at
-     that instance, but the cut model need not be a model. *)
-  val largest_replay_type = 6
+  (* The universes a model is replayed at.  One larger than
+     [largest_uncut_universe] is cut to the elements free in the replayed
+     values, at least one: a certificate there is a kernel proof at that
+     instance, but the cut model need not be a model.  A cut universe still
+     larger than the largest replay type, [rf10], has no replay. *)
+  val largest_uncut_universe = 6
+  val largest_replay_type = 10
 
   datatype replay_universes =
       Within of {universes : (Type.hol_type * term list) list,
@@ -1306,32 +1308,34 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
 
   fun replay_universes values universes =
     let
-      fun oversized (_, elements) = length elements > largest_replay_type
       fun mentioned element = List.exists (Term.free_in element) values
       fun restrict (ty, elements) =
-        if not (oversized (ty, elements)) then (ty, elements)
+        if length elements <= largest_uncut_universe then (ty, elements)
         else
           case List.filter mentioned elements of
             [] => (ty, [hd elements])
           | some => (ty, some)
-      val restricted = map restrict universes
-      val cut = List.filter (oversized o #1)
-        (ListPair.zip (universes, restricted))
-      fun describe ((ty, all), (_, kept)) =
+      val pairs = ListPair.zip (universes, map restrict universes)
+      val too_large = List.filter (fn (_, (_, kept)) =>
+        length kept > largest_replay_type) pairs
+      val shrunk = List.filter (fn ((_, all), (_, kept)) =>
+        length kept < length all) pairs
+      fun describe_one ((ty, all), (_, kept)) =
         Parse.type_to_string ty ^ ": " ^ Int.toString (length kept) ^
         " of its " ^ Int.toString (length all) ^ " elements"
-      val cuts = String.concatWith ", " (map describe cut)
+      fun describe rows = String.concatWith ", " (map describe_one rows)
     in
-      if null cut then Within {universes = universes, restriction = NONE}
-      else if List.exists oversized restricted then
+      if not (null too_large) then
         Oversized ("the values mention more elements than the largest " ^
                    "replay type has (" ^ Int.toString largest_replay_type ^
-                   "): " ^ cuts)
+                   "): " ^ describe too_large)
       else
-        Within {universes = restricted,
+        Within {universes = map #2 pairs,
                 restriction =
-                  SOME ("replayed with the universes restricted to the " ^
-                        "elements the values mention (" ^ cuts ^ ")")}
+                  if null shrunk then NONE
+                  else SOME ("replayed with the universes restricted to the " ^
+                             "elements the values mention (" ^
+                             describe shrunk ^ ")")}
     end
 
   fun restricted_result NONE result = result
