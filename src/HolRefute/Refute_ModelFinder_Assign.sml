@@ -22,16 +22,25 @@ struct
     MFH.is_suc_constructor constructor orelse
     MFH.is_datatype_constructor constructor
 
-  fun assign_const ty =
-    mk_thy_const {Thy = "refute", Name = "assign", Ty = ty --> ty}
+  datatype mode = Exact | Compat | Within
 
-  fun mk_assign term = mk_comb (assign_const (type_of term), term)
+  val modes = [(Exact, "assign"), (Compat, "assign_compat"),
+               (Within, "assign_within")]
+
+  fun mk_assign mode term =
+    let val ty = type_of term
+    in
+      mk_comb (mk_thy_const {Thy = "refute", Name = assoc mode modes,
+                             Ty = ty --> ty}, term)
+    end
 
   fun dest_assign term =
     case total dest_comb term of
         SOME (function, argument) =>
-          if MFH.is_named_const {Thy = "refute", Name = "assign"} function
-          then SOME argument else NONE
+          Option.map (fn (mode, _) => (mode, argument))
+            (List.find (fn (_, Name) =>
+               MFH.is_named_const {Thy = "refute", Name = Name} function)
+               modes)
       | NONE => NONE
 
   fun mem term terms = List.exists (aconv term) terms
@@ -197,7 +206,7 @@ struct
         if aconv condition T then right else mk_cond (condition, right, rest))
         final chain
     in
-      list_mk_forall (params, mk_eq (left, mk_assign body))
+      list_mk_forall (params, mk_eq (left, mk_assign Exact body))
     end
 
   (* The graph *)

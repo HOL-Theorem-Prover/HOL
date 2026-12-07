@@ -19,8 +19,12 @@ sig
   (* An inductive predicate or a helper of its unrolling, which keeps the
      fixpoint's own rules. *)
   val is_fixpoint_head : Refute_ModelFinder_HOL.mf_context -> term -> bool
-  val mk_assign : term -> term
-  val dest_assign : term -> term option
+  (* [c x = assign t] holds [c x] equal to [t] as relations;
+     [assign_compat] equal wherever both have a value; [assign_within]
+     every value of [c x] is one of [t]. *)
+  datatype mode = Exact | Compat | Within
+  val mk_assign : mode -> term -> term
+  val dest_assign : term -> (mode * term) option
   (* Over the graph of what is sent (the assignments with their clauses,
      the choice specifications with their properties, the specialized
      copies with their fixed terms, original and the map of a term calling

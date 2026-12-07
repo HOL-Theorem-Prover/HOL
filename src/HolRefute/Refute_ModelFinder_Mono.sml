@@ -1286,7 +1286,7 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
             (mtype_for (Term.type_of term),
              (gamma, add_comp_frame (A Fls) Leq frame constraints))
           else if Option.isSome (MFA.dest_assign term) then
-            do_term (valOf (MFA.dest_assign term)) accum
+            do_term (#2 (valOf (MFA.dest_assign term))) accum
           else
             case symmetric_equality of
                 SOME rewritten => do_term rewritten accum

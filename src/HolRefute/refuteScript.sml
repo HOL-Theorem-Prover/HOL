@@ -34,8 +34,12 @@ val _ = new_constant ("definite", ``:bool -> bool``)
 val _ = new_constant ("sound_definite", ``:bool -> bool``)
 (* [c x = assign t] is the assignment of a defined constant: relation
    equality of [c x] and [t] over the atoms, unknown where [t] is
-   (Refute_ModelFinder_Assign). *)
+   (Refute_ModelFinder_Assign).  The congruence of two specialized copies
+   [c1 = assign_compat c2]: equal wherever both have a value;
+   [c1 = assign_within c2]: every value [c1] has, [c2] has too. *)
 val _ = new_constant ("assign", ``:'a -> 'a``)
+val _ = new_constant ("assign_compat", ``:'a -> 'a``)
+val _ = new_constant ("assign_within", ``:'a -> 'a``)
 
 (* CARD is a [new_specification] (pred_setScript.sml), pinned only at
    EMPTY and on FINITE INSERT -- past FINITE it is unconstrained, not 0,

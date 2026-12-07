@@ -777,7 +777,13 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           end
         else if boolSyntax.is_eq candidate then
           let val (left, right) = boolSyntax.dest_eq candidate
-          in destroy_equation bound true left right end
+          in
+            (* An assignment keeps its sides: a congruence's left side can
+               be an unboxed tuple. *)
+            if isSome (MFA.dest_assign right) then
+              boolSyntax.mk_eq (recurse bound left, recurse bound right)
+            else destroy_equation bound true left right
+          end
         else if Term.is_abs candidate then
           let val (variable, body) = Term.dest_abs candidate
           in
@@ -1838,7 +1844,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
     end
 
   fun special_congruence_axioms
-        (context as {special_funs, ...} : context) seen =
+        (context as {special_funs, ...} : context) seen is_assigned =
     let
       (* The groups by function, each triple
          consed on, the group of the last triple first: kept by function in
@@ -1866,43 +1872,20 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         (original,
          if HOLset.member (seen, original) then ([], [], original) :: triples
          else triples)) raw_groups
-      fun pair_subset (small_indices, small_terms)
-            (large_indices, large_terms) =
-        List.all (fn (index, term) =>
-          case fixed_lookup index
-            (large_indices, large_terms, boolSyntax.T) of
-              SOME other => Term.aconv term other
-            | NONE => false)
-          (ListPair.zip (small_indices, small_terms))
-      fun more_specific
-            ((indices1, terms1, special1) : special_triple)
-            ((indices2, terms2, special2) : special_triple) =
-        not (Term.aconv special1 special2) andalso
-        length indices2 < length indices1 andalso
-        pair_subset (indices2, terms2) (indices1, terms1)
-      fun compare_generality ((indices1, _, _), (indices2, _, _)) =
-        Int.compare (length indices2, length indices1)
-      fun pass1 original triples =
-        let
-          fun visit (triple, (axioms, skipped)) =
-            case Listsort.sort compare_generality
-              (List.filter (more_specific triple) triples) of
-                general :: _ =>
-                  (special_congruence_axiom (Term.type_of original)
-                     triple general :: axioms, skipped)
-              | [] => (axioms, triple :: skipped)
-          val (axioms, skipped) = List.foldl visit ([], []) triples
-          fun pairs [] result = result
-            | pairs (triple :: rest) result =
-                pairs rest (List.foldl (fn (other, current) =>
-                  special_congruence_axiom (Term.type_of original)
-                    triple other :: current) result rest)
-        in
-          pairs skipped axioms
-        end
+      (* Every two copies of a function are related, the original among
+         them when it is seen: a copy related only through a third one
+         loses its value where that third one has none. *)
+      fun pairs original [] = []
+        | pairs original ((triple as (_, _, special)) :: rest) =
+            List.mapPartial (fn other as (_, _, other_special) =>
+              if is_assigned special andalso is_assigned other_special then
+                NONE
+              else
+                SOME (special_congruence_axiom (Term.type_of original)
+                  triple other)) rest @ pairs original rest
     in
       List.concat (map (fn (original, triples) =>
-        pass1 original triples) groups)
+        pairs original triples) groups)
     end
 
   fun is_trivial_equation term =
@@ -2167,38 +2150,38 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         MFA.assignment context head arity clauses) groups
       (* Two assigned heads agree through their assignments, or one has no
          evidence and every model is Potential, so their congruence is not
-         sent: its premise reads true where the fixed term has no atom. *)
-      fun assigned_head side =
-        let val head = #1 (HolKernel.strip_comb side)
-        in
-          List.exists (fn {head = other, clauses, ...} =>
-            not (null clauses) andalso Term.aconv other head) groups
-        end
+         sent: its premise reads true where the fixed term has no atom.
+         Otherwise a congruence only rules out disagreeing values: an
+         unassigned head's values lie within an assigned one's, and two
+         unassigned heads are compatible wherever both have a value. *)
+      fun is_assigned head =
+        List.exists (fn {head = other, clauses, ...} =>
+          not (null clauses) andalso Term.aconv other head) groups
+      val assigned_side = is_assigned o #1 o HolKernel.strip_comb
       fun as_assignment axiom =
         let
           val (premises, conclusion) = boolSyntax.strip_imp_only axiom
-          val (left, right) = boolSyntax.dest_eq conclusion
+          val (first, second) = boolSyntax.dest_eq conclusion
+          val (mode, left, right) =
+            if assigned_side first then (MFA.Within, second, first)
+            else if assigned_side second then (MFA.Within, first, second)
+            else (MFA.Compat, first, second)
+          val variables = List.filter (fn variable =>
+            is_bound_standin variable orelse
+            MFN.is_cong_var_name (variable_name variable))
+            (Term.free_vars axiom)
+          val atoms = Lib.mapi (fn index => fn variable =>
+            MFN.mk_atom_var index (Term.type_of variable)) variables
+          val rename = Term.subst (ListPair.map (fn (redex, residue) =>
+            {redex = redex, residue = residue}) (variables, atoms))
         in
-          if assigned_head left andalso assigned_head right then NONE
-          else
-            let
-              val variables = List.filter (fn variable =>
-                is_bound_standin variable orelse
-                MFN.is_cong_var_name (variable_name variable))
-                (Term.free_vars axiom)
-              val atoms = Lib.mapi (fn index => fn variable =>
-                MFN.mk_atom_var index (Term.type_of variable)) variables
-              val rename = Term.subst (ListPair.map (fn (redex, residue) =>
-                {redex = redex, residue = residue}) (variables, atoms))
-            in
-              SOME (boolSyntax.list_mk_forall (atoms,
-                boolSyntax.list_mk_imp (map rename premises,
-                  boolSyntax.mk_eq
-                    (rename left, MFA.mk_assign (rename right)))))
-            end
+          boolSyntax.list_mk_forall (atoms,
+            boolSyntax.list_mk_imp (map rename premises,
+              boolSyntax.mk_eq
+                (rename left, MFA.mk_assign mode (rename right))))
         end
-      val congruence_axioms = List.mapPartial as_assignment
-        (special_congruence_axioms context final_seen)
+      val congruence_axioms = map as_assignment
+        (special_congruence_axioms context final_seen is_assigned)
       val got_all_mono_user_axioms =
         user_axioms = SOME true orelse null mono_nondefs
     in
@@ -2435,6 +2418,35 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         if Type.is_vartype ty then 1
         else 1 + List.foldl (op +) 0
           (map type_size (#Args (Type.dest_thy_type ty)))
+      (* A congruence that only rules out disagreeing values compares its
+         sides unboxed: a box reads none outside its atoms. *)
+      fun unbox_common left_ty right_ty =
+        if left_ty = right_ty then left_ty
+        else
+          let
+            fun parts is_box is_plain dest ty =
+              if is_box ty then
+                let val args = MFH.boxed_type_args ty
+                in SOME (hd args, List.nth (args, 1)) end
+              else if is_plain ty then SOME (dest ty)
+              else NONE
+            val function =
+              parts MFH.is_funbox_type MFH.is_fun_type Type.dom_rng
+            val pair =
+              parts MFH.is_pairbox_type MFH.is_pair_type pairSyntax.dest_prod
+          in
+            case (function left_ty, function right_ty) of
+                (SOME (domain, left_range), SOME (_, right_range)) =>
+                  Type.--> (domain, unbox_common left_range right_range)
+              | _ =>
+                  case (pair left_ty, pair right_ty) of
+                      (SOME (left_first, left_second),
+                       SOME (right_first, right_second)) =>
+                        pairSyntax.mk_prod
+                          (unbox_common left_first right_first,
+                           unbox_common left_second right_second)
+                    | _ => raise err "unbox_common" "incompatible types"
+          end
       type environment =
         {pairs : (term * term) list,
          memo : ((term * int), term) Redblackmap.dict ref}
@@ -2498,11 +2510,14 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         else
           let
             val matrix = #2 (boolSyntax.strip_forall original)
-            val (left, _) =
+            val (left, right) =
               boolSyntax.dest_eq (#2 (boolSyntax.strip_imp_only matrix))
-            val (head, arguments) = HolKernel.strip_comb left
-            val domains =
-              #1 (boolSyntax.strip_fun (Term.type_of (constant head)))
+            (* A congruence's parameter may sit on its right side only. *)
+            val sides =
+              case MFA.dest_assign right of
+                  SOME (MFA.Exact, _) => [left]
+                | SOME (_, body) => [left, body]
+                | NONE => [left]
             (* Uncurrying packs parameters into tuples. *)
             fun find (argument, domain) =
               if Term.aconv variable argument then SOME domain
@@ -2520,8 +2535,16 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                     | found => found
                 end
               else NONE
+            fun from_side side =
+              let val (head, arguments) = HolKernel.strip_comb side
+              in
+                if MFH.is_descr head then NONE
+                else
+                  Lib.get_first find (ListPair.zip (arguments,
+                    #1 (boolSyntax.strip_fun (Term.type_of (constant head)))))
+              end
           in
-            Lib.get_first find (ListPair.zip (arguments, domains))
+            Lib.get_first from_side sides
           end
           handle HOL_ERR _ => NONE
       and equality environment left right =
@@ -2530,12 +2553,23 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           val left_ty = Term.type_of left'
         in
           case MFA.dest_assign right of
-              SOME body =>
+              SOME (MFA.Exact, body) =>
                 let val body' = recurse environment Util.Neut body
                 in
-                  boolSyntax.mk_eq (left', MFA.mk_assign
+                  boolSyntax.mk_eq (left', MFA.mk_assign MFA.Exact
                     (MFH.coerce_term context left_ty (Term.type_of body')
                        body'))
+                end
+            | SOME (mode, body) =>
+                let
+                  val body' = recurse environment Util.Neut body
+                  val body_ty = Term.type_of body'
+                  val common = unbox_common left_ty body_ty
+                in
+                  boolSyntax.mk_eq
+                    (MFH.coerce_term context common left_ty left',
+                     MFA.mk_assign mode
+                       (MFH.coerce_term context common body_ty body'))
                 end
             | NONE =>
                 let

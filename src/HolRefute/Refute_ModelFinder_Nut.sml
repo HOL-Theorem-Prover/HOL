@@ -60,8 +60,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
 
   (* [SignedLess] is the signed order at a value-list carrier *)
   datatype op2 =
-    All | Exist | Or | And | Less | SignedLess | DefEq | Eq | ExactEq |
-    Triad | Composition | Apply | Lambda
+    All | Exist | Or | And | Less | SignedLess | DefEq | DefCompat |
+    DefWithin | Eq | ExactEq | Triad | Composition | Apply | Lambda
 
   datatype op3 = Let | If
 
@@ -142,6 +142,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     | string_for_op2 Less = "Less"
     | string_for_op2 SignedLess = "SignedLess"
     | string_for_op2 DefEq = "DefEq"
+    | string_for_op2 DefCompat = "DefCompat"
+    | string_for_op2 DefWithin = "DefWithin"
     | string_for_op2 Eq = "Eq"
     | string_for_op2 ExactEq = "ExactEq"
     | string_for_op2 Triad = "Triad"
@@ -670,7 +672,12 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
             in Op2 (operator, Type.bool, MFR.Any, bound, body_nut) end
           fun do_equals left right =
             case MFA.dest_assign right of
-                SOME body => Op2 (DefEq, Type.bool, MFR.Any, sub left, sub body)
+                SOME (mode, body) =>
+                  Op2 (case mode of
+                           MFA.Exact => DefEq
+                         | MFA.Compat => DefCompat
+                         | MFA.Within => DefWithin,
+                       Type.bool, MFR.Any, sub left, sub body)
               | NONE =>
                   if MFH.is_fun_type (Term.type_of left) then
                     let
@@ -1084,7 +1091,14 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       fun head (Op2 (Apply, _, _, function, _)) = head function
         | head (ConstName (name, _, _)) = [name]
         | head _ = []
+      fun constants (ConstName (name, _, _)) names = name :: names
+        | constants _ names = names
+      (* A congruence's coercions can hide either copy below selectors. *)
+      fun congruence left right =
+        fold_nut constants left (fold_nut constants right [])
       fun visit (Op2 (DefEq, _, _, left, _)) = head left
+        | visit (Op2 (DefCompat, _, _, left, right)) = congruence left right
+        | visit (Op2 (DefWithin, _, _, left, right)) = congruence left right
         | visit (Op2 (All, _, _, _, body)) = visit body
         | visit (Op2 (Or, _, _, _, right)) = visit right
         | visit _ = []
@@ -1564,6 +1578,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
           All => 0 | Exist => 1 | Or => 2 | And => 3 | Less => 4
         | SignedLess => 5 | DefEq => 6 | Eq => 7 | Triad => 8
         | Composition => 9 | Apply => 10 | Lambda => 11 | ExactEq => 12
+        | DefCompat => 13 | DefWithin => 14
 
     fun op3_rank Let = 0
       | op3_rank If = 1
@@ -1883,6 +1898,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
         let
           fun gsub polarity item = aux table polarity item
           fun sub item = gsub Util.Neut item
+          fun definition operator ty first second =
+            s_op2 operator ty (MFR.Formula Util.Neut) (sub first) (sub second)
         in
           case candidate of
               Cst (False, ty, _) =>
@@ -2202,8 +2219,11 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                     (Op2 (Less, ty, MFR.Any, word_add_sign_bit first,
                           word_add_sign_bit second))
             | Op2 (DefEq, ty, _, first, second) =>
-                s_op2 DefEq ty (MFR.Formula Util.Neut)
-                  (sub first) (sub second)
+                definition DefEq ty first second
+            | Op2 (DefCompat, ty, _, first, second) =>
+                definition DefCompat ty first second
+            | Op2 (DefWithin, ty, _, first, second) =>
+                definition DefWithin ty first second
             | Op2 (Eq, ty, _, first, second) =>
                 let
                   val first' = sub first

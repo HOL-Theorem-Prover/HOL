@@ -149,18 +149,24 @@ Verdicts and trust
   guarded choice of a list enumerating the set.  That guard compares two
   sets, a function equality, which stays strict over a partial type even
   for a free variable, so `FINITE s ==> CARD s < 3` over `num` is not
-  Genuine.  Hilbert choice is specialized per fixed predicate, and a
-  copy is tied to the general `$@` only at an atom equal to its
-  predicate (the specialization congruences).  Two copies at
-  extensionally equal predicates that no atom represents are not tied,
-  so (2) below can fail for a goal that equates them: a known gap.
+  Genuine.  A constant called with a fixed argument, such as `$@` at a
+  predicate, is sent as one copy per fixed argument.  Every two copies,
+  the original among them when the goal uses it, are related by a
+  congruence asserted like any other axiom: unless their fixed
+  arguments are definitely different, the two agree wherever both have
+  a value, and an unassigned copy's values lie within an assigned
+  one's.  Two assigned copies are fixed by their assignments and get no
+  congruence.  So copies at extensionally equal arguments never hold
+  different definite values, also where no atom represents the
+  argument, and filling each unknown from the values the others have
+  keeps every copy single-valued.
   (2) Some total extension gives every constant and type its real
   meaning: each atom denotes a distinct real value of its type, and each
   sent constant's definite values are its real ones.  The sent axioms
   are asserted, never given a truth value: an assignment (Nut's
-  `DefEq`, relation equality of `c x̄` and
-  its body) and the axioms over atom variables occur only as top-level
-  positive constraints.  For (2), complete each assignment's unknowns
+  `DefEq`, relation equality of `c x̄` and its body), a congruence
+  (`DefCompat`, `DefWithin`) and the axioms over atom variables occur
+  only as top-level positive constraints.  For (2), complete each assignment's unknowns
   from the real constant.  With recursion evidence the body at `x̄`
   reads `c` only at arguments below `x̄` in a well-founded order, so by
   induction along it and by (1) the body's definite value, which `c x̄`
@@ -448,9 +454,9 @@ once.  `refuteTheory` supplies ersatz definitions (`wf'`, `wfrec'`,
 any harvested axiom vetoes `NoCounterexample` (`unknown_value`,
 `Refute_ModelFinder_Kodkod.sml`).
 Hilbert choice.  `$@` is an open constant
-with no clause.  It is specialized per fixed predicate, and a congruence
-axiom ties each copy to the general `$@` where an atom equals its
-predicate.
+with no clause.  It is specialized per fixed predicate, and congruence
+axioms relate every two copies, the general `$@` among them, by the
+values both have.
 Each occurrence `$@ P`, with `P` fixed, bound or eta-expanded, is read
 as `if definite (P c) \/ sound_definite (~?x. P x) then c else unknown`
 (`unfold_defs_in_term`), where `c` is that occurrence.  At a Boolean

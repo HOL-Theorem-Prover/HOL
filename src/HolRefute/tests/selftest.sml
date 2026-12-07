@@ -6582,6 +6582,92 @@ in
         [mf_short, mf_short |> upd_certify false])
 end
 
+(* A specialization congruence held two copies strictly equal, so a copy
+   with no assignment ([$@], or a constant whose clauses all drop) was
+   pinned to the other copy's value and the false goals below lost their
+   models.  Every two copies are now related, the original among them, and
+   only by values they both have.  The true goals then stay short of
+   Genuine: the first one came back Genuine when the seen original was
+   related to the copies only through a third one. *)
+local
+  val _ = TotalDefn.Define `zz_cw_part (SOME (n : num)) = ([] : word8 list)`
+  val _ = TotalDefn.Define `zz_cw_triv (x : word8 list) (y : word8 list) = y`
+  val _ = TotalDefn.Define
+    `zz_cw_tk b x = if b then zz_cw_triv x (REPLICATE (6 * 6) 0w) else []`
+  val triv = prove (``!x y. zz_cw_triv x y = zz_cw_triv x y``, simp [])
+  val unreplayed = mf_short |> upd_certify false
+  val genuine = cex_where is_genuine
+  (* Each copy has a value at one argument only and is related to both
+     copies of the other pair, which differ there: no copy can be contained
+     in the other on every edge, so only a comparison argument by argument
+     keeps the model. *)
+  fun choice at value other =
+    ``@f : bool -> word8 list.
+        f ^at = ^value \/
+        (f ^at = REPLICATE 100 0w /\ (f ^other = [] \/ f ^other = [0w]))``
+  val four_copies =
+    ``^(choice ``T`` ``[] : word8 list`` ``F``) T =
+      ^(choice ``T`` ``[0w] : word8 list`` ``F``) T \/
+      ^(choice ``F`` ``[] : word8 list`` ``T``) F =
+      ^(choice ``F`` ``[0w] : word8 list`` ``T``) F``
+in
+  val _ = mf_test "a congruence from a copy with no assignment keeps the model"
+    (fn () =>
+      List.all (genuine o refute mf)
+        [``(@x : word8 list. x = [0w]) = (@x. x = []) \/
+           (if b then (@x : word8 list. x = REPLICATE 100 0w) else []) =
+           [0w]``,
+         ``(@x : word8 list. x = [0w]) = (@x. x = []) \/
+           (if b then (@x : word8 list. x = zz_cw_part NONE) else []) =
+           [0w]``,
+         ``(!x : bool. x = T ==>
+              $@ (\p : bool # bool. FST p = x) = (T, T)) ==>
+           $@ (\p : bool # bool. FST p = T) = (T, F)``,
+         four_copies] andalso
+      let val saved = #getDB Refute_Core.refute_simp ()
+      in
+        Portable.finally
+          (fn () => #temp_setDB Refute_Core.refute_simp saved)
+          (fn () =>
+             (#temp_setDB Refute_Core.refute_simp (triv :: saved);
+              genuine (refute mf
+                ``(!x y. zz_cw_triv x y = y) ==>
+                  zz_cw_triv a [] = zz_cw_triv a [0w] \/
+                  zz_cw_tk b (l : word8 list) = [0w]``))) ()
+      end)
+  val taut =
+    ``(if b then (!p : word8 list -> bool. $@ p = []) else T) ==>
+      $@ (\x : word8 list. x = [0w] \/ x = []) =
+      $@ (\x : word8 list. x = [] \/ x = [0w])``
+  fun with_and_without_replay goals =
+    List.concat (map (fn goal => [(mf_short, goal), (unreplayed, goal)]) goals)
+  (* The scopes where the tautology came back Genuine. *)
+  val taut_scopes = upd_card [(NONE, [3, 4])]
+  val _ = mf_test
+    "a congruence between copies with no assignment is never Genuine"
+    (fn () =>
+      List.all (fn (config, goal) => sound_and_solved (refute config goal))
+        ((taut_scopes mf_short, taut) :: (taut_scopes unreplayed, taut) ::
+         with_and_without_replay
+           [``(HD (MAP ($@) [\f : bool -> bool -> bool. f T T \/ f T F]) =
+               (\x y. T)) ==>
+              $@ (\f : bool -> bool -> bool. f T T \/ f T F) T T = T``,
+            ``(@x : word8 list. x = REPLICATE 32 0w) =
+              (@x : word8 list. x = REPLICATE 16 0w ++ REPLICATE 16 0w)``,
+            ``(@x : word8 list. x = [0w]) =
+              (@x : word8 list. x = [0w] ++ [])``,
+            ``(@b : bool. b \/ ~b) = (@b : bool. ~b \/ b)``,
+            ``(!x : bool. x = T ==>
+                 $@ (\p : bool # bool. FST p = x) = (T, T)) ==>
+              $@ (\p : bool # bool. FST p = T) = (T, T)``,
+            ``HD (MAP ($@) [\f : bool -> bool. T]) T =
+              $@ (\f : bool -> bool. T) T``,
+            ``(@f : (bool -> bool) -> bool. f I) =
+              (@f : (bool -> bool) -> bool. f (\x. x))``,
+            ``(@p : (bool -> bool -> bool) # bool. SND p) =
+              (@p : (bool -> bool -> bool) # bool. SND p /\ T)``]))
+end
+
 (* A specialized copy took every call of its constant in its clause for
    its own, also one that came in through the fixed argument with another
    argument there, and a bare one short of the fixed position stopped

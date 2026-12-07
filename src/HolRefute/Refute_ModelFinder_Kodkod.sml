@@ -1887,6 +1887,10 @@ fun kodkod_formula_from_nut offsets exact_common complete
                       | minimum_rep =>
                           kk_rel_eq (to_rep minimum_rep first)
                             (to_rep minimum_rep second))
+               | MFNT.Op2 (MFNT.DefCompat, _, _, first, second) =>
+                   to_congruence true first second
+               | MFNT.Op2 (MFNT.DefWithin, _, _, first, second) =>
+                   to_congruence false first second
                | MFNT.Op2 (MFNT.ExactEq, _, _, first, second) =>
                    exact_common (MFNT.type_of first)
                      (kk_intersect (to_r first) (to_r second))
@@ -2002,6 +2006,56 @@ fun kodkod_formula_from_nut offsets exact_common complete
             formula_from_atom offset (to_r candidate)
         | _ => raise MFNT.NUT
             ("Refute_ModelFinder_Kodkod.to_f", [candidate])
+
+    (* A congruence between specialized copies.  Where the empty relation
+       is an unknown value, a symmetric one holds the two equal wherever
+       both have a value, argument by argument, and an asymmetric one holds
+       every value of [first] one of [second]; elsewhere they are
+       equalities. *)
+    and to_congruence symmetric first second =
+      case MFR.min_rep (MFNT.rep_of first) (MFNT.rep_of second) of
+          MFR.Formula polarity =>
+            kk_iff (to_f_with_polarity polarity first)
+              (to_f_with_polarity polarity second)
+        | minimum_rep =>
+            let
+              val left = to_rep minimum_rep first
+              val right = to_rep minimum_rep second
+            in
+              if not (MFR.is_opt_rep minimum_rep) then kk_rel_eq left right
+              else if not symmetric then kk_subset left right
+              else compatible minimum_rep left right
+            end
+
+    and compatible representation left right =
+      let
+        fun bind register relation (bound, assigns) =
+          if MFP.inline_rel_expr relation then (relation :: bound, assigns)
+          else
+            let val index = (KK.arity_of_rel_expr relation, register)
+            in
+              (KK.RelReg index :: bound,
+               KK.AssignRelReg (index, relation) :: assigns)
+            end
+        val (bound, assigns) = bind 1 right (bind 0 left ([], []))
+        val (left, right) = (List.nth (bound, 1), hd bound)
+        val binders = MFR.atom_schema_of_reps (MFR.binder_reps representation)
+        val variables = unary_var_seq (~1) (length binders)
+        fun at relation =
+          List.foldl (fn (variable, result) => kk_join variable result)
+            relation variables
+        val pointwise =
+          if MFR.arity_of_rep (MFR.body_rep representation) = 1 then
+            kk_lone (kk_union (at left) (at right))
+          else
+            kk_or (kk_subset (at left) (at right))
+              (kk_subset (at right) (at left))
+        val body =
+          if null binders then pointwise
+          else kk_all (decls_for_atom_schema (~1) binders) pointwise
+      in
+        if null assigns then body else kk_formula_let (rev assigns) body
+      end
 
     and to_f_with_polarity polarity candidate =
       case MFNT.rep_of candidate of

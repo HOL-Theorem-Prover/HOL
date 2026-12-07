@@ -149,6 +149,35 @@ struct
         if Type.is_vartype ty then 1
         else 1 + List.foldl (op +) 0
           (map type_size (#Args (Type.dest_thy_type ty)))
+      (* As in the pass it is compared with: a congruence that only rules
+         out disagreeing values compares its sides unboxed. *)
+      fun unbox_common left_ty right_ty =
+        if left_ty = right_ty then left_ty
+        else
+          let
+            fun parts is_box is_plain dest ty =
+              if is_box ty then
+                let val args = MFH.boxed_type_args ty
+                in SOME (hd args, List.nth (args, 1)) end
+              else if is_plain ty then SOME (dest ty)
+              else NONE
+            val function =
+              parts MFH.is_funbox_type MFH.is_fun_type Type.dom_rng
+            val pair =
+              parts MFH.is_pairbox_type MFH.is_pair_type pairSyntax.dest_prod
+          in
+            case (function left_ty, function right_ty) of
+                (SOME (domain, left_range), SOME (_, right_range)) =>
+                  Type.--> (domain, unbox_common left_range right_range)
+              | _ =>
+                  case (pair left_ty, pair right_ty) of
+                      (SOME (left_first, left_second),
+                       SOME (right_first, right_second)) =>
+                        pairSyntax.mk_prod
+                          (unbox_common left_first right_first,
+                           unbox_common left_second right_second)
+                    | _ => raise err "unbox_common" "incompatible types"
+          end
       val env_lookup = AList.lookup (Lib.uncurry Term.aconv)
       fun rebind environment variable new_ty body =
         let
@@ -195,11 +224,13 @@ struct
         else
           let
             val matrix = #2 (boolSyntax.strip_forall original)
-            val (left, _) =
+            val (left, right) =
               boolSyntax.dest_eq (#2 (boolSyntax.strip_imp_only matrix))
-            val (head, arguments) = HolKernel.strip_comb left
-            val domains =
-              #1 (boolSyntax.strip_fun (Term.type_of (constant head)))
+            val sides =
+              case MFA.dest_assign right of
+                  SOME (MFA.Exact, _) => [left]
+                | SOME (_, body) => [left, body]
+                | NONE => [left]
             (* Uncurrying packs parameters into tuples. *)
             fun find (argument, domain) =
               if Term.aconv variable argument then SOME domain
@@ -217,8 +248,16 @@ struct
                     | found => found
                 end
               else NONE
+            fun from_side side =
+              let val (head, arguments) = HolKernel.strip_comb side
+              in
+                if MFH.is_descr head then NONE
+                else
+                  Lib.get_first find (ListPair.zip (arguments,
+                    #1 (boolSyntax.strip_fun (Term.type_of (constant head)))))
+              end
           in
-            Lib.get_first find (ListPair.zip (arguments, domains))
+            Lib.get_first from_side sides
           end
           handle Feedback.HOL_ERR _ => NONE
       and equality environment left right =
@@ -227,12 +266,23 @@ struct
           val left_ty = Term.type_of left'
         in
           case MFA.dest_assign right of
-              SOME body =>
+              SOME (MFA.Exact, body) =>
                 let val body' = recurse environment Util.Neut body
                 in
-                  boolSyntax.mk_eq (left', MFA.mk_assign
+                  boolSyntax.mk_eq (left', MFA.mk_assign MFA.Exact
                     (reference_coerce_term context left_ty
                        (Term.type_of body') body'))
+                end
+            | SOME (mode, body) =>
+                let
+                  val body' = recurse environment Util.Neut body
+                  val body_ty = Term.type_of body'
+                  val common = unbox_common left_ty body_ty
+                in
+                  boolSyntax.mk_eq
+                    (reference_coerce_term context common left_ty left',
+                     MFA.mk_assign mode
+                       (reference_coerce_term context common body_ty body'))
                 end
             | NONE =>
                 let

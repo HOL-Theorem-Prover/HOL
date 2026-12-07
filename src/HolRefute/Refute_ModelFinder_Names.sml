@@ -386,7 +386,8 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
                 in
                   Thy = "refute" andalso
                   Lib.mem Name
-                    ["is_unknown", "definite", "sound_definite", "assign"]
+                    ["is_unknown", "definite", "sound_definite", "assign",
+                     "assign_compat", "assign_within"]
                 end)) term
 
   fun marker_name term =

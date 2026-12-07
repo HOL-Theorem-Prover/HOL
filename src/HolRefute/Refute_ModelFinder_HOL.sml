@@ -562,6 +562,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      ({Thy = "refute", Name = "definite"}, 1),
      ({Thy = "refute", Name = "sound_definite"}, 1),
      ({Thy = "refute", Name = "assign"}, 1),
+     ({Thy = "refute", Name = "assign_compat"}, 1),
+     ({Thy = "refute", Name = "assign_within"}, 1),
      ({Thy = "refute", Name = "safe_The"}, 1),
      ({Thy = "refute", Name = "bisim_suc"}, 0),
      ({Thy = "refute", Name = "bisim_zero"}, 0),
