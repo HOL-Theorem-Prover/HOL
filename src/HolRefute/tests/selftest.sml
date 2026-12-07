@@ -6713,6 +6713,16 @@ in
         [mf_short, mf_short |> upd_certify false])
 end
 
+(* [FST] of a pair whose Boolean part may be unknown, under a disjunction
+   read at neutral polarity: the disjunction's sides are translated at each
+   polarity, where the projection must be a formula.  It used to stop the
+   translation with an internal error. *)
+val _ = mf_test "a projected optional Boolean is a formula at a polarity"
+  (fn () =>
+    is_cex (refute (mf |> upd_card [(NONE, [3])])
+      ``(f : bool -> num) (FST (if c then ((b : bool), 1) else (d, 5)) \/ z) =
+        0``))
+
 (* A specialization congruence held two copies strictly equal, so a copy
    with no assignment ([$@], or a constant whose clauses all drop) was
    pinned to the other copy's value and the false goals below lost their

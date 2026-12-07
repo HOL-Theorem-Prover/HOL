@@ -2166,7 +2166,17 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                   val representation =
                     if optional then MFR.best_opt_set_rep_for_type scope ty
                     else MFR.best_non_opt_set_rep_for_type scope ty
-                in s_op1 operator ty representation first' end
+                in
+                  (* An optional Boolean read as a formula of a polarity,
+                     such as [FST] of a pair whose parts may be unknown, is
+                     cast to that polarity as a name is: [to_f] takes no
+                     optional Boolean. *)
+                  if polarity <> Util.Neut andalso MFH.is_boolean_type ty
+                     andalso MFR.is_opt_rep representation
+                  then s_op1 Cast ty (MFR.Formula polarity)
+                    (s_op1 operator ty representation first')
+                  else s_op1 operator ty representation first'
+                end
             | Op2 (Less, ty, _, first, second) =>
                 (* at a value-list carrier the order is a table *)
                 if MFH.is_word_fragment card_assigns (type_of first) then
