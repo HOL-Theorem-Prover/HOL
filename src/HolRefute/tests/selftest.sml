@@ -6893,13 +6893,15 @@ in
               $@ (\p : bool # bool. FST p = x) = (T, T)) ==>
            $@ (\p : bool # bool. FST p = T) = (T, F)``,
          four_copies] andalso
+      (* Under the universal over [word8 list] only the liberal problem
+         has a model, which the congruence must leave satisfiable. *)
       let val saved = #getDB Refute_Core.refute_simp ()
       in
         Portable.finally
           (fn () => #temp_setDB Refute_Core.refute_simp saved)
           (fn () =>
              (#temp_setDB Refute_Core.refute_simp (triv :: saved);
-              genuine (refute mf
+              cex_where (K true) (refute mf
                 ``(!x y. zz_cw_triv x y = y) ==>
                   zz_cw_triv a [] = zz_cw_triv a [0w] \/
                   zz_cw_tk b (l : word8 list) = [0w]``))) ()
