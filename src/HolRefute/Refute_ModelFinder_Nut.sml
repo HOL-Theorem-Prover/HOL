@@ -863,7 +863,9 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                       andalso length arguments = 1 then
                 let
                   val set = hd arguments
-                  val element_ty = domain_type (Term.type_of set)
+                  (* Sized as the HOL type, not its binary encoding. *)
+                  val element_ty = MFH.unarize_unbox_etc_type
+                    (domain_type (Term.type_of set))
                 in
                   if MFH.is_finite_type context element_ty then
                     Cst (True, Type.bool, MFR.Any)

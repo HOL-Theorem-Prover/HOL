@@ -7398,8 +7398,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun is_certainly_infinite_type context ty =
     let
       fun arguments ty =
-        if is_datatype_type ty andalso
-           not (Option.isSome (cart_type_parts ty))
+        if is_pair_type ty then #2 (Type.dest_type ty)
+        else if is_datatype_type ty andalso
+                not (Option.isSome (cart_type_parts ty))
         then List.concat
           (map constructor_arg_types (data_type_constrs context ty))
         else []
@@ -7420,8 +7421,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                  infinite (ty :: avoid) argument) (arguments ty))
       and two_values ty =
         ty = Type.bool orelse infinite [] ty orelse is_word_type ty orelse
-        (if is_pair_type ty then
-           List.exists two_values (#2 (Type.dest_type ty))
+        (if is_pair_type ty then List.exists two_values (arguments ty)
          else
            is_datatype_type ty andalso
            not (Option.isSome (cart_type_parts ty)) andalso
