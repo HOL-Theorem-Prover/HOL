@@ -1671,11 +1671,12 @@ fun dest_binary_rep representation =
        an exact one before Converse projects its columns. *)
     val body = MFR.body_rep representation
   in
+    (* Curried first: a curried relation over pairs is not a paired one. *)
     case representation of
-        MFR.Func (MFR.Struct [first, second], _) =>
-          (first, second, body, true)
-      | MFR.Func (first, MFR.Func (second, _)) =>
+        MFR.Func (first, MFR.Func (second, _)) =>
           (first, second, body, false)
+      | MFR.Func (MFR.Struct [first, second], _) =>
+          (first, second, body, true)
       | _ => raise MFR.REP
           ("Refute_ModelFinder_Kodkod.dest_binary_rep", [representation])
   end
@@ -1685,8 +1686,11 @@ fun binary_rep paired first second body =
   else MFR.Func (first, MFR.Func (second, body))
 
 fun binary_rep_for_type ty first second body =
-  binary_rep (MFH.is_pair_type (#1 (Type.dom_rng ty)))
-    first second body
+  let val (domain, range) = Type.dom_rng ty
+  in
+    binary_rep (not (MFH.is_fun_type range) andalso MFH.is_pair_type domain)
+      first second body
+  end
 
 fun binary_domain_card representation =
   case Lib.total dest_binary_rep representation of

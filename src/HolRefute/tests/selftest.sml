@@ -5664,7 +5664,11 @@ in
         [``~zz_isfin 0``, ``(if FINITE {n : num | T} then 1 else 0) = 0n``,
          ``TC (\x y : num. x = 0 /\ 5 < y \/ 5 < x /\ y = 1) 0 1``,
          ``((\x y : num. 5 < x /\ y = 1) O (\x y : num. x = 0 /\ 5 < y))
-             0 1``])
+             0 1``,
+         ``TC (\p q : bool # num. p = (F, 0) /\ 5 < SND q \/
+                               5 < SND p /\ q = (T, 1)) (F, 0) (T, 1)``,
+         ``((\p q : num # bool. 5 < FST p /\ q = (1, T)) O
+            (\p q : num # bool. p = (0, F) /\ 5 < FST q)) (0, F) (1, T)``])
 
   val _ = mf_test
     "FINITE, TC and O are definite over a complete type or a found path"
@@ -5685,6 +5689,8 @@ in
         [``RTC (r : num -> num -> bool) x y``,
          ``TC (r : num -> num -> bool) x y``,
          ``(r1 O (r2 : num -> num -> bool)) x y``,
+         ``TC (r : bool # num -> bool # num -> bool) x y``,
+         ``((r1 : num # bool -> num # bool -> bool) O r2) x y``,
          ``~FINITE (s : num set)``])
   val _ = TotalDefn.Define `zz_tc q (x : num) y = TC q x y`
   (* A parameter, a lambda or an applied skolem is no free choice; 6 has

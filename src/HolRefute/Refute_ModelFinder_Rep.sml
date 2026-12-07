@@ -268,14 +268,13 @@ structure Refute_ModelFinder_Rep :> Refute_ModelFinder_Rep = struct
           ("Refute_ModelFinder_Rep.card_of_domain_from_rep",
            [representation])
 
+  (* Curried first: a curried relation over pairs is not a paired one. *)
   fun binary_rel_types ty =
     let val (domain, range) = Type.dom_rng ty
     in
-      if MFH.is_pair_type domain then
-        pairSyntax.dest_prod domain
-      else
-        let val (second, _) = Type.dom_rng range
-        in (domain, second) end
+      case Lib.total Type.dom_rng range of
+          SOME (second, _) => (domain, second)
+        | NONE => pairSyntax.dest_prod domain
     end
 
   fun rep_to_binary_rel_rep offsets ty representation =
