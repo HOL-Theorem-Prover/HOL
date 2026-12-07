@@ -5659,17 +5659,18 @@ local
   val unreplayed = mf |> upd_timeout 20.0 |> upd_certify false
   val replayed = mf |> upd_timeout 20.0
   fun outcomes goal = [refute unreplayed goal, refute replayed goal]
+  (* Each true goal's sound problem asserts an unknown value, so it has
+     no model, and a liberal one could end the search first. *)
+  fun sound_outcomes goal =
+    map (fn config => refute (upd_genuine_only true config) goal)
+      [unreplayed, replayed]
   val _ = TotalDefn.Define
     `(zz_isfin 0 = FINITE {n : num | 0 <= n}) /\
      (zz_isfin (SUC k) = zz_isfin k)`
 in
   val _ = mf_test "FINITE, TC and O over a partial type are not definite"
     (fn () =>
-      (* Each goal's sound problem asserts an unknown value, so it has no
-         model, and a liberal one can end the search first. *)
-      List.all (List.all (fn outcome => never_genuine outcome andalso
-                            (solver_ran outcome orelse liberal outcome)) o
-                outcomes)
+      List.all (List.all sound_and_solved o sound_outcomes)
         [``~zz_isfin 0``, ``(if FINITE {n : num | T} then 1 else 0) = 0n``,
          ``TC (\x y : num. x = 0 /\ 5 < y \/ 5 < x /\ y = 1) 0 1``,
          ``((\x y : num. 5 < x /\ y = 1) O (\x y : num. x = 0 /\ 5 < y))
@@ -5706,9 +5707,7 @@ in
      no atom at cards up to 6. *)
   val _ = mf_test "TC through a parameter or a fixed relation is not definite"
     (fn () =>
-      List.all (List.all (fn outcome => never_genuine outcome andalso
-                            (solver_ran outcome orelse liberal outcome)) o
-                outcomes)
+      List.all (List.all sound_and_solved o sound_outcomes)
         [``(r : num -> num -> bool) 0 6 /\ r 6 1 ==> TC r 0 1``,
          ``zz_tc (\x y. x = 0 /\ 5 < y \/ 5 < x /\ y = 1) 0 1``,
          ``?k : num. !r : num -> num -> bool.

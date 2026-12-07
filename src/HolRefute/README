@@ -108,9 +108,10 @@ Verdicts and trust
   part of it reached through datatype constructors in the clause's
   patterns (strict); clauses that follow a registered induction theorem
   (`DefnBase.lookup_indn`) call by call, unless the theorem has free
-  variables (a schematic definition) or is not proved by the kernel
-  alone; or a component of inductive predicates only, which are sent as
-  fixpoints.  At most 256 choices of parameters are tried per component.
+  variables (a schematic definition), is not proved by the kernel alone,
+  or does not conclude each predicate at all its arguments; or a
+  component of inductive predicates only, which are sent as fixpoints.
+  At most 256 choices of parameters are tried per component.
   The trust base: an inductive datatype is a TypeBase datatype with no
   registered class (codatatype, quotient, typedef), and a type registered
   by hand as a datatype whose constructors are not free and inductive is
@@ -135,16 +136,29 @@ Verdicts and trust
   never its absence, and never `FINITE`.  A free variable or nullary
   skolem has no real meaning: its values outside the atoms are the
   counterexample's choice: false.
-  So over a concrete type three reads of one are exact in that extension
+  So over a concrete type four reads of one are exact in that extension
   and definite: `TC` and `RTC` of it, a path's absence among the atoms;
-  `O` of two, a middle value's absence; `FINITE` of it, true.  Every
-  other definite value holds whatever the variable is outside the atoms.
-  A constant, lambda, bound variable or definition parameter keeps the
-  strict reading.  (2) Some total extension gives
-  every constant and type its real meaning: each atom denotes a distinct
-  real value of its type, and each sent constant's definite values are
-  its real ones.  The sent axioms are asserted, never given a truth
-  value: an assignment (Nut's `DefEq`, relation equality of `c x̄` and
+  `O` of two, a middle value's absence; `FINITE` of it, true; and the
+  variable, or its converse, applied to a value with no atom, false.
+  Every other definite value holds whatever the variable is outside the
+  atoms.  A constant, lambda, bound variable or definition parameter
+  keeps the strict reading.  The other operators that range over a whole
+  type reach these through their definitions: `SUBSET`, `IMAGE`,
+  `BIGUNION` and the like unfold to quantifiers, and `CARD` and
+  `SUM_IMAGE` are sent as `card'` and `sum'`, which read `FINITE` and a
+  guarded choice of a list enumerating the set.  That guard compares two
+  sets, a function equality, which stays strict over a partial type even
+  for a free variable, so `FINITE s ==> CARD s < 3` over `num` is not
+  Genuine.  Hilbert choice is specialized per fixed predicate, and a
+  copy is tied to the general `$@` only at an atom equal to its
+  predicate (the specialization congruences).  Two copies at
+  extensionally equal predicates that no atom represents are not tied,
+  so (2) below can fail for a goal that equates them: a known gap.
+  (2) Some total extension gives every constant and type its real
+  meaning: each atom denotes a distinct real value of its type, and each
+  sent constant's definite values are its real ones.  The sent axioms
+  are asserted, never given a truth value: an assignment (Nut's
+  `DefEq`, relation equality of `c x̄` and
   its body) and the axioms over atom variables occur only as top-level
   positive constraints.  For (2), complete each assignment's unknowns
   from the real constant.  With recursion evidence the body at `x̄`
@@ -434,8 +448,9 @@ once.  `refuteTheory` supplies ersatz definitions (`wf'`, `wfrec'`,
 any harvested axiom vetoes `NoCounterexample` (`unknown_value`,
 `Refute_ModelFinder_Kodkod.sml`).
 Hilbert choice.  `$@` is an open constant
-with no clause.  It is specialized per fixed predicate, and the
-congruence axioms between its copies make them one choice function.
+with no clause.  It is specialized per fixed predicate, and a congruence
+axiom ties each copy to the general `$@` where an atom equals its
+predicate.
 Each occurrence `$@ P`, with `P` fixed, bound or eta-expanded, is read
 as `if definite (P c) \/ sound_definite (~?x. P x) then c else unknown`
 (`unfold_defs_in_term`), where `c` is that occurrence.  At a Boolean
