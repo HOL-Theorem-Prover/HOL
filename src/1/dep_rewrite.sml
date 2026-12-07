@@ -255,9 +255,9 @@ fun DEP_FIND_matches th =
        val sth = MP (DISCH tm (GEN_ALL (DISCH_ALL hs (UNDISCH th3)))) tha
        val term_to_match =
               (lhs conseq
-               handle _ =>
+               handle HOL_ERR _ =>
                dest_neg conseq
-               handle _ =>
+               handle HOL_ERR _ =>
                conseq)
   (*   val _ = (if !show_rewrites then
                   (print_string "Searching for ";
@@ -266,9 +266,9 @@ fun DEP_FIND_matches th =
                   else ())   *)
        val match_fn =
            (HO_PART_MATCH (lhs o snd o strip_imp_only) sth
-            handle _ =>
+            handle HOL_ERR _ =>
             HO_PART_MATCH (dest_neg o snd o strip_imp_only) sth
-            handle _ =>
+            handle HOL_ERR _ =>
             HO_PART_MATCH (snd o strip_imp_only) sth)
        (* Reject matches whose instantiated antecedents would mention a
           variable bound by the surrounding goal context: those
@@ -287,14 +287,14 @@ fun DEP_FIND_matches th =
    in
       fn bvs => fn tm => check_no_capture bvs (match_fn tm)
    end
-   handle _ => failwith "DEP_FIND_matches: bad theorem";
+   handle HOL_ERR _ => failwith "DEP_FIND_matches: bad theorem";
 
 fun SUB_matches (f:term list -> term -> 'a) bvs tm =
    ( (* if debug_matches then (print_string "SUB_matches: ";
                     print_term tm; print_newline()) else (); *)
     if is_comb tm then
        (let val {Rator,Rand} = Rsyntax.dest_comb tm in
-        (f bvs Rator handle _ => f bvs Rand)
+        (f bvs Rator handle HOL_ERR _ => f bvs Rand)
         end)
     else
     if is_abs tm then
@@ -307,7 +307,8 @@ fun ONCE_DEPTH_matches (f:term list -> term -> 'a) bvs tm =
      ( (* if debug_matches then
         (print_string "ONCE_DEPTH_matches: "; print_term tm; print_newline())
       else (); *)
-       (f bvs tm handle _ => (SUB_matches (ONCE_DEPTH_matches f) bvs tm)));
+       (f bvs tm
+        handle HOL_ERR _ => SUB_matches (ONCE_DEPTH_matches f) bvs tm));
 
 
 
@@ -411,7 +412,7 @@ fun TAC_DEP tac = fn (asl,gl) => fn ctxt =>
     let val (gl0,p0) = tac (asl,gl) ctxt
     in (asl,[],[],gl0,p0)
     end
-    handle _ => failwith "TAC_DEP";
+    handle HOL_ERR _ => failwith "TAC_DEP";
 
 
 
@@ -446,7 +447,7 @@ fun DEP_TAC dep :tactic = fn g0 => fn ctxt =>
                               (([], gl),
                                   REPEAT CONJ_TAC
                                   THEN FIRST(map ACCEPT_TAC (CONJUNCTS th)))
-                            handle _ => failwith "Burden proof failed"
+                            handle HOL_ERR _ => failwith "Burden proof failed"
                                                      )]) gls pls
                    | _ => failwith "DEP_TAC");
     in
@@ -469,7 +470,7 @@ fun DEP_TAC dep :tactic = fn g0 => fn ctxt =>
       )
     end)
     end
-    handle _ => failwith "DEP_TAC";
+    handle HOL_ERR _ => failwith "DEP_TAC";
 
 
 
@@ -524,7 +525,7 @@ fun EVERY_DEP cl =
     case cl of
         [] => ALL_DEP
       | (c::cl') => c THEN1_DEP EVERY_DEP cl'
-    handle _ => failwith "EVERY_DEP";
+    handle HOL_ERR _ => failwith "EVERY_DEP";
 
 
 fun REPEAT_DEP ctac g =
@@ -581,7 +582,7 @@ fun DEP_ONCE_FIND_THEN (ttac:thm->tactic) ths :tactic =
          (EVERY_DEP (map (fn th => APPLY_IMP_THEN ttac th
                                     ORELSE_DEP TAC_DEP (ttac th))
                           (flatten (map CONJUNCTS ths))))
-    handle _ => failwith "DEP_ONCE_FIND_THEN";
+    handle HOL_ERR _ => failwith "DEP_ONCE_FIND_THEN";
 
 
 
@@ -639,7 +640,7 @@ fun DEP_LIST_FIND_THEN (ttac:thm->tactic) thss :tactic =
                                     ORELSE_DEP TAC_DEP (ttac th))
                                  (flatten (map CONJUNCTS ths))))))
                           thss))
-    handle _ => failwith "DEP_LIST_FIND_THEN";
+    handle HOL_ERR _ => failwith "DEP_LIST_FIND_THEN";
 
 
 
@@ -675,7 +676,7 @@ fun DEP_FIND_THEN (ttac:thm->tactic) ths :tactic =
          (EVERY_DEP (map (fn th => APPLY_IMP_THEN ttac th
                                     ORELSE_DEP TAC_DEP (ttac th))
                           (flatten (map CONJUNCTS ths))))))
-    handle _ => failwith "DEP_FIND_THEN";
+    handle HOL_ERR _ => failwith "DEP_FIND_THEN";
 
 
 

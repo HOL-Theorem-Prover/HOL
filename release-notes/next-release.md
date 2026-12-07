@@ -21,6 +21,9 @@ Contents
 New features
 ------------
 
+-   `sptree$size_upto t k` counts entries in a sparse tree up to a cutoff.
+    It returns the exact size if it is at most `k`, or a value above `k`.
+
 -   Proof traces can be converted to version 0.1.0 binary PFT files and replayed in HOL4 or Candle.
     `src/postkernel/prooftrace/pft.sh` converts a theory's proof dump, and `pft.sh merge` combines selected exports and their dependencies into one file; see `src/postkernel/prooftrace/README.md`.
     Raw traces from earlier versions must be regenerated.
@@ -158,6 +161,14 @@ New features
     The default artifact layout is unchanged.
     See *Artifact layout* in the Description manual.
 
+-   A `Definition`'s `Termination` proof can `suspend` goals: `Resume`
+    them, then `Finalise` the definition to store its equations and
+    induction theorem.
+    `TotalDefn.prepare_qDefine` returns a definition's termination goal,
+    and `TotalDefn.complete_definition` completes the definition from a
+    proof of it, so the proof can be done elsewhere, such as after
+    saving a heap.
+
 Bugs fixed
 ----------
 
@@ -196,6 +207,9 @@ Bugs fixed
     A failing run now properly exits with failure.
 
     An uncaught exception is deliberately not treated the same way: the declarations after it still run and the run still succeeds, because the script did reach its end.
+
+-   `COOPER_TAC` failed on some true goals whose normalised form has two existentials with the same bound variable name, *e.g.*, `n MOD 3 + 1 - 1 + k = n ==> n DIV 3 <= n`.
+    It now proves them.
 
 -   `Holmake -r` now overrides `--no_prereqs`, as the documentation has always said it does.
 
@@ -244,6 +258,10 @@ Bugs fixed
 -   The language server's 30-second backstop on a goal-state or try-tactic answer could fail to fire, leaving the server unresponsive to every later request.
     Its single interrupt was caught by the pretty-printing of the answer, which renders as empty on any error, so a rendering that looped ran on unbounded.
     The pretty-printer now lets the interrupt through, and the request answers with a timeout instead.
+
+-   The language server's goal state treated `FIRST_PROVE` like `FIRST`, keeping the first alternative that did not fail even when it left goals.
+    `FIRST_PROVE` runs each alternative as `t THEN NO_TAC`, so on `T /\ T` the goal state after `FIRST_PROVE [conj_tac, simp[]]` showed `conj_tac`'s two goals where HOL proves the theorem, and `FIRST_PROVE [conj_tac]` was not reported as failing.
+    An alternative now counts only if it proves its goal.
     
 -   Loading a theory merged its parents' simpsets, grammars and other ancestry-based data by walking each parent's whole ancestry again and decoding every parent list on the way, once per kind of data.
     Each theory's ancestry is now computed once, from its parents', and kept; loading a theory with 945 ancestors now takes about half the CPU time it did.
@@ -271,9 +289,12 @@ Bugs fixed
     With `Timeout.apply`, a tactic that returned just before its deadline could leave a slow restore half done.
     The restores (and the matching ones in `Context.with_context`, `Context.in_proof` and `Context.Data.with_slot_value`) now run with interrupts deferred, on the new `Portable.bracket`; an interrupt that arrives meanwhile is delivered once the restore is done.
 
--   The arithmetic decision procedure (`ARITH_CONV`, `ARITH_ss`) and `congLib` caught `Interrupt` in their catch-all failure handlers.
-    Under `Timeout.apply`, whose timer interrupts once, the interrupt became an ordinary `HOL_ERR`, or the search carried on past the deadline.
-    The handlers now catch only the exceptions they expect (mostly `HOL_ERR`), so `Interrupt` passes through.
+-   In related work, a number of `handle _ => ...` occurrences (*e.g.*, in `ARITH_CONV`, `congLib`, and the dependent rewriting tactics in `dep_rewrite`) 
+    were replaced with `handle HOL_ERR _ => ...`, making sure that `Interrupt` exceptions would not get caught inappropriately. 
+
+-   An interrupt could leave the reader-writer lock that guards the shared logical context (`RWLock`) blocked for good, so that every later update of the context through the lock (`Context.restore`, `update`, `gen_update`, `Data.write` and `Data.modify`) waited forever.
+    This happened when the interrupt reached a thread waiting to write (for example in `Context.restore`) while another thread was reading, or when it arrived just as a thread took or released the lock.
+    Taking and releasing the lock now run with interrupts deferred, on `Portable.bracket`; waiting for it can still be interrupted, and a writer interrupted while it waits no longer holds back the readers behind it.
 
 New theories
 ------------
@@ -281,6 +302,13 @@ New theories
 -   `expMod` provides binary modular exponentiation and its accumulator
     correctness equation. AKS numeric computations and elliptic prime-field
     computations now share this implementation.
+
+-   `diagdom` (in `src/real`): a symmetric real matrix whose rows are
+    (weighted) diagonally dominant has a non-negative quadratic form,
+    and a positive one when the dominance is strict
+    (`DIAGONALLY_DOMINANT_PSD`, `DIAGONALLY_DOMINANT_PD`).  Matrices are
+    functions `num -> num -> real` and sums are `real_sigma`'s `sum`
+    over `count n`.
 
 -  `lebesgue_measure`: The equivalence of Lebesgue and Gauge integration.
    A (measurable) function is Lebesgue integrable iff it is Gauge absolutely integrable.
@@ -295,8 +323,18 @@ New tools
     printer annotations for highlighting, types and links. Optional prose
     sections are checked against the theorem's hypotheses and database.
     The Poly/ML `statement-dossier` command reads a TOML configuration
-    and loads the selected theories. See `src/statementdossier/README.md`
-    for examples.
+    and loads the selected theories. A `case` whose arms pattern completion
+    made of a wildcard prints with the wildcard arm where that reads back
+    as the stored term; the flag `statementdossier.case_wildcards` turns
+    this off. See `src/statementdossier/README.md` for examples.
+
+-   A Neovim plugin for HOL's language server (`hol lsp`), in
+    `tools/editor-modes/vim/neovim`. Besides the server's diagnostics,
+    hover, definitions and completion, it has a goals pane that follows
+    the cursor through a proof (with each step's time), SML evaluated in
+    the server's session, theorem search, and background proof checking
+    with marks on each theorem and a statusline tally. It needs Neovim 0.12 or later; see
+    its `README.md`, or `:help hol4` once it is installed.
 
 New examples
 ------------
@@ -325,6 +363,11 @@ Incompatibilities
     Adding a translation for a pattern that already has a different one (via `cv_trans` or the `[cv_rep]` attribute) is now an error; remove the old one first with the new `cv_transLib.cv_rep_delete "thy.name"`.
     When two independently loaded ancestors translate the same pattern differently, loading still works, but using that pattern fails with an "ambiguous translation" error naming both theorems until one is removed with `cv_rep_delete`.
     The same theorem reached through several ancestors is not a conflict.
+
+-   The `cv_compute` translator no longer picks by load order between two from/to translations of a type (the `cv_from_to` theorems that `define_from_to` saves) that come from theories neither of which is an ancestor of the other.
+    When both match a type and give different translations (whether or not their premises could be proved for it), using the type is now an error naming both theorems; keep one by removing the other with the new `cv_transLib.cv_from_to_delete "thy.name"`, which holds in descendant theories too.
+    For a datatype, `define_from_to` also saves a `cv_rep` theorem for its constructors and case constant, so remove the other theory's with `cv_rep_delete` as well.
+    As with `cv_rep`, a translation added in a descendant of both, or in the current theory or session (`cv_memLib.cv_from_to_add`), does not settle such a clash; it still takes precedence over the translations of the theories it descends from.
 
 -   AKS's `computeBasic` no longer defines numeric modular exponentiation;
     use `expModTheory` for `exp_mod_binary`, `exp_mod_step`, their definitions,

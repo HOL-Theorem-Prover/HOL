@@ -78,7 +78,9 @@ fun is_thm_value l s =
   end
 
 fun is_thm s = quse_string ("val _ : Thm.thm = (" ^ s ^ ")")
-fun is_tactic s = quse_string ("val _ : Tactic.tactic = (" ^ s ^ ")")
+(* Only typechecked: building a tactic can run arbitrary computation *)
+fun is_tactic s =
+  quse_string ("val _ : unit -> Tactic.tactic = fn () => (" ^ s ^ ")")
 fun is_string s = quse_string ("val _ : String.string = (" ^ s ^ ")")
 fun is_simpset s = quse_string ("val _ : simpLib.simpset = (" ^ s ^ ")")
 fun is_thml s = quse_string ("val _ : Thm.thm List.list = (" ^ s ^ ")")

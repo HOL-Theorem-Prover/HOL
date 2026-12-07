@@ -1192,11 +1192,22 @@ fun splitQuery q = let
     end
   in scan (0, [], []) end
 
-val searchParams = map3 (fn (sels, query, limit) =>
+(* `textDocument' and `position' say where the answers are going: the
+   script the search was made from, and the point a name would be
+   written at.  Both optional, a client with no script to write into
+   having nothing to say here -- and a hit is then described the way it
+   has to be described when nothing is known about the destination.
+   `position' without a `textDocument' is not a place and is dropped. *)
+val searchParams = map4 (fn (sels, query, (limit, width), origin) =>
     {selectors = sels @ (case query of NONE => [] | SOME q => splitQuery q),
-     limit = limit})
+     limit = limit, width = width,
+     origin = case origin of
+                (NONE, _) => NONE
+              | (SOME uri, pos) => SOME {uri = uri, pos = pos}})
   (fieldD "selectors" (array string) [], fieldO "query" string,
-   fieldD "limit" int 100)
+   tuple2 (fieldD "limit" int 100, fieldO "width" int),
+   tuple2 (fieldO "textDocument" (field "uri" string),
+           fieldO "position" position))
 
 val cancelParams = field "id" req_id
 
@@ -5784,13 +5795,26 @@ fun start {diag, dbg, warnings} = let
        not from the last compile: a declaration the user has typed
        since is still a declaration, and saying nothing about the one
        above it because of that would make the pane blink out on a
-       keystroke. *)
+       keystroke.
+
+       A declaration with no source text of its own is dropped, for
+       the same reason `onDecDone' declines to record one.  The parser
+       synthesises an end-of-theory declaration at `(size, size)', so
+       in a file that does not end in a newline it shares the last
+       real declaration's stop -- and the stop is the whole of the
+       binding match, so the two spans find the same values.  Left in,
+       a selection reaching the end of such a file answers *twice*
+       about the last declaration, and a cursor there answers about it
+       under a zero-width range rather than the declaration's own.
+       There is nothing a range can contain, or a cursor can sit at
+       the end of, in a span with no text in it. *)
     val decs = let
       val parseDec = bufferDecs src
       fun loop acc =
         case parseDec () of
             NONE => List.rev acc
-          | SOME d => loop (HOLSourceAST.decSpan d :: acc)
+          | SOME d => let val span as (st, sp) = HOLSourceAST.decSpan d
+                      in loop (if st < sp then span :: acc else acc) end
       in loop [] handle _ => [] end
     (* The compile keyed its bindings by the same `decSpan' stop this
        parse computes, so equality is the whole of the match.  An edit
@@ -6119,20 +6143,175 @@ fun start {diag, dbg, warnings} = let
                                     (fromBuffers @ fromHol)))
       in List.take (all, maxWorkspaceSymbols) handle Subscript => all end
 
+  (* What width to lay a search result out at.  A client that measures
+     the pane it is going to show these in sends that width; one that
+     does not gets `hoverWidth', which is the width it has told us
+     about elsewhere and so the best guess available.
+
+     Checked against the same bounds `$/setConfig' puts on
+     `hoverWidth', and a width outside them falls back rather than
+     being clamped into range: a client asking to render at 3 columns
+     has a bug, and one character per line is not a kinder answer than
+     the default. *)
+  fun searchWidth NONE = !hoverWidth
+    | searchWidth (SOME w) =
+      if w >= 20 andalso w <= 500 then w else !hoverWidth
+
+  (* What a search found is nearly always on its way into the script the
+     search was made from, so each hit is told how it would have to be
+     written there, and what about writing it there would go wrong.
+
+     `reference' is the text to insert.  `later' is a theorem this very
+     script proves, further down than the point it would be written at
+     -- legal SML, and an unbound identifier at build time.  `maskedBy'
+     is the theory whose theorem the bare name means here instead, and
+     `alsoIn' the other theories in scope binding that name, whether or
+     not one of them wins. *)
+  type search_advice = {
+    reference: string,
+    later: bool,
+    maskedBy: string option,
+    alsoIn: string list}
+
+  (* `fooTheory.BAR': what to write for a theorem whose theory is not
+     open here.  It wants the theory on the load path rather than an
+     `open', which makes it the answer whenever nothing better is known
+     -- and the one answer that is wrong inside `fooScript.sml' itself,
+     where there is no `fooTheory' structure yet. *)
+  fun qualified ({theory, name, ...}: LSPExtension.search_result) =
+      theory ^ "Theory." ^ name
+
+  fun noAdvice r = {reference = qualified r, later = false,
+                    maskedBy = NONE, alsoIn = []} : search_advice
+
+  (* The theory a module brings into scope unqualified: `fooTheory' is
+     theory `foo', and `boolLib' is `bool' -- an unconstrained
+     structure that opens `boolTheory' (`src/1/boolLib.sml'), so every
+     `bool' theorem is bound bare by it.  Anything else is a library
+     whose bindings are arbitrary SML, and is dropped rather than
+     guessed at: `DB' knows what an ancestor exports and nothing knows
+     what a `Libs' entry does, so a name masked by one of those goes
+     unreported.
+
+     `boolLib' is named here rather than in the implicit-opens list
+     below so that a script writing `open boolLib' for itself -- which
+     is how old-style scripts, with no `Theory' header at all, get
+     `bool' -- is told the same thing as one that gets it implicitly. *)
+  fun theoryOpened nm =
+      if nm = "boolLib" then SOME "bool"
+      else if String.isSuffix "Theory" nm andalso size nm > 6
+      then SOME (String.substring (nm, 0, size nm - 6)) else NONE
+
+  (* The theories a non-`bare' `Theory' header has in scope ahead of
+     everything it declares: `bool' through `boolLib' and `hol' through
+     `holTheory', read off `implicitHeaderOpens' by the same rule the
+     header's own entries go through. *)
+  val implicitOpenTheories = List.mapPartial theoryOpened implicitHeaderOpens
+
+  (* The theory a script builds when its header does not say: from the
+     file name, `fooScript.sml' building `foo'.  Old-style scripts name
+     theirs in a `new_theory' call `headerModules' does not read, and
+     the file name is what Holmake goes by in any case. *)
+  fun uriScriptTheory uri = let
+    val base = case uriToPath uri of
+                   NONE => uri
+                 | SOME p => OS.Path.file p
+    val n = size base - size "Script.sml"
+    in if String.isSuffix "Script.sml" base andalso n > 0
+       then SOME (String.substring (base, 0, n)) else NONE
+    end
+
+  fun lastOf [] = NONE
+    | lastOf [x] = SOME x
+    | lastOf (_ :: xs) = lastOf xs
+
+  fun dedup ([], _) = []
+    | dedup (x :: xs, seen) =
+      if List.exists (fn s => s = x) seen then dedup (xs, seen)
+      else x :: dedup (xs, x :: seen)
+
+  (* How each hit would have to be written in the script the search came
+     from, and what about writing it there would surprise.
+
+     The theories in scope are the header's, in the order their `open's
+     run, because which of several theorems of one name a bare name
+     reaches is decided by which `open' ran last; the script's own
+     theory goes on the end, its declarations coming after the whole
+     header.  A `[qualified]' entry contributes nothing, which
+     `headerModules' has already said in `opens'.
+
+     Without an origin, or for a uri the server holds no buffer for,
+     every hit gets the qualified form and no flags: the safe answer,
+     and the one each client worked out for itself before this. *)
+  fun searchAdvice NONE = noAdvice
+    | searchAdvice (SOME {uri, pos}) =
+      (case withFileInfo (fn fi => (fi, Binarymap.peek (fi, uri))) of
+         NONE => noAdvice
+       | SOME v => let
+           val text = #text (Sref.value (#lastTrees v))
+           val {bare, header, theory = hdrTheory, mods} =
+               headerModules (#text text)
+           val own = case hdrTheory of
+                         SOME (nm, _) => SOME nm
+                       | NONE => uriScriptTheory uri
+           val implicit = if header andalso not bare then implicitOpenTheories
+                          else []
+           val opened =
+               implicit @
+               List.mapPartial (theoryOpened o #name) (List.filter #opens mods)
+           (* `DB' records a 1-based line and a client sends a 0-based
+              one, so the cursor is on one more than it says.  A hit on
+              the cursor's own line is the declaration being written
+              rather than one below it, and is not `later'. *)
+           val cursorLine = Option.map (fn (l, _) => l + 1) pos
+           val scope = opened @ (case own of NONE => [] | SOME t => [t])
+           fun advise (r as {theory, name, line, ...}
+                         : LSPExtension.search_result) = let
+             val binds = !LSPExtension.boundIn {name = name, theories = scope}
+             val winner = lastOf binds
+             val isWinner = winner = SOME theory
+             in
+               {reference = if isWinner then name else qualified r,
+                later = own = SOME theory andalso line > 0 andalso
+                        (case cursorLine of
+                           NONE => false
+                         | SOME cl => line > cl),
+                maskedBy = if isWinner then NONE else winner,
+                alsoIn = dedup (List.filter (fn t => t <> theory) binds, [])}
+             end
+           in advise end)
+
   (* One theorem the search found.  `statement` is laid out here, at the
      width the client asked for, because the client wanted a string and
-     the printer wanted to break the lines. *)
-  fun encSearchResult width ({name, theory, class, statement, file, line}
-                             : LSPExtension.search_result) print = (
-      print "{\"name\":"; encString name print;
-      print ",\"theory\":"; encString theory print;
-      print ",\"class\":"; encString class print;
-      print ",\"statement\":"; encPretty width statement print;
-      (case Option.mapPartial pathToUri file of
-         NONE => ()
-       | SOME u => (print ",\"uri\":"; encString u print));
-      print ",\"line\":"; encInt line print;
-      print "}")
+     the printer wanted to break the lines.
+
+     A flag is written only when it holds, so a hit with nothing wrong
+     with it carries none: a client reading an absent `later' or
+     `maskedBy' as "no" needs no case for them, and the usual answer
+     stays the small one. *)
+  fun encSearchResult width advise
+                      (r as {name, theory, class, statement, file, line}
+                         : LSPExtension.search_result) print = let
+      val {reference, later, maskedBy, alsoIn} = advise r
+      in
+        print "{\"name\":"; encString name print;
+        print ",\"theory\":"; encString theory print;
+        print ",\"class\":"; encString class print;
+        print ",\"statement\":"; encPretty width statement print;
+        (case Option.mapPartial pathToUri file of
+           NONE => ()
+         | SOME u => (print ",\"uri\":"; encString u print));
+        print ",\"line\":"; encInt line print;
+        print ",\"reference\":"; encString reference print;
+        (if later then print ",\"later\":true" else ());
+        (case maskedBy of
+           NONE => ()
+         | SOME t => (print ",\"maskedBy\":"; encString t print));
+        (case alsoIn of
+           [] => ()
+         | ts => (print ",\"alsoIn\":"; encArray encString ts print));
+        print "}"
+      end
 
   fun encWorkspaceSymbol {name, container, kind, uri, line} print = (
       print "{\"name\":"; encString name print;
@@ -6574,8 +6753,9 @@ fun start {diag, dbg, warnings} = let
                       print "}"))
           end)
     | Request {method = "$/hol/search", id, params} =>
-      spawnJob id params searchParams (fn {selectors, limit} =>
-        Ok (encArray (encSearchResult (!hoverWidth))
+      spawnJob id params searchParams (fn {selectors, limit, width, origin} =>
+        Ok (encArray (encSearchResult (searchWidth width)
+                                      (searchAdvice origin))
                      (!LSPExtension.dbSearch {selectors = selectors,
                                               limit = limit})))
     | Request {method = "workspace/symbol", id, params} =>

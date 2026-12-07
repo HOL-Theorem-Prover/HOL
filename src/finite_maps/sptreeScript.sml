@@ -125,6 +125,33 @@ Definition size_def[simp]:
   (size (BS t1 a t2) = size t1 + size t2 + 1)
 End
 
+Definition size_upto_def:
+  size_upto LN (k:num) = 0 /\
+  size_upto (LS _) k = 1 /\
+  size_upto (BN l r) k =
+    (let a = size_upto l k in if k < a then a else a + size_upto r (k - a)) /\
+  size_upto (BS l _ r) k =
+    (let a = size_upto l k + 1 in
+     if k < a then a else a + size_upto r (k - a))
+End
+
+Theorem size_upto_correct:
+  !t k. (size_upto t k <= k <=> size t <= k) /\
+        (size t <= k ==> size_upto t k = size t)
+Proof
+  Induct >> simp[size_upto_def] >> rpt gen_tac >>
+  IF_CASES_TAC >>
+  qmatch_asmsub_rename_tac `size_upto l k` >>
+  qpat_x_assum `!n. (size_upto l n <= n <=> _) /\ _`
+    (qspec_then `k` strip_assume_tac) >>
+  Cases_on `size l <= k` >>
+  gvs[NOT_LESS_EQUAL]
+  >- (first_x_assum (qspec_then `k - size l` strip_assume_tac) >>
+      decide_tac) >>
+  first_x_assum (qspec_then `k - (size l + 1)` strip_assume_tac) >>
+  decide_tac
+QED
+
 Theorem insert_notEmpty[simp]: ~isEmpty (insert k a t)
 Proof
   Cases_on `t` >> rw[Once insert_def]
