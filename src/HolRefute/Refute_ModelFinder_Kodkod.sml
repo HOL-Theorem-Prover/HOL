@@ -1604,29 +1604,42 @@ and func_from_no_opt_rel_expr kk domain range
              if domain = old_domain andalso range = old_range then
                relation
              else
-               let
-                 val domain_schema = MFR.atom_schema_of_rep domain
-                 val range_schema = MFR.atom_schema_of_rep range
-                 val domain_product = Util.fold1 (#kk_product kk)
-                   (unary_var_seq (~1) (length domain_schema))
-                 val converted_domain = rel_expr_from_rel_expr kk
-                   old_domain domain domain_product
-                 val range_product = Util.fold1 (#kk_product kk)
-                   (unary_var_seq (~(length domain_schema) - 1)
-                     (length range_schema))
-                 val converted_range = rel_expr_from_rel_expr kk
-                   old_range range range_product
-                 val application = kk_n_fold_join kk true old_domain
-                   old_range converted_domain relation
-                 val equality =
-                   if MFR.is_one_rep old_range then #kk_subset kk
-                   else #kk_rel_eq kk
-               in
-                 #kk_comprehension kk
-                   (decls_for_atom_schema (~1)
-                     (domain_schema @ range_schema))
-                   (equality converted_range application)
-               end
+               (case (range, old_range) of
+                    (MFR.Func (range_domain, range_range),
+                     MFR.Func (old_range_domain, old_range_range)) =>
+                      (* Curried: convert whole tuples, since comparing a
+                         set-valued range as one value below would keep
+                         one successor of each argument. *)
+                      func_from_no_opt_rel_expr kk
+                        (MFR.Struct [domain, range_domain]) range_range
+                        (MFR.Func
+                           (MFR.Struct [old_domain, old_range_domain],
+                            old_range_range))
+                        relation
+                  | _ =>
+                   let
+                     val domain_schema = MFR.atom_schema_of_rep domain
+                     val range_schema = MFR.atom_schema_of_rep range
+                     val domain_product = Util.fold1 (#kk_product kk)
+                       (unary_var_seq (~1) (length domain_schema))
+                     val converted_domain = rel_expr_from_rel_expr kk
+                       old_domain domain domain_product
+                     val range_product = Util.fold1 (#kk_product kk)
+                       (unary_var_seq (~(length domain_schema) - 1)
+                         (length range_schema))
+                     val converted_range = rel_expr_from_rel_expr kk
+                       old_range range range_product
+                     val application = kk_n_fold_join kk true old_domain
+                       old_range converted_domain relation
+                     val equality =
+                       if MFR.is_one_rep old_range then #kk_subset kk
+                       else #kk_rel_eq kk
+                   in
+                     #kk_comprehension kk
+                       (decls_for_atom_schema (~1)
+                         (domain_schema @ range_schema))
+                       (equality converted_range application)
+                   end)
          | _ => raise MFR.REP
              ("Refute_ModelFinder_Kodkod.func_from_no_opt_rel_expr",
               [old_rep, MFR.Func (domain, range)]))

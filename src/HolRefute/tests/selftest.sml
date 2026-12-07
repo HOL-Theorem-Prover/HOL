@@ -5705,6 +5705,25 @@ in
          ``?k : num. !r : num -> num -> bool.
              (!x y. r x y = (x = k /\ 5 < y \/ 5 < x /\ y = k + 1)) ==>
              TC r k (k + 1)``])
+  (* A curried relation over pairs keeps every successor of a node, and
+     a set of pairs reads as before. *)
+  val _ = mf_test "a curried relation over pairs keeps every edge"
+    (fn () =>
+      List.all (List.all sound_and_solved o outcomes)
+        [``r (F, F) (F, T) /\ r (F, F) (T, F) ==>
+           TC (r : bool # bool -> bool # bool -> bool) (F, F) (F, T)``,
+         ``r (F, 0) (F, 1) /\ r (F, 0) (T, 0) ==>
+           TC (r : bool # num -> bool # num -> bool) (F, 0) (F, 1)``,
+         ``r1 (0, F) (0, T) /\ r1 (0, F) (1, F) /\ r2 (0, T) (1, T) ==>
+           ((r2 : num # bool -> num # bool -> bool) O r1) (0, F) (1, T)``,
+         ``r (F, F, F) (F, F, T) /\ r (F, F, F) (T, F, F) ==>
+           TC (r : bool # bool # bool -> bool # bool # bool -> bool)
+             (F, F, F) (F, F, T)``,
+         ``r (F, F) (F, T) /\ r (F, F) (T, F) /\ r (F, F) (T, T) ==>
+           TC (r : bool # bool -> bool # bool -> bool) (F, F) (T, T)``,
+         ``(s : (num # num) set) (0, 1) ==> (0, 1) IN s``] andalso
+      List.all genuine
+        (outcomes ``(s : (num # num) set) (0, 1) ==> s (1, 0)``))
   (* A finite map's atom is a function on the represented keys, and any
      such function is a finite map's restriction: no FINITE is read. *)
   val _ = mf_test "a finite map over a partial key type is definite"
