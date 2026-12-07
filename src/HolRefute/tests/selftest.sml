@@ -5774,6 +5774,13 @@ local
   val _ = register_typedef
     {ty = ``:zz_pair_three``, abs = ``zz_pair_three_abs``,
      rep = ``zz_pair_three_rep``, absrep_thms = [zz_pair_three_absrep]}
+  val zz_one_absrep = define_new_type_bijections
+    {name = "zz_one_absrep", ABS = "zz_one_abs", REP = "zz_one_rep",
+     tyax = new_type_definition ("zz_one",
+       prove (``?b : bool. (\b. b) b``, qexists_tac `T` >> simp []))}
+  val _ = register_typedef
+    {ty = ``:zz_one``, abs = ``zz_one_abs``, rep = ``zz_one_rep``,
+     absrep_thms = [zz_one_absrep]}
   val _ = define_new_type_bijections
     {name = "zz_unreg_three_absrep", ABS = "zz_unreg_three_abs",
      REP = "zz_unreg_three_rep",
@@ -5810,8 +5817,10 @@ in
   (* [$= x] holds of the values equal to x, which two functions sharing
      an atom need not be.  FINITE folds before translation only over a
      type finite or infinite in every model: ind is infinite, a typedef
-     of num can be finite, and one of bool # bool is finite.  A typedef
-     is harvested unregistered, and real is read as fractions. *)
+     of num can be finite, and one of bool # bool is finite.  A function
+     from num is infinite only into a type with two values, which a
+     one-element typedef of bool is not.  A typedef is harvested
+     unregistered, and real is read as fractions. *)
   val _ = mf_test "a singleton, ind and typedefs keep their true goals"
     (fn () =>
       List.all (List.all sound_and_solved o sound_outcomes)
@@ -5820,6 +5829,8 @@ in
          ``~FINITE (UNIV : (ind -> bool) set)``,
          ``~FINITE (UNIV : (ind # bool) set)``,
          ``FINITE (UNIV : zz_three set)``, no_four ``:zz_unreg_three``,
+         ``FINITE (UNIV : (num -> one) set)``,
+         ``FINITE (UNIV : (num -> zz_one) set)``,
          ``~FINITE {f : num -> bool option | f 0 = NONE}``,
          ``~FINITE {f : num -> bool # bool | FST (f 0)}``,
          ``~FINITE {f : num -> char | f 0 = #"a"}``,
@@ -5844,6 +5855,7 @@ in
       List.all (List.all genuine o outcomes)
         [``~((\b : bool. b) IN ($= (\b : bool. b)))``,
          ``FINITE (UNIV : num set)``, ``~FINITE (UNIV : (num -> one) set)``,
+         ``FINITE (UNIV : (num -> bool) set)``,
          ``~FINITE (UNIV : zz_pair_three set)``])
   (* A free relation or set is the counterexample's to choose: false
      wherever an argument has no atom, so a path, middle value or element

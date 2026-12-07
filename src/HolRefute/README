@@ -190,10 +190,12 @@ Verdicts and trust
     is folded to true over a type with finitely many values, where a
     type variable or a declared type, whose size is open, counts as
     finite, and `FINITE UNIV` to false over one infinite in every model:
-    `num`, `int` and `ind`, a function into such a type, and an
-    inductive datatype with an argument of such a type or a recursive
-    constructor.  A typedef, quotient or codatatype never counts as
-    infinite.
+    `num`, `int` and `ind`; a function into such a type, or from one
+    into a type with two values in every model (`bool`, such a type, a
+    word, an inductive datatype with two constructors, a pair with such
+    a part); and an inductive datatype with an argument of such a type
+    or a recursive constructor.  A typedef, quotient or codatatype never
+    counts as infinite or as having two values.
     `TC R x y` is true where a path of definitely true edges joins the
     atoms, and false only over a complete carrier, where no path of
     edges that are not definitely false joins them: a real path's values

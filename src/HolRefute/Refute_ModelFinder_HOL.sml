@@ -7383,14 +7383,18 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   (* Infinite in every model:
      - num, int and ind, by their axioms;
      - a function into an infinite type, which holds every constant
-       function;
+       function, or from an infinite type into one with two values,
+       which holds a function true at exactly one argument for each;
      - an inductive datatype, pairs and records among them, with an
        argument of an infinite type, which its injective constructor
        embeds;
      - an inductive datatype with a recursive constructor, each
        application of which builds a larger value.
      A typedef, quotient or codatatype can be finite whatever it is
-     built from. *)
+     built from.  Two values in every model: bool; an infinite type; a
+     word, of at least one bit; an inductive datatype with two
+     constructors, which are distinct; a pair with a part that has two.
+     A typedef can have one value whatever it is built from. *)
   fun is_certainly_infinite_type context ty =
     let
       fun arguments ty =
@@ -7406,12 +7410,22 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       fun infinite avoid ty =
         is_infinite_base_type ty orelse
         (case Lib.total Type.dom_rng ty of
-             SOME (_, range) => infinite avoid range
+             SOME (domain, range) =>
+               infinite avoid range orelse
+               infinite avoid domain andalso two_values range
            | NONE =>
                not (Lib.mem ty avoid) andalso
                List.exists (fn argument =>
                  reaches ty [] argument orelse
                  infinite (ty :: avoid) argument) (arguments ty))
+      and two_values ty =
+        ty = Type.bool orelse infinite [] ty orelse is_word_type ty orelse
+        (if is_pair_type ty then
+           List.exists two_values (#2 (Type.dest_type ty))
+         else
+           is_datatype_type ty andalso
+           not (Option.isSome (cart_type_parts ty)) andalso
+           length (data_type_constrs context ty) >= 2)
     in
       infinite [] ty
     end
