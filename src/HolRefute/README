@@ -217,7 +217,7 @@ Verdicts and trust
     into a type with two values in every model (`bool`, such a type, a
     word, an inductive datatype with two constructors, a pair with such
     a part); and an inductive datatype with an argument of such a type
-    or a recursive constructor.  A typedef, quotient or codatatype never
+    or a recursive constructor, through a function's range too.  A typedef, quotient or codatatype never
     counts as infinite or as having two values.
     `TC R x y` is true where a path of definitely true edges joins the
     atoms, and false only over a complete carrier, where no path of

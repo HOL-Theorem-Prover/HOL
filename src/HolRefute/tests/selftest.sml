@@ -5887,6 +5887,7 @@ local
        prove (``?n : num. (\n. n < 3) n``, qexists_tac `0` >> simp []))}
   val _ = new_type ("zz_at_most_three", 0)
   val _ = Datatype.Datatype `zz_atid = ZZAtidZ | ZZAtidN (num -> zz_atid)`
+  val _ = Datatype.Datatype `zz_bt = ZZLeaf | ZZBranch (bool -> zz_bt)`
   fun no_four ty =
     ``!a b c d : ^(ty_antiq ty).
         a = b \/ a = c \/ a = d \/ b = c \/ b = d \/ c = d``
@@ -5952,6 +5953,12 @@ in
     (fn () =>
       List.all (List.all never_genuine o outcomes)
         [``~FINITE (UNIV : num[3] set)``, ``~FINITE (UNIV : num['n] set)``])
+  (* A numeral type too large for an int has more values than any
+     bound, so it is never folded as finite. *)
+  val _ = mf_test "a numeral type beyond an int is never refuted as finite"
+    (fn () =>
+      List.all never_genuine
+        (outcomes ``~FINITE {p : num # 9223372036854775808 | T}``))
   (* An axiom outside the problem caps every model below Genuine. *)
   val _ = mf_test "a type an axiom bounds keeps its true goal" (fn () =>
     let
@@ -5972,7 +5979,7 @@ in
          ``FINITE (UNIV : (num # bool) set)``,
          ``FINITE (UNIV : (bool # num) set)``,
          ``~FINITE (UNIV : zz_pair_three set)``,
-         ``FINITE (UNIV : zz_atid set)``])
+         ``FINITE (UNIV : zz_atid set)``, ``FINITE (UNIV : zz_bt set)``])
   (* A free relation or set is the counterexample's to choose: false
      wherever an argument has no atom, so a path, middle value or element
      outside the atoms doesn't exist. *)

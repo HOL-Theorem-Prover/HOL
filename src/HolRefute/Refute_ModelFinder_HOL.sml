@@ -7296,6 +7296,11 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         (Portable.pair_compare
           (Portable.list_compare Type.compare, Type.compare)))
       fun fallback ty = Option.getOpt (assignment_lookup assigns ty, default)
+      (* A numeral type too large for an int has more values than any
+         bound. *)
+      fun index_card ty =
+        numeric_type_card ty
+        handle Refute_ModelFinder_Util.TOO_LARGE _ => SOME maximum
       fun multiply left right =
         if left = 0 orelse right = 0 then 0
         else if left >= maximum orelse right >= maximum orelse
@@ -7332,13 +7337,18 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                   let val (left, right) = pairSyntax.dest_prod ty
                   in multiply (recurse avoid left) (recurse avoid right) end
                 else
-                  (case numeric_type_card ty of
+                  (case index_card ty of
                        SOME card => card
                      | NONE =>
-                         (case word_dimension ty of
+                         (case Option.mapPartial index_card
+                                 (Lib.total wordsSyntax.dest_word_type ty) of
                               SOME width => bounded_power maximum 2 width
                             | NONE =>
-                                (case cart_type_card ty of
+                                (case Option.mapPartial
+                                        (fn (element, index) =>
+                                           Option.map (Lib.pair element)
+                                             (index_card index))
+                                        (cart_type_parts ty) of
                                      SOME (element, dimension) =>
                                        bounded_power maximum
                                          (recurse avoid element) dimension
@@ -7389,7 +7399,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                                 end)))
     in
       Int.min (requested, recurse [] ty)
-      handle Refute_ModelFinder_Util.TOO_LARGE _ => requested
     end
 
   val typical_atomic_card = 4
@@ -7409,7 +7418,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        argument of an infinite type, which its injective constructor
        embeds;
      - an inductive datatype with a recursive constructor, each
-       application of which builds a larger value.
+       application of which builds a larger value, the recursion through
+       a function's range too, where constant functions keep the
+       constructor injective.
      A typedef, quotient or codatatype can be finite whatever it is
      built from.  Two values in every model: bool; an infinite type; a
      word, of at least one bit; an inductive datatype with two
@@ -7418,6 +7429,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun is_certainly_infinite_type context ty =
     let
       fun arguments ty =
+        case Lib.total Type.dom_rng ty of
+            SOME (_, range) => [range]
+          | NONE =>
         if is_pair_type ty then #2 (Type.dest_type ty)
         else if is_datatype_type ty andalso
                 not (Option.isSome (cart_type_parts ty))
@@ -7440,7 +7454,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                  reaches ty [] argument orelse
                  infinite (ty :: avoid) argument) (arguments ty))
       and two_values avoid ty =
-        ty = Type.bool orelse infinite avoid ty orelse is_word_type ty orelse
+        ty = Type.bool orelse infinite avoid ty orelse
+        wordsSyntax.is_word_type ty orelse
         (if is_pair_type ty then List.exists (two_values avoid) (arguments ty)
          else
            is_datatype_type ty andalso
