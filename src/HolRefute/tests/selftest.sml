@@ -8484,19 +8484,19 @@ val _ = mf_group "Pattern_Nits"
   (cards [8] o upd_max_potential 0 o upd_destroy_constrs true)
   (List.map (fn (name, goal, expect, pin) => (name, goal, I, expect, pin)) [
    ("unit case", ``(x : 'a) = (case (u : unit) of () => y)``,
-    V ExpectGenuine, CNone),
+    V ExpectGenuine, CSome),
    ("Boolean case", ``(x : 'a) = (case b of T => x | F => y)``,
-    V ExpectGenuine, CNone),
+    V ExpectGenuine, CSome),
    ("pair case", ``(x : 'b) = (case (p : 'a # 'b) of (a, b) => b)``,
-    V ExpectGenuine, CNone),
+    V ExpectGenuine, CSome),
    ("natural case", ``(x : num) = (case n of 0 => x | SUC m => m)``,
     V ExpectGenuine, CSome),
    ("option case",
     ``(x : 'a) = (case (opt : 'a option) of NONE => x | SOME y => y)``,
-    V ExpectGenuine, CNone),
+    V ExpectGenuine, CSome),
    ("list case",
     ``(x : 'a) = (case (xs : 'a list) of [] => x | y :: ys => y)``,
-    V ExpectGenuine, CNone),
+    V ExpectGenuine, CSome),
    ("nested case",
     ``(x : 'b) =
       (case (xs : ('a # 'b) option list) of
@@ -8506,28 +8506,28 @@ val _ = mf_group "Pattern_Nits"
                  [] => x
                | z :: zs =>
                    case z of NONE => x | SOME p => case p of (a, b) => b)``,
-    V ExpectGenuine, CNone),
-   ("f1", ``(x : 'a) = zoo_pattern_f1 (y : 'a) u``, V ExpectGenuine, CNone),
-   ("f2", ``(x : 'a) = zoo_pattern_f2 x (y : 'a) b``, V ExpectGenuine, CNone),
-   ("f3", ``(x : 'b) = zoo_pattern_f3 (p : 'a # 'b)``, V ExpectGenuine, CNone),
+    V ExpectGenuine, CSome),
+   ("f1", ``(x : 'a) = zoo_pattern_f1 (y : 'a) u``, V ExpectGenuine, CSome),
+   ("f2", ``(x : 'a) = zoo_pattern_f2 x (y : 'a) b``, V ExpectGenuine, CSome),
+   ("f3", ``(x : 'b) = zoo_pattern_f3 (p : 'a # 'b)``, V ExpectGenuine, CSome),
    ("f4", ``(x : num) = zoo_pattern_f4 x n``, V ExpectGenuine, CSome),
    ("f5", ``(x : 'a) = zoo_pattern_f5 x (opt : 'a option)``, V ExpectGenuine,
-    CNone),
+    CSome),
    ("f6", ``(x : 'a) = zoo_pattern_f6 x (xs : 'a list)``, V ExpectGenuine,
-    CNone),
+    CSome),
    ("f7", ``(x : 'b) = zoo_pattern_f7 x (xs : ('a # 'b) option list)``,
-    V ExpectGenuine, CNone),
+    V ExpectGenuine, CSome),
    ("unit constructor", ``(u : unit) = ()``, V ExpectNone, CAny),
    ("Boolean existential", ``?y : bool. b = y``, V ExpectNone, CAny),
    ("pair existential", ``?a b. (p : 'a # 'b) = (a, b)``, V ExpectNone, CAny),
    ("SUC existential", ``?m : num. n = SUC m``, V ExpectGenuine, CAny),
    ("SOME existential", ``?y : 'a. (x : 'a option) = SOME y``,
-    V ExpectGenuine, CNone),
+    V ExpectGenuine, CSome),
    ("CONS existential", ``?y ys. (xs : 'a list) = y :: ys``, V ExpectGenuine,
-    CNone),
+    CSome),
    ("nested constructor existential",
     ``?y a b zs. (xs : ('a # 'b) option list) = y :: SOME (a, b) :: zs``,
-    V ExpectGenuine, CNone)])
+    V ExpectGenuine, CSome)])
 
 val pair_swapped = ``(a, b) = ABS_prod (\x y. x = b /\ y = a)``
 val fst_mutated = ``FST (ABS_prod (\x y. x = a /\ y = b)) = b``
@@ -9137,7 +9137,27 @@ val _ = mf_level2 "polymorphic goals are certified at small scopes" (fn () =>
              Type.is_vartype ty andalso length values >= 2) types
        | NONE => false)) andalso
   refute (mf |> cards [7]) ``(x : 'a) = y`` |> cex_where (fn c =>
-    is_genuine c andalso uncertified c andalso scope_of c ``:'a`` = SOME 7))
+    is_genuine c andalso Option.isSome (#cert c) andalso
+    scope_of c ``:'a`` = SOME 2))
+
+(* [zoo_simp_neg 0] is unconstrained (its user clause covers only [SUC n]),
+   so this true goal has models, which replay at card 3 discards.  At card 8
+   the replay is cut to the two atoms [c] and [d] name; the cut model need
+   not be a model, so one the evaluation makes true is kept uncertified. *)
+val _ = mf_level2 "a cut universe that is no model stays uncertified"
+  (fn () =>
+    let
+      val (outcome, text) = capture 2 (fn () =>
+        refute (mf |> cards [8] |> upd_quiet false)
+          ``(c : 'a) <> d ==> zoo_simp_neg 0``)
+    in
+      cex_where (fn c => uncertified c andalso scope_of c ``:'a`` = SOME 8)
+        outcome andalso
+      String.isSubstring "Refute model replay: replayed with the universes \
+        \restricted to the elements the values mention (" text andalso
+      String.isSubstring "2 of its 8 elements): the kernel's evaluation \
+        \contradicts the restricted model" text
+    end)
 
 val _ = mf_level2 "type variables share a scope" (fn () =>
   refute (mf |> cards [1, 2] |> upd_max_potential 0)

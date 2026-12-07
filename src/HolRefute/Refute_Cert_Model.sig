@@ -76,4 +76,16 @@ signature Refute_Cert_Model = sig
      original : term,
      policy : policy} ->
     result * diagnostics
+
+  (* A universe over the largest replay type is cut to the elements free in
+     the values, at least one; [restriction] says so.  [restricted_result]
+     keeps a replay at a cut uncertified where it fails or the evaluation
+     contradicts the cut model. *)
+  datatype replay_universes =
+      Within of {universes : (Type.hol_type * term list) list,
+                 restriction : string option}
+    | Oversized of string
+  val replay_universes :
+    term list -> (Type.hol_type * term list) list -> replay_universes
+  val restricted_result : string option -> result -> result
 end
