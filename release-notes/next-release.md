@@ -172,6 +172,9 @@ New features
 Bugs fixed
 ----------
 
+-   The JSON parsers now accept literal U+007F in strings, as required by
+    RFC 8259.
+
 -   `hol buildheap --exe` exited with status 0 when linking the executable failed, so callers took a missing or broken executable for a built one.
     It now exits with a failure status.
 
