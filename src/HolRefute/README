@@ -211,7 +211,8 @@ Verdicts and trust
     finitely many values) and otherwise unknown.  Before translation it
     is folded to true over a type with finitely many values, where a
     type variable or a declared type, whose size is open, counts as
-    finite, and `FINITE UNIV` to false over one infinite in every model:
+    finite, and an array of a symbolic dimension over an infinite type
+    does not, and `FINITE UNIV` to false over one infinite in every model:
     `num`, `int` and `ind`; a function into such a type, or from one
     into a type with two values in every model (`bool`, such a type, a
     word, an inductive datatype with two constructors, a pair with such

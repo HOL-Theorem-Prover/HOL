@@ -5886,6 +5886,7 @@ local
      tyax = new_type_definition ("zz_unreg_three",
        prove (``?n : num. (\n. n < 3) n``, qexists_tac `0` >> simp []))}
   val _ = new_type ("zz_at_most_three", 0)
+  val _ = Datatype.Datatype `zz_atid = ZZAtidZ | ZZAtidN (num -> zz_atid)`
   fun no_four ty =
     ``!a b c d : ^(ty_antiq ty).
         a = b \/ a = c \/ a = d \/ b = c \/ b = d \/ c = d``
@@ -5930,6 +5931,7 @@ in
          ``FINITE (UNIV : zz_three set)``, no_four ``:zz_unreg_three``,
          ``FINITE (UNIV : (num -> one) set)``,
          ``FINITE (UNIV : (num -> zz_one) set)``,
+         ``~FINITE (UNIV : (num -> bool option) set)``,
          ``~FINITE {f : num -> bool option | f 0 = NONE}``,
          ``~FINITE {f : num -> bool # bool | FST (f 0)}``,
          ``~FINITE {f : num -> char | f 0 = #"a"}``,
@@ -5948,7 +5950,8 @@ in
   (* An array is refused before the solver unless it is a word. *)
   val _ = mf_test "an array of an infinite type is never refuted as finite"
     (fn () =>
-      List.all never_genuine (outcomes ``~FINITE (UNIV : num[3] set)``))
+      List.all (List.all never_genuine o outcomes)
+        [``~FINITE (UNIV : num[3] set)``, ``~FINITE (UNIV : num['n] set)``])
   (* An axiom outside the problem caps every model below Genuine. *)
   val _ = mf_test "a type an axiom bounds keeps its true goal" (fn () =>
     let
@@ -5968,7 +5971,8 @@ in
          ``FINITE (UNIV : (num -> bool) set)``,
          ``FINITE (UNIV : (num # bool) set)``,
          ``FINITE (UNIV : (bool # num) set)``,
-         ``~FINITE (UNIV : zz_pair_three set)``])
+         ``~FINITE (UNIV : zz_pair_three set)``,
+         ``FINITE (UNIV : zz_atid set)``])
   (* A free relation or set is the counterexample's to choose: false
      wherever an argument has no atom, so a path, middle value or element
      outside the atoms doesn't exist. *)

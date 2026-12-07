@@ -7347,10 +7347,14 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                                    computable size.  This is a cardinality
                                    query, not an encoding request, so it takes
                                    the assigned size rather than raising the
-                                   encoder's refusal. *)
-                                if Option.isSome (cart_type_parts ty) then
-                                  fallback ty
-                                else
+                                   encoder's refusal.  An infinite element
+                                   type makes it infinite: dimindex is at
+                                   least 1. *)
+                                case cart_type_parts ty of
+                                  SOME (element, _) =>
+                                    if recurse avoid element = 0 then 0
+                                    else fallback ty
+                                | NONE =>
                                 let
                                   val constructors =
                                     data_type_constrs context ty
@@ -7429,15 +7433,15 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         (case Lib.total Type.dom_rng ty of
              SOME (domain, range) =>
                infinite avoid range orelse
-               infinite avoid domain andalso two_values range
+               infinite avoid domain andalso two_values avoid range
            | NONE =>
                not (Lib.mem ty avoid) andalso
                List.exists (fn argument =>
                  reaches ty [] argument orelse
                  infinite (ty :: avoid) argument) (arguments ty))
-      and two_values ty =
-        ty = Type.bool orelse infinite [] ty orelse is_word_type ty orelse
-        (if is_pair_type ty then List.exists two_values (arguments ty)
+      and two_values avoid ty =
+        ty = Type.bool orelse infinite avoid ty orelse is_word_type ty orelse
+        (if is_pair_type ty then List.exists (two_values avoid) (arguments ty)
          else
            is_datatype_type ty andalso
            not (Option.isSome (cart_type_parts ty)) andalso
