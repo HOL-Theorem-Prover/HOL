@@ -1053,26 +1053,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     | result_type_after count ty =
         result_type_after (count - 1) (#2 (Type.dom_rng ty))
 
-  (* Excluding boolean-result [bool$COND] routes it through
-     [is_built_in_const] = false, so harvesting picks up its Eps-based
-     COND_DEF axiom, whose [@] takes Nut's choice guard like any other --
-     sound, but where the guard gives no value the liberal problem reads
-     the axiom freely, though Refute_ModelFinder_Nut.sml's structural
-     [is_cond] already encodes COND directly.  [is_built_in_const] is not
-     narrowly scoped -- it also gates Refute_ModelFinder_Mono.sml's
-     [is_harmless_axiom] -- so this exclusion is correctness-relevant, not
-     a cleanup. *)
   fun arity_of_built_in_const constant =
-    let
-      val key = original_const_key constant
-      val ty = unbinarize_nat_and_int_in_type (Term.type_of constant)
-    in
-      if same_key key {Thy = "bool", Name = "COND"} andalso
-         result_type_after 3 ty = Type.bool then
-        NONE
-      else
-        any_built_in_arity key ty
-    end handle HOL_ERR _ => NONE
+    any_built_in_arity (original_const_key constant)
+      (unbinarize_nat_and_int_in_type (Term.type_of constant))
+    handle HOL_ERR _ => NONE
 
   fun is_built_in_const constant =
     Option.isSome (arity_of_built_in_const constant)
@@ -1094,9 +1078,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     fixpoint_kind_from_memberships
       (is_registered_gfp constant) (is_registered_lfp constant)
 
-  (* Boolean-valued COND is not arity-limited because the nut layer handles
-     fully applied Boolean conditionals.  It is nevertheless on the built-in
-     table and must not be expanded through HOL4's choice-based COND_DEF. *)
   fun is_never_unfold_const constant =
     let
       val key = const_key constant
@@ -8005,19 +7986,11 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                           (s_betapply (predicate', choice)),
                         mk_marker "sound_definite" (boolSyntax.mk_neg
                           (choice_predicate_nonempty predicate')))
-                     val result_ty = Term.type_of applied
                    in
                      if choice_predicate_provably_empty context predicate
                      then applied
-                     (* A Boolean [COND] is harvested through its
-                        definition, which reads [$@] again. *)
-                     else if result_ty = Type.bool then
-                       boolSyntax.mk_disj
-                         (boolSyntax.mk_conj (guard, applied),
-                          boolSyntax.mk_conj (boolSyntax.mk_neg guard,
-                            unknown_value Type.bool))
                      else boolSyntax.mk_cond (guard, applied,
-                       unknown_value result_ty)
+                       unknown_value (Term.type_of applied))
                    end
                | [] => do_term depth (eta_expand constant 1))
           else

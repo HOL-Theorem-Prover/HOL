@@ -5034,7 +5034,7 @@ end
    raw: the variable misses argument values, where the definition says
    nothing.  A true goal gets no sound model, and through a lazy list,
    where no replay runs, its model is Potential and names the variable; a
-   false goal is certified.  The setting leaves function binders unboxed on
+   false goal is certified, beside such a Potential model.  The setting leaves function binders unboxed on
    purpose, so the binder check is off for these calls. *)
 local
   val _ = TotalDefn.Define
@@ -5061,6 +5061,9 @@ local
             reasons andalso
           not (List.exists (String.isSubstring "liberal") reasons)
       | _ => false
+  fun certified_among (Counterexample cexs) =
+        List.exists (fn c => is_genuine c andalso Option.isSome (#cert c)) cexs
+    | certified_among _ = false
 in
 val _ = mf_test "a definition's boxed variable that misses values is recorded"
   (fn () => unchecked (fn () =>
@@ -5069,7 +5072,7 @@ val _ = mf_test "a definition's boxed variable that misses values is recorded"
     cex_where boxed_reason (refute partial
       ``!(g : bool -> bool -> bool) (l : num llist).
           rf_cur_pair (g, 0) = g T T \/ LHD l = SOME 0``) andalso
-    genuine_certified (refute partial
+    certified_among (refute partial
       ``!(g : bool -> bool -> bool). rf_cur_pair (g, 0) = g F T``)))
 end
 
@@ -7382,6 +7385,42 @@ val _ = mf_test "Hilbert choice is guarded by scope" (fn () =>
     not (genuine (refute (cfg |> upd_card [(NONE, [3])])
                          ``!z. ((\g. g (\x. x > z /\ x <= SUC z)) $@) <> 0``))
   end)
+
+(* A Boolean [if] is read as a conditional, not through [COND_DEF]'s
+   choice term, which let the true [bif_pick] goal come back Potential
+   within 20 seconds.  Agreeing branches decide an unknown condition's
+   [if], and a Boolean [if] or [$@] works at every polarity. *)
+local
+  val _ = Datatype.Datatype `bif_opc = BifA | BifB | BifC | BifD | BifE | BifF
+                                     | BifG`
+  val _ = TotalDefn.Define
+    `bif_pick c (i : num) =
+       if (c = BifA \/ c = BifB) /\ i = 0 then F else i = 1`
+  val _ = TotalDefn.Define
+    `bif_apply3 (f : bool -> bool -> bool -> bool) a b c = f a b c`
+  val _ = TotalDefn.Define
+    `bif_agree (l : num list) n = if LENGTH l > n then F else F`
+  val _ = TotalDefn.Define
+    `bif_and n = ((if n + 1 < 2 then T else F) /\ n = 0)`
+in
+val _ = mf_test "a Boolean if is read directly" (fn () =>
+  (fn outcome => not (potential outcome) andalso sound_and_solved outcome)
+    (refute (mf |> upd_timeout 20.0) ``c = BifB ==> ~bif_pick c 0``) andalso
+  List.all (genuine o refute mf_short)
+    [``c = BifC ==> ~bif_pick c 1``,
+     ``bif_apply3 COND F x y = x``,
+     ``!l1 l2. LENGTH l1 = LENGTH l2 ==> MAP2 (COND F) l1 l2 = l1``,
+     ``bif_agree l 7``,
+     ``bif_and n ==> n = 1``,
+     ``($@ (\b:bool. T)) /\ ~($@ (\b:bool. T))``] andalso
+  List.all (fn goal => refute mf_short goal == NoCounterexample)
+    [``bif_apply3 COND T x y = x``,
+     ``($@ (\b:bool. T)) \/ ~($@ (\b:bool. T))``] andalso
+  List.all (sound_and_solved o refute (mf_short |> upd_max_potential 0))
+    [``!l1 l2. LENGTH l1 = LENGTH l2 ==> MAP2 (COND T) l1 l2 = l1``,
+     ``!n. (@b. if n + 1 < 2 then b else ~b) ==> n < 5``,
+     ``bif_and n ==> n = 0``])
+end
 
 val _ = mf_test "finite maps have models" (fn () =>
   refute mf flookup_goal |> genuine_certified andalso
