@@ -7,7 +7,7 @@ signature Refute_ModelFinder_Nut = sig
   type rep = Refute_ModelFinder_Rep.rep
 
   datatype cst =
-    False | True | Iden | Num of int | Unknown | Unrep | Suc | Add |
+    False | True | Num of int | Unknown | Unrep | Suc | Add |
     Oversized |
     (* A word literal beyond ML's [int], looked up
        in its word carrier's values. *)
@@ -29,7 +29,7 @@ signature Refute_ModelFinder_Nut = sig
     NatToChar | CharToNat
 
   datatype op1 =
-    Not | Finite | Converse | Closure | SingletonSet | IsUnknown |
+    Not | Finite | Converse | Closure | IsUnknown |
     SafeThe | First | Second | Cast | Definite | SoundDefinite
 
   (* [SignedLess] is the signed order at a value-list carrier *)

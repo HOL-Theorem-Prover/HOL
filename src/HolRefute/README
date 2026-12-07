@@ -151,8 +151,8 @@ Verdicts and trust
   - Application and functions.  `f x` reads `f`'s relation at `x`'s atom
     and is unknown where either is.  At a value with no atom, a free
     variable that is a set is false, and so are the empty set, `set l`
-    of a list with an atom, `{y}` of a value with an atom and `inv` of
-    one of these; anything else is unknown there.  A lambda holds its
+    of a list with an atom and `inv` of one of these; anything else is
+    unknown there.  A lambda holds its
     body at each atom of its domain.  Arithmetic, `&`, `Num`, `n2w`,
     `w2n`, `CHR`, `ORD` and the word operations relate atoms by their
     HOL values and are unknown where the result has no atom.  On a word
@@ -178,25 +178,33 @@ Verdicts and trust
     the product of its components, unknown if one is, and `FST` and
     `SND` project it.
   - Set and relation operators.  `inv R` transposes `R`.  `$= x`, the
-    set `{x}`, reads membership as atom identity, exact on a concrete
-    type; elsewhere two values can share an atom, so `y IN {x}` can be
-    wrongly definite: a known gap.
+    set `{x}`, is `\y. x = y`, so its membership is the equality above.
     `FINITE s` is true over an exact type (complete and concrete:
     finitely many values) and otherwise unknown.  Before translation it
-    is folded to true over a type HOL's size count calls finite, and
-    `FINITE UNIV` to false over one it calls infinite.  That count takes
-    a type with no constructors, `ind` among them, as finite, and sizes a
-    typedef or quotient by its representation type, so either fold can
-    be wrong: a known gap.  `TC R x y` is true where a path of
-    definitely true edges joins the atoms, and false only over a
-    complete carrier, where no path of edges that are not definitely
-    false joins them: a real path's values all have atoms,
-    and by (1) its edges there are not definitely false, so they form
-    such a path.  `R O S` is true through a middle atom with both edges
-    definitely true, and false only over a complete middle type, where
-    no middle atom has both edges possibly true.  `RTC`, `RC` and `EQC`
-    reach `TC` through their definitions, and `WF` is sent as `wf'`,
-    which reads `TC` and `FINITE`.
+    is folded to true over a type with finitely many values, where a
+    type variable or a declared type, whose size is open, counts as
+    finite, and `FINITE UNIV` to false over one infinite in every model:
+    `num`, `int` and `ind`, a function into such a type, and an
+    inductive datatype with an argument of such a type or a recursive
+    constructor.  A typedef, quotient or codatatype never counts as
+    infinite.
+    `TC R x y` is true where a path of definitely true edges joins the
+    atoms, and false only over a complete carrier, where no path of
+    edges that are not definitely false joins them: a real path's values
+    all have atoms, and by (1) its edges there are not definitely false,
+    so they form such a path.  `R O S` is true through a middle atom with
+    both edges definitely true, and false only over a complete middle
+    type, where no middle atom has both edges possibly true.  `RTC`, `RC`
+    and `EQC` reach `TC` through their definitions, and `WF` is sent as
+    `wf'`, which reads `TC` and `FINITE`.
+  - Types with no constructors.  A typedef is harvested whether
+    registered or not, so its predicate bounds its atoms.  A user axiom
+    in the ancestry caps every model below Genuine, so a declared type
+    an axiom constrains never yields one.  `ind` is the one core type
+    with an axiom, and is read as infinite: no finite size, never
+    complete.  Any other declared type takes the scope's size: with no
+    definition and no axiom its size is open, so a model at that size
+    is a model of the theory.
   - Free variables.  A free variable or nullary skolem has no real
     meaning: its values outside the atoms are the counterexample's
     choice, false.  So over a concrete type four reads of one are exact

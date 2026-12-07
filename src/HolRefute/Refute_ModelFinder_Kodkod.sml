@@ -2072,37 +2072,6 @@ fun kodkod_formula_from_nut offsets exact_common complete
       case candidate of
           MFNT.Cst (MFNT.False, _, MFR.Atom _) => false_atom
         | MFNT.Cst (MFNT.True, _, MFR.Atom _) => true_atom
-        | MFNT.Cst (MFNT.Iden, _,
-            MFR.Func (MFR.Struct [first_rep, second_rep],
-              MFR.Formula Util.Neut)) =>
-            if first_rep = second_rep andalso
-               MFR.arity_of_rep first_rep = 1 then
-              kk_intersect KK.Iden
-                (kk_product (full_rel_for_rep first_rep) KK.Univ)
-            else
-              let
-                val first_schema = MFR.atom_schema_of_rep first_rep
-                val second_schema = MFR.atom_schema_of_rep second_rep
-                val first_arity = length first_schema
-                val second_arity = length second_schema
-                val first_rel = Util.fold1 kk_product
-                  (unary_var_seq 0 first_arity)
-                val second_rel = Util.fold1 kk_product
-                  (unary_var_seq first_arity second_arity)
-                val minimum_rep = MFR.min_rep first_rep second_rep
-              in
-                kk_comprehension
-                  (decls_for_atom_schema 0
-                    (first_schema @ second_schema))
-                  (kk_rel_eq
-                    (rel_expr_from_rel_expr kk minimum_rep first_rep
-                      first_rel)
-                    (rel_expr_from_rel_expr kk minimum_rep second_rep
-                      second_rel))
-              end
-        | MFNT.Cst (MFNT.Iden, _,
-            MFR.Func (MFR.Atom (1, offset), MFR.Formula Util.Neut)) =>
-            KK.Atom offset
         | MFNT.Cst (MFNT.Num value, ty, representation) =>
             if MFH.is_bitword_type ty then
               atom_from_int_expr kk ty representation (KK.Num value)
@@ -2464,26 +2433,6 @@ fun kodkod_formula_from_nut offsets exact_common complete
                 rel_expr_from_rel_expr kk representation binary_rep
                   (kk_closure (to_rep binary_rep first))
               end
-        | MFNT.Op1 (MFNT.SingletonSet, _,
-            MFR.Func (domain, MFR.Opt _),
-            MFNT.Cst (MFNT.Unrep, _, _)) =>
-            kk_product (full_rel_for_rep domain) false_atom
-        | MFNT.Op1 (MFNT.SingletonSet, _, representation, first) =>
-            (case representation of
-                 MFR.Func (domain, MFR.Formula Util.Neut) =>
-                   to_rep domain first
-               | MFR.Func (domain, MFR.Opt _) =>
-                   single_rel_rel_let kk
-                     (fn relation =>
-                       kk_rel_if (kk_no relation)
-                         (empty_rel_for_rep representation)
-                         (rel_expr_to_func kk domain bool_atom_rep
-                           (MFR.Func
-                             (domain, MFR.Formula Util.Neut)) relation))
-                     (to_opt domain first)
-               | _ => raise MFNT.NUT
-                   ("Refute_ModelFinder_Kodkod.to_r (SingletonSet)",
-                    [candidate]))
         | MFNT.Op1 (MFNT.SafeThe, _, representation, first) =>
             if MFR.is_opt_rep representation then
               kk_join

@@ -29,7 +29,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
   structure Util = Refute_ModelFinder_Util
 
   datatype cst =
-    False | True | Iden | Num of int | Unknown | Unrep | Suc | Add |
+    False | True | Num of int | Unknown | Unrep | Suc | Add |
     (* A [num] or [int] literal beyond ML's [int],
        which no carrier holds. *)
     Oversized |
@@ -55,7 +55,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     NatToChar | CharToNat
 
   datatype op1 =
-    Not | Finite | Converse | Closure | SingletonSet | IsUnknown |
+    Not | Finite | Converse | Closure | IsUnknown |
     SafeThe | First | Second | Cast | Definite | SoundDefinite
 
   (* [SignedLess] is the signed order at a value-list carrier *)
@@ -84,7 +84,6 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
 
   fun string_for_cst False = "False"
     | string_for_cst True = "True"
-    | string_for_cst Iden = "Iden"
     | string_for_cst (Num value) = "Num " ^ Int.toString value
     | string_for_cst Unknown = "Unknown"
     | string_for_cst Unrep = "Unrep"
@@ -126,7 +125,6 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     | string_for_op1 Finite = "Finite"
     | string_for_op1 Converse = "Converse"
     | string_for_op1 Closure = "Closure"
-    | string_for_op1 SingletonSet = "SingletonSet"
     | string_for_op1 IsUnknown = "IsUnknown"
     | string_for_op1 SafeThe = "SafeThe"
     | string_for_op1 First = "First"
@@ -805,8 +803,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
               else if Term.is_const head andalso
                       is_named {Thy = "min", Name = "="} head andalso
                       length arguments = 1 then
-                Op1 (SingletonSet, Term.type_of candidate, MFR.Any,
-                  sub (hd arguments))
+                sub (MFH.eta_expand candidate 1)
               else if Term.is_const head andalso
                       (is_named {Thy = "bool", Name = "!"} head orelse
                        is_named {Thy = "bool", Name = "?"} head) andalso
@@ -864,13 +861,17 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
               else if Term.is_const head andalso
                       is_named {Thy = "pred_set", Name = "FINITE"} head
                       andalso length arguments = 1 then
-                let val set = hd arguments
+                let
+                  val set = hd arguments
+                  val element_ty = domain_type (Term.type_of set)
                 in
-                  if MFH.is_finite_type context
-                       (domain_type (Term.type_of set)) then
+                  if MFH.is_finite_type context element_ty then
                     Cst (True, Type.bool, MFR.Any)
                   else if Term.is_const set andalso
-                          is_named {Thy = "pred_set", Name = "UNIV"} set then
+                          is_named {Thy = "pred_set", Name = "UNIV"} set
+                          andalso
+                          MFH.is_certainly_infinite_type context element_ty
+                  then
                     Cst (False, Type.bool, MFR.Any)
                   else
                     Op1 (Finite, Type.bool, MFR.Any, sub set)
@@ -1066,7 +1067,6 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
         not (MFR.is_opt_rep (rep_of nut)) andalso
         case nut of
             FreeName _ => true
-          | Op1 (SingletonSet, _, _, _) => true
           | Op1 (Converse, _, _, inner) => is_fully_representable_set inner
           | Op2 (Lambda, _, _, _, Cst (False, _, _)) => true
           | _ => false
@@ -1540,7 +1540,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
 
     fun cst_rank constant =
       case constant of
-          False => 0 | True => 1 | Iden => 2 | Num _ => 3 | Unknown => 4
+          False => 0 | True => 1 | Num _ => 3 | Unknown => 4
         | Unrep => 5 | Suc => 6 | Add => 7 | Oversized => 8 | Subtract => 9
         | WordValue _ => 32
         | Multiply => 10 | Divide => 11 | Gcd => 12 | Lcm => 13
@@ -1569,7 +1569,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     fun op1_rank operator =
       case operator of
           Not => 0 | Finite => 1 | Converse => 2 | Closure => 3
-        | SingletonSet => 4 | IsUnknown => 5 | SafeThe => 6 | First => 7
+        | IsUnknown => 5 | SafeThe => 6 | First => 7
         | Second => 8 | Cast => 9 | Definite => 10
         | SoundDefinite => 11
 

@@ -352,7 +352,9 @@ signature Refute_ModelFinder_HOL = sig
   val set_word_literals : mf_context -> term list -> term list -> unit
   val word_literals_of : mf_context -> hol_type -> IntInf.int list
   val note_unknown_op : mf_context -> string -> unit
+  val is_infinite_base_type : hol_type -> bool
   val is_finite_type : mf_context -> hol_type -> bool
+  val is_certainly_infinite_type : mf_context -> hol_type -> bool
   val eta_expand : term -> int -> term
   val unfold_defs_in_term : mf_context -> term -> term
   val make_context : Refute_Core.mf_config -> term list -> mf_context

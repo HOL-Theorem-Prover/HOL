@@ -5090,6 +5090,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       | SOME {Thy = "integer", Tyop = "int", ...} => true
       | _ => false
 
+  (* The types with no constructors whose axioms make them infinite. *)
+  fun is_infinite_base_type ty = is_integer_type ty orelse ty = Type.ind
+
   (* Preprocessing boxes nothing when every [boxes] entry is [SOME false],
      so a constructor's argument is then not boxed either. *)
   fun boxes_anything ({boxes, ...} : mf_context) =
@@ -7334,7 +7337,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                                     data_type_constrs context ty
                                 in
                                   if null constructors then
-                                    if is_integer_type ty then 0
+                                    if is_infinite_base_type ty then 0
                                     else fallback ty
                                   else
                                     let
@@ -7373,6 +7376,42 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   fun is_finite_type context ty =
     bounded_exact_card_of_type context [] 1 2 [] ty > 0
+
+  (* Infinite in every model:
+     - num, int and ind, by their axioms;
+     - a function into an infinite type, which holds every constant
+       function;
+     - an inductive datatype, pairs and records among them, with an
+       argument of an infinite type, which its injective constructor
+       embeds;
+     - an inductive datatype with a recursive constructor, each
+       application of which builds a larger value.
+     A typedef, quotient or codatatype can be finite whatever it is
+     built from. *)
+  fun is_certainly_infinite_type context ty =
+    let
+      fun arguments ty =
+        if is_datatype_type ty andalso
+           not (Option.isSome (cart_type_parts ty))
+        then List.concat
+          (map constructor_arg_types (data_type_constrs context ty))
+        else []
+      fun reaches target avoid ty =
+        ty = target orelse
+        not (Lib.mem ty avoid) andalso
+        List.exists (reaches target (ty :: avoid)) (arguments ty)
+      fun infinite avoid ty =
+        is_infinite_base_type ty orelse
+        (case Lib.total Type.dom_rng ty of
+             SOME (_, range) => infinite avoid range
+           | NONE =>
+               not (Lib.mem ty avoid) andalso
+               List.exists (fn argument =>
+                 reaches ty [] argument orelse
+                 infinite (ty :: avoid) argument) (arguments ty))
+    in
+      infinite [] ty
+    end
 
   fun eta_expand term missing =
     let

@@ -139,7 +139,7 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
           else
             (case data_flags ty of
                  SOME (complete, _) => complete facto
-               | NONE => true)
+               | NONE => not (MFH.is_infinite_base_type ty))
   and concrete_with (card_assigns, data_flags) facto ty =
     case Lib.total Type.dom_rng ty of
         SOME (domain, range) =>

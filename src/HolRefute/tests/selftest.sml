@@ -5691,6 +5691,31 @@ local
   val _ = TotalDefn.Define
     `(zz_isfin 0 = FINITE {n : num | 0 <= n}) /\
      (zz_isfin (SUC k) = zz_isfin k)`
+  val zz_three_absrep = define_new_type_bijections
+    {name = "zz_three_absrep", ABS = "zz_three_abs", REP = "zz_three_rep",
+     tyax = new_type_definition ("zz_three",
+       prove (``?n : num. (\n. n < 3) n``, qexists_tac `0` >> simp []))}
+  val _ = register_typedef
+    {ty = ``:zz_three``, abs = ``zz_three_abs``, rep = ``zz_three_rep``,
+     absrep_thms = [zz_three_absrep]}
+  val zz_pair_three_absrep = define_new_type_bijections
+    {name = "zz_pair_three_absrep", ABS = "zz_pair_three_abs",
+     REP = "zz_pair_three_rep",
+     tyax = new_type_definition ("zz_pair_three",
+       prove (``?p : bool # bool. (\p. ~(FST p /\ SND p)) p``,
+              qexists_tac `(F, F)` >> simp []))}
+  val _ = register_typedef
+    {ty = ``:zz_pair_three``, abs = ``zz_pair_three_abs``,
+     rep = ``zz_pair_three_rep``, absrep_thms = [zz_pair_three_absrep]}
+  val _ = define_new_type_bijections
+    {name = "zz_unreg_three_absrep", ABS = "zz_unreg_three_abs",
+     REP = "zz_unreg_three_rep",
+     tyax = new_type_definition ("zz_unreg_three",
+       prove (``?n : num. (\n. n < 3) n``, qexists_tac `0` >> simp []))}
+  val _ = new_type ("zz_at_most_three", 0)
+  fun no_four ty =
+    ``!a b c d : ^(ty_antiq ty).
+        a = b \/ a = c \/ a = d \/ b = c \/ b = d \/ c = d``
 in
   val _ = mf_test "FINITE, TC and O over a partial type are not definite"
     (fn () =>
@@ -5715,6 +5740,41 @@ in
          ``~TC (\x y : num. x = 0 /\ y = 1 \/ x = 1 /\ y = 2) 0 2``,
          ``~((\x y : num. x = 1 /\ y = 2) O (\x y : num. x = 0 /\ y = 1))
              0 2``])
+  (* [$= x] holds of the values equal to x, which two functions sharing
+     an atom need not be.  FINITE folds before translation only over a
+     type finite or infinite in every model: ind is infinite, a typedef
+     of num can be finite, and one of bool # bool is finite.  A typedef
+     is harvested unregistered, and real is read as fractions. *)
+  val _ = mf_test "a singleton, ind and typedefs keep their true goals"
+    (fn () =>
+      List.all (List.all sound_and_solved o sound_outcomes)
+        [``~((\n : num. n < 200) IN ($= (\n : num. n < 100)))``,
+         ``~FINITE (UNIV : ind set)``, ``~FINITE (\x : ind. T)``,
+         ``~FINITE (UNIV : (ind -> bool) set)``,
+         ``~FINITE (UNIV : (ind # bool) set)``,
+         ``FINITE (UNIV : zz_three set)``, no_four ``:zz_unreg_three``,
+         ``?x y : real. x <> y``])
+  (* An array is refused before the solver unless it is a word. *)
+  val _ = mf_test "an array of an infinite type is never refuted as finite"
+    (fn () =>
+      List.all never_genuine (outcomes ``~FINITE (UNIV : num[3] set)``))
+  (* An axiom outside the problem caps every model below Genuine. *)
+  val _ = mf_test "a type an axiom bounds keeps its true goal" (fn () =>
+    let
+      val goal = no_four ``:zz_at_most_three``
+      fun take_out () = Theory.delete_binding "zz_at_most_three_axiom"
+      val _ = Theory.new_axiom ("zz_at_most_three_axiom", goal)
+      val result = sound_outcomes goal handle e => (take_out (); raise e)
+      val _ = take_out ()
+    in
+      List.all sound_and_solved result
+    end)
+  val _ = mf_test "a singleton, num and typedefs refute their false goals"
+    (fn () =>
+      List.all (List.all genuine o outcomes)
+        [``~((\b : bool. b) IN ($= (\b : bool. b)))``,
+         ``FINITE (UNIV : num set)``,
+         ``~FINITE (UNIV : zz_pair_three set)``])
   (* A free relation or set is the counterexample's to choose: false
      wherever an argument has no atom, so a path, middle value or element
      outside the atoms doesn't exist. *)
