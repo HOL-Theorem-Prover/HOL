@@ -25,13 +25,12 @@ sig
      the choice specifications with their properties, the specialized
      copies with their fixed terms, original and the map of a term calling
      the copy to one calling the original): the assigned heads whose
-     recursion has evidence that it is well-founded, and those whose has
-     none. *)
+     recursion has no evidence that it is well-founded. *)
   val recursion_evidence :
     Refute_ModelFinder_HOL.mf_context ->
     {assigned : (term * clause list) list,
      specifications : (term * term list) list,
      copies : {copy : term, fixed : term list, original : term,
                unspecialize : term -> term} list} ->
-    {evidenced : term list, unproven : term list}
+    term list
 end

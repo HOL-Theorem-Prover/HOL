@@ -183,15 +183,16 @@ struct
     let
       val params = parameters head arity
       val left = list_mk_comb (head, params)
-      val (pure, impure) = List.partition (Option.isSome o #row) clauses
-      val ordered = impure @ pure
-      val exhaustive =
-        not (null pure) andalso
-        covers context (map type_of params) (map (valOf o #row) pure)
+      (* When the rows match every tuple, the last row's clause takes what
+         reaches it, and the clauses after it are never reached. *)
+      fun from_last_row ((clause : clause) :: earlier) =
+            if Option.isSome (#row clause) then (rev earlier, #right clause)
+            else from_last_row earlier
+        | from_last_row [] = raise Unusable
       val (chain, final) =
-        if exhaustive then
-          (List.take (ordered, length ordered - 1), #right (List.last ordered))
-        else (ordered, MFH.unknown_value (type_of left))
+        if covers context (map type_of params) (List.mapPartial #row clauses)
+        then from_last_row (rev clauses)
+        else (clauses, MFH.unknown_value (type_of left))
       val body = List.foldr (fn ({condition, right, ...}, rest) =>
         if aconv condition T then right else mk_cond (condition, right, rest))
         final chain
@@ -604,6 +605,7 @@ struct
             else product * length columns) 1 assigned
         in
           length assigned = length members andalso
+          List.all (not o null o #columns) assigned andalso
           count <= max_column_choices andalso
           List.exists (fn choice =>
             acyclic (flat_edges choice) handle Unusable => false)
@@ -676,8 +678,7 @@ struct
           (components (fn i => Vector.sub (successor_table, i))
              (Vector.length nodes))
     in
-      {evidenced = List.concat (map #1 (List.filter #2 decided)),
-       unproven = List.concat (map #1 (List.filter (not o #2) decided))}
+      List.concat (map #1 (List.filter (not o #2) decided))
     end
-    handle HOL_ERR _ => {evidenced = [], unproven = map #1 assigned}
+    handle HOL_ERR _ => map #1 assigned
 end

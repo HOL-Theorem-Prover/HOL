@@ -5259,6 +5259,12 @@ local
                       else if zz_as_nclean (n - 1) = 0 then zz_as_nclean (n - 1)
                       else 0`
   val zucp_def = TotalDefn.Define `zz_as_ucp (n : num) = n + 1`
+  val _ = TotalDefn.Define `zz_as_odp (SOME (n : num)) = F`
+  val zord_def = TotalDefn.Define `zz_as_ord (x : num option) = 1n`
+  val zcp_def = TotalDefn.Define
+    `zz_as_cp (x : word8 list) (y : word8 list) = y`
+  val _ = TotalDefn.Define `zz_as_cpw x = zz_as_cp x (REPLICATE 32 0w)`
+  val _ = TotalDefn.Define `zz_as_cpk b x = if b then zz_as_cpw x else []`
   val zsh_def = TotalDefn.Define
     `zz_as_sh n = if n <> 0 then zz_as_sh (n - 1) else 0n`
   val zsl_def = TotalDefn.Define
@@ -5436,6 +5442,25 @@ in
       cex_where is_genuine
         (refuted [prove (``!n. zz_as_ucp (n * 2) = n * 2 + 1``,
                          simp [zucp_def])] ``zz_as_ucp 0 = 0``))
+  (* The clauses keep their order: the second one's premise reads unknown
+     at [NONE], but the first already fixes [zz_as_ord NONE]. *)
+  val _ = mf_test "a clause before a conditional one fixes its value"
+    (fn () =>
+      cex_where is_genuine
+        (refuted [prove (``(!x. zz_as_ord x = 1) /\
+                           !x. zz_as_odp x /\ ~zz_as_odp x ==>
+                               zz_as_ord x = 2``,
+                         simp [zord_def])] ``zz_as_ord NONE = 2``))
+  (* The copy of [zz_as_cp] at [REPLICATE 32 0w], which no small scope
+     holds, was tied to [zz_as_cp] at every list, so no scope had a model. *)
+  val _ = mf_test "a copy at a term with no atom leaves the goal its model"
+    (fn () =>
+      cex_where (not o is_genuine)
+        (refuted [prove (``!x y. zz_as_cp x y =
+                                 zz_as_cp (REVERSE (REVERSE x)) y``,
+                         simp [zcp_def])]
+           ``zz_as_cp a c = c ==>
+             zz_as_cp a [] = zz_as_cp a [0w] \/ zz_as_cpk b l = [0w]``))
   (* A member call under a binder named like a clause variable is not
      that variable's call. *)
   (* The evidence walks, given clauses directly: preprocessing renames an
@@ -5450,12 +5475,11 @@ in
             val head = #1 (strip_comb (lhs (#2 (strip_imp_only
                          (#2 (strip_forall (hd clauses)))))))
           in
-            null (#unproven (Refute_ModelFinder_Assign.recursion_evidence
-              context
+            null (Refute_ModelFinder_Assign.recursion_evidence context
               {assigned =
                  [(head, map (valOf o Refute_ModelFinder_Assign.clause_of
                                         context (K false) arity) clauses)],
-               specifications = [], copies = []}))
+               specifications = [], copies = []})
           end
       in
         List.all (fn (definition, shadowed, renamed) =>
@@ -6533,6 +6557,8 @@ local
   val _ = TotalDefn.Define `zz_cong_partial (SOME (n : num)) = T`
   val _ = TotalDefn.Define
     `zz_cong (x : bool) (y : bool) (SOME (k : num)) = 0n`
+  val _ = TotalDefn.Define
+    `zz_cong_w (x : word8 list) (y : bool) (SOME (k : num)) = 0n`
 in
   val _ = mf_test "a congruence relates a fixed term that has no value"
     (fn () =>
@@ -6543,6 +6569,17 @@ in
          ``?u : num. ?v : num. (v = 0) /\
              zz_cong (v = 0) (zz_cong_partial NONE) NONE =
              zz_cong T (u = 0) NONE``])
+  (* Both sides read unknown, as [zz_cong_w] has no clause for [NONE]. *)
+  val _ = mf_test
+    "a congruence over an argument with no clause is never Genuine"
+    (fn () =>
+      List.all (fn config =>
+        List.all (sound_and_solved o refute config)
+          [``zz_cong_w (REPLICATE 32 0w) T NONE =
+             zz_cong_w (REPLICATE 16 0w ++ REPLICATE 16 0w) T NONE``,
+           ``zz_cong_w (REPLICATE 32 0w) T NONE =
+             zz_cong_w (REPLICATE 32 0w ++ []) T NONE``])
+        [mf_short, mf_short |> upd_certify false])
 end
 
 (* A specialized copy took every call of its constant in its clause for
