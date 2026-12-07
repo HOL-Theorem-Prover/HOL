@@ -1922,10 +1922,10 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
          lists stay for output order; the sets carry the membership tests. *)
       val no_terms = HOLset.empty Term.compare
       datatype kind = Definition | Nondefinition
-      (* A definition's trivial clause, a
-         specialized copy's too, calls its constant with the arguments of its
-         left side: recursion with no evidence that it is well-founded,
-         unless the constant is a fixpoint's. *)
+      (* A definition's clause that is trivial once unfolded calls its
+         constant with the arguments of its left side: recursion with no
+         evidence that it is well-founded, unless the constant is a
+         fixpoint's.  Its head is read before unfolding replaces it. *)
       fun note_trivial clause =
         let val head = MFH.term_under_def clause
         in
@@ -1937,18 +1937,25 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
          skolemization depth. *)
       (* A definition's clause is skolemized at neutral polarity: its
          condition becomes part of an assignment trusted both ways. *)
+      fun trivial_clause term =
+        is_trivial_equation (#2 (boolSyntax.strip_forall term))
       fun add_axiom definitional depth axiom accumulator =
-        if definitional andalso
-           is_trivial_equation (#2 (boolSyntax.strip_forall axiom)) then
+        if definitional andalso trivial_clause axiom then
           (note_trivial axiom; accumulator)
-        else if definitional then
-          add_base Definition depth
-            (skolemize_term_with_origins [] context ~1 Util.Neut
-               (MFH.unfold_defs_in_term context axiom)) accumulator
         else
-          add_base Nondefinition depth
-            (skolemize_term_with_origins [] context ~1 Util.Pos
-               (MFH.unfold_defs_in_term context axiom)) accumulator
+          let
+            val unfolded = MFH.unfold_defs_in_term context axiom
+            val (kind, polarity) =
+              if definitional then (Definition, Util.Neut)
+              else (Nondefinition, Util.Pos)
+          in
+            if definitional andalso trivial_clause unfolded then
+              (note_trivial axiom; accumulator)
+            else
+              add_base kind depth
+                (skolemize_term_with_origins [] context ~1 polarity unfolded)
+                accumulator
+          end
       and add_base kind depth base
             (accumulator as (seen, definitions, def_set, nondefinitions,
                              nondef_set)) =
@@ -2140,7 +2147,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         end
       val groups = map group heads
       val seen_list = HOLset.listItems final_seen
-      val {evidenced, unproven} =
+      val unproven =
         MFA.recursion_evidence context
           {assigned = map (fn {head, clauses, ...} => (head, clauses))
              groups,
@@ -2158,18 +2165,21 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         unproven @ !(#underdetermined context)
       val assignments = map (fn {head, arity, clauses, ...} =>
         MFA.assignment context head arity clauses) groups
-      fun evidenced_head side =
+      (* Two assigned heads agree through their assignments, or one has no
+         evidence and every model is Potential, so their congruence is not
+         sent: its premise reads true where the fixed term has no atom. *)
+      fun assigned_head side =
         let val head = #1 (HolKernel.strip_comb side)
         in
-          Util.aconv_member head evidenced andalso
-          not (Util.aconv_member head (!(#underdetermined context)))
+          List.exists (fn {head = other, clauses, ...} =>
+            not (null clauses) andalso Term.aconv other head) groups
         end
       fun as_assignment axiom =
         let
           val (premises, conclusion) = boolSyntax.strip_imp_only axiom
           val (left, right) = boolSyntax.dest_eq conclusion
         in
-          if evidenced_head left andalso evidenced_head right then NONE
+          if assigned_head left andalso assigned_head right then NONE
           else
             let
               val variables = List.filter (fn variable =>

@@ -5210,6 +5210,12 @@ local
     (prove (``!P. (!n. (zz_as_4c n <> 0 ==> P n) ==> P n) ==> !v. P v``,
             simp [z4c_def]),
      [{Thy = current_theory (), Name = "zz_as_4c"}])
+  val _ = TotalDefn.Define `zz_as_tu (n : num) = n + 1`
+  val ztu_clause = prove (``!n. zz_as_tu n = (\x. x) (zz_as_tu n)``, simp [])
+  val _ = TotalDefn.Define `zz_as_vi (n : num) = n + 1`
+  val _ = DefnBase.register_indn
+    (prove (``!P : num -> bool. (!n. P n ==> P n) ==> T``, simp []),
+     [{Thy = current_theory (), Name = "zz_as_vi"}])
   val z4d_def = TotalDefn.Define `zz_as_4d (g : num -> num) (n : num) = T`
   val z4p_def = TotalDefn.Define
     `zz_as_4p = fixedPoint$lfp (\q (n : num). zz_as_4d SUC n \/ q n)`
@@ -5338,7 +5344,10 @@ local
      ([prove (``zz_as_4e 0 = 0 /\ !n. zz_as_4e (SUC n) = zz_as_4e (SUC n)``,
               simp [z4e0])], ``zz_as_4e (SUC 0) = 0``),
      ([guarded ``:unit``, guarded bool], ``zz_as_gb 0 = [] : unit list``),
-     ([zbad_def], ``zz_as_bad k 5 = 0 /\ zz_as_bad j 7 = 0``)]
+     ([zbad_def], ``zz_as_bad k 5 = 0 /\ zz_as_bad j 7 = 0``),
+     ([ztu_clause], ``zz_as_tu 0 = 1``),
+     ([prove (``!n. zz_as_vi n = zz_as_vi n + 0``, simp [])],
+      ``zz_as_vi 0 = 1``)]
   fun under simps run =
     let val saved = #getDB Refute_Core.refute_simp ()
     in

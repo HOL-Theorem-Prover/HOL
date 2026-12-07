@@ -272,7 +272,14 @@ struct
         then () else raise Unusable
       val instantiated = inst theta (concl theorem)
       val (predicates, matrix) = strip_forall instantiated
-      val (antecedent, _) = dest_imp matrix
+      val (antecedent, conclusion) = dest_imp matrix
+      fun concludes predicate =
+        List.exists (fn conjunct =>
+          let val (variables, body) = strip_forall conjunct
+          in
+            aconv (list_mk_comb (predicate, variables)) body
+          end) (strip_conj conclusion)
+      val _ = if List.all concludes predicates then () else raise Unusable
       val member_terms = map #1 ordered
       fun is_member term = List.exists (aconv term) member_terms
       fun mentions_member term = can (find_term is_member) term
