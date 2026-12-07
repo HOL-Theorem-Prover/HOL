@@ -2563,11 +2563,18 @@ structure Refute_Core :> Refute_Core = struct
     (* Counted whatever the trace level, so a quiet caller can read it: a
        model the encoding rates Genuine that kernel evaluation refutes can
        only come from an unsound encoding. *)
-    val refuted = Synchronized.var "refuted models" 0
+    val refuted = ref 0
+    val refuted_lock = Mutex.mutex ()
 
-    fun note_refuted_model () = Synchronized.change refuted (fn n => n + 1)
+    (* Deferred rather than masked, so a Ctrl-C during replay's rejection
+       is not dropped. *)
+    fun note_refuted_model () =
+      ParList.uninterruptible_defer (fn _ => fn () =>
+        (Mutex.lock refuted_lock;
+         refuted := !refuted + 1;
+         Mutex.unlock refuted_lock)) ()
 
-    fun refuted_models () = Synchronized.value refuted
+    fun refuted_models () = !refuted
 
     fun expectation_to_string NoExpectation = "NoExpectation"
       | expectation_to_string ExpectNone = "ExpectNone"

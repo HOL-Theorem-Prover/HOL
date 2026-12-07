@@ -2037,6 +2037,17 @@ fun reconstruct_both
 fun model_report ({skolems, consts, types, ...} : reconstruction) =
   {skolems = skolems, consts = consts, types = types}
 
+fun replace_cex (cex : Refute_Core.counterexample) certainty bindings
+      evals cert scope model =
+  {backend = #backend cex, substrate = #substrate cex,
+   certainty = certainty, bindings = bindings, evals = evals,
+   cert = cert, scope = scope, model = model, stats = #stats cex}
+
+(* The displayed reconstruction has already passed the display callbacks. *)
+fun display_uncertified (displayed : reconstruction) cex =
+  replace_cex cex (#certainty cex) (#bindings displayed) (#evals displayed)
+    NONE (#scope cex) (SOME (model_report displayed))
+
 fun is_unknown term =
   Term.is_var term andalso #1 (Term.dest_var term) = "?"
 
@@ -2059,13 +2070,10 @@ fun display_counterexample postprocessors
                    displayed)))
         | NONE => (key, postprocess_term postprocessors value)
   in
-    {backend = #backend cex, substrate = #substrate cex,
-     certainty = #certainty cex,
-     bindings = map (displayed_value (#bindings reconstructed))
-       (#bindings cex),
-     evals = map (displayed_value (#evals reconstructed)) (#evals cex),
-     cert = #cert cex, scope = #scope cex,
-     model = SOME (model_report reconstructed), stats = #stats cex}
+    replace_cex cex (#certainty cex)
+      (map (displayed_value (#bindings reconstructed)) (#bindings cex))
+      (map (displayed_value (#evals reconstructed)) (#evals cex))
+      (#cert cex) (#scope cex) (SOME (model_report reconstructed))
   end
 
 fun valid_replay_sidecar ({holes, ...} : replay_sidecar) =
@@ -2329,22 +2337,35 @@ fun genuine_means_genuine
 fun try_again_reasons options = map (fn option =>
   "Try again with " ^ option) options
 
-fun replace_cex (cex : Refute_Core.counterexample) certainty bindings
-      evals cert scope model =
-  {backend = #backend cex, substrate = #substrate cex,
-   certainty = certainty, bindings = bindings, evals = evals,
-   cert = cert, scope = scope, model = model, stats = #stats cex}
-
 fun fallback_certainty sound genuine reasons =
   if sound andalso genuine then Refute_Core.Genuine
   else if sound then Refute_Core.QuasiGenuine reasons
   else Refute_Core.Potential reasons
 
-fun certify {executable, original, eval_terms,
-             reconstruction = reconstructed,
-             certification = private_reconstruction, replay_sidecar,
-             replay_hints, cex, sound,
-             genuine_means_genuine = genuine, reasons, deadline} =
+type certification_request =
+  {executable : bool,
+   original : term,
+   eval_terms : term list,
+   reconstruction : reconstruction,
+   certification : reconstruction,
+   replay_sidecar : replay_sidecar,
+   replay_hints : replay_hint list,
+   cex : Refute_Core.counterexample,
+   sound : bool,
+   genuine_means_genuine : bool,
+   reasons : string list,
+   deadline : Time.time option}
+
+type prepared_certification =
+  {base : Refute_Core.counterexample,
+   replay : unit -> verdict,
+   refuted : bool ref}
+
+fun prepare_certification
+      ({executable, original, eval_terms, reconstruction = reconstructed,
+        certification = private_reconstruction, replay_sidecar,
+        replay_hints, cex, sound, genuine_means_genuine = genuine,
+        reasons, deadline} : certification_request) =
   let
     val {bindings, evals, codatatypes_ok, ...} = reconstructed
     val {bindings = private_bindings, types = private_types,
@@ -2354,33 +2375,42 @@ fun certify {executable, original, eval_terms,
     val model = SOME (model_report reconstructed)
     val base = replace_cex cex (fallback_certainty sound genuine reasons)
       bindings evals NONE (#scope cex) model
+    val refuted = ref false
     (* A replay deadline that has passed keeps the
        model uncertified at once: copying the problem and instantiating the
        model into it first took seconds on a large one, past the call's own
        deadline. *)
-    val expired = case deadline of
-        SOME limit => Time.>= (Time.now (), limit)
-      | NONE => false
-  in
-    case if not expired andalso executable andalso codatatypes_ok andalso
-            private_codatatypes_ok then
-           certification_copy (#scope cex) private_types original eval_terms
-             private_bindings replay_hints replay_sidecar
-         else NONE of
+    fun expired () =
+      case deadline of
+          SOME limit => Time.>= (Time.now (), limit)
+        | NONE => false
+    fun replay () =
+      case if not (expired ()) andalso executable andalso codatatypes_ok
+              andalso private_codatatypes_ok then
+             certification_copy (#scope cex) private_types original eval_terms
+               private_bindings replay_hints replay_sidecar
+           else NONE of
         NONE => Keep base
       | SOME {original = cert_original, eval_terms = cert_evals,
               env, hints, holes, dropped, restriction, scope} =>
           let
+            (* A value the certification view chose itself (a finite map's
+               unspecified base) may be what made the goal true, and so may
+               the atoms a cut universe left out.  A refuted model is
+               recorded at the kernel's decision, before any tracing. *)
+            fun reject_exact () =
+              if #completed replay_sidecar orelse isSome restriction then ()
+              else
+                (refuted := true;
+                 if sound andalso genuine then
+                   Refute_Core.Private.note_refuted_model ()
+                 else ())
             val (replay, replay_diagnostics) =
-              Refute_Cert_Model.certify_portfolio_detailed_rich
+              Refute_Cert_Model.certify_portfolio_with_rejection reject_exact
                 {original = cert_original, env = env, hints = hints,
                  holes = holes,
                  policy = Refute_Cert_Model.default_policy 10000,
                  deadline = deadline}
-            (* A value the certification view chose itself (a finite map's
-               unspecified base) may be what made the goal true, and so may
-               the atoms a cut universe left out.  A refuted model is
-               counted before any tracing. *)
             val replay =
               Refute_Cert_Model.restricted_result restriction
                 (case replay of
@@ -2388,12 +2418,7 @@ fun certify {executable, original, eval_terms,
                        if #completed replay_sidecar then
                          Refute_Cert_Model.NoCertificate
                            "chosen completion evaluated true"
-                       else
-                         ((if sound andalso genuine andalso
-                              not (isSome restriction) then
-                             Refute_Core.Private.note_refuted_model ()
-                           else ());
-                          replay)
+                       else replay
                    | _ => replay)
             fun trace_candidates () =
               let
@@ -2528,6 +2553,33 @@ fun certify {executable, original, eval_terms,
                   else ();
                   Drop))
           end
+  in
+    {base = base, replay = replay, refuted = refuted}
   end
+
+fun finish_certification {deadline, replay_deadline} postprocessors displayed
+      ({base, replay, refuted} : prepared_certification) deliver =
+  let
+    val fallback = Keep (display_uncertified displayed base)
+    fun recover limit error =
+      if Time.< (Time.now (), limit) then Exn.reraise error
+      else if !refuted then Drop
+      else fallback
+  in
+    ParList.uninterruptible_defer (fn restore => fn () =>
+      deliver
+        ((case restore replay () of
+              Drop => Drop
+            | Keep cex =>
+                case #cert cex of
+                    NONE => Keep (display_uncertified displayed cex)
+                  | SOME _ => restore (fn () => Keep
+                      (display_counterexample postprocessors displayed cex))
+                      ())
+         handle error as Timeout.TIMEOUT _ => recover replay_deadline error
+              | error as Interrupt => recover deadline error)) ()
+  end
+
+fun certify request = #replay (prepare_certification request) ()
 
 end

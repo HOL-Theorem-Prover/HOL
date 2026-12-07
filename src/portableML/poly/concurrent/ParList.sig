@@ -21,4 +21,9 @@ sig
      returned; an exception raised by the body itself wins over it. *)
   val uninterruptible_wait:
     ((('c -> 'd) -> 'c -> 'd option) -> 'a -> 'b) -> 'a -> 'b
+  (* Like [Thread_Attributes.uninterruptible], but a broadcast Ctrl-C
+     arriving inside is deferred to the caller's next [restore] step or the
+     way out, not dropped. *)
+  val uninterruptible_defer:
+    ((('c -> 'd) -> 'c -> 'd) -> 'a -> 'b) -> 'a -> 'b
 end

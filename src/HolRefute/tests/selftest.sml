@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Nineteen deliberate reaches outside the [Refute] signature.  One is a
+(* Twenty-one deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -92,7 +92,16 @@ local open byteTheory in end
    preprocessor's simplification ([Refute_ModelFinder_Preproc.after_boxing]
    on a [Refute_ModelFinder_HOL.make_context]), called by "FST and SND
    reduce on a pair with a pair component": a projection left unreduced
-   gives the same verdict. *)
+   gives the same verdict.  The twentieth is
+   [Refute_Cert_Model.replay_universes], called by "a cut that keeps all 7
+   atoms is no restriction" and the cut tests after it: which atoms a cut
+   keeps shows through [Refute] only on goals whose models mention exactly
+   those.  The twenty-first is [Refute_ModelFinder_Model]'s
+   [prepare_certification] and [finish_certification], called by a
+   registered backend in "a certificate completed before the replay cutoff
+   is kept" and "the backend deadline defers until replay publication":
+   where a backend's timer lands between replay and publication cannot be
+   fixed through [Refute]. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -252,16 +261,18 @@ fun raises_holerr name f (str, fnm, msg) =
       andalso
       (case msg of NONE => true | SOME s => Feedback.message_of e = s))
 
-fun capture level action =
+fun capture_with seen level action =
   let
     val chunks = ref ([] : string list)
-    fun output text = chunks := text :: !chunks
+    fun output text = (chunks := text :: !chunks; seen text)
     val result = Lib.with_flag (Feedback.MESG_outstream, output)
       (Lib.with_flag (Feedback.WARNING_outstream, output)
         (HOLFlags.with_traces [("Refute.trace", level)] action)) ()
   in
     (result, String.concat (rev (!chunks)))
   end
+
+fun capture level action = capture_with (fn _ => ()) level action
 
 (* ------------------------------------------------------------------- *)
 (* Outcome predicates                                                  *)
@@ -6837,15 +6848,18 @@ val _ = mf_test "published counterexamples retain rejection stats on timeout"
       fun counted (c : counterexample) =
         List.exists (fn (key, value) =>
           key = "problems_rejected" andalso value = 1) (#stats c)
+      val first = witnesses (refute (cfg |> upd_max_genuine 1) goal)
+      val first_calls = !calls
+      val _ = calls := 0
       val normal = witnesses (refute cfg goal)
-      (* Block the final display callback of the second model, after the
-         first witness is published. Only the outer timer can end this run. *)
-      val _ = block_at := SOME (!calls)
+      (* Block initial reconstruction of the second model. *)
+      val _ = block_at := SOME (first_calls + 1)
       val _ = calls := 0
       val recovered = witnesses (refute cfg goal)
     in
-      length normal = 2 andalso !blocked andalso length recovered = 1
-      andalso List.all counted (normal @ recovered)
+      length first = 1 andalso length normal = 2 andalso
+      !blocked andalso length recovered = 1 andalso
+      List.all counted (first @ normal @ recovered)
     end))
 
 
@@ -10020,6 +10034,237 @@ fun capturing captured (req : KK.request) : KK.session =
         event
       end
   in {next = next', cancel = cancel, close = close} end
+
+(* The models of [zoo_simp_neg 0] are Potential (its user clause covers
+   only [SUC n]), so the kernel's refutation drops them without counting a
+   refuted Genuine-rated model. *)
+val _ = mf_test "a timeout in replay tracing cannot revive a refuted model"
+  (fn () =>
+    let
+      val blocked = ref false
+      val never = Synchronized.var "rejected model trace test" ()
+      val refuted = refuted_models ()
+      fun see text =
+        if String.isSubstring "Refute model replay attempts:" text then
+          (blocked := true;
+           Synchronized.guarded_access never (fn _ => NONE))
+        else ()
+      (* A bounds-valid model for a goal the kernel evaluates true. *)
+      fun allow_model ({comment, settings, univ_card, tuple_assigns, bounds,
+                        int_bounds, expr_assigns, ...} : KK.problem) =
+        {comment = comment, settings = settings, univ_card = univ_card,
+         tuple_assigns = tuple_assigns, bounds = bounds,
+         int_bounds = int_bounds, expr_assigns = expr_assigns,
+         formula = KK.True}
+      fun backend ({debug, overlord, deadline, max_threads, max_file_size,
+                    max_solutions, problems} : KK.request) =
+        KK.kodkodi_session
+          {debug = debug, overlord = overlord, deadline = deadline,
+           max_threads = max_threads, max_file_size = max_file_size,
+           max_solutions = max_solutions, problems = map allow_model problems}
+      val (result, _) = capture_with see 2 (fn () =>
+        KK.with_backend backend (fn () =>
+          refute (mf |> upd_card [(NONE, [2])] |> upd_timeout 4.0
+                     |> upd_quiet false) ``zoo_simp_neg 0``))
+    in
+      !blocked andalso unknown_with "timed out" result andalso
+      refuted_models () = refuted
+    end)
+
+fun with_eval_conversion probe conv body =
+  let
+    val saved = computeLib.the_compset ()
+    val augmented = computeLib.add_conv (probe, 1, conv)
+      (computeLib.copy saved)
+  in
+    computeLib.put_compset augmented;
+    Portable.finally (fn () => computeLib.put_compset saved) body ()
+  end
+
+(* The display callback blocks after replay, until the backend's timer. *)
+val _ = mf_test "a timeout displaying a certificate keeps the decoded model"
+  (fn () =>
+    let
+      val definition = new_definition ("zz_replay_cut_probe_def",
+        ``zz_replay_cut_probe (n : num) = n``)
+      val config = mf |> upd_timeout 4.0
+        |> upd_evals [``zz_replay_cut_probe (n : num)``]
+      val captured = ref NONE
+      val _ = KK.with_backend (capturing captured) (fn () =>
+        refute (config |> upd_timeout 120.0) model_goal)
+      val completed_evals = ref false
+      val blocked = ref false
+      val never = Synchronized.var "certified display timeout test" ()
+      fun probe tm =
+        (completed_evals := true; Conv.REWR_CONV definition tm)
+      fun display term =
+        if !completed_evals then
+          (blocked := true; Synchronized.guarded_access never (fn _ => NONE))
+        else term
+    in
+      with_eval_conversion ``zz_replay_cut_probe`` probe (fn () =>
+        case !captured of
+            NONE => false
+          | SOME event =>
+              let
+                val result = registration_context (fn () =>
+                  (register_term_postprocessor ``:num`` display;
+                   KK.with_backend
+                     (scripted (ref []) (fn _ => [event])
+                        (fn _ => KK.Ended {ending = KK.Finished, message = "",
+                                           errors = []}))
+                     (fn () => refute config model_goal)))
+              in
+                !blocked andalso
+                cex_where (fn c => kodkod_genuine c andalso uncertified c
+                  andalso binding_is c ``n : num`` ``2n``) result
+              end)
+    end)
+
+local
+  structure MFM = Refute_ModelFinder_Model
+  fun wait_until time =
+    let
+      val elapsed = Synchronized.var "test deadline elapsed" false
+      val wake = Event_Timer.request (time + Time.fromMilliseconds 10)
+        (fn () => Synchronized.change elapsed (fn _ => true))
+    in
+      Portable.finally (fn () => ignore (Event_Timer.cancel wake))
+        (fn () => Synchronized.guarded_access elapsed
+          (fn true => SOME ((), true) | false => NONE)) ()
+    end
+in
+val _ = test "a certificate completed before the replay cutoff is kept"
+  (fn () => registration_context (fn () =>
+    let
+      val backend = "selftest-replay-cutoff"
+      val enabled = ref true
+      val reached = ref false
+      val definition = new_definition ("zz_replay_evals_probe_def",
+        ``zz_replay_evals_probe (n : num) = n``)
+      val reconstruction : MFM.reconstruction =
+        {bindings = [(``n : num``, ``2n``)], evals = [],
+         skolems = [], consts = [], types = [], codatatypes_ok = true}
+      fun run cfg _ =
+        let
+          val context = Refute_Core.search_context_for cfg backend
+          val deadline = #deadline context ()
+          val replay_deadline = Time.- (deadline, Time.fromSeconds 2)
+          val prepared = MFM.prepare_certification
+            {executable = true, original = model_goal,
+             eval_terms = [``zz_replay_evals_probe (n : num)``],
+             reconstruction = reconstruction, certification = reconstruction,
+             replay_sidecar = {holes = [], completed = false},
+             replay_hints = [],
+             cex = stub_cex backend (Potential ["test encoding"]),
+             sound = false, genuine_means_genuine = false,
+             reasons = ["test encoding"], deadline = SOME replay_deadline}
+          fun probe tm =
+            let val before_cutoff = Time.now () < replay_deadline
+            in
+              wait_until replay_deadline;
+              reached := (before_cutoff andalso Time.now () < deadline);
+              Conv.REWR_CONV definition tm
+            end
+          fun deliver MFM.Drop = NoCounterexample
+            | deliver (MFM.Keep cex) = Counterexample [cex]
+        in
+          with_eval_conversion ``zz_replay_evals_probe`` probe (fn () =>
+            MFM.finish_certification
+              {deadline = deadline, replay_deadline = replay_deadline}
+              (MFM.snapshot_term_postprocessors ()) reconstruction prepared
+              deliver)
+        end
+      val _ = register_backend (stub backend 50 enabled run)
+      val result = refute (default_config |> quiet |> upd_timeout 4.0
+        |> only [RegisteredBackend backend]) model_goal
+    in
+      !reached andalso cex_where (fn c =>
+        #backend c = backend andalso is_genuine c andalso
+        certifies model_goal c andalso binding_is c ``n : num`` ``2n``) result
+    end))
+
+val _ = test "the backend deadline defers until replay publication"
+  (fn () => registration_context (fn () =>
+    let
+      val backend = "selftest-replay-publication"
+      val enabled = ref true
+      val in_time = ref false
+      val reconstruction : MFM.reconstruction =
+        {bindings = [], evals = [], skolems = [], consts = [],
+         types = [], codatatypes_ok = true}
+      fun run cfg _ =
+        let
+          val context = Refute_Core.search_context_for cfg backend
+          val deadline = #deadline context ()
+          val replay_deadline = Time.- (deadline, Time.fromMilliseconds 100)
+          val prepared = MFM.prepare_certification
+            {executable = false, original = ``F``, eval_terms = [],
+             reconstruction = reconstruction, certification = reconstruction,
+             replay_sidecar = {holes = [], completed = false},
+             replay_hints = [], cex = stub_cex backend Genuine, sound = true,
+             genuine_means_genuine = true, reasons = [],
+             deadline = SOME replay_deadline}
+          fun deliver MFM.Drop = NoCounterexample
+            | deliver (MFM.Keep cex) =
+                let
+                  val _ = in_time := Time.now () < deadline
+                  val _ = wait_until deadline
+                in
+                  Refute_Core.publish_counterexamples [cex];
+                  NoCounterexample
+                end
+        in
+          MFM.finish_certification
+            {deadline = deadline, replay_deadline = replay_deadline}
+            (MFM.snapshot_term_postprocessors ()) reconstruction prepared
+            deliver
+        end
+      val _ = register_backend (stub backend 50 enabled run)
+      val result = refute (default_config |> quiet |> upd_timeout 1.0
+        |> only [RegisteredBackend backend]) ``F``
+    in
+      !in_time andalso cex_where (fn c =>
+        #backend c = backend andalso is_genuine c andalso uncertified c)
+        result
+    end))
+
+(* A Ctrl-C (a broadcast interrupt) landing while a verdict is delivered
+   waits until it is published, then reaches the delivering thread; a plain
+   mask would drop it. *)
+val _ = test "a Ctrl-C during replay publication is deferred, not dropped"
+  (fn () => Thread_Attributes.with_attributes
+    Thread_Attributes.private_interrupts (fn _ =>
+    let
+      val reconstruction : MFM.reconstruction =
+        {bindings = [], evals = [], skolems = [], consts = [],
+         types = [], codatatypes_ok = true}
+      val deadline = Time.+ (Time.now (), Time.fromSeconds 60)
+      val prepared = MFM.prepare_certification
+        {executable = false, original = ``F``, eval_terms = [],
+         reconstruction = reconstruction, certification = reconstruction,
+         replay_sidecar = {holes = [], completed = false},
+         replay_hints = [], cex = stub_cex "selftest-replay-ctrl-c" Genuine,
+         sound = true, genuine_means_genuine = true, reasons = [],
+         deadline = SOME deadline}
+      val published = ref false
+      val reached = ref false
+      fun deliver _ = (Thread.broadcastInterrupt (); published := true)
+      val worker = Standard_Thread.fork
+        {name = "selftest publication", stack_limit = NONE,
+         interrupts = true}
+        (fn () =>
+          (MFM.finish_certification
+             {deadline = deadline, replay_deadline = deadline}
+             (MFM.snapshot_term_postprocessors ()) reconstruction prepared
+             deliver;
+           OS.Process.sleep (Time.fromSeconds 5))
+          handle Interrupt => reached := !published)
+    in
+      Standard_Thread.join worker;
+      !reached
+    end))
+end
 
 val _ = mf_test "a model event stops the search and cancels the session"
   (fn () =>

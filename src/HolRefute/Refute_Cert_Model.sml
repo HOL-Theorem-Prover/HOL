@@ -336,7 +336,7 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
      consumed_fuel = #total_fuel policy - ! (#remaining budget),
      failure = issue}
 
-  fun certify_detailed_rich
+  fun certify_detailed_rich reject_exact
         {original, env, hints, policy, budget, deadline} =
     let
       val hint_terms = map #term (hints : replay_hint list)
@@ -393,7 +393,6 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
             handle HeapLimit =>
               fail MemoryExhausted stage depth
                 "proof operation exceeded the replay heap limit"
-          val _ = check_deadline stage depth
         in
           result
         end
@@ -492,15 +491,34 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
              variables
         then NONE
         else
-        case evaluate_instance (#max_leaf_rounds policy)
-          (fn stage => optional_equality stage 0) instance of
-            InstanceFalse theorem =>
-              SOME (Certified (fast_certificate theorem))
-          | InstanceTrue =>
-              if null (Term.free_vars_lr instance) then
-                SOME DiscardedByWholeFormulaEval
-              else NONE
-          | InstanceStuck _ => NONE
+        let
+          val closed = null (Term.free_vars_lr instance)
+          (* The kernel's equality is stored by the interruptible step
+             itself; a closed instance it proves true is rejected with
+             interrupts deferred. *)
+          val evaluated = ref NONE
+          val _ = ParList.uninterruptible_defer (fn restore => fn () =>
+            let
+              val result = Exn.capture (restore (fn () =>
+                evaluated := SOME (equality_portfolio (#max_leaf_rounds policy)
+                  (fn stage => optional_equality stage 0) instance))) ()
+            in
+              (case !evaluated of
+                   SOME (SOME theorem) =>
+                     if closed andalso
+                        Term.aconv (rhs_of theorem) boolSyntax.T
+                     then reject_exact () else ()
+                 | _ => ());
+              Exn.release result
+            end) ()
+        in
+          case verdict_of instance (valOf (!evaluated)) of
+              InstanceFalse theorem =>
+                SOME (Certified (fast_certificate theorem))
+            | InstanceTrue =>
+                if closed then SOME DiscardedByWholeFormulaEval else NONE
+            | InstanceStuck _ => NONE
+        end
 
       fun replay_pnf () =
         let
@@ -1113,21 +1131,31 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
      the candidate trace as run totals to that point, including the fuel
      the portfolio itself spends below, and the search counts as the
      completions' own. *)
-  fun certify_portfolio_detailed_rich
-        {original, env, hints, holes, policy, deadline} =
+  type portfolio_request =
+    {deadline : Time.time option,
+     env : (term * term) list,
+     hints : replay_hint list,
+     holes : term list,
+     original : term,
+     policy : policy}
+
+  fun certify_portfolio_with_rejection reject_exact
+        ({original, env, hints, holes, policy, deadline}
+           : portfolio_request) =
     let
       val budget = new_budget policy
       val remaining = #remaining budget
       val completion_attempts = #completion_attempts budget
 
-      fun run budget env hints =
-        certify_detailed_rich
+      fun run reject budget env hints =
+        certify_detailed_rich reject
           {original = original, env = env, hints = hints,
            policy = policy, budget = budget, deadline = deadline}
 
       (* The schematic attempt is made once, ahead of any completion. *)
       val _ = #schematic_attempts budget := 1
-      val (schematic_result, schematic_stats) = run budget env hints
+      val (schematic_result, schematic_stats) =
+        run reject_exact budget env hints
       (* The completions get search caps of their own: the schematic
          attempt alone can spend the shared ones, and then every completion
          tries no witness.  Fuel stays shared. *)
@@ -1263,7 +1291,8 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
                 val (completed_env, completed_hints) =
                   completed_inputs vector
                 val (raw_result, attempt_stats) =
-                  run completion_budget completed_env completed_hints
+                  run (fn () => ()) completion_budget completed_env
+                    completed_hints
                 val result = attempt_outcome ChosenCompletion raw_result
               in
                 case result of
@@ -1292,6 +1321,9 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
               (fill_vectors ();
                search (!vectors) (#failure schematic_stats))
     end
+
+  fun certify_portfolio_detailed_rich request =
+    certify_portfolio_with_rejection (fn () => ()) request
 
   (* The universes a model is replayed at.  One larger than
      [largest_uncut_universe] is cut to the elements free in the replayed

@@ -26,6 +26,7 @@ signature Refute_Cert = sig
     int -> (string -> term -> (term -> Thm.thm) -> Thm.thm option) -> term ->
     Thm.thm option
   val is_quantifier : term -> bool
+  val verdict_of : term -> Thm.thm option -> instance_verdict
   val evaluate_instance :
     int -> (string -> term -> (term -> Thm.thm) -> Thm.thm option) -> term ->
     instance_verdict
