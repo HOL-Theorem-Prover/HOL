@@ -341,7 +341,10 @@ binding one is refused.
   The encoder bounds the type by its representation type's cardinality,
   so a scope treats it as complete only when its atoms are every value
   of the representation type, and then membership makes `P` hold
-  everywhere.
+  everywhere.  Finite maps are a typedef over `'a -> 'b option` with
+  `FLOOKUP` as `rep` and no membership condition: every function on the
+  represented keys is the restriction of a finite map, the one that is
+  `NONE` at every other key.
 - Quotients are datatypes over normal forms.  Each atom's representation
   is its own normal form, and the relation between two representations
   with known normal forms forces those to be equal.  So two atoms'

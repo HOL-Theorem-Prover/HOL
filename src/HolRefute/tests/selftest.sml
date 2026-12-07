@@ -5676,6 +5676,13 @@ in
          ``~TC (\x y : num. x = 0 /\ y = 1 \/ x = 1 /\ y = 2) 0 2``,
          ``~((\x y : num. x = 1 /\ y = 2) O (\x y : num. x = 0 /\ y = 1))
              0 2``])
+  (* A finite map's atom is a function on the represented keys, and any
+     such function is a finite map's restriction: no FINITE is read. *)
+  val _ = mf_test "a finite map over a partial key type is definite"
+    (fn () =>
+      List.all (genuine o refute unreplayed)
+        [``!f : num |-> bool. FLOOKUP f 0 = NONE``,
+         ``!f : num |-> bool. FDOM f = {}``])
 end
 
 (* A user clause set acts only if all its theorems' clauses are pattern

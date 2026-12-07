@@ -5206,9 +5206,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        pred = pred, univ = false}
     end
 
-  (* Retypes one of the fmap route's own constants (abs_fmap'/FLOOKUP/
-     is_fmap') to a specific key/range instance.  Unlike frac's
-     abs_frac/rep_frac (retype_frac_constant), all three are genuinely
+  (* Retypes one of the fmap route's own constants (abs_fmap'/FLOOKUP)
+     to a specific key/range instance.  Unlike frac's
+     abs_frac/rep_frac (retype_frac_constant), both are genuinely
      polymorphic HOL constants whose generic type matches any such
      instance by construction, so [Term.inst] alone always succeeds and
      retype_constant's reserved-variable fallback -- needed there because
@@ -5220,14 +5220,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   (* fmap gets its own synthetic typedef, unconditionally, like its QC
      generator family (Refute.sml).  [rty] is 'a -> 'b option rather than
      fmap's recursive [is_fmap] representation (see refuteScript.sml's
-     is_fmap'/abs_fmap' comment); because [typedef_for_type] answers here
+     abs_fmap' comment); because [typedef_for_type] answers here
      first, harvesting never registers the slower is_fmap/fmap_ABS/fmap_REP
      typedef.
 
      Built once at the generic instance [:'a |-> 'b]; every fmap type is a
-     type instantiation of it, so a call only has to instantiate.  The
-     self-check is settled here for every instance as well: it compares
-     terms a type instantiation rewrites in step. *)
+     type instantiation of it, so a call only has to instantiate. *)
   val generic_fmap_typedef : typedef_info =
     let
       val ty = Type.mk_thy_type
@@ -5240,27 +5238,11 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         (Type.-->(rty, ty))
       val rep = retype_fmap_constant "finite_map" "FLOOKUP"
         (Type.-->(ty, rty))
-      val pred = retype_fmap_constant "refute" "is_fmap'"
-        (Type.-->(rty, Type.bool))
-      (* [pred (rep a)] is exactly what [is_fmap'_FLOOKUP]
-         (refuteScript.sml) states; a mismatch means [pred]/[rep] above
-         were wired to the wrong constant, and that must fail loudly
-         rather than silently encode something else. *)
-      val () =
-        let
-          val (bound, body) =
-            boolSyntax.dest_forall
-              (Thm.concl refuteTheory.is_fmap'_FLOOKUP)
-          val instance_theta = Type.match_type (Term.type_of bound) ty
-          val instantiated = Term.inst instance_theta body
-          val fm = Term.mk_var ("fm", ty)
-          val expected = Term.mk_comb (pred, Term.mk_comb (rep, fm))
-        in
-          if Term.aconv instantiated expected then () else
-            raise Fail
-              ("synthetic_fmap_typedef: is_fmap'_FLOOKUP does not " ^
-               "match the emitted fmap membership axiom")
-        end
+      (* Every function on the represented keys is the restriction of a
+         finite map, the one that is NONE at every other key.  So the atoms
+         need no membership condition, and none reads FINITE over a key
+         type the scope represents in part. *)
+      val pred = Term.mk_abs (Term.mk_var ("f", rty), boolSyntax.T)
     in
       {ty = ty, rty = rty, abs = abs, rep = rep, pred = pred,
        univ = false}

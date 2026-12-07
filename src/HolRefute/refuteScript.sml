@@ -726,22 +726,14 @@ Theorem eval_cfun_compute[compute] = eval_cfun_def
    registration recognizing them the model finder would see them as
    uninterpreted.
 
-   is_fmap'/abs_fmap' below give the model finder its own [fmap]
-   typedef over the plain function type 'a -> 'b option.  is_fmap'
-   carries the same FINITE-guarded [unknown] escape as wf'_def, because
-   FINITE over 'a's own type cannot be certified at every scope.
+   abs_fmap' below gives the model finder its own [fmap] typedef over the
+   plain function type 'a -> 'b option, with FLOOKUP as its rep and no
+   membership condition on the atoms ([generic_fmap_typedef] says why).
 
    [register_typedef] cannot take this typedef, since its representation
    differs from fmap_TY_DEF's.  [abs_fmap'_FLOOKUP] and
    [FLOOKUP_abs_fmap'] are its bijection laws, which the encoding does not
-   send (README, "Encodings").  [is_fmap'_FLOOKUP] pins
-   [is_fmap'_def]'s statement, and [generic_fmap_typedef] checks at load
-   that it matches the [pred (rep a)] term the module builds. *)
-Definition is_fmap'_def:
-  is_fmap' (f : 'a -> 'b option) =
-    (FINITE {x | f x <> NONE} \/ unknown)
-End
-
+   send (README, "Encodings"). *)
 Definition abs_fmap'_def:
   abs_fmap' (f : 'a -> 'b option) = (@fm : 'a |-> 'b. FLOOKUP fm = f)
 End
@@ -770,16 +762,6 @@ Proof
       simp [finite_mapTheory.FDOM_FINITE])
 QED
 
-Theorem is_fmap'_FLOOKUP:
-  !fm. is_fmap' (FLOOKUP fm)
-Proof
-  gen_tac >> simp [is_fmap'_def] >> disj1_tac >>
-  `{x | FLOOKUP fm x <> NONE} = FDOM fm` by
-    (simp [pred_setTheory.EXTENSION, finite_mapTheory.TO_FLOOKUP] >>
-     metis_tac []) >>
-  simp [finite_mapTheory.FDOM_FINITE]
-QED
-
 (* [FEVERY_FUPDATE] restricts the rest of the map with [DRESTRICT] over a
    complement, which its chain rule cannot decide; [DOMSUB] is the same
    map by its definition, and the finite-map compset evaluates it. *)
@@ -791,7 +773,7 @@ QED
 
 (* The [FUPDATE/FEMPTY/FAPPLY/FDOM -> fupdate'/fempty'/fapply'/fdom']
    ersatz rows (Refute_ModelFinder_HOL.sml) redirect fmap's primitives
-   through FLOOKUP -- registered as [is_fmap'/abs_fmap']'s rep -- and
+   through FLOOKUP -- registered as [abs_fmap']'s rep -- and
    combin$UPDATE/combin$K, both plain, already-unfolded definitions, so
    no operation here ever reaches fmap_ABS/fmap_REP.  FLOOKUP itself gets
    no row of its own: it is the registered rep, read directly by the
