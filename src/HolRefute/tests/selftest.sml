@@ -312,6 +312,12 @@ val genuine_certified = cex_where (fn c => is_genuine c andalso
 val genuine_uncertified = cex_where (fn c => is_genuine c andalso
                                               not (Option.isSome (#cert c)))
 val potential = cex_where is_potential
+(* A Potential model from the liberal problem: the sound one has none. *)
+val liberal = cex_where (fn (c : counterexample) =>
+  case #certainty c of
+      Potential reasons =>
+        List.exists (String.isPrefix "model comes from the liberal") reasons
+    | _ => false)
 
 fun reasons_of (Unknown rs) = rs | reasons_of _ = []
 
@@ -417,10 +423,10 @@ val _ = Refute_ModelFinder_HOL.strict_binder_check := true
 val box_compared = ref 0
 val box_disagreed = ref ([] : string list)
 val _ = Refute_ModelFinder_Preproc.box_check :=
-  (fn context => fn def => fn shared => fn input => fn output =>
+  (fn context => fn input => fn output =>
     let
       val expected =
-        SOME (refuteBoxReference.reference_box context def shared input)
+        SOME (refuteBoxReference.reference_box context input)
                      handle Interrupt => raise Interrupt | _ => NONE
       (* Both sides are simplified to a fixed point: the reference leaves the
          beta redex of a coerced lambda binder (a function-typed [LET]
@@ -4954,7 +4960,7 @@ val _ = mf_test "circular presentations are not definitions" (fn () =>
        case #certainty c of
            Potential reasons =>
              List.exists (String.isSubstring
-               "zoo_circ_lt are circular, not a definition") reasons
+               "recursion of zoo_circ_lt has no evidence") reasons
          | _ => false) andalso
   (* Such a model may be spurious, so it spends the potential budget. *)
   not (isSome (first_cex (refute (mf_short |> upd_max_potential 0)
@@ -4971,7 +4977,7 @@ fun circular_reason name (c : counterexample) =
   case #certainty c of
       Potential reasons =>
         List.exists (String.isSubstring
-          (name ^ " are circular, not a definition")) reasons
+          ("recursion of " ^ name ^ " has no evidence")) reasons
     | _ => false
 val mf_unreplayed = mf_short |> upd_certify false
 val _ = mf_test "only sent equations close a definition cycle" (fn () =>
@@ -5029,13 +5035,14 @@ val _ = mf_test "a pair binder holding functions keeps them boxed" (fn () =>
 end
 
 (* With the curried function and its pair unboxed by [upd_box], a
-   definition's pair variable, boxed as a constructor argument, holds the
-   function's range boxed while the defined constant's argument keeps it
-   raw: the variable misses argument values, where the definition says
-   nothing.  A true goal gets no sound model, and through a lazy list,
-   where no replay runs, its model is Potential and names the variable; a
-   false goal is certified.  The setting leaves function binders unboxed on
-   purpose, so the binder check is off for these calls. *)
+   definition's pair variable, boxed as a constructor argument, held the
+   function's range boxed while the defined constant's argument kept it
+   raw: the variable missed argument values, where the definition said
+   nothing.  Now the assignment's parameter takes the argument's own type,
+   so a true goal has no sound model, nor a Genuine one through a lazy
+   list, where no replay runs; a false goal is certified.  The setting
+   leaves function binders unboxed on purpose, so the binder check is off
+   for these calls. *)
 local
   val _ = TotalDefn.Define
     `rf_cur_pair (p : (bool -> bool -> bool) # num) =
@@ -5054,29 +5061,24 @@ local
         (fn () => (Refute_ModelFinder_HOL.strict_binder_check := false;
                    f ())) ()
     end
-  fun boxed_reason (c : counterexample) =
-    case #certainty c of
-        Potential reasons =>
-          List.exists (String.isPrefix "definition variable p is boxed")
-            reasons andalso
-          not (List.exists (String.isSubstring "liberal") reasons)
-      | _ => false
 in
-val _ = mf_test "a definition's boxed variable that misses values is recorded"
+val _ = mf_test "a definition's pair parameter covers its argument's values"
   (fn () => unchecked (fn () =>
     no_sound_model partial
       ``!(g : bool -> bool -> bool). rf_cur_pair (g, 0) = g T T`` andalso
-    cex_where boxed_reason (refute partial
+    never_genuine (refute partial
       ``!(g : bool -> bool -> bool) (l : num llist).
           rf_cur_pair (g, 0) = g T T \/ LHD l = SOME 0``) andalso
     genuine_certified (refute partial
       ``!(g : bool -> bool -> bool). rf_cur_pair (g, 0) = g F T``)))
 end
 
-(* A registered induction theorem exempts a constant's own circular
-   equations, and those refuteTheory ships, but not a circular user clause
-   such as [zz_circ_f n = zz_circ_f (n - 1)]: it leaves [zz_circ_f] free.
-   The true goals go through an [fset], so no replay can drop a model. *)
+(* A circular user clause such as [zz_circ_f n = zz_circ_f (n - 1)] gives
+   no evidence that its recursion is well-founded, though [zz_circ_f]'s
+   Define registers an induction theorem: it fixes nothing.  LENGTH, TAKE
+   and DROP, whose clauses refuteTheory ships in pattern form, stay
+   Genuine, and so does a user clause that is no cycle.  The true goals go
+   through an [fset], so no replay can drop a model. *)
 local
   val zz_circ_f_def = TotalDefn.Define
     `zz_circ_f (n : num) = if n = 0 then 0n else zz_circ_f (n - 1)`
@@ -5117,6 +5119,420 @@ in
       List.all genuine
         [``zz_circ_k 1 = 3``, ``LENGTH [1n; 2] = 3``,
          ``TAKE 1 [1n; 2] = []``, ``DROP 1 [1n; 2] = []``]))
+end
+
+(* A user clause set that replaces a definition
+   and leaves an argument uncovered reads it unknown, never free: with only
+   [~zz_zsn (SUC n)] sent, [zz_zsn 0] has no value to pick, so neither true
+   goal below has a model, with the lazy list (which turns replay off) or
+   without.  Before definitions were read as assignments, the disjunction
+   was Genuine. *)
+local
+  val zsn_def = TotalDefn.Define `zz_zsn (n : num) = (n = 0)`
+  val zsn_suc = prove (``!n. ~zz_zsn (SUC n)``, rw [zsn_def])
+  fun with_suc_clause run =
+    let val saved = #getDB Refute_Core.refute_simp ()
+    in
+      Portable.finally
+        (fn () => #temp_setDB Refute_Core.refute_simp saved)
+        (fn () => (#temp_setDB Refute_Core.refute_simp (zsn_suc :: saved);
+                   run ()))
+        ()
+    end
+  val card2 = mf |> upd_card [(NONE, [2])]
+in
+  val _ = mf_test "an uncovered argument of a user clause set is unknown"
+    (fn () =>
+      with_suc_clause (fn () =>
+        List.all (fn (config, goal) =>
+          let
+            val refuted = refuted_models ()
+            val outcome = refute config goal
+          in
+            sound_and_solved outcome andalso refuted_models () = refuted
+          end)
+          [(card2, ``zz_zsn 0``),
+           (card2 |> upd_certify false, ``zz_zsn 0``),
+           (card2, ``zz_zsn 0 \/ LHD (l : num llist) = SOME 0``)]))
+end
+
+(* Definitions as assignments
+   (Refute_ModelFinder_Assign): a clause set fixes its constant only where
+   its recursion has evidence that it is well-founded, and reads unknown
+   where no clause applies.  Each true goal below could come back Genuine
+   from clauses that fix nothing: a cycle, a premise that never holds, a
+   choice, a fixpoint, a nested call, a schematic variable. *)
+local
+  val zt_c = new_constant ("zz_as_t", ``:num -> num``)
+  val zpb_spec = new_specification ("zz_as_pb_spec", ["zz_as_pb"],
+    prove (``?p : bool -> bool. (p T <=> p F) /\ (p F <=> p T)``,
+           qexists_tac `\b. T` >> simp []))
+  val zco_def = TotalDefn.Define `zz_as_co (l : num llist) = 0n`
+  val zht_def = TotalDefn.Define `zz_as_ht (l : num list) (y : num list) = 0n`
+  val zatc_def = TotalDefn.Define
+    `zz_as_atc (g : num list -> num) l = g (0 :: l)`
+  val zah_def = TotalDefn.Define `zz_as_ah (l : num list) = 0n`
+  val ztl_def = TotalDefn.Define `zz_as_tl (l : num list) = 0n`
+  val zcf_def = TotalDefn.Define `zz_as_cf (h : num -> num) (x : num) = h x`
+  val zcg_def = TotalDefn.Define `zz_as_cg (h : num -> num) (x : num) = h x`
+  val zcyf_def = TotalDefn.Define
+    `zz_as_cyf [] = 0n /\ zz_as_cyf ((h : num) :: t) = zz_as_cyf t`
+  val zcyg_def = TotalDefn.Define
+    `zz_as_cyg [] = 0n /\ zz_as_cyg ((h : num) :: t) = zz_as_cyg t`
+  val zcyf0 = prove (``!l. zz_as_cyf l = 0``, Induct >> simp [zcyf_def])
+  val zcyg0 = prove (``!l. zz_as_cyg l = 0``, Induct >> simp [zcyg_def])
+  val zif_def = TotalDefn.Define `zz_as_if (n : num) = F`
+  val (zip_rules, _, zip_cases) =
+    IndDefLib.Hol_reln `!n. zz_as_if n ==> zz_as_ip (n : num)`
+  val z3a_def = TotalDefn.Define `zz_as_3a (n : num) = 0n`
+  val z3b_def = TotalDefn.Define `zz_as_3b (n : num) = T`
+  val z3c_def = TotalDefn.Define `zz_as_3c (n : num) = 0n`
+  val z3d_def = TotalDefn.Define `zz_as_3d (n : num) = T`
+  val z3p_def = TotalDefn.Define
+    `zz_as_3p = fixedPoint$lfp (\q (n : num). zz_as_3d n \/ q (n + 1))`
+  val (_, z6_ind, _) =
+    IndDefLib.Hol_reln `!n. zz_as_6p (n + 1) ==> zz_as_6p (n : num)`
+  val z6p_empty = prove (``!n. zz_as_6p n ==> F``,
+    ho_match_mp_tac z6_ind >> simp [])
+  val z6f_def = TotalDefn.Define `zz_as_6f (n : num) = 0n`
+  val za2_def = TotalDefn.Define
+    `zz_as_a2 (g : num list -> num) [] l = g (0 :: l) /\
+     zz_as_a2 g ((u : num) :: us) l = zz_as_a2 (\xs. 0) us l`
+  val zh_def = TotalDefn.Define
+    `zz_as_h [] = 0n /\ zz_as_h ((x : num) :: xs) = zz_as_h xs`
+  val zh0 = prove (``!l. zz_as_h l = 0``, Induct >> simp [zh_def])
+  val zh2_def = TotalDefn.Define
+    `zz_as_h2 (y : num) [] = 0n /\ zz_as_h2 y ((x : num) :: xs) = zz_as_h2 y xs`
+  val zh20 = prove (``!y l. zz_as_h2 y l = 0``,
+    Induct_on `l` >> simp [zh2_def])
+  val z4c_def = TotalDefn.Define `zz_as_4c (n : num) = 0n`
+  val _ = DefnBase.register_indn
+    (prove (``!P. (!n. (zz_as_4c n <> 0 ==> P n) ==> P n) ==> !v. P v``,
+            simp [z4c_def]),
+     [{Thy = current_theory (), Name = "zz_as_4c"}])
+  val z4d_def = TotalDefn.Define `zz_as_4d (g : num -> num) (n : num) = T`
+  val z4p_def = TotalDefn.Define
+    `zz_as_4p = fixedPoint$lfp (\q (n : num). zz_as_4d SUC n \/ q n)`
+  val z4e_def = TotalDefn.Define `zz_as_4e 0 = 0n /\ zz_as_4e (SUC n) = zz_as_4e n`
+  val z4e0 = prove (``!n. zz_as_4e n = 0``, Induct >> simp [z4e_def])
+  val zgb_def = TotalDefn.Define `zz_as_gb (n : num) = [] : 'b list`
+  fun guarded ty =
+    prove (inst [alpha |-> ty]
+      ``!n. zz_as_gb n : 'a list =
+              if (!u v : 'a. u = v) then
+                (if n = 0 then zz_as_gb (SUC 0) else [])
+              else (if n = 1 then zz_as_gb 0 else [])``, simp [zgb_def])
+  val (zbad_def, zbad_ind) = Defn.tprove (Defn.Hol_defn "zz_as_bad"
+    `zz_as_bad (n : num) = if n = k () then 0n else zz_as_bad (k ())`,
+    WF_REL_TAC `measure (\n. if n = k () then 0 else 1)` >> rw [])
+  val _ = DefnBase.register_indn
+    (zbad_ind, [{Thy = current_theory (), Name = "zz_as_bad"}])
+  val (znest_def, znest_ind) =
+    let
+      val defn = Defn.Hol_defn "zz_as_nest"
+        `zz_as_nest x = if x = 0 then 0n
+                        else zz_as_nest (x - 1) + zz_as_nest (zz_as_nest (x - 1))`
+      val (aux_ind, aux_def) =
+        case Defn.instantiate_aux defn ``(<)`` (SIMP_RULE bool_ss
+               [prim_recTheory.WF_LESS, DECIDE ``(x:num) <> 0 ==> x - 1 < x``]) of
+            [ind, def] => (ind, def)
+          | _ => raise Fail "zz_as_nest_aux"
+      val zero = prove (``!n. zz_as_nest_aux (<) n = 0``,
+        recInduct aux_ind >> rw [] >> simp [Once aux_def])
+    in
+      Defn.tprove (defn, WF_REL_TAC `$<` >> rw [zero])
+    end
+  val _ = DefnBase.register_indn
+    (znest_ind, [{Thy = current_theory (), Name = "zz_as_nest"}])
+  val _ = TotalDefn.Define
+    `zz_as_ncond n = if n = 0 then 0n
+                     else if zz_as_ncond (n - 1) = 0 then zz_as_ncond (n - 2)
+                     else 0`
+  val _ = TotalDefn.Define
+    `zz_as_nclean n = if n = 0 then 0n
+                      else if zz_as_nclean (n - 1) = 0 then zz_as_nclean (n - 1)
+                      else 0`
+  val zucp_def = TotalDefn.Define `zz_as_ucp (n : num) = n + 1`
+  val zsh_def = TotalDefn.Define
+    `zz_as_sh n = if n <> 0 then zz_as_sh (n - 1) else 0n`
+  val zsl_def = TotalDefn.Define
+    `zz_as_sl [] = 0n /\ zz_as_sl (h :: t) = zz_as_sl (t : num list)`
+  val _ = TotalDefn.Define
+    `zz_as_lit (0 : num) = 5n /\ zz_as_lit 1 = 7 /\ zz_as_lit n = 9`
+  val _ = TotalDefn.Define
+    `zz_as_capture f n =
+       if n = 0 then 0n else f n (zz_as_capture f (n - 1))`
+  val _ = Theory.new_type ("zz_as_co", 0)
+  val _ = Theory.new_constant ("zz_as_Next", ``:bool -> zz_as_co -> zz_as_co``)
+  val _ = Theory.new_constant
+    ("zz_as_co_CASE", ``:zz_as_co -> (bool -> zz_as_co -> 'a) -> 'a``)
+  val _ = register_codatatype
+    {tyop = {Thy = current_theory (), Tyop = "zz_as_co"},
+     case_const = ``zz_as_co_CASE``, constructors = [``zz_as_Next``],
+     witness = NONE}
+  val zcw_def = TotalDefn.Define `zz_as_cw (w : zz_as_co) = T`
+  val zcv_def = TotalDefn.Define `zz_as_cv (w : zz_as_co) = T`
+  val _ = Datatype.Datatype
+    `zz_as_term = ZZVar num | ZZApp zz_as_term zz_as_term | ZZLam num zz_as_term`
+  val _ = TotalDefn.Define
+    `(zz_as_fv (ZZVar n) = {n}) /\
+     (zz_as_fv (ZZApp a b) = zz_as_fv a UNION zz_as_fv b) /\
+     (zz_as_fv (ZZLam n t) = zz_as_fv t DELETE n)`
+  val _ = TotalDefn.Define
+    `(zz_as_even 0 = T) /\ (zz_as_even (SUC n) = zz_as_odd n) /\
+     (zz_as_odd 0 = F) /\ (zz_as_odd (SUC n) = zz_as_even n)`
+  val _ = Datatype.Datatype `zz_as_rose = ZZRose (zz_as_rose list)`
+  val zfl_def = TotalDefn.Define `zz_as_fl (d : num list) = 0n`
+  val zgl_def = TotalDefn.Define `zz_as_gl (d : num list) = 0n`
+  val zr1_def = TotalDefn.Define `zz_as_r1 (l : num list) = 0n`
+  val zr2_def = TotalDefn.Define `zz_as_r2 (l : num list) = 0n`
+  val zmc_def = TotalDefn.Define `zz_as_mc (n : num) = 0n`
+  val _ = TotalDefn.Define
+    `(zz_as_pa [] = (I : num -> num)) /\
+     (zz_as_pa (h :: t) = \x. if zz_as_pa t = I then h else x)`
+  val ztd_ty = boolSyntax.new_type_definition ("zz_as_td",
+    prove (``?l : num list. (\x. T) l``, simp []))
+  val _ = Drule.define_new_type_bijections
+    {name = "zz_as_td_bij", ABS = "zz_as_td_abs", REP = "zz_as_td_rep",
+     tyax = ztd_ty}
+  val ztf_def = TotalDefn.Define `zz_as_tf (x : zz_as_td) = 0n`
+  fun lfp_tac definitions =
+    rw (definitions @ [fixedPointTheory.lfp_def, pred_setTheory.BIGINTER,
+                       pred_setTheory.SUBSET_DEF]) >>
+    fs [pred_setTheory.SPECIFICATION, boolTheory.IN_DEF]
+  val cases =
+    [([prove (``!h t. zz_as_co (LCONS h t) = zz_as_co t``, simp [zco_def])],
+      ``zz_as_co (LCONS 1 LNIL) = 0``),
+     ([prove (``!h t y. zz_as_ht (h :: t) y = zz_as_ht (h :: t) t``,
+              simp [zht_def])], ``zz_as_ht [1] [2] = 0``),
+     ([prove (``!x xs. zz_as_ah (x :: xs) = zz_as_atc zz_as_ah xs``,
+              simp [zatc_def, zah_def])], ``zz_as_ah [0] = 0``),
+     ([prove (``!l. zz_as_tl l = zz_as_tl (TL l)``, simp [ztl_def])],
+      ``zz_as_tl [1] = 0``),
+     ([prove (``!h x. zz_as_cf h x = zz_as_cg h x``, simp [zcf_def, zcg_def]),
+       prove (``!h x. zz_as_cg h x = zz_as_cf h x``, simp [zcf_def, zcg_def])],
+      ``zz_as_cf SUC 0 = 1``),
+     ([prove (``zz_as_cyg [] = zz_as_cyf [0] /\
+                !h t. zz_as_cyg (h :: t) = zz_as_cyg t``, simp [zcyf0, zcyg0]),
+       prove (``zz_as_cyf [] = 0 /\ !h t. zz_as_cyf (h :: t) = zz_as_cyg t``,
+              simp [zcyf0, zcyg0])], ``zz_as_cyg [] = 0``),
+     ([prove (``!n. zz_as_3a n <> 0 ==> zz_as_3a n = 3``, simp [z3a_def])],
+      ``zz_as_3a 0 = 0``),
+     ([prove (``!n. ~zz_as_3b n ==> (zz_as_3b n = F)``, simp [z3b_def])],
+      ``zz_as_3b 0 = T``),
+     ([prove (``!n. zz_as_3c n = $@ (\x. x = zz_as_3c n)``, simp [])],
+      ``zz_as_3c 0 = 0``),
+     ([prove (``!n. zz_as_3d n = zz_as_3p n``, lfp_tac [z3d_def, z3p_def])],
+      ``zz_as_3d 0 = T``),
+     ([prove (``!n. zz_as_6p n ==> zz_as_6f n = 1``, metis_tac [z6p_empty])],
+      ``zz_as_6f 0 = 0``),
+     ([prove (``zz_as_h [] = 0 /\ !x xs. zz_as_h (x :: xs) = zz_as_a2 zz_as_h [] xs``,
+              simp [za2_def, zh0])], ``zz_as_h [0] = 0``),
+     ([prove (``(!y. zz_as_h2 y [] = 0) /\
+                !y x xs. zz_as_h2 y (x :: xs) = zz_as_a2 (zz_as_h2 y) [] xs``,
+              simp [za2_def, zh20])], ``zz_as_h2 1 [0] = 0``),
+     ([prove (``!n. zz_as_4c n <> 0 ==> zz_as_4c n = 3``, simp [z4c_def])],
+      ``zz_as_4c 0 = 0``),
+     ([prove (``!g n. zz_as_4d g n <=> zz_as_4p n``, lfp_tac [z4d_def, z4p_def])],
+      ``!n. zz_as_4d SUC n``),
+     ([prove (``zz_as_4e 0 = 0 /\ !n. zz_as_4e (SUC n) = zz_as_4e (SUC n)``,
+              simp [z4e0])], ``zz_as_4e (SUC 0) = 0``),
+     ([guarded ``:unit``, guarded bool], ``zz_as_gb 0 = [] : unit list``),
+     ([zbad_def], ``zz_as_bad k 5 = 0 /\ zz_as_bad j 7 = 0``)]
+  fun under simps run =
+    let val saved = #getDB Refute_Core.refute_simp ()
+    in
+      Portable.finally
+        (fn () => #temp_setDB Refute_Core.refute_simp saved)
+        (fn () => (#temp_setDB Refute_Core.refute_simp (simps @ saved);
+                   run ()))
+        ()
+    end
+  val unreplayed = mf |> upd_timeout 20.0 |> upd_certify false
+  fun refuted simps goal = under simps (fn () => refute unreplayed goal)
+  (* A model that leans on clauses without evidence says so. *)
+  val no_evidence = cex_where (fn (c : counterexample) =>
+    case #certainty c of
+        Potential reasons =>
+          List.exists (String.isSubstring
+            "has no evidence that it is well-founded") reasons
+      | _ => false)
+in
+  val _ = mf_test "a clause set that fixes nothing is Potential" (fn () =>
+    cex_where (circular_reason "zz_as_t")
+      (refuted [prove (``!x. zz_as_t x = zz_as_t x``, simp [])]
+         ``zz_as_t 0 = 0``) andalso
+    cex_where (circular_reason "zz_as_pb")
+      (refuted [zpb_spec] ``zz_as_pb T``))
+  (* The sound problem of [zz_as_3d 0 = T] has no model, even at cards 1
+     and 2, so only the liberal problem's show that the solver ran. *)
+  val _ = mf_test "clauses without evidence leave true goals short of Genuine"
+    (fn () =>
+      List.all (fn (simps, goal) =>
+          let val outcome = refuted simps goal
+          in
+            never_genuine outcome andalso
+            (solver_ran outcome orelse liberal outcome)
+          end) cases andalso
+      never_genuine
+        (refuted [prove (``!n. zz_as_if n = zz_as_ip n``,
+                         simp [zip_cases, zif_def])] ``~zz_as_if 0``))
+  val _ = mf_test "a schematic definition's induction theorem is no evidence"
+    (fn () =>
+      never_genuine (refuted [zbad_def] ``zz_as_bad k 5 = 0``) andalso
+      cex_where (circular_reason "zz_as_bad")
+        (refuted [zbad_def] ``zz_as_bad k 5 = 1``))
+  val _ = mf_test "a nested call gets evidence only as a clean hypothesis"
+    (fn () =>
+      never_genuine (refuted [znest_def] ``zz_as_nest n = 0``) andalso
+      cex_where (circular_reason "zz_as_nest")
+        (refuted [znest_def] ``zz_as_nest 1 = 1``) andalso
+      never_genuine (refuted [] ``zz_as_ncond n = 0``) andalso
+      cex_where (circular_reason "zz_as_ncond")
+        (refuted [] ``zz_as_ncond 1 = 1``) andalso
+      cex_where is_genuine (refuted [] ``zz_as_nclean 1 = 1``))
+  (* The copy of [zz_as_capture] at its function argument must not take
+     the call at another function inside that argument. *)
+  val _ = mf_test "a copy capturing its constant's call is never Genuine"
+    (fn () =>
+      let
+        (* A liberal model can end the search before the sound problem
+           has one; a second Potential lets the sound one show. *)
+        val outcome = refute (unreplayed |> upd_max_potential 2
+            |> upd_binary_ints (SOME false) |> upd_timeout 60.0
+            |> upd_card [(NONE, [1, 2, 3, 4])])
+          ``zz_as_capture
+              (\n m. if (!g. zz_as_capture g (n - 1) = 0) then 0 else 1) 2
+            <> 0``
+      in never_genuine outcome andalso solver_ran outcome end)
+  (* [zz_as_Next b d] is a codatatype's constructor, so [d] is no
+     descent: on a cyclic [d = zz_as_Next F d] the clause holds for either
+     value of [zz_as_cw d]. *)
+  val _ = mf_test "a codatatype's constructor is no descent"
+    (fn () =>
+      let
+        val simps =
+          [prove (``!b d. zz_as_cw (zz_as_Next b d) = zz_as_cw d``,
+                  simp [zcw_def])]
+        val outcome = refuted simps ``zz_as_cw w``
+      in
+        never_genuine outcome andalso solver_ran outcome andalso
+        cex_where (circular_reason "zz_as_cw") (refuted simps ``~zz_as_cw w``)
+      end)
+  (* No assignment can test the pattern [n * 2], so the set is rejected
+     and the definition kept, rather than [zz_as_ucp] reading unknown
+     everywhere. *)
+  val _ = mf_test "a user clause set with an untestable pattern keeps the definition"
+    (fn () =>
+      cex_where is_genuine
+        (refuted [prove (``!n. zz_as_ucp (n * 2) = n * 2 + 1``,
+                         simp [zucp_def])] ``zz_as_ucp 0 = 0``))
+  (* A member call under a binder named like a clause variable is not
+     that variable's call. *)
+  (* The evidence walks, given clauses directly: preprocessing renames an
+     inner binder apart, so only here does one shadow a clause variable. *)
+  val _ = mf_test "a binder that shadows a clause variable is not that variable"
+    (fn () =>
+      let
+        val context = Refute_ModelFinder_HOL.make_context (#mf mf) []
+        fun evidence clauses =
+          let
+            val arity = Refute_ModelFinder_Assign.clause_arity (hd clauses)
+            val head = #1 (strip_comb (lhs (#2 (strip_imp_only
+                         (#2 (strip_forall (hd clauses)))))))
+          in
+            null (#unproven (Refute_ModelFinder_Assign.recursion_evidence
+              context
+              {assigned =
+                 [(head, map (valOf o Refute_ModelFinder_Assign.clause_of
+                                        context (K false) arity) clauses)],
+               specifications = [], copies = []}))
+          end
+      in
+        List.all (fn (definition, shadowed, renamed) =>
+            evidence (map concl (CONJUNCTS definition)) andalso
+            not (evidence shadowed) andalso not (evidence renamed))
+          [(zsh_def,
+            [``!n. zz_as_sh n = if n <> 0 then zz_as_sh (n - 1) +
+                 (if ?n. zz_as_sh (n - 1) = 3 then 1 else 0) else 0``],
+            [``!n. zz_as_sh n = if n <> 0 then zz_as_sh (n - 1) +
+                 (if ?m. zz_as_sh (m - 1) = 3 then 1 else 0) else 0``]),
+           (zsl_def,
+            [``zz_as_sl [] = 0``,
+             ``!h t. zz_as_sl (h :: t) =
+                 zz_as_sl t + (if ?t. zz_as_sl t = 3 then 1 else 0)``],
+            [``zz_as_sl [] = 0``,
+             ``!h t. zz_as_sl (h :: t) =
+                 zz_as_sl t + (if ?u. zz_as_sl u = 3 then 1 else 0)``])]
+      end)
+  val _ = mf_test "a cycle of copies and originals descending together has evidence"
+    (fn () =>
+      List.all (fn (goal, rated) =>
+          let val outcome = refuted [] goal
+          in rated outcome andalso not (no_evidence outcome) end)
+        [(``set [1n] = {2n}``, cex_where is_genuine),
+         (``zz_as_even 3``, cex_where is_genuine),
+         (* [zz_as_pa]'s clause compares a function with [I], which no finite
+            scope decides. *)
+         (``zz_as_pa [5n] 1 = 1``, liberal)])
+  (* Each [UNION] copy of [zz_as_fv] calls it at two of its parameters, so
+     no one column is passed on. *)
+  val _ = mf_test "a copy calling its original at two parameters has no evidence"
+    (fn () =>
+      let
+        val outcome =
+          refuted [] ``zz_as_fv (ZZApp (ZZVar 1) (ZZVar 2)) = {1}``
+        val truth =
+          refuted [] ``zz_as_fv (ZZApp (ZZVar 1) (ZZVar 2)) = {1; 2}``
+      in
+        solver_ran outcome andalso no_evidence outcome andalso
+        never_genuine truth andalso solver_ran truth
+      end)
+  val _ = mf_test "cycles that do not descend leave true goals short of Genuine"
+    (fn () =>
+      let
+        val cases =
+          [([prove (``!d. zz_as_fl d = zz_as_gl d``, simp [zfl_def, zgl_def]),
+             prove (``!d. zz_as_gl d = zz_as_fl d``, simp [zfl_def, zgl_def])],
+            ``zz_as_fl [] = 0``, ``zz_as_fl [] = 1``),
+           ([prove (``!b d. zz_as_cw (zz_as_Next b d) = zz_as_cv d``,
+                    simp [zcw_def, zcv_def]),
+             prove (``!d. zz_as_cv d = zz_as_cw d``, simp [zcw_def, zcv_def])],
+            ``zz_as_cw w``, ``~zz_as_cw w``),
+           ([prove (``zz_as_r1 [] = 0 /\
+                      !h t. zz_as_r1 (h :: t) = zz_as_r2 (h :: t)``,
+                    simp [zr1_def, zr2_def]),
+             prove (``!l. zz_as_r2 l = zz_as_r1 l``, simp [zr1_def, zr2_def])],
+            ``zz_as_r1 [1] = 0``, ``zz_as_r1 [1] = 1``),
+           ([prove (``zz_as_mc 0 = 0 /\
+                      !n. zz_as_mc (SUC n) = zz_as_mc (zz_as_mc n)``,
+                    simp [zmc_def])], ``zz_as_mc 1 = 0``, ``zz_as_mc 1 = 1``),
+           ([prove (``zz_as_tf (zz_as_td_abs []) = 0 /\
+                      !h t. zz_as_tf (zz_as_td_abs (h :: t)) =
+                            zz_as_tf (zz_as_td_abs t)``, simp [ztf_def])],
+            ``zz_as_tf y = 0``, ``zz_as_tf y = 1``)]
+      in
+        List.all (fn (simps, truth, falsity) =>
+          let val outcome = refuted simps truth
+          in
+            never_genuine outcome andalso solver_ran outcome andalso
+            no_evidence (refuted simps falsity)
+          end) cases
+      end)
+  (* [zz_as_rose_size]'s [list_size] copy has the bare [zz_as_rose_size] as
+     its fixed term, a call short of any column. *)
+  val _ = mf_test "a copy with its original unapplied has no evidence"
+    (fn () =>
+      let
+        val outcome = refuted [] ``zz_as_rose_size (ZZRose [ZZRose []]) = 1``
+      in solver_ran outcome andalso no_evidence outcome end)
+  val _ = mf_test "false goals over well-founded recursion stay Genuine"
+    (fn () =>
+      List.all (fn goal => cex_where is_genuine (refuted [] goal))
+        [``ZIP ([1n; 2], [T; F]) = [(1, T)]``, ``zz_as_lit 3 = 7``,
+         ``list_size (\x : num. x) [1; 2] = 2``,
+         ``option_size (\x : num. x) (SOME 3) = 3``,
+         ``BIT 0 1 = F``])
 end
 
 (* A constant sent with no definition, specification or axiom is free, yet
@@ -5225,8 +5641,10 @@ in
         [``int_mod 5 0 = 5``, ``int_mod 5 0 <> 5``])
 end
 
-(* A user clause set acts only if all its theorems' clauses are
-   unconditional pattern equations; otherwise the definitions stand. *)
+(* A user clause set acts only if all its theorems' clauses are pattern
+   equations, conditional or not, over the variables of their left sides;
+   otherwise the definitions stand.  A conditional set is its constant's
+   assignment, so [zz_side 1], which no clause covers, reads unknown. *)
 local
   val zz_neg_premise_def = TotalDefn.Define
     `zz_neg_premise (g : num -> num) = g 1`
@@ -5321,21 +5739,19 @@ in
     "each clause a rejected set leaves out is reported once, and no other"
     (fn () => with_clauses (fn () =>
       let
-        val goal = ``zz_mixed 1 = 7``
+        val goal = ``zz_cnd 1 = 7``
         val loud = mf |> upd_quiet false |> upd_timeout 5.0
         val _ = refute (mf |> upd_timeout 5.0) goal
         val (_, first) = capture 1 (fn () => refute loud goal)
         val (_, second) = capture 1 (fn () => refute loud goal)
         fun says text reason = String.isSubstring
-          ("refute_simp clause of zz_mixed is not used: " ^ reason) text
+          ("refute_simp clause of zz_cnd is not used: " ^ reason) text
       in
         says first "another clause of its theorem" andalso
-        says first "not an unconditional" andalso
-        length (List.filter (String.isSubstring
-                  "refute_simp clause of zz_mixed is not used")
-                  (String.tokens (fn c => c = #"\n") first)) = 2 andalso
-        not (String.isSubstring "zz_mixed is not used" second) andalso
-        String.isSubstring "refute_simp clause of zz_cnd is not used" first
+        String.isSubstring ("refute_simp clause of COND is not used: not an " ^
+          "equation for a definable constant") first andalso
+        not (String.isSubstring "zz_cnd is not used" second) andalso
+        not (String.isSubstring "zz_mixed is not used" first)
         andalso not (String.isSubstring "zz_split is not used" first)
         andalso not (String.isSubstring "zz_lit is not used" first)
         andalso length (List.filter (String.isSubstring
@@ -5343,9 +5759,9 @@ in
                   (String.tokens (fn c => c = #"\n") first)) = 1
         andalso not (String.isSubstring "zz_wlit is not used" first)
       end))
-  (* The clause filter above keeps premised user clauses out, so this one
-     is put in the simp table straight away, under the specialization of
-     [zz_neg_premise] at [\n. n]. *)
+  (* A premise over a variable the left side does not bind keeps the clause
+     out of the assignment, under the specialization of [zz_neg_premise] at
+     [\n. n] too. *)
   val _ = mf_test "preprocessing keeps a premised clause as a premised axiom"
     (fn () =>
       let
@@ -5387,7 +5803,7 @@ in
       end)
   val _ = mf_test "false goals about conditional clauses are refuted"
     (fn () => with_clauses (fn () =>
-      genuine (refute mf_num3 ``zz_side 1 = 8``)))
+      genuine (refute mf_num3 ``zz_side 0 = 6``)))
 end
 
 (* Taking [$@ P = SOME n] apart left the constructor test with an unguarded
@@ -6026,11 +6442,7 @@ in
              zz_cong (u = 0) T NONE``,
          ``?u : num. ?v : num. (v = 0) /\
              zz_cong (v = 0) (zz_cong_partial NONE) NONE =
-             zz_cong T (u = 0) NONE``] andalso
-      genuine (refute mf_short
-        ``!u : num. ?v : num. (v = 0) /\
-             zz_cong (zz_cong_partial NONE) (v = 0) NONE =
-             zz_cong (u = 0) T NONE``))
+             zz_cong T (u = 0) NONE``])
 end
 
 (* A specialized copy took every call of its constant in its clause for
@@ -6050,7 +6462,8 @@ in
   val _ = mf_test "a specialized copy keeps calls with other fixed arguments"
     (fn () =>
       sound_and_solved (refute unreplayed (capture ``0n``)) andalso
-      genuine (refute unreplayed (capture ``1n``)) andalso
+      cex_where (circular_reason "wf_wfrec'")
+        (refute unreplayed (capture ``1n``)) andalso
       let
         val outcome = refute unreplayed
           ``zz_cap_it2 (\n m. if EVERY (\h. h (\a b. 0) (n - 1) = 0)
@@ -6846,44 +7259,32 @@ val _ = mf_test "published counterexamples retain rejection stats on timeout"
 
 
 (* [zoo_simp_neg]'s negated [refute_simp] clause restates it, replacing the
-   DefnBase equations, so [zoo_simp_neg 0] is unconstrained: the clause
-   covers only [SUC n], and models of this true goal are Potential and
-   then discarded, leaving it Unknown.  With a lazy list in scope nothing
-   is replayed and the Potential model stands.  Keyed on [bool$~] instead
-   the restatement goes unrecognised, the definition survives, and the goal
+   DefnBase equations, so [zoo_simp_neg 0] reads unknown: the clause covers
+   only [SUC n], and this true goal has no model, also with a lazy list in
+   scope, where nothing is replayed.  Keyed on [bool$~] instead the
+   restatement goes unrecognised, the definition survives, and the goal
    reduces to [0 = 0] -- [NoCounterexample], which is what this pin
    excludes.  One card keeps the search under a second, so the answer here
    is never a timeout. *)
 val _ = mf_test "a negated refute_simp clause keys on its head constant"
   (fn () =>
-    let
-      val card2 = mf |> upd_card [(NONE, [2])]
-      fun uncovered (c : counterexample) =
-        case #certainty c of
-            Potential reasons => List.exists (String.isSubstring
-              "user clauses of zoo_simp_neg may not cover") reasons
-          | _ => false
+    let val card2 = mf |> upd_card [(NONE, [2])]
     in
-      (case refute card2 ``zoo_simp_neg 0`` of
-           Unknown _ => true
-         | _ => false) andalso
-      cex_where uncovered
+      bounds_clean (refute card2 ``zoo_simp_neg 0``) andalso
+      sound_and_solved
         (refute card2 ``zoo_simp_neg 0 \/ LHD (l : num llist) = SOME 0``)
     end)
 
-(* A user clause set that misses arguments caps its constant's models
-   also where the constant is reached retyped to a frac carrier.  Only the
-   clauses sent for the constant at its type count: a catch-all clause at
-   [bool] leaves [zz_uc_p] capped at [one], a user [refute_psimp]
-   restating a shipped [refute_simp] clause of [LHD] caps nothing, and
-   neither does a user clause for [LHD] at another type.  A set mixing
-   variable and patterned clauses is capped whatever its variable clause
-   says: [zz_uc_m n = zz_uc_m n] names the constant itself, and
-   [zz_uc_f n = zz_uc_g n] reaches it through [zz_uc_g]'s clauses.  A
-   frac carrier's helper is capped also for variable clauses alone, which
-   the circularity check does not reach, and a [refute_psimp] set
-   standing in for a specification is capped as a [refute_simp] set
-   is. *)
+(* A user clause set that misses arguments leaves them unknown, also where
+   the constant is reached retyped to a frac carrier, so these true goals
+   have no Genuine model.  Only the clauses sent for the constant at its
+   type count: a catch-all clause at [bool] leaves [zz_uc_p] unknown at
+   [one], and a user [refute_psimp] restating a shipped [refute_simp]
+   clause of [LHD], or a user clause for [LHD] at another type, leaves a
+   false goal Genuine.  A circular clause, [zz_uc_m n = zz_uc_m n] or
+   [zz_uc_f n = zz_uc_g n] beside [zz_uc_g]'s clauses, fixes nothing, and
+   a [refute_psimp] set standing in for a specification is read as a
+   [refute_simp] set is. *)
 local
   val _ = new_type ("zz_uc_q", 0)
   val _ = new_constant ("zz_uc_add", ``:zz_uc_q -> zz_uc_q -> zz_uc_q``)
@@ -6923,14 +7324,16 @@ local
         (fn () => (#temp_setDB set (clauses @ saved); f ())) ()
     end
   val lhd_goal = ``LHD (l : num llist) = SOME 0``
-  fun uncovered name (c : counterexample) =
-    case #certainty c of
-        Potential reasons => List.exists (String.isSubstring
-          ("user clauses of " ^ name ^ " may not cover")) reasons
-      | _ => false
   val card2 = mf |> upd_card [(NONE, [2])]
+  fun short_of_genuine goal =
+    let
+      val refuted = refuted_models ()
+      val outcome = refute card2 goal
+    in
+      sound_and_solved outcome andalso refuted_models () = refuted
+    end
 in
-  val _ = mf_test "user clauses that miss arguments cap a frac carrier"
+  val _ = mf_test "user clauses that miss arguments leave them unknown"
     (fn () =>
       registration_context (fn () =>
         (register_frac_type
@@ -6941,21 +7344,16 @@ in
                   {Thy = current_theory (), Name = "zz_uc_plus"}}]};
          List.all (fn clauses =>
            with_set Refute_Core.refute_simp clauses (fn () =>
-             refute card2 ``!a b : zz_uc_q. zz_uc_add a b = a``
-             |> cex_where (uncovered "zz_uc_h")))
+             short_of_genuine ``!a b : zz_uc_q. zz_uc_add a b = a``))
            [[step], [h_refl]])) andalso
       with_set Refute_Core.refute_simp [at_bool, at_one] (fn () =>
-        refute card2 ``zz_uc_p 0 () \/ ^lhd_goal``
-        |> cex_where (uncovered "zz_uc_p")) andalso
+        short_of_genuine ``zz_uc_p 0 () \/ ^lhd_goal``) andalso
       with_set Refute_Core.refute_simp [m_refl, m_step] (fn () =>
-        refute card2 ``zz_uc_m 0 \/ ^lhd_goal``
-        |> cex_where (uncovered "zz_uc_m")) andalso
+        short_of_genuine ``zz_uc_m 0 \/ ^lhd_goal``) andalso
       with_set Refute_Core.refute_simp cycle (fn () =>
-        refute card2 ``zz_uc_f 0 \/ ^lhd_goal``
-        |> cex_where (uncovered "zz_uc_f")) andalso
+        short_of_genuine ``zz_uc_f 0 \/ ^lhd_goal``) andalso
       with_set Refute_Core.refute_psimp [r_spec] (fn () =>
-        refute card2 ``zz_uc_r 0 \/ ^lhd_goal``
-        |> cex_where (uncovered "zz_uc_r")) andalso
+        short_of_genuine ``zz_uc_r 0 \/ ^lhd_goal``) andalso
       with_set Refute_Core.refute_psimp [CONJUNCT1 llistTheory.LHD_THM]
         (fn () => refute card2 lhd_goal |> genuine) andalso
       with_set Refute_Core.refute_simp [lhd_bool]
@@ -7338,16 +7736,35 @@ val _ = mf_test "true set and recursion facts are bounds-clean" (fn () =>
           (\f n. if n = 0 then [] else (n - 1) :: f (n - 1)) 1 = [0]``)
   end)
 
-val _ = mf_test "WFREC over a decided relation is Genuine and sound" (fn () =>
-  let
-    val cfg = mf |> upd_binary_ints (SOME false) |> upd_timeout 60.0
-      |> upd_card [(NONE, [1, 2, 3, 4])]
-    fun wfrec k = ``!x:bool. WFREC (\x y. (x = F) /\ (y = T))
-                      (\f (b:bool). if b then (1:num) + f F else 0) x <> ^k``
-  in
-    refute cfg (wfrec ``1 : num``) |> single_cex_where is_genuine andalso
-    is_unknown (refute cfg (wfrec ``2 : num``))
-  end)
+(* A cycle through a [wf_wfrec'] copy has no
+   recursion evidence: a copy can capture a call of [wf_wfrec'] at other
+   arguments, so its equation need not have one solution. *)
+local
+  val cfg = mf |> upd_binary_ints (SOME false) |> upd_timeout 60.0
+    |> upd_card [(NONE, [1, 2, 3, 4])]
+  fun capture k = ``refute$wf_wfrec' (\a b : bool. F)
+      (\k x. if (!r h. refute$wf_wfrec' r h x = 0n) then 0n else 1n) T
+      <> ^k``
+  fun no_evidence outcome =
+    cex_where (circular_reason "wf_wfrec'") outcome andalso
+    solver_ran outcome
+in
+  val _ = mf_test "WFREC over a decided relation has no evidence" (fn () =>
+    let
+      fun wfrec k = ``!x:bool. WFREC (\x y. (x = F) /\ (y = T))
+                        (\f (b:bool). if b then (1:num) + f F else 0) x <> ^k``
+    in
+      no_evidence (refute cfg (wfrec ``1 : num``)) andalso
+      is_unknown (refute cfg (wfrec ``2 : num``))
+    end)
+  val _ = mf_test "a wf_wfrec' copy capturing other calls is never Genuine"
+    (fn () =>
+      let val unreplayed = cfg |> upd_certify false in
+        let val truth = refute unreplayed (capture ``0n``)
+        in never_genuine truth andalso solver_ran truth end andalso
+        no_evidence (refute unreplayed (capture ``1n``))
+      end)
+end
 
 val _ = mf_test "a proposition and its negation are never both certified"
   (fn () =>
@@ -8322,13 +8739,18 @@ val _ = mf_group "Special_Nits" (cards [4]) (List.concat [
      ("20 dont_specialize", special_small o no_specialize),
      ("20 dont_box dont_specialize",
       special_small o no_box o no_specialize)],
-  variants (special_ho ``zoo_special_f5 g x =
-        zoo_special_f5 (\a. if b11 <= b1 then a else ^h_sum) x``)
-    (V ExpectPotential) CAny
-    [("21 specialize", special_small), ("21 dont_box", special_small o no_box),
-     ("21 dont_specialize", special_small o no_box o no_specialize),
-     ("21 dont_box dont_specialize",
-      special_small o no_box o no_specialize)]])
+  (* Only [x = 0] refutes 21, where [zoo_special_f5] has no clause and so
+     reads unknown. *)
+  let val goal = special_ho ``zoo_special_f5 g x =
+        zoo_special_f5 (\a. if b11 <= b1 then a else ^h_sum) x`` in
+    variants goal (V ExpectPotential) CAny
+      [("21 specialize", special_small)] @
+    variants goal (V ExpectUnknown) CAny
+      [("21 dont_box", special_small o no_box),
+       ("21 dont_specialize", special_small o no_box o no_specialize),
+       ("21 dont_box dont_specialize",
+        special_small o no_box o no_specialize)]
+  end])
 
 val integer_pair = [("unary_ints", unary), ("binary_ints", binary)]
 fun integer_rows (goal, expect, pin) = variants goal expect pin integer_pair
@@ -8797,7 +9219,8 @@ val _ = mf_group "Manual_Nits" (cards ten) [
    CAny),
   ("addition card two", ``x + y = (x : num)``, manual_num 2, V ExpectGenuine,
    CSome),
-  ("HD append", ``HD (xs ++ [y; y]) = HD xs``, I, V ExpectGenuine, CAny),
+  (* [HD []] is outside [HD]'s clauses, so it reads unknown. *)
+  ("HD append", ``HD (xs ++ [y; y]) = HD xs``, I, V ExpectUnknown, CAny),
   ("singleton lists", ``LENGTH xs = 1 /\ LENGTH ys = 1 ==> xs = ys``, I,
    V ExpectGenuine, CSome),
   ("typedef three",

@@ -8,11 +8,12 @@ struct
   (* holdep sees a dependency only from an [open] or a qualified name, not
      from the right-hand side of a structure alias. *)
   local open Refute_ModelFinder_Names Refute_ModelFinder_Preproc
-            Refute_ModelFinder_Util in end
+            Refute_ModelFinder_Util Refute_ModelFinder_Assign in end
   open Refute_ModelFinder_HOL
   structure MFH = Refute_ModelFinder_HOL
   structure MFN = Refute_ModelFinder_Names
   structure MFP = Refute_ModelFinder_Preproc
+  structure MFA = Refute_ModelFinder_Assign
   structure Util = Refute_ModelFinder_Util
   infix |>
   fun err function message =
@@ -134,9 +135,7 @@ struct
         ("incompatible types " ^ Parse.type_to_string old_ty ^ " and " ^
          Parse.type_to_string new_ty)
 
-  (* [shared]: the variables of the nondefinitions, as in the model
-     finder's pass. *)
-  fun reference_box context def shared original =
+  fun reference_box context original =
     let
       val original_vars = Term.all_vars original
       fun positive_existential polarity existential =
@@ -170,13 +169,16 @@ struct
           (* a function-typed binder is boxed whatever its polarity, as in
              the pass it is compared with *)
           val new_ty =
-            if is_wide_tuple old_ty then
-              MFH.box_type context MFH.InPair old_ty
-            else if MFH.is_fun_type old_ty orelse
-               polarity = Util.Neut orelse
-               positive_existential polarity existential then
-              MFH.box_type context MFH.InFunLHS old_ty
-            else MFH.box_type context MFH.InConstrArg old_ty
+            case parameter_type variable of
+                SOME ty => ty
+              | NONE =>
+                if is_wide_tuple old_ty then
+                  MFH.box_type context MFH.InPair old_ty
+                else if MFH.is_fun_type old_ty orelse
+                   polarity = Util.Neut orelse
+                   positive_existential polarity existential then
+                  MFH.box_type context MFH.InFunLHS old_ty
+                else MFH.box_type context MFH.InConstrArg old_ty
           val (variable', body', environment') =
             rebind environment variable new_ty body
           val transformed = recurse environment' polarity body'
@@ -184,23 +186,66 @@ struct
           if existential then boolSyntax.mk_exists (variable', transformed)
           else boolSyntax.mk_forall (variable', transformed)
         end
+      (* As in the pass it is compared with: an assignment's atom parameter
+         takes its argument's type in the boxed head, and its body the type
+         of its left side. *)
+      and parameter_type variable =
+        if not (MFN.is_atom_var_name
+                  (#1 (Term.dest_var variable))) then NONE
+        else
+          let
+            val matrix = #2 (boolSyntax.strip_forall original)
+            val (left, _) =
+              boolSyntax.dest_eq (#2 (boolSyntax.strip_imp_only matrix))
+            val (head, arguments) = HolKernel.strip_comb left
+            val domains =
+              #1 (boolSyntax.strip_fun (Term.type_of (constant head)))
+            (* Uncurrying packs parameters into tuples. *)
+            fun find (argument, domain) =
+              if Term.aconv variable argument then SOME domain
+              else if pairSyntax.is_pair argument then
+                let
+                  val (left, right) = pairSyntax.dest_pair argument
+                  val (left_ty, right_ty) =
+                    if MFH.is_pair_type domain then pairSyntax.dest_prod domain
+                    else
+                      let val args = MFH.boxed_type_args domain
+                      in (hd args, List.nth (args, 1)) end
+                in
+                  case find (left, left_ty) of
+                      NONE => find (right, right_ty)
+                    | found => found
+                end
+              else NONE
+          in
+            Lib.get_first find (ListPair.zip (arguments, domains))
+          end
+          handle Feedback.HOL_ERR _ => NONE
       and equality environment left right =
         let
           val left' = recurse environment Util.Neut left
-          val right' = recurse environment Util.Neut right
           val left_ty = Term.type_of left'
-          val right_ty = Term.type_of right'
-          val kept =
-            if def orelse type_size left_ty <= type_size right_ty then left_ty
-            else right_ty
-          val common =
-            if def andalso MFH.binds_unboxed_function kept then
-              MFH.box_type context MFH.InExpr kept
-            else kept
         in
-          boolSyntax.mk_eq
-            (reference_coerce_term context common left_ty left',
-             reference_coerce_term context common right_ty right')
+          case MFA.dest_assign right of
+              SOME body =>
+                let val body' = recurse environment Util.Neut body
+                in
+                  boolSyntax.mk_eq (left', MFA.mk_assign
+                    (reference_coerce_term context left_ty
+                       (Term.type_of body') body'))
+                end
+            | NONE =>
+                let
+                  val right' = recurse environment Util.Neut right
+                  val right_ty = Term.type_of right'
+                  val common =
+                    if type_size left_ty <= type_size right_ty then left_ty
+                    else right_ty
+                in
+                  boolSyntax.mk_eq
+                    (reference_coerce_term context common left_ty left',
+                     reference_coerce_term context common right_ty right')
+                end
         end
       and application environment function argument =
         let
@@ -339,30 +384,8 @@ struct
                  if is_generated_const candidate then
                    constant candidate
                  else
-                   (* Upstream boxes a Free unconditionally and consults its
-                      definition's left-hand side only for a schematic Var
-                      (nitpick_preproc.ML, [do_term]).  HOL4 has no kernel
-                      Var: upstream's Frees and its schematic Vars -- the
-                      congruence and bound stand-in variables of
-                      [is_schematic_var], which reach here inside congruence
-                      and specialized axioms -- are both plain variables, so
-                      this branch stands in for upstream's Free and Var
-                      cases.  Making [def] unbox one silently splits it from
-                      its boxed twin in the negated goal, which
-                      specialization puts in the same problem, and leaves the
-                      definition constraining nothing. *)
                    let val (name, ty) = Term.dest_var candidate
-                   in
-                     if def andalso
-                        not (List.exists (Term.aconv candidate) shared)
-                        andalso MFN.is_reserved_name name
-                     then
-                       if MFH.is_pair_type ty then
-                         Term.mk_var
-                           (name, MFH.box_type context MFH.InConstrArg ty)
-                       else candidate
-                     else
-                       Term.mk_var (name, MFH.box_type context MFH.InExpr ty)
+                   in Term.mk_var (name, MFH.box_type context MFH.InExpr ty)
                    end)
         else if Term.is_const candidate then constant candidate
         else candidate

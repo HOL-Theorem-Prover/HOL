@@ -61,7 +61,6 @@ signature Refute_ModelFinder_Nut = sig
   val rep_of : nut -> rep
   val nickname_of : nut -> string
   val is_skolem_name : nut -> bool
-  val is_eval_name : nut -> bool
   val is_Cst : cst -> nut -> bool
   val fold_nut : (nut -> 'a -> 'a) -> nut -> 'a -> 'a
   (* Whether a leaf passes the test; it stops at
@@ -73,18 +72,19 @@ signature Refute_ModelFinder_Nut = sig
   val name_ord : nut * nut -> order
   val the_name : 'a NameTable.table -> nut -> 'a
   val the_rel : nut NameTable.table -> nut -> Refute_Forl.n_ary_index
-  val nut_from_term : context -> op2 -> term -> nut
+  val nut_from_term : context -> term -> nut
   val is_fully_representable_set : nut -> bool
   val choose_reps_for_free_vars :
     scope -> nut list -> rep NameTable.table ->
     nut list * rep NameTable.table
+  val assigned_names : nut list -> string list
   val choose_reps_for_consts :
-    scope -> bool -> nut list -> rep NameTable.table ->
+    scope -> bool -> string list -> nut list -> rep NameTable.table ->
     nut list * rep NameTable.table
   val choose_reps_for_all_sels :
     scope -> rep NameTable.table -> nut list * rep NameTable.table
   val choose_reps_in_nut :
-    scope -> bool -> rep NameTable.table -> bool -> nut -> nut
+    scope -> bool -> rep NameTable.table -> nut -> nut
   (* The same pass over a cache of canonical
      nuts: it runs on the DAG, and [share_nut] turns the result into a
      tree with let bindings that [expand_shared] undoes. *)
@@ -92,7 +92,7 @@ signature Refute_ModelFinder_Nut = sig
   val new_cache : unit -> cache
   val cache_stats : cache -> {nodes : int, calls : int, hits : int}
   val choose_reps_in_nut_shared :
-    cache -> scope -> bool -> rep NameTable.table -> bool -> nut -> nut
+    cache -> scope -> bool -> rep NameTable.table -> nut -> nut
   val share_nut : cache -> nut -> nut
   val expand_shared : nut -> nut
   val dag_size : cache -> nut -> int * IntInf.int

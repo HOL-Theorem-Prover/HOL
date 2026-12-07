@@ -316,22 +316,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      ersatz_table : ersatz list,
      whack_weakening : bool ref,
      fixpoint_checks : (term * string * bool) list ref,
-     (* note_circular_definition's memo and the constants it found
-        circular *)
-     definition_successors : (term, term list) Redblackmap.dict ref,
+     (* the assigned constants whose recursion has no evidence that it is
+        well-founded (Refute_ModelFinder_Assign) *)
      underdetermined : term list ref,
-     (* the user clauses in use from theorems refuteTheory does not ship:
-        refute_simp's and refute_psimp's *)
-     foreign_clauses : term list * term list,
      (* the constants sent with no definition, specification or axiom
         (Refute_ModelFinder_Preproc) *)
      unsent_constants : term list ref,
-     (* the constants whose user clauses may not cover all their
-        arguments *)
-     uncovered_constants : KernelSig.kernelname list ref,
-     (* the definitions' variables whose box misses values of the slot they
-        are bound at (Refute_ModelFinder_Preproc) *)
-     boxed_definition_variables : term list ref,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
@@ -571,6 +561,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      ({Thy = "refute", Name = "is_unknown"}, 1),
      ({Thy = "refute", Name = "definite"}, 1),
      ({Thy = "refute", Name = "sound_definite"}, 1),
+     ({Thy = "refute", Name = "assign"}, 1),
      ({Thy = "refute", Name = "safe_The"}, 1),
      ({Thy = "refute", Name = "bisim_suc"}, 0),
      ({Thy = "refute", Name = "bisim_zero"}, 0),
@@ -1197,8 +1188,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     |> Util.distinct_terms
 
   (* [deviation from upstream] Whether a list of arguments consists of
-     distinct variables; shared by [normalized_rhs_of],
-     [is_variable_equation] and [is_equational_fun_surely_complete]. *)
+     distinct variables. *)
   fun distinct_vars [] = true
     | distinct_vars (variable :: rest) =
         Term.is_var variable andalso
@@ -1381,10 +1371,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       (Refute_Core.Private.warn "Refute_ModelFinder_HOL" "make_tables"
          ("ignoring unkeyable " ^ label ^ " clause"); false)) props
 
-  (* Per theorem: the clauses kept, those with no constant to key on, and
-     whether refuteTheory ships it. *)
+  (* Per theorem: the clauses kept, and those with no constant to key on. *)
   fun theorem_set_props set label =
-    let val shipped = getOpt (#DB set {thyname = "refute"}, []) in
     map (fn theorem =>
       let
         fun keyed clause =
@@ -1397,11 +1385,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
               | NONE => (kept, clause :: dropped))
             ([], []) (theorem_clauses theorem)
       in
-        (kept, dropped,
-         List.exists (fn s => Term.aconv (Thm.concl s) (Thm.concl theorem))
-           shipped)
+        (kept, dropped)
       end) (rev (#getDB set ()))
-    end
 
   fun user_simp_props presentations =
     standard_user_props presentations
@@ -1509,8 +1494,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   type tables =
     {def_tables : const_table * const_table,
      user_simp_table : const_table,
-     refute_simp_props : (term list * term list * bool) list,
-     refute_psimp_props : (term list * term list * bool) list,
+     refute_simp_props : (term list * term list) list,
+     refute_psimp_props : (term list * term list) list,
      choice_spec_table : term list KNametab.table}
 
   val tables_cache : (theory_stamp * tables) option Refute_Session.state =
@@ -2389,140 +2374,14 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       map (Term.subst substitution) own_cases
     end
 
-  (* [deviation from upstream] Equations taken from the definition tables
-     determine a constant only if they are a definition.  A DefnBase
-     presentation can name a theorem that is not: realax's [real_lt] is
-     presented by the rebound theorem [x < y <=> ~(y <= x)], and
-     [real_lte] is defined as [~(y < x)], so the two equations hold of any
-     relation and leave [<] unconstrained.  A constant whose equations all
-     have distinct variables as arguments, that has no registered
-     induction theorem (a recursive Define has one) or takes a user clause
-     from a theorem refuteTheory does not ship, and that lies on a
-     cycle of the definitions the back end sends, is recorded in
-     [underdetermined]; a model that depends on it is only Potential.  The
-     equations are still sent: they are theorems. *)
-  fun is_variable_equation equation =
-    let
-      val (_, body) = boolSyntax.strip_forall equation
-      val conclusion = #2 (boolSyntax.strip_imp body)
-    in
-      distinct_vars
-        (#2 (HolKernel.strip_comb (#1 (boolSyntax.dest_eq conclusion))))
-    end handle HOL_ERR _ => false
-
-  (* Whether [constant] reaches itself through the constants of the
-     definitions the back end sends, by way of other constants or by an
-     equation naming its own constant on the right-hand side.  Its other
-     occurrences, on the left or in a premise, make no cycle.  A
-     constant's successors are those of what Refute_ModelFinder_Preproc
-     sends or unfolds for it: an inductive predicate's cases theorem, an
-     equational constant's simps (or psimps), a choice specification, or
-     else the one definition [def_of_const] picks (the unfold table before
-     the fallback).  A constant with none of these is sent no definition, only
-     user axioms, which are not definitions, so it has no successors.
-     Constants are compared with their types, since the tables give each
-     instance of a polymorphic constant its own equations.  Each
-     constant's successors are found once per run, in
-     [definition_successors]. *)
-  fun on_definition_cycle
-        (context as {definition_successors, simp_table, psimp_table, ...}
-           : mf_context) constant =
-    let
-      fun sent c =
-        if is_fixpoint_pred_const context c then
-          case_props_for_const context c
-        else if is_raw_equational_fun context c then
-          case def_props_for_const (!simp_table) c of
-              [] => def_props_for_const psimp_table c
-            | simps => simps
-        else if is_choice_spec_fun context c then
-          choice_spec_props_for_const context c
-        else
-          case def_of_const context c of
-              SOME definition => [boolSyntax.mk_eq (c, definition)]
-            | NONE => []
-      fun on_right c prop =
-        case Lib.total boolSyntax.dest_eq
-               (#2 (boolSyntax.strip_imp
-                      (#2 (boolSyntax.strip_forall prop)))) of
-            SOME (_, right) => Lib.can (HolKernel.find_term (Term.aconv c))
-                                 right
-          | NONE => false
-      fun successors c =
-        case Redblackmap.peek (!definition_successors, c) of
-            SOME found => found
-          | NONE =>
-              let
-                val props = sent c
-                val found =
-                  List.concat (map (HolKernel.find_terms Term.is_const) props)
-                  |> List.filter (fn d =>
-                       not (is_built_in_const d) andalso
-                       not (Term.aconv d c))
-                  |> (if List.exists (on_right c) props then cons c else I)
-              in
-                definition_successors :=
-                  Redblackmap.insert (!definition_successors, c, found);
-                found
-              end
-      fun search _ [] = false
-        | search visited (c :: rest) =
-            if Term.aconv c constant then true
-            else if HOLset.member (visited, c) then search visited rest
-            else search (HOLset.add (visited, c)) (successors c @ rest)
-    in
-      search (HOLset.empty Term.compare) (successors constant)
-    end
-    handle HOL_ERR _ => false
-
-  fun note_circular_definition
-        (context as {underdetermined, foreign_clauses, ...} : mf_context)
-        constant equations =
-    if not (Term.is_const constant) orelse null equations orelse
-       List.exists (Term.same_const constant) (!underdetermined) orelse
-       not (List.all is_variable_equation equations) orelse
-       (Option.isSome (DefnBase.lookup_indn constant) andalso
-        not (List.exists (fn equation =>
-               List.exists (fn clause =>
-                 Lib.can (Term.match_term clause) equation)
-                 (#1 foreign_clauses @ #2 foreign_clauses))
-             equations)) orelse
-       not (on_definition_cycle context constant)
-    then equations
-    else (underdetermined := constant :: !underdetermined; equations)
-
-  (* User clauses replace the definition, so a set of them with a clause
-     not over distinct variables may leave the constant free on the
-     arguments its patterns miss.  A set of variable clauses alone is
-     note_circular_definition's, except for a constant retyped to a frac
-     carrier, which that check does not reach.  An interim cap until an
-     uncovered argument is encoded as unknown. *)
-  fun note_uncovered_clauses ({uncovered_constants, ...} : mf_context)
-        foreign constant entries =
-    let
-      val key = original_const_key constant
-      val equations = map #2 entries
-    in
-      if List.exists (fn (entry, _) => List.exists (Term.aconv entry) foreign)
-           entries andalso
-         (not (Term.is_const constant) orelse
-          not (List.all is_variable_equation equations)) andalso
-         not (List.exists (same_key key) (!uncovered_constants))
-      then uncovered_constants := key :: !uncovered_constants
-      else ();
-      equations
-    end
-
   fun equational_fun_axioms
-        (context as {simp_table, psimp_table, foreign_clauses, ...}
-           : mf_context) constant =
+        (context as {simp_table, psimp_table, ...} : mf_context) constant =
     if is_fixpoint_pred_const context constant then
       case_props_for_const context constant
     else
-    note_circular_definition context constant
-    (case def_entries_for_const (!simp_table) constant of
+    (case def_props_for_const (!simp_table) constant of
         [] =>
-          (case def_entries_for_const psimp_table constant of
+          (case def_props_for_const psimp_table constant of
                [] =>
                  if is_fixpoint_bound_const constant then
                    substituted_fixpoint_axioms context constant
@@ -2534,11 +2393,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                              SOME equation => [equation]
                            | NONE => [])
                     | NONE => [])
-             | psimps =>
-                 note_uncovered_clauses context (#2 foreign_clauses) constant
-                   psimps)
-      | simps =>
-          note_uncovered_clauses context (#1 foreign_clauses) constant simps)
+             | psimps => psimps)
+      | simps => simps)
 
   fun term_mentions_const constant term =
     List.exists (fn candidate =>
@@ -3225,21 +3081,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
            (Listsort.sort (fn ((_, (left, _)), (_, (right, _))) =>
               Int.compare (left, right))
               (Redblackmap.listItems (#entries (!wf_cache)))))
-
-  fun is_equational_fun_surely_complete context constant =
-    case equational_fun_axioms context constant of
-        [equation] =>
-          let
-            val (_, body) = boolSyntax.strip_forall equation
-            val (premises, conclusion) = boolSyntax.strip_imp body
-          in
-            null premises andalso
-            (case Lib.total boolSyntax.dest_eq conclusion of
-                 SOME (left, _) =>
-                   distinct_vars (#2 (HolKernel.strip_comb left))
-               | NONE => false)
-          end
-      | _ => false
 
   fun type_operator_of ty =
     let val {Thy, Tyop, ...} = Type.dest_thy_type ty
@@ -5923,6 +5764,19 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     not (is_interpreted_type (#2 (boolSyntax.strip_fun
       (Term.type_of term))))
 
+  (* A constructor of an inductive datatype: none
+     of a codatatype, quotient, typedef or function box, whose selectors
+     need not descend. *)
+  fun is_datatype_type ty =
+    not (Option.isSome (class_of_type ty)) andalso
+    Option.isSome (Refute_TypeBase.fetch ty)
+    handle HOL_ERR _ => false
+
+  fun is_datatype_constructor term =
+    is_constr term andalso
+    is_datatype_type (#2 (boolSyntax.strip_fun (Term.type_of term)))
+    handle HOL_ERR _ => false
+
   fun same_registered_constant expected actual =
     Term.type_of expected = Term.type_of actual andalso
     (Term.aconv expected actual orelse Term.same_const expected actual)
@@ -6585,31 +6439,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   fun tally ({lookups, ...} : sharing_counts) = lookups := !lookups + 1
   fun enter ({entered, ...} : sharing_counts) = entered := !entered + 1
-
-  (* Coercing a value from its box to [ty] binds a variable holding a
-     function, at any pair depth; [boxing_binds_unboxed_function], coercing
-     a value of [ty] to its box, which a function's argument is. *)
-  fun binds_unboxed_function ty =
-    if is_fun_type ty then
-      let val (domain, range) = Type.dom_rng ty
-      in
-        List.exists is_fun_type (factor_types domain) orelse
-        boxing_binds_unboxed_function domain orelse
-        binds_unboxed_function range
-      end
-    else
-      is_pair_type ty andalso
-      List.exists binds_unboxed_function (factor_types ty)
-  and boxing_binds_unboxed_function ty =
-    if is_fun_type ty then
-      let val (domain, range) = Type.dom_rng ty
-      in
-        binds_unboxed_function domain orelse
-        boxing_binds_unboxed_function range
-      end
-    else
-      is_pair_type ty andalso
-      List.exists boxing_binds_unboxed_function (factor_types ty)
 
   (* The binders of [term] that break the box
      invariant, one per distinct abstraction; every binder looked at is
@@ -8134,22 +7963,14 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        record_update = record_update, definition = definition}
     end
 
-  (* A user clause set replaces a constant's definition only if every clause
-     of the constant is an unconditional equation whose left side applies it
-     to variables, literals and constructor patterns: definition mode omits
-     quantifier guards, which is sound for [lhs = rhs] alone, and a clause
-     with a premise says nothing outside it. One clause that is not, or one
-     with no definable constant at its head, leaves out every clause of its
-     theorem and of each constant that theorem keys or mentions: its other
-     clauses alone would cover only part of a constant. Registrations
-     decide it, so it is made per call rather than with the theory's
-     tables. *)
-  fun is_pattern_leaf variables term =
-    List.exists (Term.aconv term) variables orelse is_numeral term orelse
-    is_char_literal term orelse wordsSyntax.is_word_literal term
-
-  val is_pattern = is_constructor_pattern_gen is_pattern_leaf
-
+  (* A user clause set replaces a constant's definition if every clause of
+     its theorems is an equation, conditional or not, with a definable
+     constant at its head, patterns an assignment can test, and no variable
+     outside its left side: the clauses become the constant's assignment,
+     unknown where none applies (Refute_ModelFinder_Assign).  A theorem with
+     a clause that is not leaves out every clause of its theorem and of each
+     constant that theorem keys or mentions.  Registrations decide it, so it
+     is made per call rather than with the theory's tables. *)
   fun is_definable_head registered_cases head =
     Term.is_const head andalso
     not (is_built_in_const head orelse is_never_unfold_const head orelse
@@ -8159,15 +7980,39 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
          List.exists (fn (key, _) => same_key key (const_key head))
            registered_cases)
 
-  fun is_pattern_clause registered_cases prop =
-    let val (variables, body) = boolSyntax.strip_forall prop
+  fun destructible_constructor term =
+    let
+      val (head, arguments) = HolKernel.strip_comb term
+      val constructor =
+        is_constr head orelse is_pair_constructor head orelse
+        is_suc_constructor head
     in
-      case Lib.total boolSyntax.dest_eq body of
-          SOME (left, _) =>
+      if constructor andalso
+         length arguments = length (constructor_arg_types head) then
+        SOME (head, arguments)
+      else
+        NONE
+    end handle HOL_ERR _ => NONE
+
+  fun is_clause_pattern pattern =
+    Term.is_var pattern orelse null (Term.free_vars pattern) orelse
+    (case destructible_constructor pattern of
+         SOME (_, arguments) => List.all is_clause_pattern arguments
+       | NONE => false)
+
+  fun is_user_clause registered_cases prop =
+    let
+      val (premises, conclusion) =
+        boolSyntax.strip_imp_only (#2 (boolSyntax.strip_forall prop))
+    in
+      case Lib.total boolSyntax.dest_eq conclusion of
+          SOME (left, right) =>
             let val (head, arguments) = HolKernel.strip_comb left
             in
               is_definable_head registered_cases head andalso
-              List.all (is_pattern variables) arguments
+              List.all is_clause_pattern arguments andalso
+              List.all (fn variable => Term.free_in variable left)
+                (Term.free_varsl (right :: premises))
             end
         | NONE => false
     end
@@ -8196,7 +8041,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   (* A rejected theorem takes with it every definable constant it mentions,
      whatever the shape of the clause that speaks of it. *)
   fun rejected_keys registered_cases usable theorems =
-    List.concat (map (fn (kept, dropped, _) =>
+    List.concat (map (fn (kept, dropped) =>
       if null dropped andalso List.all usable kept then []
       else
         map clause_key kept @
@@ -8214,37 +8059,34 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         else report_unused label
           (if usable prop then
              "another clause of its theorem or of its constant is not an \
-             \unconditional pattern equation for a definable constant, or \
-             \a rejected theorem mentions its constant"
-           else "not an unconditional pattern equation for a definable \
-                \constant, so no clause of its theorem is used") prop) props;
+             \equation for a definable constant, or a rejected theorem \
+             \mentions its constant"
+           else "not an equation for a definable constant over the \
+                \variables of its left side, so no clause of its theorem is \
+                \used") prop) props;
       List.app (report_unused label
         "no constant to key it on, so no clause of its theorem is used")
         (List.concat (map #2 theorems));
-      (List.filter (not o rejected) props,
-       List.filter (not o rejected)
-         (List.concat (map #1 (List.filter (not o #3) theorems))))
+      List.filter (not o rejected) props
     end
 
-  val user_tables_key :
-      (const_table * const_table * (term list * term list))
-        Refute_Core.call_key =
+  val user_tables_key : (const_table * const_table) Refute_Core.call_key =
     Refute_Core.call_key ()
 
   fun user_tables registered_cases user_simp_table refute_simp_props
                   refute_psimp_props =
     Refute_Core.call_memo user_tables_key (fn () =>
       let
-        val usable = is_pattern_clause registered_cases
+        val usable = is_user_clause registered_cases
         (* A constant's clauses go together whichever attribute holds them:
            a [refute_simp] clause left beside a rejected [refute_psimp] one
            would replace the definition on its own. *)
         val rejected =
           rejected_keys registered_cases usable refute_simp_props @
           rejected_keys registered_cases usable refute_psimp_props
-        val (simps, foreign_simps) =
+        val simps =
           usable_user_clauses "refute_simp" usable rejected refute_simp_props
-        val (psimps, foreign_psimps) =
+        val psimps =
           usable_user_clauses "refute_psimp" usable rejected
             refute_psimp_props
         (* A refute_simp restatement replaces, rather than supplements, the
@@ -8256,7 +8098,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           KNametab.update (key, clauses)) (def_table_for simps)
           user_simp_table
       in
-        (simp_table, def_table_for psimps, (foreign_simps, foreign_psimps))
+        (simp_table, def_table_for psimps)
       end)
 
   fun make_context (mf : Refute_Core.mf_config) evals =
@@ -8265,7 +8107,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                      refute_psimp_props, choice_spec_table},
            nondefs, nondef_table} = empty_context_fields ()
       val registered_cases = case_names ()
-      val (simp_table, psimp_table, foreign_clauses) =
+      val (simp_table, psimp_table) =
         user_tables registered_cases user_simp_table refute_simp_props
           refute_psimp_props
       val max_bisim_depth = List.foldl Int.max (~1) (#bisim_depth mf)
@@ -8303,12 +8145,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
        ersatz_table = ersatz_table,
        whack_weakening = ref false,
        fixpoint_checks = ref [],
-       definition_successors = ref (Redblackmap.mkDict Term.compare),
        underdetermined = ref [],
-       foreign_clauses = foreign_clauses,
        unsent_constants = ref [],
-       uncovered_constants = ref [],
-       boxed_definition_variables = ref [],
        choice_empty_cache = ref (Redblackmap.mkDict Term.compare),
        choice_predicate_attempts = ref 0,
        prefix_origins = ref [],

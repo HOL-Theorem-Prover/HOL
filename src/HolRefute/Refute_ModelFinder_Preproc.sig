@@ -5,8 +5,8 @@ signature Refute_ModelFinder_Preproc = sig
 
   (* The boxing pass and a hook that sees each
      input and output of it. *)
-  val box_fun_and_pair_in_term : context -> bool -> term list -> term -> term
-  val box_check : (context -> bool -> term list -> term -> term -> unit) ref
+  val box_fun_and_pair_in_term : context -> term -> term
+  val box_check : (context -> term -> term -> unit) ref
   (* The pass that reduces what boxing leaves (selectors of constructors,
      redexes); two boxed terms mean the same when they are alpha-equivalent
      after it. *)

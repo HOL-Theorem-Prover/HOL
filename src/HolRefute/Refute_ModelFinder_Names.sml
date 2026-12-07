@@ -376,7 +376,7 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
 
   (* A subterm the model finder reads relative to its scope, not by its
      HOL meaning: a reserved variable, free or bound, or one of the
-     markers [is_unknown], [definite] and [sound_definite]. *)
+     markers [is_unknown], [definite], [sound_definite] and [assign]. *)
   fun marker term =
     case reserved_variables term of
         variable :: _ => SOME variable
@@ -385,7 +385,7 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
                 let val {Thy, Name, ...} = Term.dest_thy_const candidate
                 in
                   Thy = "refute" andalso
-                  Lib.mem Name ["is_unknown", "definite", "sound_definite"]
+                  Lib.mem Name ["is_unknown", "definite", "sound_definite", "assign"]
                 end)) term
 
   fun marker_name term =

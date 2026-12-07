@@ -1866,6 +1866,8 @@ fun kodkod_formula_from_nut offsets exact_common
                    formula_from_opt_atom inner_polarity bool_offset
                      (to_r (MFNT.Op2 (MFNT.Less, ty,
                        MFR.Opt bool_atom_rep, first, second)))
+               (* An assignment: relation
+                  equality, so the constant is unknown where its body is. *)
                | MFNT.Op2 (MFNT.DefEq, _, _, first, second) =>
                    (case MFR.min_rep (MFNT.rep_of first)
                           (MFNT.rep_of second) of
@@ -1874,32 +1876,8 @@ fun kodkod_formula_from_nut offsets exact_common
                             (to_f_with_polarity inner_polarity first)
                             (to_f_with_polarity inner_polarity second)
                       | minimum_rep =>
-                          let
-                            fun arguments
-                                  (MFNT.Op2 (MFNT.Apply, _, _, func,
-                                     argument)) =
-                                  argument :: arguments func
-                              | arguments (MFNT.Tuple (_, _, items)) =
-                                  items
-                              | arguments _ = []
-                            val optional_arguments =
-                              List.filter
-                                (MFR.is_opt_rep o MFNT.rep_of)
-                                (arguments first)
-                            val equality = kk_rel_eq
-                              (to_rep minimum_rep first)
-                              (to_rep minimum_rep second)
-                          in
-                            if null optional_arguments orelse
-                               not (MFR.is_Opt minimum_rep) orelse
-                               MFNT.is_eval_name first then
-                              List.foldl (fn (argument, result) =>
-                                kk_or (kk_no (to_r argument)) result)
-                                equality optional_arguments
-                            else
-                              kk_subset (to_rep minimum_rep first)
-                                (to_rep minimum_rep second)
-                          end)
+                          kk_rel_eq (to_rep minimum_rep first)
+                            (to_rep minimum_rep second))
                | MFNT.Op2 (MFNT.ExactEq, _, _, first, second) =>
                    exact_common (MFNT.type_of first)
                      (kk_intersect (to_r first) (to_r second))
@@ -3203,7 +3181,8 @@ fun scope_with_offsets
    alone: the representations of the problem's relations and the arity limit
    on them.  A scope that fails here has no problem worth assembling. *)
 fun scope_representations
-      ({total_consts, free_names, nonsel_names, ...} : assembly_params)
+      ({total_consts, free_names, nonsel_names, def_us, ...}
+         : assembly_params)
       (scope : MFS.scope) =
   let
     val _ = Util.count_stage "representations"
@@ -3229,7 +3208,7 @@ fun scope_representations
     val nonsel_names = List.filter (fn name =>
       not (Redblackset.member (sel_name_set, name))) nonsel_names
     val (nonsel_names, rep_table) = MFNT.choose_reps_for_consts scope
-      total_consts nonsel_names rep_table
+      total_consts (MFNT.assigned_names def_us) nonsel_names rep_table
 
     fun largest_rep name (guilty, arity, universe) =
       let
@@ -3505,15 +3484,15 @@ fun assemble_variant_in
     val cache = MFNT.new_cache ()
     val _ = sharing_stats := {calls = 0, hits = 0, nodes = 0, output_dag = 0,
                               output_tree = 0, register_uses = 0}
-    fun choose_shared definition nut =
+    fun choose_shared nut =
       let
         val chosen = MFNT.choose_reps_in_nut_shared cache scope unsound
-          rep_table definition nut
+          rep_table nut
         val shared = MFNT.share_nut cache chosen
         val _ = if !check_sharing then
             (sharing_checks := !sharing_checks + 1;
             if MFNT.expand_shared shared =
-               MFNT.choose_reps_in_nut scope unsound rep_table definition nut
+               MFNT.choose_reps_in_nut scope unsound rep_table nut
             then ()
             else raise Util.BAD ("Refute_ModelFinder_Kodkod.assemble_variant",
               "the shared nut does not expand to the nut of the tree pass"))
@@ -3522,10 +3501,9 @@ fun assemble_variant_in
       in
         shared
       end
-    val def_us = map (choose_shared true) def_us
-    val nondef_us = map (choose_shared false) nondef_us
-    val need_us = map
-      (MFNT.choose_reps_in_nut scope unsound rep_table false) need_us
+    val def_us = map choose_shared def_us
+    val nondef_us = map choose_shared nondef_us
+    val need_us = map (MFNT.choose_reps_in_nut scope unsound rep_table) need_us
     (* An entry a word table leaves unspecified
        ([word_log2 0w]) is an absent optional too, so it vetoes exhaustion
        the same way.  A table too large to emit is rejected anyway. *)

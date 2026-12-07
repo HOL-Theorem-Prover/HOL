@@ -80,26 +80,70 @@ Verdicts and trust
   as Nitpick trusts Kodkod and is never stricter.  A model-finder verdict is
   decided by the encoding (`Refute_ModelFinder_Model.fallback_certainty`),
   never by whether a certificate was built.  One exception is a problem
-  where a constant's equations are circular (that constant is left free):
-  its models are Potential, and only a replay that certifies one makes it
-  Genuine.  So are the models of a problem that sends nothing for a
-  constant: no definition, specification or axiom.  HOL records no
-  constant as unspecified, and a typedef's bijections (`llist_rep`,
-  `REP_num`) or a specification a theory does not store look the same, so
-  a bare `new_constant` is capped too; refuteTheory's own constants are
-  not.  A constant some sent axiom mentions is taken to be constrained by
-  its axioms alone: one that also has a specification HOL did not store
-  would get through.  Models are Potential too when user clauses sent for
-  a constant may not cover it (`refute_simp` below), and those of a
-  problem where a definition's variable is boxed at a type that misses
-  values of the defined constant's argument (only under a `boxes`
-  setting): the definition leaves the constant unconstrained on those
-  values.  `max_potential` bounds models of the unsound liberal problem
-  and the uncertified models of these four kinds.  Of the other models of
-  a sound problem, a Genuine one spends a `max_genuine` slot and a
-  QuasiGenuine one is reported without spending either budget.
+  where an assigned constant's recursion has no evidence that it is
+  well-founded (its assignment does not fix it, as "Definitions as
+  assignments" below says): its models are Potential, and only a replay that
+  certifies one makes it Genuine.  So are the models of a problem that sends
+  nothing for a constant: no definition, specification or axiom.  HOL
+  records no constant as unspecified, and a typedef's bijections
+  (`llist_rep`, `REP_num`) or a specification a theory does not store look
+  the same, so a bare `new_constant` is capped too; refuteTheory's own
+  constants are not.  A constant some sent axiom mentions is taken to be
+  constrained by its axioms alone: one that also has a specification HOL did
+  not store would get through.  `max_potential` bounds models of the unsound
+  liberal problem and the uncertified models of these two kinds.  Of the
+  other models of a sound problem, a Genuine one spends a `max_genuine` slot
+  and a QuasiGenuine one is reported without spending either budget.
   3948a7bed, 2db19131b and 92c24de7e required a certificate and were
   reverted.
+* Definitions as assignments: the model finder sends each defined
+  constant as one assignment, `c x̄` equal to the right side of the first
+  clause whose condition holds, else unknown, so an argument no clause
+  covers reads unknown.  A recursive definition fixes its constant only
+  with evidence that its recursion is well-founded, per component of the
+  call graph after specialization: no self-call; structural descent,
+  where each member, original or copy, has one parameter of an inductive
+  datatype and every member call passes in the callee's parameter either
+  the caller's own (flat, and the flat calls form no cycle) or a proper
+  part of it reached through datatype constructors in the clause's
+  patterns (strict); clauses that follow a registered induction theorem
+  (`DefnBase.lookup_indn`) call by call, unless the theorem has free
+  variables (a schematic definition) or is not proved by the kernel
+  alone; or a component of inductive predicates only, which are sent as
+  fixpoints.  At most 256 choices of parameters are tried per component.
+  The trust base: an inductive datatype is a TypeBase datatype with no
+  registered class (codatatype, quotient, typedef), and a type registered
+  by hand as a datatype whose constructors are not free and inductive is
+  trusted like an axiom; a registered induction theorem is taken to
+  describe a well-founded relation that contains the definition's calls,
+  and one registered by hand is trusted like an axiom.  A component
+  without evidence (any cycle through a `wf_wfrec'` copy among them)
+  leaves its constants underdetermined: its models are Potential, which
+  kernel replay may still promote.
+* Why a sound problem's Genuine model is a real counterexample: two
+  conditions on the translation.  (1) Every definite value the
+  three-valued translation gives a term in a model, a truth value or an
+  atom, holds in every total extension of the model, whatever values its
+  unknowns are completed with.  `refute$definite`,
+  `refute$sound_definite` and `is_unknown` are tests on the partial
+  model, not HOL functions, and (1) is argued for the formulas they
+  guard.  (2) Some total extension gives every constant and type its
+  real meaning: each atom denotes a distinct real value of its type, and
+  each sent constant's definite values are its real ones.  The sent
+  axioms are asserted, never given a truth value: an assignment (Nut's
+  `DefEq`, relation equality of `c x̄` and its body) and the axioms over
+  atom variables occur only as top-level positive constraints.  For (2),
+  complete each assignment's unknowns from the real constant.  With
+  recursion evidence the body at `x̄` reads `c` only at arguments below
+  `x̄` in a well-founded order, so by induction along it and by (1) the
+  body's definite value, which `c x̄` equals in the model, is the real
+  value of `c x̄`: the clauses are theorems.  The other sent axioms are
+  theorems too and hold in the real interpretation.  The model makes the
+  negated goal definitely true, so by (1) it is true in that extension,
+  and by (2) the goal is false in HOL.  Without evidence an assignment
+  can have solutions other than the real constant, so (2) can fail and
+  the model is only Potential; the liberal problem breaks (1) by design,
+  so its models are Potential too.
 * A polymorphic goal never earns `NoCounterexample` on any engine; a
   counterexample found at a monomorphic proxy stands.  Refuting an
   essential existential over an infinite type is out of reach (as in
@@ -331,39 +375,36 @@ registration's theorem.
 Only the equations a user wrote are harvested for a function: HOL4
 completes a non-exhaustive pattern set with `ARB`, but that completion
 stays in the raw definition, which `raw_standard_props` skips for a
-constant that has a DefnBase presentation.  A goal whose truth depends
-on the completed value can therefore get a spurious counterexample, as
-in Nitpick.  A `refute_simp` or `refute_psimp` theorem is split into
+constant that has a DefnBase presentation.  An argument those equations
+do not cover reads unknown ("Definitions as assignments" above), so a
+goal whose truth depends on the completed value gets no Genuine
+counterexample.  A `refute_simp` or `refute_psimp` theorem is split into
 clauses at every conjunction, also under its quantifiers; a
 `refute_unfold` theorem only at its top-level conjunctions.  Each clause
 is keyed on the head constant under its conclusion, looking through a
-negation; one with no constant head is dropped when the tables are
-built rather than aborting harvesting, and in a `refute_simp` or
+negation; one with no constant head is dropped when the tables are built
+rather than aborting harvesting, and in a `refute_simp` or
 `refute_psimp` theorem takes the whole theorem with it.  A constant's
 `refute_simp` clauses replace its DefnBase equations, and its
 `refute_psimp` clauses stand in for a constant without either, ahead of
-its raw definition.  Either set
-acts only if every clause of every theorem contributing a clause to the
-constant is an unconditional equation whose left side applies a
-definable constant (not a built-in, constructor, `case` constant,
-inductive predicate, description, `GSPEC` or word operation with no
-encoding) to variables, literals and constructor patterns.  A theorem
-with a clause that is not has all its clauses left out, and so is every
-clause, from any theorem, of each constant it keys or mentions; they are
+its raw definition.  Either set acts only if every clause of every
+theorem contributing a clause to the constant is an equation,
+conditional or not, whose left side applies a definable constant (not a
+built-in, constructor, `case` constant, inductive predicate,
+description, `GSPEC` or word operation with no encoding) to variables,
+closed terms and fully applied constructors of these, and whose right
+side and premises use no variable its left side lacks.  A theorem with a
+clause that is not has all its clauses left out, and so is every clause,
+from any theorem, of each constant it keys or mentions; they are
 reported at trace level 1, and those constants keep their definitions
-(or their specifications).  A conditional clause is never a definition.
-A circular clause whose left side takes only variables, such as
-`f n = f (n - 1)`, leaves its constant free (models are only Potential),
-unless the constant has a registered induction theorem and the clause is
-one of its own equations or one `refuteTheory` ships.  The clauses that
-do act replace the definition, so they must cover the constant: `f 0 = 1` alone
-leaves `f` free on every other argument.  Until such an argument is
-encoded as unknown, a model is only Potential when the clauses sent for
-a constant at the type it is used at include a user clause and either
-not all of them take only distinct variables or the constant is reached
-retyped to a frac carrier; refuteTheory's own clauses are exempt, and a
-set of variable clauses alone is left to the circularity check above.
-So a true goal such as `f 1 = 5` is never refuted as `Genuine`.
+(or their specifications).  The clauses that do act become the
+constant's assignment ("Definitions as assignments" above) in place of
+its definition: where no clause's premises and patterns hold, the
+constant reads unknown, so `f 0 = 1` alone leaves `f` unknown on every
+other argument and a true goal such as `f 1 = 5` gets no Genuine model.
+Circular clauses fix their constant only with evidence that the
+recursion is well-founded, as any definition does; without it its models
+are Potential.
 
 The `register_*` entry points and `abstract_generator` change Refute's
 state in the HOL context, which is not stored with the theory; the

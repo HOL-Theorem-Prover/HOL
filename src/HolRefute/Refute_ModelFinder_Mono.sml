@@ -12,6 +12,7 @@
 
 structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
   structure MFH = Refute_ModelFinder_HOL
+  structure MFA = Refute_ModelFinder_Assign
   structure MFN = Refute_ModelFinder_Names
   structure Util = Refute_ModelFinder_Util
   structure PS = Refute_PropSat
@@ -1284,6 +1285,8 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
           else if option_none term then
             (mtype_for (Term.type_of term),
              (gamma, add_comp_frame (A Fls) Leq frame constraints))
+          else if Option.isSome (MFA.dest_assign term) then
+            do_term (valOf (MFA.dest_assign term)) accum
           else
             case symmetric_equality of
                 SOME rewritten => do_term rewritten accum

@@ -63,6 +63,12 @@ Refute_ModelFinder_Mono.uo: Refute_PropSat.uo \
                             Refute_ModelFinder_Util.uo \
                             Refute_ModelFinder_HOL.uo
 Refute_ModelFinder_Scope.uo: Refute_ModelFinder_Mono.uo
+# These reach the assignment module only through a structure alias.
+Refute_ModelFinder_Assign.uo: Refute_ModelFinder_HOL.uo \
+                              Refute_ModelFinder_Names.uo
+Refute_ModelFinder_Mono.uo: Refute_ModelFinder_Assign.uo
+Refute_ModelFinder_Nut.uo: Refute_ModelFinder_Assign.uo
+Refute_ModelFinder_Preproc.uo: Refute_ModelFinder_Assign.uo
 Refute_ModelFinder_Model.uo: Refute_Cert_Model.uo
 
 Refute_ModelFinder.uo: Refute_ModelFinder_Preproc.uo \

@@ -22,6 +22,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
 
   structure MFN = Refute_ModelFinder_Names
   structure MFH = Refute_ModelFinder_HOL
+  structure MFA = Refute_ModelFinder_Assign
   structure MFS = Refute_ModelFinder_Scope
   structure MFR = Refute_ModelFinder_Rep
   structure MFP = Refute_ModelFinder_Peephole
@@ -253,10 +254,6 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
         ("Refute_ModelFinder_Nut.nickname_of", [nut])
 
   fun is_skolem_name nut = MFN.is_skolem_name (nickname_of nut)
-    handle NUT _ => false
-
-  fun is_eval_name nut =
-    Option.isSome (MFN.eval_index (nickname_of nut))
     handle NUT _ => false
 
   fun is_Cst constant (Cst (other, _, _)) = constant = other
@@ -646,21 +643,20 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                       \disagree with Refute_ModelFinder_HOL"
     end
 
-  fun nut_from_term context equality term =
+  fun nut_from_term context term =
     let
       (* HOL4 binders expose named variables.  The environment records their
          de Bruijn levels, preserving Nitpick's BoundName convention. *)
-      fun aux ambient environment candidate =
+      fun aux environment candidate =
         let
-          val sub = aux Eq environment
-          val sub' = aux ambient environment
+          val sub = aux environment
           fun bind variable body =
             let
               val (name, ty) = Term.dest_var variable
               val level = length environment
             in
               (BoundName (level, ty, MFR.Any, name),
-               aux ambient ((variable, level, name) :: environment) body)
+               aux ((variable, level, name) :: environment) body)
             end
           fun bound_name variable =
             case List.find (fn (other, _, _) =>
@@ -672,23 +668,22 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
           fun do_quantifier operator variable body =
             let val (bound, body_nut) = bind variable body
             in Op2 (operator, Type.bool, MFR.Any, bound, body_nut) end
-          fun do_equals operator left right =
-            let val operand_ty = Term.type_of left
-            in
-              if operator = Eq andalso MFH.is_fun_type operand_ty then
-                let
-                  val variables = fresh_extensional_variables
-                    left right operand_ty
-                  val equation = boolSyntax.mk_eq
-                    (Term.list_mk_comb (left, variables),
-                     Term.list_mk_comb (right, variables))
-                in
-                  aux ambient environment
-                    (boolSyntax.list_mk_forall (variables, equation))
-                end
-              else
-                Op2 (operator, Type.bool, MFR.Any, sub left, sub right)
-            end
+          fun do_equals left right =
+            case MFA.dest_assign right of
+                SOME body => Op2 (DefEq, Type.bool, MFR.Any, sub left, sub body)
+              | NONE =>
+                  if MFH.is_fun_type (Term.type_of left) then
+                    let
+                      val variables = fresh_extensional_variables
+                        left right (Term.type_of left)
+                      val equation = boolSyntax.mk_eq
+                        (Term.list_mk_comb (left, variables),
+                         Term.list_mk_comb (right, variables))
+                    in
+                      aux environment
+                        (boolSyntax.list_mk_forall (variables, equation))
+                    end
+                  else Op2 (Eq, Type.bool, MFR.Any, sub left, sub right)
           fun do_apply head arguments =
             let
               val reversed = rev arguments
@@ -799,7 +794,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                 Cst (True, Type.bool, MFR.Any)
               else if boolSyntax.is_eq candidate then
                 let val (left, right) = boolSyntax.dest_eq candidate
-                in do_equals ambient left right end
+                in do_equals left right end
               else if Term.is_const head andalso
                       is_named {Thy = "min", Name = "="} head andalso
                       length arguments = 1 then
@@ -809,17 +804,17 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                       (is_named {Thy = "bool", Name = "!"} head orelse
                        is_named {Thy = "bool", Name = "?"} head) andalso
                       length arguments = 1 then
-                sub' (Term.mk_comb
+                sub (Term.mk_comb
                   (head, MFH.eta_expand (hd arguments) 1))
               else if boolSyntax.is_imp_only candidate then
                 let val (left, right) = boolSyntax.dest_imp candidate
                 in
                   Op2 (Or, Type.bool, MFR.Any,
-                    Op1 (Not, Type.bool, MFR.Any, sub left), sub' right)
+                    Op1 (Not, Type.bool, MFR.Any, sub left), sub right)
                 end
               else if boolSyntax.is_conj candidate then
                 let val (left, right) = boolSyntax.dest_conj candidate
-                in Op2 (And, Type.bool, MFR.Any, sub' left, sub' right) end
+                in Op2 (And, Type.bool, MFR.Any, sub left, sub right) end
               else if boolSyntax.is_disj candidate then
                 let val (left, right) = boolSyntax.dest_disj candidate
                 in Op2 (Or, Type.bool, MFR.Any, sub left, sub right) end
@@ -1047,7 +1042,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                   "nut_from_term" "unsupported HOL term"))
         end
     in
-      aux equality [] term
+      aux [] term
     end
 
   fun is_selector_like name =
@@ -1083,13 +1078,32 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     List.exists (fn special => MFN.original_name name = special)
       (["list$LIST_TO_SET", "list$ALL_DISTINCT"] @ MFH.order_const_names)
 
-  fun choose_rep_for_const scope total_consts constant (constants, table) =
+  (* The constants that [assignments] assign. *)
+  fun assigned_names assignments =
+    let
+      fun head (Op2 (Apply, _, _, function, _)) = head function
+        | head (ConstName (name, _, _)) = [name]
+        | head _ = []
+      fun visit (Op2 (DefEq, _, _, left, _)) = head left
+        | visit (Op2 (All, _, _, _, body)) = visit body
+        | visit (Op2 (Or, _, _, _, right)) = visit right
+        | visit _ = []
+    in
+      List.concat (map visit assignments)
+    end
+
+  (* An assigned constant's result is optional:
+     its assignment makes it unknown where its value is. *)
+  fun choose_rep_for_const scope total_consts assigned constant
+        (constants, table) =
     let
       val name = nickname_of constant
       val ty = type_of constant
       val original = MFN.original_name name
       val representation =
-        if total_consts orelse is_skolem_name constant orelse
+        if List.exists (fn other => other = name) assigned then
+          MFR.best_opt_set_rep_for_type scope ty
+        else if total_consts orelse is_skolem_name constant orelse
            original = "refute$bisim" orelse
            original = "refute$bisim_iterator_max" then
           MFR.best_non_opt_set_rep_for_type scope ty
@@ -1111,9 +1125,9 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       choose_rep_for_free_var scope variable result)
       ([], table) variables
 
-  fun choose_reps_for_consts scope total_consts constants table =
+  fun choose_reps_for_consts scope total_consts assigned constants table =
     List.foldl (fn (constant, result) =>
-      choose_rep_for_const scope total_consts constant result)
+      choose_rep_for_const scope total_consts assigned constant result)
       ([], table) constants
 
   (* The names of a constructor's selectors do not
@@ -1466,8 +1480,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
      and most of both is repeated.  A cache keeps one canonical node for
      each distinct nut (an interning table ordered by [nut_compare]) and
      remembers, per node, the result of [choose_reps_in_nut] under each
-     choice of the representations of the node's free bound variables, of
-     the definition flag and of the polarity.  Equal results are one node:
+     choice of the representations of the node's free bound variables and
+     of the polarity.  Equal results are one node:
      the output is a DAG that [share_nut] turns into a tree with let
      bindings, which Kodkodi's registers carry to the emitted problem.  A
      cache serves one scope, one variant and one table of free names. *)
@@ -1632,19 +1646,14 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       | rep_option_compare (SOME left, SOME right) = rep_compare (left, right)
 
     (* What a node's result depends on besides the node: the representation
-       of each of its free bound variables, the definition flag and the
-       polarity. *)
-    fun key_compare ((reps, definition, polarity),
-                     (reps', definition', polarity')) =
+       of each of its free bound variables and the polarity. *)
+    fun key_compare ((reps, polarity), (reps', polarity')) =
       then_order (lex_order rep_option_compare (reps, reps'))
-        (fn () => then_order
-           (Int.compare (if definition then 1 else 0,
-                         if definition' then 1 else 0))
-           (fn () => Int.compare (polarity_rank polarity,
-                                  polarity_rank polarity')))
+        (fn () => Int.compare (polarity_rank polarity,
+                               polarity_rank polarity'))
   end
 
-  type memo_key = rep option list * bool * Util.polarity
+  type memo_key = rep option list * Util.polarity
 
   (* [fv] is the free bound variables of [node] by level, as the variable
      nuts.  A bound variable's index is its level, and nested binders have
@@ -1798,13 +1807,13 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
 
   (* With a cache the work is the cache's: every
      call of [aux] is looked up by its node, the representations of the
-     node's free bound variables, the definition flag and the polarity, and
+     node's free bound variables and the polarity, and
      the guard's body is substituted over the DAG.  Without one the pass is
      upstream's tree recursion, which [check_sharing] in the assembly and the
      selftests compare the DAG's expansion against. *)
   fun choose_reps_with cache
         (scope as {card_assigns, data_types, ofs, ...} : scope)
-        unsound table definition nut =
+        unsound table nut =
     let
       val bool_atom = MFR.Atom (2, MFS.offset_of_type ofs Type.bool)
       fun bool_rep polarity optional =
@@ -1822,25 +1831,24 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       fun triad first second =
         s_op2 Triad (type_of first) (MFR.Opt bool_atom) first second
       fun triad_fn f = triad (f Util.Pos) (f Util.Neg)
-      fun unrepify table definition polarity needle body =
+      fun unrepify table polarity needle body =
         let val ty = type_of needle
           val replacement = Cst (if MFH.is_fun_type ty then Unknown else Unrep,
                                  ty, MFR.Any)
         in
-          aux table definition polarity
+          aux table polarity
             (case cache of
                  NONE => substitute_in_nut needle replacement body
                | SOME c => substitute_in_dag c needle replacement body)
         end
-      and aux table definition polarity candidate =
+      and aux table polarity candidate =
         case cache of
-            NONE => compute table definition polarity candidate
+            NONE => compute table polarity candidate
           | SOME (c as Cache {calls, hits, ...}) =>
               let
                 val entry = canon_entry c candidate
                 val key =
-                  (map (NameTable.lookup table) (#fv entry),
-                   definition, polarity)
+                  (map (NameTable.lookup table) (#fv entry), polarity)
                 val _ = calls := !calls + 1
               in
                 case Redblackmap.peek (!(#memo entry), key) of
@@ -1848,18 +1856,17 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                   | NONE =>
                       let
                         val result = canon c
-                          (compute table definition polarity (#node entry))
+                          (compute table polarity (#node entry))
                       in
                         #memo entry :=
                           Redblackmap.insert (!(#memo entry), key, result);
                         result
                       end
               end
-      and compute table definition polarity candidate =
+      and compute table polarity candidate =
         let
-          fun gsub definition polarity item =
-            aux table definition polarity item
-          fun sub item = gsub false Util.Neut item
+          fun gsub polarity item = aux table polarity item
+          fun sub item = gsub Util.Neut item
         in
           case candidate of
               Cst (False, ty, _) =>
@@ -1936,7 +1943,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
             | Cst (WordRow name, ty, _) =>
                 (* a registry row's operation,
                    read from its table *)
-                aux table definition polarity (table_constant scope name ty)
+                aux table polarity (table_constant scope name ty)
             | Cst (WordTable (name, columns), ty, _) =>
                 (* The table of a registry row:
                    argument atoms of the positions' carriers, and the result
@@ -1957,7 +1964,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                 end
             | Cst (constant, ty, _) =>
                 (case fragment_replacement scope constant ty of
-                     SOME replacement => aux table definition polarity
+                     SOME replacement => aux table polarity
                        replacement
                    | NONE =>
                 if constant = Unknown orelse constant = Unrep then
@@ -1975,7 +1982,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                     val base = if constant = WordNeg then 0
                       else Util.reasonable_power 2 width - 1
                   in
-                    aux table definition polarity
+                    aux table polarity
                       (word_subtract_from word_ty base)
                   end
                 else if Lib.mem constant
@@ -2061,7 +2068,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                   (* closes the case over [fragment_replacement] *)
                   Cst (constant, ty, MFR.best_set_rep_for_type scope ty))
             | Op1 (Not, ty, _, first) =>
-                (case gsub definition (Util.flip_polarity polarity) first of
+                (case gsub (Util.flip_polarity polarity) first of
                      Op2 (Triad, _, _, positive, negative) =>
                        triad
                          (s_op1 Not ty (MFR.Formula Util.Pos) negative)
@@ -2075,17 +2082,16 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                     Op1 (IsUnknown, ty, MFR.Formula Util.Neut, first')
                   else Cst (False, ty, MFR.Formula Util.Neut)
                 end
-            (* The argument is read as a nondefinition at positive
-               polarity, whatever the enclosing formula is, and the node is
-               an exact Boolean. *)
+            (* The argument is read at positive polarity, whatever the
+               enclosing formula is, and the node is an exact Boolean. *)
             | Op1 (Definite, ty, _, first) =>
                 Op1 (Definite, ty, MFR.Formula Util.Neut,
-                  aux table false Util.Pos first)
+                  aux table Util.Pos first)
             (* The sound reading, also in the liberal problem; the tree
                pass keeps the two caches' variants apart. *)
             | Op1 (SoundDefinite, ty, _, first) =>
                 Op1 (SoundDefinite, ty, MFR.Formula Util.Neut,
-                  choose_reps_with NONE scope false table false first)
+                  choose_reps_with NONE scope false table first)
             | Op1 (operator, ty, _, first) =>
                 let
                   val first' = sub first
@@ -2112,7 +2118,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
             | Op2 (Less, ty, _, first, second) =>
                 (* at a value-list carrier the order is a table *)
                 if MFH.is_word_fragment card_assigns (type_of first) then
-                  aux table definition polarity
+                  aux table polarity
                     (table_apply scope
                        (if MFH.is_char_type (type_of first) then "char_lt"
                         else "word_lo") first second)
@@ -2154,10 +2160,10 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                    table at a fragment carrier, and as the unsigned order of
                    operands shifted by the sign bit at an exact one. *)
                 if MFH.is_word_fragment card_assigns (type_of first) then
-                  aux table definition polarity
+                  aux table polarity
                     (table_apply scope "word_lt" first second)
                 else
-                  aux table definition polarity
+                  aux table polarity
                     (Op2 (Less, ty, MFR.Any, word_add_sign_bit first,
                           word_add_sign_bit second))
             | Op2 (DefEq, ty, _, first, second) =>
@@ -2205,7 +2211,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                         | _ => Cst (False, ty, MFR.Formula Util.Pos)
                     in
                       if polarity = Util.Neut then
-                        triad positive (gsub definition Util.Neg candidate)
+                        triad positive (gsub Util.Neg candidate)
                       else positive
                     end
                 end
@@ -2235,8 +2241,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                        let
                          val table' = NameTable.update
                            (binder, domain_rep) table
-                         val binder' = aux table' false Util.Neut binder
-                         val body' = aux table' false Util.Neut body
+                         val binder' = aux table' Util.Neut binder
+                         val body' = aux table' Util.Neut body
                          val representation' =
                            if MFR.is_opt_rep (rep_of body') then
                              MFR.opt_rep ofs ty representation
@@ -2254,12 +2260,12 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                       (fn (variable, current) =>
                         choose_rep_for_bound_var scope variable current)
                       table (untuple (fn item => item) binder)
-                    val binder' = aux table' definition polarity binder
-                    val body' = aux table' definition polarity body
+                    val binder' = aux table' polarity binder
+                    val body' = aux table' polarity body
                   in
                     if polarity = Util.Neut andalso
                        MFR.is_opt_rep (rep_of body') then
-                      triad_fn (fn p => gsub definition p candidate)
+                      triad_fn (fn p => gsub p candidate)
                     else
                       let
                         val quantified = s_op2 operator ty
@@ -2267,7 +2273,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                         (* completeness is of the scope, and a
                            quantifier over atom variables ranges over the
                            atoms (README, "Encodings") *)
-                        val omit_guard = definition orelse
+                        val omit_guard =
                           (unsound andalso
                            ((polarity = Util.Pos) = (operator = All))) orelse
                           MFS.is_complete_type scope true
@@ -2280,7 +2286,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                           let
                             val connective =
                               if operator = All then And else Or
-                            val unrepified = unrepify table definition
+                            val unrepified = unrepify table
                               polarity binder body
                           in
                             s_op2 connective ty
@@ -2292,22 +2298,22 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                   end
                 else if operator = Or orelse operator = And then
                   let
-                    val first' = gsub definition polarity binder
-                    val second' = gsub definition polarity body
+                    val first' = gsub polarity binder
+                    val second' = gsub polarity body
                   in
                     ((if polarity = Util.Neut then
                         case (MFR.is_opt_rep (rep_of first'),
                               MFR.is_opt_rep (rep_of second')) of
                             (true, true) => triad_fn
-                              (fn p => gsub definition p candidate)
+                              (fn p => gsub p candidate)
                           | (true, false) =>
                               s_op2 operator ty (MFR.Opt bool_atom)
                                 (triad_fn (fn p =>
-                                   gsub definition p binder)) second'
+                                   gsub p binder)) second'
                           | (false, true) =>
                               s_op2 operator ty (MFR.Opt bool_atom) first'
                                 (triad_fn (fn p =>
-                                   gsub definition p body))
+                                   gsub p body))
                           | (false, false) => raise Util.SAME ()
                       else raise Util.SAME ())
                      handle Util.SAME () =>
@@ -2330,13 +2336,13 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                   val value_rep = rep_of value'
                   val table' = NameTable.update (binder, value_rep) table
                   val binder' = modify_name_rep binder value_rep
-                  val body' = aux table' false polarity body
+                  val body' = aux table' polarity body
                 in s_op3 Let ty (rep_of body') binder' value' body' end
             | Op3 (If, ty, _, condition, left, right) =>
                 let
                   val condition' = sub condition
-                  val left' = gsub definition polarity left
-                  val right' = gsub definition polarity right
+                  val left' = gsub polarity left
+                  val right' = gsub polarity right
                   val minimum = MFR.min_rep (rep_of left') (rep_of right')
                   val representation =
                     if MFR.is_opt_rep (rep_of condition') then
@@ -2382,7 +2388,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                 end
         end
     in
-      aux table definition Util.Pos nut
+      aux table Util.Pos nut
     end
 
   val choose_reps_in_nut = choose_reps_with NONE

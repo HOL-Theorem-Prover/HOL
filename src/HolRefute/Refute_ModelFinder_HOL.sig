@@ -108,22 +108,12 @@ signature Refute_ModelFinder_HOL = sig
         bodies monotone, least or greatest fixpoint): the group's first
         member, the condition, and whether it was proved *)
      fixpoint_checks : (term * string * bool) list ref,
-     (* note_circular_definition's memo and the constants it found
-        circular *)
-     definition_successors : (term, term list) Redblackmap.dict ref,
+     (* the assigned constants whose recursion has no evidence that it is
+        well-founded (Refute_ModelFinder_Assign) *)
      underdetermined : term list ref,
-     (* the user clauses in use from theorems refuteTheory does not ship:
-        refute_simp's and refute_psimp's *)
-     foreign_clauses : term list * term list,
      (* the constants sent with no definition, specification or axiom
         (Refute_ModelFinder_Preproc) *)
      unsent_constants : term list ref,
-     (* the constants whose user clauses may not cover all their
-        arguments *)
-     uncovered_constants : KernelSig.kernelname list ref,
-     (* the definitions' variables whose box misses values of the slot they
-        are bound at (Refute_ModelFinder_Preproc) *)
-     boxed_definition_variables : term list ref,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
@@ -217,7 +207,6 @@ signature Refute_ModelFinder_HOL = sig
   val fixpoint_refusal_reason : mf_context -> term -> string option
   val first_fixpoint_refusal : mf_context -> term -> string option
   val print_wf_cache : mf_context -> unit
-  val is_equational_fun_surely_complete : mf_context -> term -> bool
   val register_codatatype : codatatype_registration -> unit
   val register_quotient : quotient_registration -> unit
   val register_typedef :
@@ -288,6 +277,8 @@ signature Refute_ModelFinder_HOL = sig
     (term list -> term -> bool) -> term -> bool
   val is_free_constr : term -> bool
   val is_constr : term -> bool
+  val is_datatype_type : hol_type -> bool
+  val is_datatype_constructor : term -> bool
   val is_rep_fun : term -> bool
   val mate_of_rep_fun : term -> term
   val first_unregistered_typedef : term list -> hol_type option
@@ -306,8 +297,11 @@ signature Refute_ModelFinder_HOL = sig
     mf_context -> bool -> term -> int -> term
   val binarized_and_boxed_constr_for_sel : mf_context -> bool -> term -> term
   val is_suc_constructor : term -> bool
+  val destructible_constructor : term -> (term * term list) option
   val s_betapply : term * term -> term
   val s_betapplys : term * term list -> term
+  val constructors_for : mf_context -> hol_type -> term list
+  val unknown_value : hol_type -> term
   val discriminate_value : mf_context -> term -> term -> term
   val select_nth_constr_arg :
     mf_context -> term -> term -> int -> hol_type -> term
@@ -322,7 +316,6 @@ signature Refute_ModelFinder_HOL = sig
   val binder_checked : int ref
   val binder_unboxed : int ref
   val strict_binder_check : bool ref
-  val binds_unboxed_function : hol_type -> bool
   val unboxed_binders : term -> term list
   val check_boxed_binders : term list -> unit
   val reset_sharing_counts : unit -> unit

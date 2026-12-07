@@ -32,6 +32,10 @@ val _ = new_constant ("safe_The", ``:('a -> bool) -> 'a``)
    liberal problem too.  The guard of a Hilbert choice. *)
 val _ = new_constant ("definite", ``:bool -> bool``)
 val _ = new_constant ("sound_definite", ``:bool -> bool``)
+(* [c x = assign t] is the assignment of a defined constant: relation
+   equality of [c x] and [t] over the atoms, unknown where [t] is
+   (Refute_ModelFinder_Assign). *)
+val _ = new_constant ("assign", ``:'a -> 'a``)
 
 (* CARD is a [new_specification] (pred_setScript.sml), pinned only at
    EMPTY and on FINITE INSERT -- past FINITE it is unconstrained, not 0,
@@ -238,17 +242,17 @@ Proof
   simp [relationTheory.RC_DEF]
 QED
 
+(* Pattern clauses: a clause [if xs = [] .. TL xs] gives its recursion no
+   evidence (Refute_ModelFinder_Assign), and an assignment takes a SUC
+   pattern apart by a discriminator and [n - 1], so it does not stop binary
+   integers either. *)
 Theorem list_size_simp[refute_simp]:
-  list_size f xs =
-    if xs = [] then 0
-    else SUC (f (HD xs) + list_size f (TL xs))
+  list_size f [] = 0 /\
+  list_size f (h::t) = SUC (f h + list_size f t)
 Proof
-  Cases_on `xs` >> simp [listTheory.list_size_thm]
+  simp [listTheory.list_size_thm]
 QED
 
-(* Primitive recursion equations with SUC on their left-hand sides prevent
-   the binary-integer encoding from matching them.  These equivalent forms
-   keep the common arithmetic/list operations usable without such patterns. *)
 Theorem num_pre_simp[refute_simp]:
   PRE n = if n = 0 then 0 else n - 1
 Proof
@@ -270,25 +274,23 @@ Proof
 QED
 
 Theorem list_length_simp[refute_simp]:
-  LENGTH xs = if xs = [] then 0 else SUC (LENGTH (TL xs))
+  LENGTH [] = 0 /\ LENGTH (h::t) = SUC (LENGTH t)
 Proof
-  Cases_on `xs` >> simp []
+  simp []
 QED
 
 Theorem list_take_simp[refute_simp]:
-  TAKE n xs =
-    if n = 0 \/ xs = [] then []
-    else HD xs :: TAKE (n - 1) (TL xs)
+  TAKE 0 xs = [] /\ TAKE (SUC n) [] = [] /\
+  TAKE (SUC n) (h::t) = h :: TAKE n t
 Proof
-  Cases_on `n` >> Cases_on `xs` >> simp []
+  simp []
 QED
 
 Theorem list_drop_simp[refute_simp]:
-  DROP n xs =
-    if n = 0 \/ xs = [] then xs
-    else DROP (n - 1) (TL xs)
+  DROP 0 xs = xs /\ DROP (SUC n) [] = [] /\
+  DROP (SUC n) (h::t) = DROP n t
 Proof
-  Cases_on `n` >> Cases_on `xs` >> simp []
+  simp []
 QED
 
 (* These destructors and LUNFOLD are defined through their codatatype's

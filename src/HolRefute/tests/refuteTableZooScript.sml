@@ -1375,8 +1375,8 @@ Proof
 QED
 
 (* A [refute_simp] restatement replaces the DefnBase equations for its head
-   constant, so this one leaves [zoo_simp_neg 0] unconstrained and the model
-   finder finds models of a true goal, which it then discards.  The clause is
+   constant, so this one leaves [zoo_simp_neg 0] unknown and a true goal
+   about it has no model.  The clause is
    negated on purpose: keying it needs the head under the negation, and a
    conclusion read as [~c = T] keys on [bool$~] instead, which no lookup for
    [zoo_simp_neg] reaches.  The restatement is then not recognised, the
