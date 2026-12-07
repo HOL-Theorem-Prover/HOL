@@ -7267,9 +7267,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       recurse ty
     end
 
-  fun bounded_exact_card_of_type context finitizable maximum default
+  fun bounded_exact_card_of_type context finitizable requested default
         assigns ty =
     let
+      (* A count capped at 1 would read as a type of one value, so the
+         count is capped at 2 or more and the result at [requested]. *)
+      val maximum = Int.max (requested, 2)
       (* Recursive paths share subqueries, but
          their cycle cutoffs depend on the complete ancestor list. All
          other query inputs stay fixed in this local memo. *)
@@ -7365,8 +7368,8 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                                     end
                                 end)))
     in
-      Int.min (maximum, recurse [] ty)
-      handle Refute_ModelFinder_Util.TOO_LARGE _ => maximum
+      Int.min (requested, recurse [] ty)
+      handle Refute_ModelFinder_Util.TOO_LARGE _ => requested
     end
 
   val typical_atomic_card = 4

@@ -5753,6 +5753,9 @@ in
          ``~FINITE (UNIV : (ind -> bool) set)``,
          ``~FINITE (UNIV : (ind # bool) set)``,
          ``FINITE (UNIV : zz_three set)``, no_four ``:zz_unreg_three``,
+         ``~FINITE {f : num -> bool option | f 0 = NONE}``,
+         ``~FINITE {f : num -> bool # bool | FST (f 0)}``,
+         ``~FINITE {f : num -> char | f 0 = #"a"}``,
          ``?x y : real. x <> y``])
   (* An array is refused before the solver unless it is a word. *)
   val _ = mf_test "an array of an infinite type is never refuted as finite"
@@ -5773,7 +5776,7 @@ in
     (fn () =>
       List.all (List.all genuine o outcomes)
         [``~((\b : bool. b) IN ($= (\b : bool. b)))``,
-         ``FINITE (UNIV : num set)``,
+         ``FINITE (UNIV : num set)``, ``~FINITE (UNIV : (num -> one) set)``,
          ``~FINITE (UNIV : zz_pair_three set)``])
   (* A free relation or set is the counterexample's to choose: false
      wherever an argument has no atom, so a path, middle value or element
