@@ -5905,6 +5905,13 @@ local
   fun no_four ty =
     ``!a b c d : ^(ty_antiq ty).
         a = b \/ a = c \/ a = d \/ b = c \/ b = d \/ c = d``
+  fun no_model_without_6 goal =
+    List.all (fn config =>
+        case refute (config |> upd_binary_ints (SOME false)
+                            |> upd_card [(SOME ``:num``, [3])]) goal of
+            Counterexample _ => false
+          | outcome => solver_ran outcome)
+      [unreplayed, replayed]
 in
   val _ = mf_test "FINITE, TC and O over a partial type are not definite"
     (fn () =>
@@ -5918,6 +5925,17 @@ in
                                5 < SND p /\ q = (T, 1)) (F, 0) (T, 1)``,
          ``((\p q : num # bool. 5 < FST p /\ q = (1, T)) O
             (\p q : num # bool. p = (0, F) /\ 5 < FST q)) (0, F) (1, T)``])
+
+  (* A choice's guard reads its operand as the sound problem in the
+     liberal problem too, where a TC or O whose only path leaves the atoms
+     would otherwise read as false: the guard would find no witness. *)
+  val _ = mf_test "a choice guard reads TC and O soundly in either problem"
+    (fn () =>
+      List.all no_model_without_6
+        [``(@x:bool. TC (\x y:num. x = 0 /\ 5 < y \/ 5 < x /\ y = 1) 0
+                       (if x then 1 else 2)) = T``,
+         ``(@x:bool. ((\x y:num. 5 < x /\ y = 1) O
+                      (\x y:num. x = 0 /\ 5 < y)) 0 (if x then 1 else 2)) = T``])
 
   val _ = mf_test
     "FINITE, TC and O are definite over a complete type or a found path"
@@ -7647,6 +7665,35 @@ in
         lets shared = 59 andalso size shared < 1000 andalso
         lets small = 7 andalso MFNT.expand_shared small = small_chain
       end)
+
+  (* Kodkod reads a choice guard's operand as the sound problem, so no
+     binding of it may be placed outside the guard, where the enclosing
+     problem would read it. *)
+  val _ = test "a choice guard shares nothing with its context"
+    (fn () =>
+      let
+        val q = not_ truth
+        val guard = MFNT.Op1 (MFNT.SoundDefinite, bool_ty, neut,
+                              and_ q (not_ q))
+        val alone = and_ guard truth
+        val beside = and_ guard (and_ q (not_ q))
+        val shared = MFNT.share_nut (MFNT.new_cache ()) beside
+      in
+        MFNT.share_nut (MFNT.new_cache ()) alone = alone andalso
+        lets shared = 1 andalso MFNT.expand_shared shared = beside andalso
+        (case shared of
+             MFNT.Op3 (MFNT.Let, _, _, _, _, MFNT.Op2 (_, _, _, kept, _)) =>
+               kept = guard
+           | _ => false)
+      end)
+
+  (* Every caller passes a curried relation, so no goal reaches the paired
+     reading of a set of pairs: it is checked here. *)
+  val _ = test "a relation's carriers are read curried before paired"
+    (fn () =>
+      MFR.binary_rel_types ``:bool # num -> bool # num -> bool`` =
+        (``:bool # num``, ``:bool # num``) andalso
+      MFR.binary_rel_types ``:bool # num -> bool`` = (``:bool``, ``:num``))
 
 end
 

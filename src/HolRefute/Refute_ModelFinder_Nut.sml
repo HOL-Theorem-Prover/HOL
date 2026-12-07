@@ -1850,7 +1850,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
         (case nut of
              FreeName _ => true
            | ConstName (name, _, _) =>
-               String.isPrefix (MFN.skolem_prefix ^ "0@") name
+               String.isPrefix MFN.skolem_prefix name andalso
+               MFN.skolem_arity name = SOME 0
            | _ => false)
       fun unknown_boolean constant ty polarity =
         let val effective_polarity =
@@ -2538,6 +2539,9 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       | Op3 (If, _, MFR.Formula _, _, _, _) => [1, 2]
       | _ => []
 
+  fun is_sound_definite (Op1 (SoundDefinite, _, _, _)) = true
+    | is_sound_definite _ = false
+
   fun can_register nut =
     (case nut of Op1 _ => true | Op2 _ => true | Op3 _ => true | _ => false)
     andalso (case rep_of nut of MFR.Formula _ => true | _ => false)
@@ -2549,13 +2553,17 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
      node that two or more registered positions of the DAG hold becomes a
      let-bound name, bound as deep as its free bound variables allow (just
      inside the binder of the innermost one), the bindings of one place in
-     the order their uses need.  [expand_shared] undoes it. *)
+     the order their uses need.  [expand_shared] undoes it.  A
+     [SoundDefinite] guard is left as a tree, sharing nothing with its
+     context: Kodkod reads its operand as the sound problem, and a binding
+     placed outside it would be read as the enclosing one. *)
   fun share_nut cache root =
     let
       val counts = ref (Redblackmap.mkDict Int.compare)
       val seen = ref (Redblackmap.mkDict Int.compare)
       fun count_visit (entry : entry) =
-        if Option.isSome (Redblackmap.peek (!seen, #id entry)) then ()
+        if Option.isSome (Redblackmap.peek (!seen, #id entry)) orelse
+           is_sound_definite (#node entry) then ()
         else
           let val nut = #node entry
               val positions = register_positions nut
@@ -2615,6 +2623,7 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
         case Redblackmap.peek (!bodies, #id entry) of
             SOME result => result
           | NONE =>
+            if is_sound_definite (#node entry) then (#node entry, []) else
               let
                 val nut = #node entry
                 val results = map (fn (index, kid) =>

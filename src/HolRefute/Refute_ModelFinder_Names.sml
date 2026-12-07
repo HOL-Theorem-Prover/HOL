@@ -116,6 +116,20 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
 
   fun is_skolem_name name = has_generated_layer skolem_prefix name
 
+  (* The arity a skolem layer of the name records. *)
+  fun skolem_arity name =
+    if is_skolem_name name then
+      let
+        val (_, layer) = Substring.position skolem_prefix
+          (Substring.full name)
+        val suffix = Substring.triml (size skolem_prefix) layer
+        val (arity, _) = Substring.position "@" suffix
+      in
+        Int.fromString (Substring.string arity)
+      end
+    else
+      NONE
+
   fun is_special_name name = String.isPrefix special_prefix name
 
   fun is_indexed_var_name prefix name =

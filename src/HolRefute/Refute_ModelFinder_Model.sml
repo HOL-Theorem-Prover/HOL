@@ -1060,24 +1060,6 @@ fun binder_count ty = length (#1 (boolSyntax.strip_fun
 fun abstraction_count term =
   if Term.is_abs term then 1 + abstraction_count (Term.body term) else 0
 
-fun skolem_arity name =
-  if MFN.is_skolem_name name then
-    let
-      val (_, layer) = Substring.position MFN.skolem_prefix
-        (Substring.full name)
-    in
-      if Substring.isEmpty layer then NONE
-      else
-        let
-          val suffix = Substring.triml (size MFN.skolem_prefix) layer
-          val (arity, _) = Substring.position "@" suffix
-        in
-          Int.fromString (Substring.string arity)
-        end
-    end
-  else
-    NONE
-
 fun const_format context term =
   let
     val count = binder_count (Term.type_of term)
@@ -1094,7 +1076,7 @@ fun const_format context term =
               const_format context original
             end
           else
-            (case skolem_arity name of
+            (case MFN.skolem_arity name of
                  SOME fixed =>
                    [Int.min (fixed, count), Int.max (0, count - fixed)]
                | NONE => [count])
@@ -1197,7 +1179,7 @@ fun format_term_type_for_name context formats special_funs name term =
               (lookup_format context formats predicate) (Term.type_of term)
           end
         else
-          case skolem_arity metadata_name of
+          case MFN.skolem_arity metadata_name of
               SOME fixed =>
                 let val count = binder_count (Term.type_of term)
                 in

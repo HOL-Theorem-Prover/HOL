@@ -24,6 +24,7 @@ signature Refute_ModelFinder_Names = sig
   val sel_prefix_for : int -> string
   val is_sel : string -> bool
   val is_skolem_name : string -> bool
+  val skolem_arity : string -> int option
   val is_special_name : string -> bool
   val is_bound_var_name : string -> bool
   val is_cong_var_name : string -> bool

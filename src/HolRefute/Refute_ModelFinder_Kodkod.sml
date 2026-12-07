@@ -1796,9 +1796,16 @@ fun exact_common_for
         end
     | _ => KK.False
 
+(* The completeness test of a variant: the liberal problem reads every
+   carrier as complete. *)
+fun variant_complete scope unsound ty =
+  unsound orelse MFS.is_complete_type scope true ty
+
 (* [complete ty]: the atoms show every value of [ty], so the absence of a
-   path or a middle value among them is definite. *)
-fun kodkod_formula_from_nut offsets exact_common complete
+   path or a middle value among them is definite.  [SoundDefinite]'s
+   operand has the sound problem's representations in either variant, and
+   so its test. *)
+fun kodkod_formula_from_nut offsets exact_common scope unsound
       (kk as {kk_all, kk_exist, kk_formula_let, kk_formula_if, kk_or,
               kk_not, kk_iff, kk_implies, kk_and, kk_subset, kk_rel_eq, kk_no,
               kk_lone, kk_some, kk_rel_let, kk_rel_if, kk_union,
@@ -1807,6 +1814,7 @@ fun kodkod_formula_from_nut offsets exact_common complete
               kk_project_seq, kk_not3, kk_nat_less, kk_int_less, ...}
        : kodkod_constrs) nut =
   let
+    val complete = variant_complete scope unsound
     val main_offset = MFS.offset_of_type offsets Type.bool
     val bool_offset = main_offset
     val bool_atom_rep = MFR.Atom (2, main_offset)
@@ -1855,7 +1863,9 @@ fun kodkod_formula_from_nut offsets exact_common complete
                | MFNT.Op1 (MFNT.IsUnknown, _, _, first) =>
                    kk_no (to_r first)
                | MFNT.Op1 (MFNT.Definite, _, _, first) => to_f first
-               | MFNT.Op1 (MFNT.SoundDefinite, _, _, first) => to_f first
+               | MFNT.Op1 (MFNT.SoundDefinite, _, _, first) =>
+                   kodkod_formula_from_nut offsets exact_common scope false kk
+                     first
                | MFNT.Op1 (MFNT.Cast, _, _, first) =>
                    to_f_with_polarity polarity first
                | MFNT.Op2 (MFNT.All, _, _, first, second) =>
@@ -3101,15 +3111,14 @@ fun kodkod_formula_from_nut offsets exact_common complete
     to_f_with_polarity Util.Pos nut
   end
 
-fun atom_equation_for_nut offsets complete kk (nut, atom) =
+fun atom_equation_for_nut offsets scope unsound kk (nut, atom) =
   let
     val dummy = MFNT.RelReg (0, MFNT.type_of nut, MFNT.rep_of nut)
     val equation = MFNT.Op2
       (MFNT.DefEq, Type.bool, MFR.Formula Util.Pos, dummy, nut)
   in
-    case kodkod_formula_from_nut offsets (fn _ => fn _ => KK.False) complete
-           kk
-           equation of
+    case kodkod_formula_from_nut offsets (fn _ => fn _ => KK.False) scope
+           unsound kk equation of
         KK.RelEq (KK.RelReg _, relation) =>
           SOME (KK.RelEq (KK.Atom atom, relation))
       | _ => raise Util.BAD
@@ -3117,15 +3126,15 @@ fun atom_equation_for_nut offsets complete kk (nut, atom) =
            "malformed Kodkod formula")
   end
 
-fun needed_value_axioms_for_data_type _ _ _ _ (_, NONE) = [KK.False]
-  | needed_value_axioms_for_data_type offsets complete kk data_types
+fun needed_value_axioms_for_data_type _ _ _ _ _ (_, NONE) = [KK.False]
+  | needed_value_axioms_for_data_type offsets scope unsound kk data_types
       (ty, SOME fixed) =
       (case MFS.data_type_spec data_types ty of
            SOME spec =>
              if is_data_type_nat_like spec then []
              else
-               List.mapPartial (atom_equation_for_nut offsets complete kk)
-                 fixed
+               List.mapPartial
+                 (atom_equation_for_nut offsets scope unsound kk) fixed
          | NONE => [])
 
 (* The constructors a data type is expected to have
@@ -3138,8 +3147,10 @@ val expected_constructors = Util.by_context
     (Util.count_stage "expected constructors";
      MFH.binarized_and_boxed_data_type_constrs context binarize ty))
 
+(* The needed-value equations read FINITE, TC and O by the variant's
+   completeness, so they are left to [unsound]; the rest is built once. *)
 fun declarative_axioms_for_data_types context binarize need_us need_values
-      sym_break bits offsets complete kk relation_table data_types =
+      sym_break bits offsets scope kk relation_table data_types =
   let
     fun check_constructors (spec : data_type_spec) =
       let
@@ -3156,14 +3167,19 @@ fun declarative_axioms_for_data_types context binarize need_us need_values
            "datatype constructor threading mismatch")
       end
     val _ = if binarize then List.app check_constructors data_types else ()
+    val acyclicity =
+      acyclicity_axioms_for_data_types kk relation_table data_types
+    val rest =
+      sym_break_axioms_for_data_types context need_us sym_break kk
+        relation_table data_types @
+      maps (other_axioms_for_data_type bits offsets kk need_values
+        relation_table) data_types
   in
-    acyclicity_axioms_for_data_types kk relation_table data_types @
-    maps (needed_value_axioms_for_data_type offsets complete kk data_types)
-      need_values @
-    sym_break_axioms_for_data_types context need_us sym_break kk
-      relation_table data_types @
-    maps (other_axioms_for_data_type bits offsets kk need_values
-      relation_table) data_types
+    fn unsound =>
+      acyclicity @
+      maps (needed_value_axioms_for_data_type offsets scope unsound kk
+        data_types) need_values @
+      rest
   end
 
 type problem_metadata =
@@ -3315,11 +3331,9 @@ fun scope_stage
            needed_values_for_data_type need_us offsets spec)) data_types
         val sel_bounds = map
           (bound_for_sel_rel debug need_values data_types) sel_rels
-        (* Need values are shared by both variants: the sound reading. *)
         val datatype_axioms = declarative_axioms_for_data_types
           (#hol_ctxt scope) (#binarize scope) need_us need_values
-          datatype_sym_break bits offsets (MFS.is_complete_type scope true)
-          kk rel_table data_types
+          datatype_sym_break bits offsets scope kk rel_table data_types
         val part = (need_values, sel_bounds, datatype_axioms)
       in
         need_cache := SOME (need_us, part); part
@@ -3562,8 +3576,7 @@ fun assemble_variant_in
     (* The liberal problem keeps absences among the atoms definite: its
        models are Potential unless replay certifies them. *)
     val to_formula = kodkod_formula_from_nut offsets
-      (exact_common_for kk rel_table data_types)
-      (fn ty => unsound orelse MFS.is_complete_type scope true ty) kk
+      (exact_common_for kk rel_table data_types) scope unsound kk
     val def_fs = map to_formula def_us
     val nondef_fs = map to_formula nondef_us
     val formula = List.foldl (fn (formula, result) =>
@@ -3579,7 +3592,7 @@ fun assemble_variant_in
 
     val (plain_bounds, plain_axioms) = plain ()
     val (_, sel_bounds, datatype_axioms) = need need_us
-    val declarative_axioms = plain_axioms @ datatype_axioms
+    val declarative_axioms = plain_axioms @ datatype_axioms unsound
     val universe_card = Int.max
       (univ_card nat_card int_card main_j0
          (plain_bounds @ sel_bounds) formula,
