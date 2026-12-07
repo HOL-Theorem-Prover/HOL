@@ -1819,6 +1819,11 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
       fun bool_rep polarity optional =
         if polarity = Util.Neut andalso optional then MFR.Opt bool_atom
         else MFR.Formula polarity
+      (* The closure and the composition range over every value of their
+         carrier: over one the scope represents in part, a path outside the
+         atoms may exist.  The liberal problem reads the atoms alone. *)
+      fun open_carrier ty =
+        not unsound andalso not (MFS.is_complete_type scope true ty)
       fun unknown_boolean constant ty polarity =
         let val effective_polarity =
           if unsound then Util.flip_polarity polarity else polarity
@@ -2092,29 +2097,42 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
             | Op1 (SoundDefinite, ty, _, first) =>
                 Op1 (SoundDefinite, ty, MFR.Formula Util.Neut,
                   choose_reps_with NONE scope false table first)
+            (* FINITE ranges over every value of the element type, which
+               the atoms show only when the scope represents it
+               completely. *)
+            | Op1 (Finite, ty, _, first) =>
+                if MFS.is_complete_type scope true
+                     (domain_type (type_of first)) then
+                  aux table polarity (Cst (True, ty, MFR.Any))
+                else if not unsound then unknown_boolean Unknown ty polarity
+                else
+                  let
+                    val first' = sub first
+                    val optional = MFR.is_opt_rep (rep_of first')
+                  in
+                    (* [deviation from upstream] optional FINITE is the
+                       same unknown Boolean as Cst Unknown, including the
+                       polarity flip.  The liberal problem's sets are
+                       finite: a positive FINITE there is the exact
+                       Boolean, which Kodkod encodes as True. *)
+                    if optional andalso polarity <> Util.Neut then
+                      unknown_boolean Unknown ty polarity
+                    else
+                      s_op1 Finite ty
+                        (bool_rep (if polarity = Util.Pos then Util.Neut
+                                   else polarity) optional)
+                        first'
+                  end
             | Op1 (operator, ty, _, first) =>
                 let
                   val first' = sub first
-                  val optional = MFR.is_opt_rep (rep_of first')
+                  val optional = MFR.is_opt_rep (rep_of first') orelse
+                    (operator = Closure andalso
+                     open_carrier (#1 (MFR.binary_rel_types (type_of first))))
                   val representation =
-                    (* The liberal problem's sets are finite: a positive
-                       FINITE there is the exact Boolean, which Kodkod
-                       encodes as True.  The sound problem keeps False. *)
-                    if operator = Finite then
-                      bool_rep (if unsound andalso polarity = Util.Pos
-                                then Util.Neut else polarity) optional
-                    else if optional then
-                      MFR.best_opt_set_rep_for_type scope ty
+                    if optional then MFR.best_opt_set_rep_for_type scope ty
                     else MFR.best_non_opt_set_rep_for_type scope ty
-                in
-                  (* [deviation from upstream] optional FINITE is the same
-                     unknown Boolean as Cst Unknown, including the unsound
-                     sibling's polarity flip. *)
-                  if operator = Finite andalso optional andalso
-                     polarity <> Util.Neut
-                  then unknown_boolean Unknown ty polarity
-                  else s_op1 operator ty representation first'
-                end
+                in s_op1 operator ty representation first' end
             | Op2 (Less, ty, _, first, second) =>
                 (* at a value-list carrier the order is a table *)
                 if MFH.is_word_fragment card_assigns (type_of first) then
@@ -2326,7 +2344,10 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                     val second' = sub body
                     val base = MFR.best_non_opt_set_rep_for_type scope ty
                     val optional = List.exists
-                      (MFR.is_opt_rep o rep_of) [first', second']
+                      (MFR.is_opt_rep o rep_of) [first', second'] orelse
+                      (operator = Composition andalso
+                       open_carrier
+                         (#2 (MFR.binary_rel_types (type_of binder))))
                     val representation =
                       if optional then MFR.opt_rep ofs ty base else base
                   in s_op2 operator ty representation first' second' end

@@ -1664,16 +1664,6 @@ fun the_single [value] = value
 fun flip_nums arity =
   map KK.Num (Util.index_seq 1 arity @ [0])
 
-fun binary_rel_types ty =
-  let val (domain, range) = Type.dom_rng ty
-  in
-    if MFH.is_pair_type domain then
-      pairSyntax.dest_prod domain
-    else
-      let val (second, _) = Type.dom_rng range
-      in (domain, second) end
-  end
-
 fun dest_binary_rep representation =
   let
     (* Preserve the optional Boolean body.  Applying unopt_rep to the
@@ -1789,7 +1779,9 @@ fun exact_common_for
         end
     | _ => KK.False
 
-fun kodkod_formula_from_nut offsets exact_common
+(* [complete ty]: the atoms show every value of [ty], so the absence of a
+   path or a middle value among them is definite. *)
+fun kodkod_formula_from_nut offsets exact_common complete
       (kk as {kk_all, kk_exist, kk_formula_let, kk_formula_if, kk_or,
               kk_not, kk_iff, kk_implies, kk_and, kk_subset, kk_rel_eq, kk_no,
               kk_lone, kk_some, kk_rel_let, kk_rel_if, kk_union,
@@ -2377,10 +2369,13 @@ fun kodkod_formula_from_nut offsets exact_common
                       val true_relation =
                         kk_closure (kk_join relation true_atom)
                       val full_relation = full_rel_for_rep binary_rep
-                      val false_relation = kk_difference full_relation
-                        (kk_closure
-                          (kk_difference full_relation
-                            (kk_join relation false_atom)))
+                      val false_relation =
+                        if complete (#1 (MFR.binary_rel_types first_ty)) then
+                          kk_difference full_relation
+                            (kk_closure
+                              (kk_difference full_relation
+                                (kk_join relation false_atom)))
+                        else empty_rel_for_rep binary_rep
                     in
                       rel_expr_from_rel_expr kk representation
                         optional_binary_rep
@@ -2516,9 +2511,9 @@ fun kodkod_formula_from_nut offsets exact_common
             first, second) =>
             let
               val (first_ty, middle_ty) =
-                binary_rel_types (MFNT.type_of first)
+                MFR.binary_rel_types (MFNT.type_of first)
               val (_, last_ty) =
-                binary_rel_types (MFNT.type_of second)
+                MFR.binary_rel_types (MFNT.type_of second)
               val first_middle_card =
                 binary_domain_card (MFNT.rep_of first)
               val middle_last_card =
@@ -2576,12 +2571,16 @@ fun kodkod_formula_from_nut offsets exact_common
                               (must middle_rep last_rep second))
                             true_atom)
                           (kk_product
-                            (kk_difference
-                              (full_rel_for_rep
-                                (MFR.Struct [first_rep, last_rep]))
-                              (kk_join
-                                (may first_rep middle_rep first)
-                                (may middle_rep last_rep second)))
+                            (if complete middle_ty then
+                               kk_difference
+                                 (full_rel_for_rep
+                                   (MFR.Struct [first_rep, last_rep]))
+                                 (kk_join
+                                   (may first_rep middle_rep first)
+                                   (may middle_rep last_rep second))
+                             else
+                               empty_rel_for_rep
+                                 (MFR.Struct [first_rep, last_rep]))
                             false_atom)
                       end
                   | _ => raise MFNT.NUT
@@ -3082,13 +3081,14 @@ fun kodkod_formula_from_nut offsets exact_common
     to_f_with_polarity Util.Pos nut
   end
 
-fun atom_equation_for_nut offsets kk (nut, atom) =
+fun atom_equation_for_nut offsets complete kk (nut, atom) =
   let
     val dummy = MFNT.RelReg (0, MFNT.type_of nut, MFNT.rep_of nut)
     val equation = MFNT.Op2
       (MFNT.DefEq, Type.bool, MFR.Formula Util.Pos, dummy, nut)
   in
-    case kodkod_formula_from_nut offsets (fn _ => fn _ => KK.False) kk
+    case kodkod_formula_from_nut offsets (fn _ => fn _ => KK.False) complete
+           kk
            equation of
         KK.RelEq (KK.RelReg _, relation) =>
           SOME (KK.RelEq (KK.Atom atom, relation))
@@ -3097,13 +3097,15 @@ fun atom_equation_for_nut offsets kk (nut, atom) =
            "malformed Kodkod formula")
   end
 
-fun needed_value_axioms_for_data_type _ _ _ (_, NONE) = [KK.False]
-  | needed_value_axioms_for_data_type offsets kk data_types
+fun needed_value_axioms_for_data_type _ _ _ _ (_, NONE) = [KK.False]
+  | needed_value_axioms_for_data_type offsets complete kk data_types
       (ty, SOME fixed) =
       (case MFS.data_type_spec data_types ty of
            SOME spec =>
              if is_data_type_nat_like spec then []
-             else List.mapPartial (atom_equation_for_nut offsets kk) fixed
+             else
+               List.mapPartial (atom_equation_for_nut offsets complete kk)
+                 fixed
          | NONE => [])
 
 (* The constructors a data type is expected to have
@@ -3117,7 +3119,7 @@ val expected_constructors = Util.by_context
      MFH.binarized_and_boxed_data_type_constrs context binarize ty))
 
 fun declarative_axioms_for_data_types context binarize need_us need_values
-      sym_break bits offsets kk relation_table data_types =
+      sym_break bits offsets complete kk relation_table data_types =
   let
     fun check_constructors (spec : data_type_spec) =
       let
@@ -3136,7 +3138,7 @@ fun declarative_axioms_for_data_types context binarize need_us need_values
     val _ = if binarize then List.app check_constructors data_types else ()
   in
     acyclicity_axioms_for_data_types kk relation_table data_types @
-    maps (needed_value_axioms_for_data_type offsets kk data_types)
+    maps (needed_value_axioms_for_data_type offsets complete kk data_types)
       need_values @
     sym_break_axioms_for_data_types context need_us sym_break kk
       relation_table data_types @
@@ -3293,9 +3295,11 @@ fun scope_stage
            needed_values_for_data_type need_us offsets spec)) data_types
         val sel_bounds = map
           (bound_for_sel_rel debug need_values data_types) sel_rels
+        (* Need values are shared by both variants: the sound reading. *)
         val datatype_axioms = declarative_axioms_for_data_types
           (#hol_ctxt scope) (#binarize scope) need_us need_values
-          datatype_sym_break bits offsets kk rel_table data_types
+          datatype_sym_break bits offsets (MFS.is_complete_type scope true)
+          kk rel_table data_types
         val part = (need_values, sel_bounds, datatype_axioms)
       in
         need_cache := SOME (need_us, part); part
@@ -3535,8 +3539,11 @@ fun assemble_variant_in
     val nondef_us = map (MFNT.rename_vars_in_nut pool rel_table) nondef_us
     val need_us = map (MFNT.rename_vars_in_nut pool rel_table) need_us
     val _ = Util.count_stage "variant formula"
+    (* The liberal problem keeps absences among the atoms definite: its
+       models are Potential unless replay certifies them. *)
     val to_formula = kodkod_formula_from_nut offsets
-      (exact_common_for kk rel_table data_types) kk
+      (exact_common_for kk rel_table data_types)
+      (fn ty => unsound orelse MFS.is_complete_type scope true ty) kk
     val def_fs = map to_formula def_us
     val nondef_fs = map to_formula nondef_us
     val formula = List.foldl (fn (formula, result) =>

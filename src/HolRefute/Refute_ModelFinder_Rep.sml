@@ -268,6 +268,16 @@ structure Refute_ModelFinder_Rep :> Refute_ModelFinder_Rep = struct
           ("Refute_ModelFinder_Rep.card_of_domain_from_rep",
            [representation])
 
+  fun binary_rel_types ty =
+    let val (domain, range) = Type.dom_rng ty
+    in
+      if MFH.is_pair_type domain then
+        pairSyntax.dest_prod domain
+      else
+        let val (second, _) = Type.dom_rng range
+        in (domain, second) end
+    end
+
   fun rep_to_binary_rel_rep offsets ty representation =
     let
       fun domain (Func (domain_rep, range_rep)) =

@@ -5641,6 +5641,43 @@ in
         [``int_mod 5 0 = 5``, ``int_mod 5 0 <> 5``])
 end
 
+(* FINITE, TC and O range over every value of a type, so over a type the
+   scope represents in part a set or the absence of a path among the atoms
+   says nothing definite: the paths below go through 6, outside small
+   scopes of num.  A path found among the atoms, or a complete type, stays
+   definite. *)
+local
+  val unreplayed = mf |> upd_timeout 20.0 |> upd_certify false
+  val replayed = mf |> upd_timeout 20.0
+  fun outcomes goal = [refute unreplayed goal, refute replayed goal]
+  val _ = TotalDefn.Define
+    `(zz_isfin 0 = FINITE {n : num | 0 <= n}) /\
+     (zz_isfin (SUC k) = zz_isfin k)`
+in
+  val _ = mf_test "FINITE, TC and O over a partial type are not definite"
+    (fn () =>
+      (* Each goal's sound problem asserts an unknown value, so it has no
+         model, and a liberal one can end the search first. *)
+      List.all (List.all (fn outcome => never_genuine outcome andalso
+                            (solver_ran outcome orelse liberal outcome)) o
+                outcomes)
+        [``~zz_isfin 0``, ``(if FINITE {n : num | T} then 1 else 0) = 0n``,
+         ``TC (\x y : num. x = 0 /\ 5 < y \/ 5 < x /\ y = 1) 0 1``,
+         ``((\x y : num. 5 < x /\ y = 1) O (\x y : num. x = 0 /\ 5 < y))
+             0 1``])
+
+  val _ = mf_test
+    "FINITE, TC and O are definite over a complete type or a found path"
+    (fn () =>
+      List.all (genuine o refute unreplayed)
+        [``(if FINITE (s : 'a set) then 1 else 0) = 0n``,
+         ``TC (r : 'a -> 'a -> bool) x y``,
+         ``(r1 O (r2 : 'a -> 'a -> bool)) x y``,
+         ``~TC (\x y : num. x = 0 /\ y = 1 \/ x = 1 /\ y = 2) 0 2``,
+         ``~((\x y : num. x = 1 /\ y = 2) O (\x y : num. x = 0 /\ y = 1))
+             0 2``])
+end
+
 (* A user clause set acts only if all its theorems' clauses are pattern
    equations, conditional or not, over the variables of their left sides;
    otherwise the definitions stand.  A conditional set is its constant's

@@ -35,6 +35,8 @@ signature Refute_ModelFinder_Rep = sig
   val unopt_rep : rep -> rep
   val min_rep : rep -> rep -> rep
   val card_of_domain_from_rep : int -> rep -> int
+  (* The source and target types of a curried or paired relation. *)
+  val binary_rel_types : hol_type -> hol_type * hol_type
   val rep_to_binary_rel_rep : offset_table -> hol_type -> rep -> rep
   val best_one_rep_for_type : scope -> hol_type -> rep
   val best_opt_set_rep_for_type : scope -> hol_type -> rep

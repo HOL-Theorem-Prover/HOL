@@ -127,23 +127,26 @@ Verdicts and trust
   unknowns are completed with.  `refute$definite`,
   `refute$sound_definite` and `is_unknown` are tests on the partial
   model, not HOL functions, and (1) is argued for the formulas they
-  guard.  (2) Some total extension gives every constant and type its
-  real meaning: each atom denotes a distinct real value of its type, and
-  each sent constant's definite values are its real ones.  The sent
-  axioms are asserted, never given a truth value: an assignment (Nut's
-  `DefEq`, relation equality of `c x̄` and its body) and the axioms over
-  atom variables occur only as top-level positive constraints.  For (2),
-  complete each assignment's unknowns from the real constant.  With
-  recursion evidence the body at `x̄` reads `c` only at arguments below
-  `x̄` in a well-founded order, so by induction along it and by (1) the
-  body's definite value, which `c x̄` equals in the model, is the real
-  value of `c x̄`: the clauses are theorems.  The other sent axioms are
-  theorems too and hold in the real interpretation.  The model makes the
-  negated goal definitely true, so by (1) it is true in that extension,
-  and by (2) the goal is false in HOL.  Without evidence an assignment
-  can have solutions other than the real constant, so (2) can fail and
-  the model is only Potential; the liberal problem breaks (1) by design,
-  so its models are Potential too.
+  guard.  A quantifier, `FINITE`, `TC` or `O` over a type the scope
+  represents in part ranges over values no atom shows, so it is definite
+  only where the atoms settle it: a witness or a path found among them,
+  never its absence, and never `FINITE`.  (2) Some total extension gives
+  every constant and type its real meaning: each atom denotes a distinct
+  real value of its type, and each sent constant's definite values are
+  its real ones.  The sent axioms are asserted, never given a truth
+  value: an assignment (Nut's `DefEq`, relation equality of `c x̄` and
+  its body) and the axioms over atom variables occur only as top-level
+  positive constraints.  For (2), complete each assignment's unknowns
+  from the real constant.  With recursion evidence the body at `x̄`
+  reads `c` only at arguments below `x̄` in a well-founded order, so by
+  induction along it and by (1) the body's definite value, which `c x̄`
+  equals in the model, is the real value of `c x̄`: the clauses are
+  theorems.  The other sent axioms are theorems too and hold in the real
+  interpretation.  The model makes the negated goal definitely true, so
+  by (1) it is true in that extension, and by (2) the goal is false in
+  HOL.  Without evidence an assignment can have solutions other than the
+  real constant, so (2) can fail and the model is only Potential; the
+  liberal problem breaks (1) by design, so its models are Potential too.
 * A polymorphic goal never earns `NoCounterexample` on any engine; a
   counterexample found at a monomorphic proxy stands.  Refuting an
   essential existential over an infinite type is out of reach (as in
