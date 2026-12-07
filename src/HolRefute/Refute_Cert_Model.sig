@@ -68,12 +68,31 @@ signature Refute_Cert_Model = sig
 
   val replay_candidate_limit : int
   val default_policy : int -> policy
-  val certify_portfolio_detailed_rich :
+  type portfolio_request =
     {deadline : Time.time option,
      env : (term * term) list,
      hints : replay_hint list,
      holes : term list,
      original : term,
-     policy : policy} ->
+     policy : policy}
+  val certify_portfolio_detailed_rich : portfolio_request ->
     result * diagnostics
+  (* Calls its first argument when the schematic attempt finds the closed
+     instance true, before any diagnostics, with interrupts deferred from the
+     kernel's verdict until it returns; never for a chosen completion. *)
+  val certify_portfolio_with_rejection : (unit -> unit) -> portfolio_request ->
+    result * diagnostics
+
+  (* A universe over 6 is cut to the elements free in the values, at least
+     one; [restriction] names the universes the cut made smaller.  A cut
+     universe over 10, the largest replay type, is [Oversized].
+     [restricted_result] keeps a replay at a cut uncertified where it fails
+     or the evaluation contradicts the cut model. *)
+  datatype replay_universes =
+      Within of {universes : (Type.hol_type * term list) list,
+                 restriction : string option}
+    | Oversized of string
+  val replay_universes :
+    term list -> (Type.hol_type * term list) list -> replay_universes
+  val restricted_result : string option -> result -> result
 end

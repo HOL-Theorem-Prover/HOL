@@ -277,16 +277,17 @@ structure Refute_Cert :> Refute_Cert = struct
   fun is_quantifier tm =
     boolSyntax.is_forall tm orelse boolSyntax.is_exists tm
 
+  fun verdict_of instance NONE = InstanceStuck (head_name instance)
+    | verdict_of _ (SOME theorem) =
+        let val rhs = rhs_of theorem
+        in
+          if Term.aconv rhs boolSyntax.F then InstanceFalse theorem
+          else if Term.aconv rhs boolSyntax.T then InstanceTrue
+          else InstanceStuck (head_name rhs)
+        end
+
   fun evaluate_instance rounds step instance =
-    case equality_portfolio rounds step instance of
-        NONE => InstanceStuck (head_name instance)
-      | SOME theorem =>
-          let val rhs = rhs_of theorem
-          in
-            if Term.aconv rhs boolSyntax.F then InstanceFalse theorem
-            else if Term.aconv rhs boolSyntax.T then InstanceTrue
-            else InstanceStuck (head_name rhs)
-          end
+    verdict_of instance (equality_portfolio rounds step instance)
 
   fun eval_term env tm =
     ((let

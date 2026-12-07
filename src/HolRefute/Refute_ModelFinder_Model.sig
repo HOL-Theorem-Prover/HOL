@@ -88,9 +88,6 @@ signature Refute_ModelFinder_Model = sig
      postprocessors : term_postprocessor_snapshot}
 
   val model_report : reconstruction -> Refute_Core.model_report
-  val display_counterexample :
-    term_postprocessor_snapshot -> reconstruction ->
-    Refute_Core.counterexample -> Refute_Core.counterexample
   val certification_env_with_holes :
     replay_sidecar -> (term * term) list -> (term * term) list option
   val genuine_means_genuine :
@@ -100,7 +97,7 @@ signature Refute_ModelFinder_Model = sig
      sound_finitizes : bool,
      total_consts : bool option} -> bool
   val try_again_reasons : string list -> string list
-  val certify :
+  type certification_request =
     {executable : bool,
      original : term,
      eval_terms : term list,
@@ -112,5 +109,18 @@ signature Refute_ModelFinder_Model = sig
      sound : bool,
      genuine_means_genuine : bool,
      reasons : string list,
-     deadline : Time.time option} -> verdict
+     deadline : Time.time option}
+  type prepared_certification
+  (* The verdict without replay, displayed, is ready before replay starts. *)
+  val prepare_certification : certification_request -> prepared_certification
+  (* Replay, then pass the verdict to the continuation with interrupts
+     deferred until it returns.  Replay and a certificate's display stay
+     interruptible: past [replay_deadline] a timeout, or past [deadline] an
+     interrupt, gives the prepared verdict, or [Drop] when replay found the
+     model false. *)
+  val finish_certification :
+    {deadline : Time.time, replay_deadline : Time.time} ->
+    term_postprocessor_snapshot -> reconstruction -> prepared_certification ->
+    (verdict -> 'a) -> 'a
+  val certify : certification_request -> verdict
 end

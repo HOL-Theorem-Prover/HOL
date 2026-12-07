@@ -2416,12 +2416,39 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                   val condition' = sub condition
                   val left' = gsub polarity left
                   val right' = gsub polarity right
-                  val minimum = MFR.min_rep (rep_of left') (rep_of right')
-                  val representation =
-                    if MFR.is_opt_rep (rep_of condition') then
-                      MFR.opt_rep ofs ty minimum
-                    else minimum
-                in s_op3 If ty representation condition' left' right' end
+                  val optional_condition = MFR.is_opt_rep (rep_of condition')
+                in
+                  (* A Boolean [if] comes at any polarity: its branches may
+                     be formulas of opposite polarities (an [unknown] the
+                     liberal problem flips), and [to_f] takes no optional
+                     Boolean, so one is cast as a name is. *)
+                  if MFH.is_boolean_type ty then
+                    if optional_condition then
+                      let
+                        val node = s_op3 If ty (MFR.Opt bool_atom)
+                          condition' left' right'
+                      in
+                        if polarity = Util.Neut then node
+                        else s_op1 Cast ty (MFR.Formula polarity) node
+                      end
+                    else
+                      s_op3 If ty
+                        (bool_rep polarity
+                           (MFR.is_opt_rep (rep_of left') orelse
+                            MFR.is_opt_rep (rep_of right')))
+                        condition' left' right'
+                  else
+                    let
+                      val minimum =
+                        MFR.min_rep (rep_of left') (rep_of right')
+                    in
+                      s_op3 If ty
+                        (if optional_condition then
+                           MFR.opt_rep ofs ty minimum
+                         else minimum)
+                        condition' left' right'
+                    end
+                end
             | Tuple (ty, _, nuts) =>
                 let
                   val reps = map

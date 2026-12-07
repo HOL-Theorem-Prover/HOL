@@ -575,9 +575,9 @@ axioms relate every two copies, the general `$@` among them, by the
 values both have.
 Each occurrence `$@ P`, with `P` fixed, bound or eta-expanded, is read
 as `if definite (P c) \/ sound_definite (~?x. P x) then c else unknown`
-(`unfold_defs_in_term`), where `c` is that occurrence.  At a Boolean
-result the reading is `(g /\ c) \/ (~g /\ unknown)`, since a Boolean
-`COND` is harvested through a definition that reads `$@`.
+(`unfold_defs_in_term`), where `c` is that occurrence, at every result
+type.  `COND` is built in at every type too, so a Boolean `if` is read
+as a conditional, never through `COND_DEF`'s choice.
 `definite φ` and `sound_definite φ` are built-ins that Nut translates as
 φ in positive polarity with its guards, whatever the context: in the
 sound problem each holds only where φ holds in every extension of the

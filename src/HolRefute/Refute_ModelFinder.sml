@@ -127,14 +127,9 @@ fun check_deadline deadline =
   if Time.now () >= deadline then raise Timeout.TIMEOUT Time.zeroTime
   else ()
 
-(* Certification of a model the solver has finished must end before the
-   call's own timer fires.  Both are [Timeout.apply] timers set for the
-   same instant; when the outer one fires first, the inner [Timeout.apply]
-   re-raises [Interrupt] instead of [Timeout.TIMEOUT], the model is lost
-   and the call reports "timed out".  Replay is therefore given a deadline
-   this much before the call's: a tenth of the budget, at most five seconds.
-   A model whose replay does not finish by then is kept uncertified, as
-   when replay runs out of its deadline at any other time. *)
+(* Part of the backend's budget is kept back so that optional replay
+   normally stops before the backend's timer fires: a tenth of the budget,
+   at most five seconds. *)
 fun certification_headroom deadline started =
   let val budget = Real.max (0.0, Time.toReal (Time.- (deadline, started)))
       val cap = Time.fromSeconds 5
@@ -1011,11 +1006,11 @@ fun run_instance deadline started (config : Refute_Core.config)
        scope = SOME (#card_assigns (#scope (metadata problem))),
        model = NONE, stats = []}
 
-    fun reconstruct_model problem bounds =
+    fun reconstruct_model problem bounds finish =
       if not (valid_instance (raw_problem problem) bounds) then
         (discarded_sound_model := true;
          add_error "Kodkodi returned a malformed model instance";
-         NONE)
+         finish NONE)
       else
       let
         val extension = metadata problem
@@ -1055,61 +1050,39 @@ fun run_instance deadline started (config : Refute_Core.config)
         fun discard () = if sound then discarded_sound_model := true else ()
         val cert_deadline =
           Time.- (deadline, certification_headroom deadline started)
-        fun certify_by replay_deadline =
-          MFM.certify
-            {executable = executable andalso not scope_has_codatatype,
-             original = original,
-             eval_terms = eval_terms,
-             reconstruction = reconstructed,
-             certification = certification,
-             replay_sidecar = replay_sidecar,
-             replay_hints = replay_hints,
-             cex = make_base problem,
-             sound = sound,
-             genuine_means_genuine = genuine_formula andalso not weakened
-               andalso null unproved,
-             reasons = reasons,
-             deadline = SOME replay_deadline}
-        (* A replay that ran into its deadline has its interrupt
-           consumed, but the call's own timer, a moment later, can still
-           land before the replay returns.  Past the replay's deadline the
-           model is kept without replaying it again: that attempt stops at
-           once and the model is delivered, where an escaping interrupt
-           would lose it.  An [Interrupt] counts as the call's own timer
-           once the call's deadline has passed, as that timer fires just
-           after it; before that it comes from outside and is passed on. *)
-        fun past_replay_deadline () =
-          Time.>= (Time.now (), cert_deadline)
-        fun certify () =
-          certify_by cert_deadline
-          handle error as Timeout.TIMEOUT _ =>
-            if past_replay_deadline () then certify_by cert_deadline
-            else Exn.reraise error
-               | error as Interrupt =>
-            if Time.>= (Time.now (), deadline) then certify_by cert_deadline
-            else Exn.reraise error
+        val prepared = MFM.prepare_certification
+          {executable = executable andalso not scope_has_codatatype,
+           original = original,
+           eval_terms = eval_terms,
+           reconstruction = reconstructed,
+           certification = certification,
+           replay_sidecar = replay_sidecar,
+           replay_hints = replay_hints,
+           cex = make_base problem,
+           sound = sound,
+           genuine_means_genuine = genuine_formula andalso not weakened
+             andalso null unproved,
+           reasons = reasons,
+           deadline = SOME cert_deadline}
       in
-        case certify () of
-            MFM.Drop => (discard (); NONE)
-          | MFM.Keep semantic_cex =>
-              let val cex =
-                MFM.display_counterexample postprocessors displayed
-                  semantic_cex
-              in
+        MFM.finish_certification
+          {deadline = deadline, replay_deadline = cert_deadline}
+          postprocessors displayed prepared (fn
+              MFM.Drop => (discard (); finish NONE)
+            | MFM.Keep cex =>
                 if #genuine_only config andalso
                    certainty_is_potential (#certainty cex)
-                then (discard (); NONE)
-                else SOME cex
-              end
+                then (discard (); finish NONE)
+                else finish (SOME cex))
       end
 
-    fun reconstruct problem bounds =
+    fun reconstruct problem bounds accept =
       let
         val previous = !(#phase progress)
         val _ = enter_phase progress "certification"
-        val result = reconstruct_model problem bounds
       in
-        enter_phase progress previous; result
+        reconstruct_model problem bounds (fn result =>
+          (enter_phase progress previous; accept result))
       end
 
     fun keep_counterexample cex =
@@ -1206,8 +1179,7 @@ fun run_instance deadline started (config : Refute_Core.config)
                the solver's next result with no time left to use it. *)
             fun past_deadline () = Time.>= (Time.now (), deadline)
 
-            (* Returns true when the search is over. *)
-            fun on_sat (index, bounds) =
+            fun take_model delivered (index, bounds) =
               let
                 val (found_really_genuine, max_potential,
                      max_genuine, donno) = !current
@@ -1218,7 +1190,15 @@ fun run_instance deadline started (config : Refute_Core.config)
                 val is_liberal = #unsound (metadata problem)
                 val _ = if is_liberal then update_checked problems [index]
                         else ()
-                fun set state = (current := state; latest_state := state)
+                fun commit_model_state found potential genuine =
+                  let val state = (found, potential, genuine, donno)
+                  in
+                    current := state;
+                    latest_state := state;
+                    delivered := true;
+                    (genuine <= 0 andalso potential <= 0) orelse
+                    past_deadline ()
+                  end
               in
                 if is_liberal then
                   let
@@ -1230,30 +1210,33 @@ fun run_instance deadline started (config : Refute_Core.config)
                        a liberal model.  Once a genuine model has ended
                        the potential search, a liberal model that arrives
                        later in the same session is not reconstructed. *)
-                    val (promoted, kept) =
-                      if found_really_genuine andalso max_potential <= 0
-                      then (false, 0)
-                      else
-                      case reconstruct problem bounds of
-                          SOME cex =>
-                            if certainty_is_genuine (#certainty cex) then
-                              (keep_counterexample cex; (true, 1))
-                            else if max_potential > 0 then
-                              (keep_counterexample cex; (false, 1))
-                            else (false, 0)
-                        | NONE => (false, 0)
-                    val found = found_really_genuine orelse promoted
-                    val (max_potential, max_genuine) =
-                      liberal_budget_after_models
-                        {max_potential = max_potential,
-                         max_genuine = max_genuine,
-                         delivered = kept,
-                         kept = kept, promoted = promoted,
-                         incremental = incremental}
-                    val _ = set (found, max_potential, max_genuine, donno)
+                    fun deliver result =
+                      let
+                        val (promoted, kept) =
+                          case result of
+                              SOME cex =>
+                                if certainty_is_genuine (#certainty cex) then
+                                  (keep_counterexample cex; (true, 1))
+                                else if max_potential > 0 then
+                                  (keep_counterexample cex; (false, 1))
+                                else (false, 0)
+                            | NONE => (false, 0)
+                        val (potential, genuine) =
+                          liberal_budget_after_models
+                            {max_potential = max_potential,
+                             max_genuine = max_genuine,
+                             delivered = kept,
+                             kept = kept, promoted = promoted,
+                             incremental = incremental}
+                      in
+                        commit_model_state
+                          (found_really_genuine orelse promoted)
+                          potential genuine
+                      end
                   in
-                    (max_genuine <= 0 andalso max_potential <= 0) orelse
-                    past_deadline ()
+                    if found_really_genuine andalso max_potential <= 0
+                    then deliver NONE
+                    else reconstruct problem bounds deliver
                   end
                 else
                   let
@@ -1282,31 +1265,31 @@ fun run_instance deadline started (config : Refute_Core.config)
                     val _ = check_deadline deadline
                     val underdetermined =
                       not (null (underdetermined_reasons context))
-                    val (results, spent_potential) =
-                      case reconstruct problem bounds of
-                          NONE => ([], 0)
-                        | SOME cex =>
-                            if certainty_is_genuine (#certainty cex) then
-                              if max_genuine <= 0 then ([], 0)
-                              else (keep_counterexample cex; ([cex], 0))
-                            (* A Genuine model has already set
-                               [max_potential] to 0 below, which ends the
-                               potential search, as on the liberal branch. *)
-                            else if underdetermined then
-                              if max_potential <= 0 then ([], 0)
-                              else (keep_counterexample cex; ([cex], 1))
-                            else (keep_counterexample cex; ([cex], 0))
-                    val max_potential = max_potential - spent_potential
-                    val genuine_results = List.filter
-                      (certainty_is_genuine o #certainty) results
-                    val max_genuine = max_genuine - length genuine_results
-                    val found = found_really_genuine orelse
-                      not (null genuine_results)
-                    (* A sound model that only reconstructs as quasi does
-                       not establish a theorem, so it cannot suppress the
-                       later potential/unsound search. *)
-                    val max_potential = if found then 0 else max_potential
-                    val _ = set (found, max_potential, max_genuine, donno)
+                    (* A Genuine model ends the potential search, as on the
+                       liberal branch; a sound model that only
+                       reconstructs as quasi establishes no theorem, so it
+                       does not. *)
+                    fun deliver result =
+                      let
+                        val (spent_genuine, spent_potential) =
+                          case result of
+                              NONE => (0, 0)
+                            | SOME cex =>
+                                if certainty_is_genuine (#certainty cex) then
+                                  if max_genuine <= 0 then (0, 0)
+                                  else (keep_counterexample cex; (1, 0))
+                                else if underdetermined then
+                                  if max_potential <= 0 then (0, 0)
+                                  else (keep_counterexample cex; (0, 1))
+                                else (keep_counterexample cex; (0, 0))
+                        val found =
+                          found_really_genuine orelse spent_genuine > 0
+                        val potential =
+                          if found then 0 else max_potential - spent_potential
+                      in
+                        commit_model_state found potential
+                          (max_genuine - spent_genuine)
+                      end
                   in
                     (* Upstream caps sound-model harvesting at two rounds
                        per batch unconditionally (its [not first_time]
@@ -1314,14 +1297,24 @@ fun run_instance deadline started (config : Refute_Core.config)
                        incremental case, where the second round still
                        harvests every model it returns ([finish] does not
                        resubmit it); the 1/1 path ignores [first_time]. *)
-                    (max_genuine <= 0 andalso max_potential <= 0) orelse
-                    past_deadline ()
+                    reconstruct problem bounds deliver
                   end
               end
-              handle error as Timeout.TIMEOUT _ =>
-                (bump (#unused progress) 1; Exn.reraise error)
-                   | error as Interrupt =>
-                (bump (#unused progress) 1; Exn.reraise error)
+
+            (* Returns true when the search is over.  A model counts as
+               unused when the search stops before its verdict is
+               delivered. *)
+            fun on_sat model =
+              let
+                val delivered = ref false
+                fun unused error =
+                  (if !delivered then () else bump (#unused progress) 1;
+                   Exn.reraise error)
+              in
+                take_model delivered model
+                handle error as Timeout.TIMEOUT _ => unused error
+                     | error as Interrupt => unused error
+              end
 
             (* The deadline passed with problems unfinished.  With a
                positive thread limit [w], the solver started the first [w]

@@ -2037,6 +2037,17 @@ fun reconstruct_both
 fun model_report ({skolems, consts, types, ...} : reconstruction) =
   {skolems = skolems, consts = consts, types = types}
 
+fun replace_cex (cex : Refute_Core.counterexample) certainty bindings
+      evals cert scope model =
+  {backend = #backend cex, substrate = #substrate cex,
+   certainty = certainty, bindings = bindings, evals = evals,
+   cert = cert, scope = scope, model = model, stats = #stats cex}
+
+(* The displayed reconstruction has already passed the display callbacks. *)
+fun display_uncertified (displayed : reconstruction) cex =
+  replace_cex cex (#certainty cex) (#bindings displayed) (#evals displayed)
+    NONE (#scope cex) (SOME (model_report displayed))
+
 fun is_unknown term =
   Term.is_var term andalso #1 (Term.dest_var term) = "?"
 
@@ -2059,13 +2070,10 @@ fun display_counterexample postprocessors
                    displayed)))
         | NONE => (key, postprocess_term postprocessors value)
   in
-    {backend = #backend cex, substrate = #substrate cex,
-     certainty = #certainty cex,
-     bindings = map (displayed_value (#bindings reconstructed))
-       (#bindings cex),
-     evals = map (displayed_value (#evals reconstructed)) (#evals cex),
-     cert = #cert cex, scope = #scope cex,
-     model = SOME (model_report reconstructed), stats = #stats cex}
+    replace_cex cex (#certainty cex)
+      (map (displayed_value (#bindings reconstructed)) (#bindings cex))
+      (map (displayed_value (#evals reconstructed)) (#evals cex))
+      (#cert cex) (#scope cex) (SOME (model_report reconstructed))
   end
 
 fun valid_replay_sidecar ({holes, ...} : replay_sidecar) =
@@ -2160,18 +2168,39 @@ fun certification_copy scope types original eval_terms bindings replay_hints
         not (MFN.is_replay_hole v) andalso
         not (Util.aconv_member v bound_vars))
         (Term.free_varsl copied_terms)
-    fun collect [] = SOME []
-      | collect (tyvar :: rest) =
-          (case (scope_card tyvar, collect rest) of
-               (SOME card, SOME rows) =>
-                 if card >= 1 andalso card <= 6 then
-                   SOME ((tyvar, card) :: rows)
-                 else NONE
-             | (NONE, SOME rows) =>
-                 let val card = Int.max (1, length (unscoped_atoms tyvar))
-                 in if card <= 6 then SOME ((tyvar, card) :: rows) else NONE
-                 end
+    fun universe tyvar =
+      case (scope_card tyvar, List.find (fn (other, _, _) =>
+              Util.same_type tyvar other) types) of
+          (NONE, _) => SOME (tyvar, unscoped_atoms tyvar)
+        | (SOME card, SOME (_, atoms, _)) =>
+            if card >= 1 andalso length atoms = card then SOME (tyvar, atoms)
+            else NONE
+        | (SOME _, NONE) => NONE
+    fun universes [] = SOME []
+      | universes (tyvar :: rest) =
+          (case (universe tyvar, universes rest) of
+               (SOME row, SOME rows) => SOME (row :: rows)
              | _ => NONE)
+    (* A universe over 6 is cut to the atoms the replayed values mention;
+       the certificate's scope has the cut sizes. *)
+    fun cut rows =
+      let
+        val atoms = List.concat (map #2 rows)
+        val replayed =
+          List.filter (bound_by (map #variable holes @ atoms))
+            (map #2 bindings @ hint_values)
+      in
+        Refute_Cert_Model.replay_universes replayed rows
+      end
+    fun replay_scope kept =
+      let
+        fun resize (ty, card) =
+          case List.find (Util.same_type ty o #1) kept of
+              SOME (_, atoms) => (ty, Int.max (1, length atoms))
+            | NONE => (ty, card)
+      in
+        Option.map (map resize) scope
+      end
     fun optional_values copy declared values =
       List.mapPartial (fn value =>
         (case Lib.total copy value of
@@ -2187,7 +2216,8 @@ fun certification_copy scope types original eval_terms bindings replay_hints
     val frac_hint_records = map (fn term =>
       {term = term, source = Refute_Cert_Model.DirectHint,
        provenance = NONE}) frac_hints
-    fun finish copied_original copied_evals env copied_holes copy copy_type =
+    fun finish copied_original copied_evals env copied_holes copy copy_type
+          type_values restriction cert_scope =
       let
         val declared = map #variable copied_holes
         val copied_hints = List.mapPartial (fn
@@ -2213,7 +2243,8 @@ fun certification_copy scope types original eval_terms bindings replay_hints
       in
         SOME
           {original = copied_original, eval_terms = copied_evals,
-           env = env, hints = hints, holes = declared, dropped = dropped}
+           env = env, hints = hints, holes = declared, dropped = dropped,
+           restriction = restriction, scope = cert_scope}
       end
     fun control_has_hole tm = List.exists (fn ({variable, ...} : replay_hole) =>
       Term.free_in variable tm) holes
@@ -2227,81 +2258,73 @@ fun certification_copy scope types original eval_terms bindings replay_hints
     else if null tyvars then
       (case certification_env_with_holes sidecar bindings of
            SOME env => finish original eval_terms env holes (fn value => value)
-             (fn ty => ty)
+             (fn ty => ty) type_values NONE scope
          | NONE => NONE)
     else
-      case collect tyvars of
-          NONE => NONE
-        | SOME rows =>
+      case Option.map (fn rows => (rows, cut rows)) (universes tyvars) of
+          SOME (rows, Refute_Cert_Model.Within {universes = kept,
+                                                 restriction}) =>
             let
-              val theta = map (fn (tyvar, card) =>
-                {redex = tyvar, residue = Refute_Util.rf_type card}) rows
-              fun images card atoms =
-                ListPair.zip (atoms, map (rf_constructor card)
-                  (Portable.upto 1 card))
-              fun atom_substitutions (tyvar, card) =
-                case (scope_card tyvar, List.find (fn (other, _, _) =>
-                    Util.same_type tyvar other) types) of
-                    (NONE, _) => SOME (images card (unscoped_atoms tyvar))
-                  | (SOME _, SOME (_, atoms, _)) =>
-                      if length atoms = card then SOME (images card atoms)
-                      else NONE
-                  | (SOME _, NONE) => NONE
-              fun collect_atoms [] = SOME []
-                | collect_atoms (row :: rest) =
-                    (case (atom_substitutions row, collect_atoms rest) of
-                         (SOME atoms, SOME others) => SOME (atoms @ others)
-                       | _ => NONE)
-            in
-              case collect_atoms rows of
-                  NONE => NONE
-                | SOME atom_images =>
-                    let
-                      (* Do not form atom-substitution keys after [theta]:
-                         distinct type variables of equal cardinality then
-                         share an rf type and can have identically named
-                         atoms.  Temporary source-typed variables preserve
-                         their identities through instantiation. *)
-                      val avoids =
-                        List.concat (map Term.all_vars copied_terms) @
-                        map #1 atom_images
-                      fun fresh_atoms [] _ _ source target =
-                            (rev source, rev target)
-                        | fresh_atoms ((atom, image) :: rest) serial avoids
-                            source target =
-                            let val temporary = Term.variant avoids
-                              (Term.mk_var
-                                (MFN.reserved_prefix ^ "cert_atom" ^
-                                 Int.toString serial, Term.type_of atom))
-                            in
-                              fresh_atoms rest (serial + 1)
-                                (temporary :: avoids)
-                                ({redex = atom, residue = temporary} :: source)
-                                ({redex = Term.inst theta temporary,
-                                  residue = image} :: target)
-                            end
-                      val (source_atoms, target_atoms) =
-                        fresh_atoms atom_images 0 avoids [] []
-                      fun copy_value value = Term.subst target_atoms
-                        (Term.inst theta (Term.subst source_atoms value))
-                      val env = map (fn (variable, value) =>
-                        (Term.inst theta variable, copy_value value)) bindings
-                      val copied_holes = map (fn
-                        ({id, variable, display, origin} : replay_hole) =>
-                          {id = id, variable = copy_value variable,
-                           display = display, origin = origin}) holes
-                      val copied_sidecar =
-                        {holes = copied_holes,
-                         completed = #completed sidecar}
+              fun card atoms = Int.max (1, length atoms)
+              val theta = map (fn (tyvar, atoms) =>
+                {redex = tyvar, residue = Refute_Util.rf_type (card atoms)})
+                kept
+              val atom_images = List.concat (map (fn (_, atoms) =>
+                ListPair.zip (atoms, map (rf_constructor (card atoms))
+                  (Portable.upto 1 (card atoms)))) kept)
+              val cut_away = List.filter (fn atom =>
+                  not (Util.aconv_member atom (map #1 atom_images)))
+                (List.concat (map #2 rows))
+              val kept_type_values = List.filter (fn value =>
+                  not (List.exists (fn atom => Term.free_in atom value)
+                         cut_away))
+                type_values
+              (* Do not form atom-substitution keys after [theta]:
+                 distinct type variables of equal cardinality then
+                 share an rf type and can have identically named
+                 atoms.  Temporary source-typed variables preserve
+                 their identities through instantiation. *)
+              val avoids =
+                List.concat (map Term.all_vars copied_terms) @
+                map #1 atom_images
+              fun fresh_atoms [] _ _ source target =
+                    (rev source, rev target)
+                | fresh_atoms ((atom, image) :: rest) serial avoids
+                    source target =
+                    let val temporary = Term.variant avoids
+                      (Term.mk_var
+                        (MFN.reserved_prefix ^ "cert_atom" ^
+                         Int.toString serial, Term.type_of atom))
                     in
-                      case certification_env_with_holes copied_sidecar env of
-                          SOME filtered_env =>
-                            finish (Term.inst theta original)
-                              (map (Term.inst theta) eval_terms) filtered_env
-                              copied_holes copy_value (Type.type_subst theta)
-                        | NONE => NONE
+                      fresh_atoms rest (serial + 1)
+                        (temporary :: avoids)
+                        ({redex = atom, residue = temporary} :: source)
+                        ({redex = Term.inst theta temporary,
+                          residue = image} :: target)
                     end
+              val (source_atoms, target_atoms) =
+                fresh_atoms atom_images 0 avoids [] []
+              fun copy_value value = Term.subst target_atoms
+                (Term.inst theta (Term.subst source_atoms value))
+              val env = map (fn (variable, value) =>
+                (Term.inst theta variable, copy_value value)) bindings
+              val copied_holes = map (fn
+                ({id, variable, display, origin} : replay_hole) =>
+                  {id = id, variable = copy_value variable,
+                   display = display, origin = origin}) holes
+              val copied_sidecar =
+                {holes = copied_holes,
+                 completed = #completed sidecar}
+            in
+              case certification_env_with_holes copied_sidecar env of
+                  SOME filtered_env =>
+                    finish (Term.inst theta original)
+                      (map (Term.inst theta) eval_terms) filtered_env
+                      copied_holes copy_value (Type.type_subst theta)
+                      kept_type_values restriction (replay_scope kept)
+                | NONE => NONE
             end
+        | _ => NONE
   end
 
 fun genuine_means_genuine
@@ -2314,22 +2337,35 @@ fun genuine_means_genuine
 fun try_again_reasons options = map (fn option =>
   "Try again with " ^ option) options
 
-fun replace_cex (cex : Refute_Core.counterexample) certainty bindings
-      evals cert model =
-  {backend = #backend cex, substrate = #substrate cex,
-   certainty = certainty, bindings = bindings, evals = evals,
-   cert = cert, scope = #scope cex, model = model, stats = #stats cex}
-
 fun fallback_certainty sound genuine reasons =
   if sound andalso genuine then Refute_Core.Genuine
   else if sound then Refute_Core.QuasiGenuine reasons
   else Refute_Core.Potential reasons
 
-fun certify {executable, original, eval_terms,
-             reconstruction = reconstructed,
-             certification = private_reconstruction, replay_sidecar,
-             replay_hints, cex, sound,
-             genuine_means_genuine = genuine, reasons, deadline} =
+type certification_request =
+  {executable : bool,
+   original : term,
+   eval_terms : term list,
+   reconstruction : reconstruction,
+   certification : reconstruction,
+   replay_sidecar : replay_sidecar,
+   replay_hints : replay_hint list,
+   cex : Refute_Core.counterexample,
+   sound : bool,
+   genuine_means_genuine : bool,
+   reasons : string list,
+   deadline : Time.time option}
+
+type prepared_certification =
+  {base : Refute_Core.counterexample,
+   replay : unit -> verdict,
+   refuted : bool ref}
+
+fun prepare_certification
+      ({executable, original, eval_terms, reconstruction = reconstructed,
+        certification = private_reconstruction, replay_sidecar,
+        replay_hints, cex, sound, genuine_means_genuine = genuine,
+        reasons, deadline} : certification_request) =
   let
     val {bindings, evals, codatatypes_ok, ...} = reconstructed
     val {bindings = private_bindings, types = private_types,
@@ -2338,45 +2374,52 @@ fun certify {executable, original, eval_terms,
     val genuine = genuine andalso codatatypes_ok
     val model = SOME (model_report reconstructed)
     val base = replace_cex cex (fallback_certainty sound genuine reasons)
-      bindings evals NONE model
+      bindings evals NONE (#scope cex) model
+    val refuted = ref false
     (* A replay deadline that has passed keeps the
        model uncertified at once: copying the problem and instantiating the
        model into it first took seconds on a large one, past the call's own
        deadline. *)
-    val expired = case deadline of
-        SOME limit => Time.>= (Time.now (), limit)
-      | NONE => false
-  in
-    case if not expired andalso executable andalso codatatypes_ok andalso
-            private_codatatypes_ok then
-           certification_copy (#scope cex) private_types original eval_terms
-             private_bindings replay_hints replay_sidecar
-         else NONE of
+    fun expired () =
+      case deadline of
+          SOME limit => Time.>= (Time.now (), limit)
+        | NONE => false
+    fun replay () =
+      case if not (expired ()) andalso executable andalso codatatypes_ok
+              andalso private_codatatypes_ok then
+             certification_copy (#scope cex) private_types original eval_terms
+               private_bindings replay_hints replay_sidecar
+           else NONE of
         NONE => Keep base
       | SOME {original = cert_original, eval_terms = cert_evals,
-              env, hints, holes, dropped} =>
+              env, hints, holes, dropped, restriction, scope} =>
           let
+            (* A value the certification view chose itself (a finite map's
+               unspecified base) may be what made the goal true, and so may
+               the atoms a cut universe left out.  A refuted model is
+               recorded at the kernel's decision, before any tracing. *)
+            fun reject_exact () =
+              if #completed replay_sidecar orelse isSome restriction then ()
+              else
+                (refuted := true;
+                 if sound andalso genuine then
+                   Refute_Core.Private.note_refuted_model ()
+                 else ())
             val (replay, replay_diagnostics) =
-              Refute_Cert_Model.certify_portfolio_detailed_rich
+              Refute_Cert_Model.certify_portfolio_with_rejection reject_exact
                 {original = cert_original, env = env, hints = hints,
                  holes = holes,
                  policy = Refute_Cert_Model.default_policy 10000,
                  deadline = deadline}
-            (* A value the certification view chose itself (a finite map's
-               unspecified base) may be what made the goal true.  A
-               refuted model is counted before any tracing. *)
             val replay =
-              case replay of
-                  Refute_Cert_Model.DiscardedByWholeFormulaEval =>
-                    if #completed replay_sidecar then
-                      Refute_Cert_Model.NoCertificate
-                        "chosen completion evaluated true"
-                    else
-                      ((if sound andalso genuine then
-                          Refute_Core.Private.note_refuted_model ()
-                        else ());
-                       replay)
-                | _ => replay
+              Refute_Cert_Model.restricted_result restriction
+                (case replay of
+                     Refute_Cert_Model.DiscardedByWholeFormulaEval =>
+                       if #completed replay_sidecar then
+                         Refute_Cert_Model.NoCertificate
+                           "chosen completion evaluated true"
+                       else replay
+                   | _ => replay)
             fun trace_candidates () =
               let
                 val candidates = #candidate_trace replay_diagnostics
@@ -2481,7 +2524,7 @@ fun certify {executable, original, eval_terms,
                      val values = List.mapPartial safe_eval cert_evals
                    in
                      Keep (replace_cex base Refute_Core.Genuine bindings
-                       values (SOME certificate) NONE)
+                       values (SOME certificate) scope NONE)
                    end
              | Refute_Cert_Model.NoCertificate reason =>
                  let
@@ -2498,7 +2541,7 @@ fun certify {executable, original, eval_terms,
                         Keep (replace_cex base
                           (Refute_Core.Potential
                             (encoding_reasons @ [reason]))
-                          bindings evals NONE model))
+                          bindings evals NONE (#scope base) model))
                  end
              | Refute_Cert_Model.DiscardedByWholeFormulaEval =>
                  (* Kernel evaluation has established that this assignment
@@ -2510,6 +2553,33 @@ fun certify {executable, original, eval_terms,
                   else ();
                   Drop))
           end
+  in
+    {base = base, replay = replay, refuted = refuted}
   end
+
+fun finish_certification {deadline, replay_deadline} postprocessors displayed
+      ({base, replay, refuted} : prepared_certification) deliver =
+  let
+    val fallback = Keep (display_uncertified displayed base)
+    fun recover limit error =
+      if Time.< (Time.now (), limit) then Exn.reraise error
+      else if !refuted then Drop
+      else fallback
+  in
+    ParList.uninterruptible_defer (fn restore => fn () =>
+      deliver
+        ((case restore replay () of
+              Drop => Drop
+            | Keep cex =>
+                case #cert cex of
+                    NONE => Keep (display_uncertified displayed cex)
+                  | SOME _ => restore (fn () => Keep
+                      (display_counterexample postprocessors displayed cex))
+                      ())
+         handle error as Timeout.TIMEOUT _ => recover replay_deadline error
+              | error as Interrupt => recover deadline error)) ()
+  end
+
+fun certify request = #replay (prepare_certification request) ()
 
 end
