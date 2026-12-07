@@ -241,6 +241,15 @@ struct
     {key : key, clauses : clause list, properties : term list,
      fixed : term list}
 
+  (* For the structural branch: a component member's assignment, and a call
+     between members with what it passes in each column of its callee. *)
+  type member =
+    {params : term list, columns : int list,
+     fixed_param : int -> term option, clauses : clause list,
+     fixed : term list}
+  type passed = {column : int, proper : int list, chained : int list}
+  type call = {caller : int, callee : int, passed : passed list}
+
   fun components successors count =
     let
       val indices = List.tabulate (count, I)
@@ -521,20 +530,20 @@ struct
               | NONE => inner
           else inner
         end
-      (* Branch 2: a chosen datatype column per member, each member call
-         applied through its callee's column and passing there the
-         caller's column (flat) or a proper part of it (strict), the flat
-         calls acyclic. *)
+      (* Branch 2: a nonempty chosen set of datatype columns per member.
+         Each member call is applied through its callee's chosen columns
+         and passes in each a chain of selectors of one of the caller's
+         chosen parameters: strict when every chain is proper, flat
+         otherwise, the flat calls acyclic. *)
       fun descends members =
         let
-          fun assignment index =
+          fun assignment index : member =
             case Vector.sub (nodes, index) of
                 {key = Item _, clauses = clauses as {head, proper, ...} :: _,
                  properties = [], fixed, ...} =>
                   let
                     val arity = length proper
                     val tys = #1 (strip_fun (type_of head))
-                    val params = parameters head arity
                     fun fixed_param column =
                       case map (fn {source, ...} : clause =>
                                let val arguments = #4 (split_clause source)
@@ -549,77 +558,148 @@ struct
                         | [] => NONE
                       handle Unusable => NONE
                   in
-                    SOME {index = index, params = params,
-                          columns = List.filter (fn column =>
-                            MFH.is_datatype_type (List.nth (tys, column)))
-                            (List.tabulate (arity, I)),
-                          fixed_param = fixed_param,
-                          clause_calls = map (fn clause as {condition, right,
-                                                            ...} : clause =>
-                            (clause, member_calls members condition @
-                                     member_calls members right)) clauses,
-                          fixed_calls = List.concat
-                            (map (member_calls members) fixed)}
+                    {params = parameters head arity,
+                     columns = List.filter (fn column =>
+                       MFH.is_datatype_type (List.nth (tys, column)))
+                       (List.tabulate (arity, I)),
+                     fixed_param = fixed_param, clauses = clauses,
+                     fixed = fixed}
                   end
-              | _ => NONE
-          val assigned = List.mapPartial assignment members
-          fun column_of choice index =
-            #2 (valOf (List.find (fn (member, _) => member = index) choice))
-          fun flat_edges choice =
-            List.concat (map (fn {index, params, fixed_param, clause_calls,
-                                  fixed_calls, ...} =>
-              let
-                val own = column_of choice index
-                fun passed (callee, arguments) =
-                  let val column = column_of choice callee
+              | _ => raise Unusable
+          val assigned = map assignment members
+          fun columns_of member = #columns (List.nth (assigned, member))
+          (* A member call, by caller and callee position, with what it
+             passes in each callee column it reaches: the caller's columns
+             it passes a chain of selectors of, and of those the columns it
+             passes a proper chain of. *)
+          fun call caller (chain_of, proper_of) (callee, arguments) : call =
+            let val callee = Lib.index (fn member => member = callee) members
+            in
+              {caller = caller, callee = callee,
+               passed = List.mapPartial (fn column =>
+                 if column < length arguments then
+                   let
+                     val argument = List.nth (arguments, column)
+                     val proper =
+                       List.filter (proper_of argument) (columns_of caller)
+                   in
+                     SOME {column = column, proper = proper,
+                           chained = proper @ List.filter (chain_of argument)
+                                       (columns_of caller)}
+                   end
+                 else NONE) (columns_of callee)}
+            end
+          fun calls_of (caller, {params, fixed_param, clauses, fixed, ...}
+                                : member) =
+            List.concat (map (fn {condition, right, proper, ...} : clause =>
+              map (call caller
+                     (fn argument => fn p =>
+                        aconv argument (List.nth (params, p)),
+                      fn argument => fn p =>
+                        mem argument (List.nth (proper, p))))
+                (member_calls members condition @ member_calls members right))
+              clauses) @
+            (* A fixed term has no clause patterns: its calls are flat. *)
+            map (call caller
+                   (fn argument => fn p =>
+                      case fixed_param p of
+                          SOME param => aconv argument param
+                        | NONE => false,
+                    fn _ => fn _ => false))
+              (List.concat (map (member_calls members) fixed))
+          val calls = List.concat (map calls_of (Lib.enumerate 0 assigned))
+          fun reaches choice ({caller, passed, ...} : call) column
+                (select : passed -> int list) =
+            case List.find (fn ({column = c, ...} : passed) => c = column)
+                   passed of
+                SOME entry => List.exists (fn p => Lib.mem p (select entry))
+                                (Vector.sub (choice, caller))
+              | NONE => false
+          fun proper_columns choice (call as {callee, ...} : call) =
+            List.filter (fn column => reaches choice call column #proper)
+              (Vector.sub (choice, callee))
+          fun is_flat choice (call as {callee, ...} : call) =
+            length (proper_columns choice call) <>
+            length (Vector.sub (choice, callee))
+          (* The greatest choice below [choice] whose every call passes a
+             chain in each of its callee's columns. *)
+          fun classify choice =
+            let
+              val kept = Vector.mapi (fn (member, columns) =>
+                List.filter (fn column =>
+                  List.all (fn call as {callee, ...} : call =>
+                    callee <> member orelse
+                    reaches choice call column #chained) calls) columns)
+                choice
+              fun size columns =
+                Vector.foldl (fn (these, total) => total + length these) 0
+                  columns
+            in
+              if size kept = size choice then choice else classify kept
+            end
+          (* The edges of one simple cycle of flat calls. *)
+          fun flat_cycle choice =
+            let
+              val edges =
+                map (fn {caller, callee, ...} : call => (caller, callee))
+                (List.filter (is_flat choice) calls)
+              fun successors member =
+                List.mapPartial (fn (from, to) =>
+                  if from = member then SOME to else NONE) edges
+              fun walk component path member =
+                if Lib.mem member path then
+                  let
+                    val cycle = rev (List.take (path,
+                      Lib.index (fn other => other = member) path + 1))
                   in
-                    if column < length arguments
-                    then List.nth (arguments, column) else raise Unusable
+                    ListPair.zip (cycle, tl cycle @ [member])
                   end
-                fun from_clause ({proper, ...} : clause, calls) =
-                  List.mapPartial (fn call =>
-                    let val argument = passed call
-                    in
-                      if aconv argument (List.nth (params, own))
-                      then SOME (index, #1 call)
-                      else if mem argument (List.nth (proper, own)) then NONE
-                      else raise Unusable
-                    end) calls
-                fun from_fixed call =
-                  case fixed_param own of
-                      SOME param =>
-                        if aconv (passed call) param then (index, #1 call)
-                        else raise Unusable
-                    | NONE => raise Unusable
-              in
-                List.concat (map from_clause clause_calls) @
-                map from_fixed fixed_calls
-              end) assigned)
-          fun acyclic edges =
-            List.all (fn [only] =>
-                         not (List.exists (fn edge => edge = (only, only))
-                                edges)
-                       | _ => false)
-              (components (fn index =>
-                 List.mapPartial (fn (from, to) =>
-                   if from = index then SOME to else NONE) edges)
-                 (Vector.length nodes))
-          fun choices [] = [[]]
-            | choices ({index, columns, ...} :: rest) =
-                List.concat (map (fn tail =>
-                  map (fn column => (index, column) :: tail) columns)
-                  (choices rest))
-          val count = List.foldl (fn ({columns, ...}, product) =>
-            if product > max_column_choices then product
-            else product * length columns) 1 assigned
+                else
+                  walk component (member :: path)
+                    (valOf (List.find (fn next => Lib.mem next component)
+                              (successors member)))
+            in
+              case List.find (op =) edges of
+                  SOME edge => SOME [edge]
+                | NONE =>
+                    case List.find (fn component => length component > 1)
+                           (components successors (length members)) of
+                        SOME (component as first :: _) =>
+                          SOME (walk component [] first)
+                      | _ => NONE
+            end
+          (* A choice without a flat cycle must make every flat call of
+             some edge of the cycle strict, which keeps only the columns
+             where each passes a proper chain. *)
+          val runs = ref 0
+          fun search choice =
+            (runs := !runs + 1;
+             !runs <= max_column_choices andalso
+             let val choice = classify choice
+             in
+               not (Vector.exists null choice) andalso
+               case flat_cycle choice of
+                   NONE => true
+                 | SOME cycle =>
+                     List.exists (fn (from, to) =>
+                       let
+                         val kept = List.foldl (fn (call, kept) =>
+                           List.filter (fn column =>
+                             Lib.mem column (proper_columns choice call)) kept)
+                           (Vector.sub (choice, to))
+                           (List.filter (fn call as {caller, callee, ...}
+                                                : call =>
+                              caller = from andalso callee = to andalso
+                              is_flat choice call) calls)
+                       in
+                         not (null kept) andalso
+                         search (Vector.update (choice, to, kept))
+                       end) cycle
+             end)
         in
-          length assigned = length members andalso
-          List.all (not o null o #columns) assigned andalso
-          count <= max_column_choices andalso
-          List.exists (fn choice =>
-            acyclic (flat_edges choice) handle Unusable => false)
-            (choices assigned)
+          search (Vector.fromList (map #columns assigned))
         end
+        handle Unusable => false
       fun fixpoint member_nodes =
         List.all (fn {key = Predicate _, ...} => true | _ => false)
           member_nodes

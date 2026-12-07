@@ -5290,6 +5290,15 @@ local
     `(zz_as_fv (ZZVar n) = {n}) /\
      (zz_as_fv (ZZApp a b) = zz_as_fv a UNION zz_as_fv b) /\
      (zz_as_fv (ZZLam n t) = zz_as_fv t DELETE n)`
+  val _ = TotalDefn.Define `zz_mc_f (t : zz_as_term) = 0n`
+  val _ = TotalDefn.Define `zz_mc_g (x : zz_as_term) (y : zz_as_term) = 0n`
+  val _ = TotalDefn.Define `zz_mc_e (t : zz_as_term) (e : num list) = 0n`
+  val zsw_def = TotalDefn.Define `zz_mc_sw (x : num list) (y : num list) = 0n`
+  val zsl_mc_def =
+    TotalDefn.Define `zz_mc_sl (x : num list) (y : num list) = 0n`
+  val znd_def = TotalDefn.Define `zz_mc_nd (x : num list) (l : num list) = 0n`
+  val zp_def = TotalDefn.Define `zz_mc_p (x : num list) (y : num list) = 0n`
+  val zq_def = TotalDefn.Define `zz_mc_q (x : num list) (y : num list) = 0n`
   val _ = TotalDefn.Define
     `(zz_as_even 0 = T) /\ (zz_as_even (SUC n) = zz_as_odd n) /\
      (zz_as_odd 0 = F) /\ (zz_as_odd (SUC n) = zz_as_even n)`
@@ -5363,8 +5372,27 @@ local
                    run ()))
         ()
     end
-  val unreplayed = mf |> upd_timeout 20.0 |> upd_certify false
+  val replayed = mf |> upd_timeout 20.0
+  val unreplayed = replayed |> upd_certify false
   fun refuted simps goal = under simps (fn () => refute unreplayed goal)
+  (* Whether clause sets, read directly so that nothing is specialized or
+     dropped, have evidence that their recursion is well-founded. *)
+  fun has_evidence groups =
+    let
+      val context = Refute_ModelFinder_HOL.make_context (#mf mf) []
+      fun group clauses =
+        let
+          val arity = Refute_ModelFinder_Assign.clause_arity (hd clauses)
+          val head = #1 (strip_comb (lhs (#2 (strip_imp_only
+                       (#2 (strip_forall (hd clauses)))))))
+        in
+          (head, map (valOf o Refute_ModelFinder_Assign.clause_of
+                                 context (K false) arity) clauses)
+        end
+    in
+      null (Refute_ModelFinder_Assign.recursion_evidence context
+        {assigned = map group groups, specifications = [], copies = []})
+    end
   (* A model that leans on clauses without evidence says so. *)
   val no_evidence = cex_where (fn (c : counterexample) =>
     case #certainty c of
@@ -5468,19 +5496,7 @@ in
   val _ = mf_test "a binder that shadows a clause variable is not that variable"
     (fn () =>
       let
-        val context = Refute_ModelFinder_HOL.make_context (#mf mf) []
-        fun evidence clauses =
-          let
-            val arity = Refute_ModelFinder_Assign.clause_arity (hd clauses)
-            val head = #1 (strip_comb (lhs (#2 (strip_imp_only
-                         (#2 (strip_forall (hd clauses)))))))
-          in
-            null (Refute_ModelFinder_Assign.recursion_evidence context
-              {assigned =
-                 [(head, map (valOf o Refute_ModelFinder_Assign.clause_of
-                                        context (K false) arity) clauses)],
-               specifications = [], copies = []})
-          end
+        fun evidence clauses = has_evidence [clauses]
       in
         List.all (fn (definition, shadowed, renamed) =>
             evidence (map concl (CONJUNCTS definition)) andalso
@@ -5508,19 +5524,70 @@ in
          (* [zz_as_pa]'s clause compares a function with [I], which no finite
             scope decides. *)
          (``zz_as_pa [5n] 1 = 1``, liberal)])
-  (* Each [UNION] copy of [zz_as_fv] calls it at two of its parameters, so
-     no one column is passed on. *)
-  val _ = mf_test "a copy calling its original at two parameters has no evidence"
+  (* Each [UNION] copy of [zz_as_fv] calls it at two of its parameters. *)
+  val _ = mf_test "a copy calling its original at two parameters has evidence"
+    (fn () =>
+      List.all (fn config =>
+          let
+            val outcome =
+              refute config ``zz_as_fv (ZZApp (ZZVar 1) (ZZVar 2)) = {1}``
+            val truth =
+              refute config ``zz_as_fv (ZZApp (ZZVar 1) (ZZVar 2)) = {1; 2}``
+          in
+            cex_where is_genuine outcome andalso
+            not (no_evidence outcome) andalso
+            never_genuine truth andalso solver_ran truth
+          end)
+        [unreplayed, replayed])
+  (* [zz_mc_e] passes its list unchanged, a flat self-loop that only
+     dropping that column cuts, and [zz_mc_nd]'s first column is passed
+     unchanged and never descends. *)
+  val _ = mf_test
+    "clauses on several parameters have evidence only where they descend"
     (fn () =>
       let
-        val outcome =
-          refuted [] ``zz_as_fv (ZZApp (ZZVar 1) (ZZVar 2)) = {1}``
-        val truth =
-          refuted [] ``zz_as_fv (ZZApp (ZZVar 1) (ZZVar 2)) = {1; 2}``
+        val f = [``!n. zz_mc_f (ZZVar n) = n``,
+                 ``!a b. zz_mc_f (ZZApp a b) = zz_mc_g a b``,
+                 ``!n t. zz_mc_f (ZZLam n t) = zz_mc_f t``]
       in
-        solver_ran outcome andalso no_evidence outcome andalso
-        never_genuine truth andalso solver_ran truth
+        has_evidence [f, [``!x y. zz_mc_g x y = zz_mc_f x + zz_mc_f y``]]
+        andalso
+        not (has_evidence [f, [``!x y. zz_mc_g x y =
+                                     zz_mc_f x + zz_mc_f (ZZApp x y)``]])
+        andalso
+        has_evidence [[``!n e. zz_mc_e (ZZVar n) e = n``,
+                       ``!a b e. zz_mc_e (ZZApp a b) e =
+                                 zz_mc_e a e + zz_mc_e b e``,
+                       ``!n t e. zz_mc_e (ZZLam n t) e = zz_mc_e t e``]]
+        andalso
+        not (has_evidence [[``!x. zz_mc_nd x [] = zz_mc_nd x []``,
+                            ``!x h t. zz_mc_nd x (h :: t) = zz_mc_nd x t``]])
       end)
+  (* Clause sets with more than one solution, each of whose true goals a
+     wrong solution refutes. *)
+  val _ = mf_test
+    "recursion on several parameters that does not descend is no evidence"
+    (fn () =>
+      List.all (fn (simps, goal) =>
+          let
+            val outcome = refuted simps goal
+            val replay = under simps (fn () => refute replayed goal)
+          in
+            never_genuine outcome andalso solver_ran outcome andalso
+            no_evidence outcome andalso
+            never_genuine replay andalso solver_ran replay
+          end)
+        [([prove (``!x y. zz_mc_sw x y = zz_mc_sw y x``, simp [zsw_def])],
+          ``zz_mc_sw [1] [2] = 0``),
+         ([prove (``(!y. zz_mc_sl [] y = zz_mc_sl y []) /\
+                    !h t y. zz_mc_sl (h :: t) y = zz_mc_sl y t``,
+                  simp [zsl_mc_def])], ``zz_mc_sl [] [] = 0``),
+         ([prove (``(!x. zz_mc_nd x [] = zz_mc_nd x [0]) /\
+                    !x h t. zz_mc_nd x (h :: t) = zz_mc_nd x t``,
+                  simp [znd_def])], ``zz_mc_nd [1] [] = 0``),
+         ([prove (``!x y. zz_mc_p x y = zz_mc_q y x``, simp [zp_def, zq_def]),
+           prove (``!x y. zz_mc_q x y = zz_mc_p y x``, simp [zp_def, zq_def])],
+          ``zz_mc_p [] [] = 0``)])
   val _ = mf_test "cycles that do not descend leave true goals short of Genuine"
     (fn () =>
       let

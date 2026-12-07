@@ -96,22 +96,28 @@ Verdicts and trust
   and a QuasiGenuine one is reported without spending either budget.
   3948a7bed, 2db19131b and 92c24de7e required a certificate and were
   reverted.
-* Definitions as assignments: the model finder sends each defined
-  constant as one assignment, `c x̄` equal to the right side of the first
-  clause whose condition holds, else unknown, so an argument no clause
-  covers reads unknown.  A recursive definition fixes its constant only
-  with evidence that its recursion is well-founded, per component of the
-  call graph after specialization: no self-call; structural descent,
-  where each member, original or copy, has one parameter of an inductive
-  datatype and every member call passes in the callee's parameter either
-  the caller's own (flat, and the flat calls form no cycle) or a proper
-  part of it reached through datatype constructors in the clause's
-  patterns (strict); clauses that follow a registered induction theorem
-  (`DefnBase.lookup_indn`) call by call, unless the theorem has free
-  variables (a schematic definition), is not proved by the kernel alone,
-  or does not conclude each predicate at all its arguments; or a
-  component of inductive predicates only, which are sent as fixpoints.
-  At most 256 choices of parameters are tried per component.
+* Definitions as assignments: the model finder sends each defined constant
+  as one assignment, `c x̄` equal to the right side of the first clause
+  whose condition holds, else unknown, so an argument no clause covers
+  reads unknown.  A recursive definition fixes its constant only with
+  evidence that its recursion is well-founded, per component of the call
+  graph after specialization: no self-call; structural descent, where each
+  member, original or copy, has a nonempty chosen set of parameters of
+  inductive datatypes and every member call, in a clause or a copy's fixed
+  terms, is applied through the callee's last chosen parameter and passes
+  in each of them one of the caller's chosen parameters or a part of it
+  reached through datatype constructors in the clause's patterns, the call
+  strict when every one is a proper part and flat otherwise (a call in a
+  fixed term is flat), with the flat calls forming no cycle; clauses that
+  follow a registered induction theorem (`DefnBase.lookup_indn`) call by
+  call, unless the theorem has free variables (a schematic definition), is
+  not proved by the kernel alone, or does not conclude each predicate at
+  all its arguments; or a component of inductive predicates only, which
+  are sent as fixpoints.  Structural descent is evidence because the
+  largest constructor depth among a member's chosen arguments drops on a
+  strict call and doesn't grow on a flat one.  The chosen sets are
+  searched from the largest one whose every call passes such parts,
+  cutting one flat cycle at a time, with at most 256 tries per component.
   The trust base: an inductive datatype is a TypeBase datatype with no
   registered class (codatatype, quotient, typedef), and a type registered
   by hand as a datatype whose constructors are not free and inductive is
