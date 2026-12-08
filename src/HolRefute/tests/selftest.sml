@@ -7182,8 +7182,9 @@ val _ = mf_test "gcd and lcm read their HOL values"
       ``3 < lcm 2 3 /\ 3 < lcm 3 2 /\ lcm 3 3 = 3`` andalso
     List.all (genuine o refute mf_num3) [``gcd 2 2 = 1``, ``lcm 1 2 = 1``])
 
-(* [norm_frac] and [Frac] are HOL's values on the integer atoms, and a
-   [rat] literal reads them at carriers that hold its numbers. *)
+(* [norm_frac] and [Frac] are HOL's values on the integer atoms, at a
+   carrier that holds the numbers named.  The [rat_cons] rows are
+   separate coverage: they do not reach the two tables. *)
 val _ = mf_test "the fraction tables read HOL's normal forms"
   (fn () =>
     let
