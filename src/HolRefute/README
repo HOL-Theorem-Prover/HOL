@@ -180,7 +180,7 @@ Verdicts and trust
   without evidence (any cycle through a `wf_wfrec'` copy among them)
   leaves its constants underdetermined: its models are Potential, which
   kernel replay may still promote.
-* Why a sound problem's Genuine model is a real counterexample: two
+* When a sound problem's Genuine model is a real counterexample: two
   conditions on the translation.  (1) Every definite value the
   three-valued translation gives a term in a model, a truth value or an
   atom, holds in every total extension of the model in which each free
@@ -190,7 +190,7 @@ Verdicts and trust
   type, and a definite value read at an atom holds for each of them.  A
   formula read at positive polarity commits only to true, at negative
   polarity only to false; an optional term is unknown where its relation
-  is empty.  Case by case:
+  is empty.  The cases argued so far:
   - Connectives and quantifiers.  `~` swaps the polarity, and `/\`, `\/`
     and `==>` are Kleene's: a definite result follows from definite
     operands.  `!` and `?` over a complete type range over the atoms,
@@ -266,13 +266,15 @@ Verdicts and trust
     `TC`.  `EQC R` is `RC (TC (SC R))` by its definition, and `WF` is sent
     as `wf'`, which reads `TC` and `FINITE`.
   - Types with no constructors.  A typedef is harvested whether
-    registered or not, so its predicate bounds its atoms.  A user axiom
-    in the ancestry caps every model below Genuine, so a declared type
-    an axiom constrains never yields one.  `ind` is the one core type
-    with an axiom, and is read as infinite: no finite size, never
-    complete.  Any other declared type takes the scope's size: with no
-    definition and no axiom its size is open, so a model at that size
-    is a model of the theory.
+    registered or not, so its predicate bounds its atoms.  `ind` is the
+    one core type with an axiom, and is read as infinite: no finite
+    size, never complete.  Any other declared type takes the scope's
+    size.  A polymorphic user axiom in the ancestry caps every model
+    below Genuine, and so does a monomorphic one unless `user_axioms`
+    is true, which sends them all.  A sent axiom is asserted like the
+    negated goal, so it is definitely true and by (1) holds in every
+    total extension.  So with no axiom left out, a model at that size is
+    a model of the theory.
   - Free variables.  A free variable or nullary skolem has no real
     meaning: its values outside the atoms are the counterexample's
     choice, false.  So over a concrete type four reads of one are exact
@@ -322,6 +324,13 @@ Verdicts and trust
     (1) is argued for the formulas they guard: `definite p` and
     `sound_definite p` are true only where `p` is definitely true,
     `is_unknown t` where `t` is unknown.  A goal naming one is refused.
+  The other cases of the term translation are not yet argued: a Boolean
+  read as a value (`Triad`) and an optional Boolean cast to a polarity
+  (`Cast`), the signed order (`SignedLess`), `gcd` and `lcm`, the
+  rational ersatz (`Fracs`, `NormFrac`), the representations chosen for
+  terms and the conversions between them in the Kodkod translation,
+  shared subterms (`share_nut`), and the preprocessing the translation
+  reads (unfolding, specialization, boxing, the ersatz rows).
   (2) Some total extension gives every constant and type its real
   meaning: each atom denotes a distinct real value of its type, and
   each sent constant's definite values are its real ones, or for a
@@ -587,7 +596,10 @@ binding one is refused.
   of a finite map, the one that is `NONE` at every other key.  A key
   atom that is not one key may stand for infinitely many, and a row at
   it would then give the map an infinite domain, so a scope with such a
-  finite map type has no sound problem.
+  finite map type has no sound problem.  The abstraction, `abs_fmap'`,
+  is the real one only at a function of finite support: a goal or fact
+  naming it is refused, so it is applied only by refuteTheory's own
+  finite-map operations, each at such a function.
 - Quotients are datatypes over normal forms.  Each atom's representation
   is its own normal form, and the relation between two representations
   with known normal forms forces those to be equal.  So two atoms'

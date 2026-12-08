@@ -388,9 +388,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* A fact the problem uses that names a [marker] says nothing the finder
      can read by its HOL meaning: the problem is declined.  An entry the
-     finder keyed by a reserved variable of its own is exempt. *)
-  fun use_fact term =
-    case Refute_ModelFinder_Names.marker term of
+     finder keyed by a reserved variable of its own is exempt, and one
+     keyed by a refuteTheory constant may name [abs_fmap']. *)
+  fun refuse_marked term marked =
+    case marked of
         NONE => ()
       | SOME found =>
           let val text = Parse.term_to_string term
@@ -402,11 +403,14 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                 else String.substring (text, 0, 160) ^ "..."))
           end
 
+  fun use_fact term =
+    refuse_marked term (Refute_ModelFinder_Names.marker term)
+
   fun use_entry key term =
     if Term.is_var key andalso
        Refute_ModelFinder_Names.is_reserved_name (#1 (Term.dest_var key))
     then ()
-    else use_fact term
+    else refuse_marked term (Refute_ModelFinder_Names.fact_marker key term)
 
   fun use_theorem theorem = use_fact (Thm.concl theorem)
 

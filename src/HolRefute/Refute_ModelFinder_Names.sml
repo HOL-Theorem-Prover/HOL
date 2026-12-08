@@ -399,19 +399,33 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
 
   (* A subterm the model finder reads relative to its scope, not by its
      HOL meaning: a reserved variable, free or bound, or one of the
-     markers [is_unknown], [definite], [sound_definite] and [assign]. *)
-  fun marker term =
+     markers [is_unknown], [definite], [sound_definite], [assign] and the
+     like.  [abs_fmap'] is the finite-map typedef's abstraction, whose
+     atoms have no membership condition: it is read as the real one only
+     at functions of finite support. *)
+  fun marker_among names term =
     case reserved_variables term of
         variable :: _ => SOME variable
       | [] => Lib.total (HolKernel.find_term (fn candidate =>
                 Term.is_const candidate andalso
                 let val {Thy, Name, ...} = Term.dest_thy_const candidate
-                in
-                  Thy = "refute" andalso
-                  Lib.mem Name
-                    ["is_unknown", "definite", "sound_definite", "assign",
-                     "assign_compat", "assign_within", "safe_The"]
-                end)) term
+                in Thy = refute_theory andalso Lib.mem Name names end)) term
+
+  val fmap_abs_name = "abs_fmap'"
+
+  val own_markers =
+    ["is_unknown", "definite", "sound_definite", "assign",
+     "assign_compat", "assign_within", "safe_The"]
+
+  val marker = marker_among (fmap_abs_name :: own_markers)
+
+  (* refuteTheory defines its finite-map operations through [abs_fmap'],
+     each at a function of finite support. *)
+  fun fact_marker key term =
+    if Term.is_const key andalso
+       #Thy (Term.dest_thy_const key) = refute_theory
+    then marker_among own_markers term
+    else marker term
 
   fun marker_name term =
     if Term.is_var term then variable_name term

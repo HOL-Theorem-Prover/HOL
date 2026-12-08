@@ -6241,7 +6241,10 @@ in
       List.all (genuine o refute unreplayed)
         [``!f : num |-> bool. FLOOKUP f 0 = NONE``,
          ``!f : num |-> bool. FDOM f = {}``,
-         ``!f : (bool -> bool) |-> bool. FLOOKUP f (\b. b) = NONE``] andalso
+         ``!f : (bool -> bool) |-> bool. FLOOKUP f (\b. b) = NONE``,
+         ``FEMPTY |+ (0n, T) = FEMPTY``] andalso
+      never_genuine (refute unreplayed
+        ``FLOOKUP (FEMPTY |+ (0n, T)) 0 = SOME T``) andalso
       List.all (fn goal =>
           let val outcome = refute unreplayed goal
           in never_genuine outcome andalso liberal outcome end)
@@ -6531,7 +6534,9 @@ val _ = mf_test "a goal binding an atom variable is refused" (fn () =>
 
 (* [is_unknown] and [definite] are read relative to the scope, not by
    their HOL meaning: a goal naming one is refused, and a definition
-   through one is a refused fact. *)
+   through one is a refused fact.  So is the finite-map abstraction,
+   real only at a function of finite support: the true
+   [abs_fmap' (\n. SOME T) = abs_fmap' (\n. SOME F)] is never Genuine. *)
 local
   val _ = new_definition ("zz_mk_u_def",
     ``zz_mk_u (x : num) = refute$is_unknown (x + 1 - 1)``)
@@ -6541,16 +6546,23 @@ local
     ``zz_mk_d (x : num) = refute$definite (x < x + 1)``)
   val _ = new_definition ("zz_mk_d2_def",
     ``zz_mk_d2 (x : num) = refute$definite T``)
+  val _ = new_definition ("zz_mk_f_def",
+    ``zz_mk_f (x : num) = refute$abs_fmap' (\n : num. SOME (x = x))``)
+  val _ = new_definition ("zz_mk_f2_def",
+    ``zz_mk_f2 (x : num) = refute$abs_fmap' (\n : num. SOME (x <> x))``)
 in
   val _ = mf_test "a scope-relative marker is no HOL fact" (fn () =>
     List.all (unknown_with "scope-relative marker in user goal" o
               refute mf_short)
       [``refute$is_unknown (0 : num) = refute$is_unknown (SUC 0 - 1)``,
        ``refute$definite T = refute$definite (!n : num. n < n + 1)``,
-       ``refute$safe_The (\b : bool. b) = refute$safe_The (\b. b /\ T)``]
+       ``refute$safe_The (\b : bool. b) = refute$safe_The (\b. b /\ T)``,
+       ``refute$abs_fmap' (\n : num. SOME T) =
+         refute$abs_fmap' (\n. SOME F)``]
     andalso
     List.all (unknown_with "refused fact (marker" o refute mf_short)
-      [``!x. zz_mk_u x = zz_mk_u2 x``, ``!x. zz_mk_d x = zz_mk_d2 x``])
+      [``!x. zz_mk_u x = zz_mk_u2 x``, ``!x. zz_mk_d x = zz_mk_d2 x``,
+       ``!x. zz_mk_f x = zz_mk_f2 x``])
 end
 
 (* A theorem the finder did not build is user input, as a goal is: one
