@@ -154,13 +154,16 @@ Verdicts and trust
   the same; a variable of x̄ or of the clause binds to the other side's
   term, if that term doesn't contain it; free constructors are compared
   argument by argument when equal and clash when not; closed terms the
-  kernel proves unequal clash; anything else is no evidence.  A clash asks
-  nothing of the clause.  Otherwise, with σ the bindings, every member
-  call in the clause under σ has its predicate's arity and is under a
-  guard that σ makes `~(t = t)`, or is an instance, for that hypothesis's
-  own ȳ only, of a hypothesis of the step under σ whose guards and
-  argument mention no member and whose guards are conditions of the
-  clause or branch guards enclosing the call.
+  kernel proves unequal clash.  A clash at any position asks nothing of
+  the clause: different constructors and closed terms stay so under
+  every further binding, so no instance of the clause defines a point of
+  the step.  Without a clash, any other pair, or a binding that fails
+  the occurs check, is no evidence.  Otherwise, with σ the bindings,
+  every member call in the clause under σ has its predicate's arity and
+  is under a guard that σ makes `~(t = t)`, or is an instance, for that
+  hypothesis's own ȳ only, of a hypothesis of the step under σ whose
+  guards and argument mention no member and whose guards are conditions
+  of the clause or branch guards enclosing the call.
   The trust base: an inductive datatype is a TypeBase datatype with no
   registered class (codatatype, quotient, typedef), and a type registered
   by hand as a datatype whose constructors are not free and inductive is
@@ -559,9 +562,12 @@ binding one is refused.
   so a scope treats it as complete only when its atoms are every value
   of the representation type, and then membership makes `P` hold
   everywhere.  Finite maps are a typedef over `'a -> 'b option` with
-  `FLOOKUP` as `rep` and no membership condition: every function on the
-  represented keys is the restriction of a finite map, the one that is
-  `NONE` at every other key.
+  `FLOOKUP` as `rep` and no membership condition: where the key type is
+  concrete, every function on the represented keys is the restriction
+  of a finite map, the one that is `NONE` at every other key.  Where a
+  key atom stands for many keys, a row at it would give the map an
+  infinite domain, so a scope with such a finite map type has no sound
+  problem.
 - Quotients are datatypes over normal forms.  Each atom's representation
   is its own normal form, and the relation between two representations
   with known normal forms forces those to be equal.  So two atoms'

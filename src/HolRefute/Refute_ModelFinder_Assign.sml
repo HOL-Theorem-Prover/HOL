@@ -332,9 +332,10 @@ struct
     in is_eq equation andalso aconv (lhs equation) (rhs equation) end
 
   (* Two argument lists compared position by position, each side read
-     under the bindings so far: NONE on a clash anywhere, else the
-     bindings; a pair that neither binds, matches nor clashes raises
-     [Unusable]. *)
+     under the bindings so far: NONE on a clash at any position, which
+     further bindings cannot undo; else the bindings, unless a pair
+     neither binds, matches nor clashes or a binding fails the occurs
+     check, which raises [Unusable]. *)
   fun unify bindable pairs =
     let
       fun bindable_var term = is_var term andalso mem term bindable

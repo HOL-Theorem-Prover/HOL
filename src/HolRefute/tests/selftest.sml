@@ -5451,6 +5451,26 @@ local
   val zg5_def = TotalDefn.Define
     `zz_as_g5 (5 : num) = 1n /\ zz_as_g5 7 = 2 /\
      zz_as_g5 n = if n = 0 then 0 else zz_as_g5 (n - 1)`
+  val zor_def = TotalDefn.Define `zz_as_or (n : num) (l : num list) = 0n`
+  val _ = registered "zz_as_or"
+    (prove (``!P : num -> num list -> bool.
+                  (!n. P n []) /\ (!h t. P 0 (h::t)) /\
+                  (!n h t. P (SUC (SUC n)) (REVERSE t) ==>
+                           P (SUC n) (h::t)) ==>
+                  !v l. P v l``,
+            gen_tac >> strip_tac >>
+            `!k v l. LENGTH l = k ==> P v l` suffices_by metis_tac [] >>
+            completeInduct_on `k` >> rpt strip_tac >> Cases_on `l` >>
+            Cases_on `v` >> gvs [] >> qpat_x_assum `!n h t. _ ==> _` irule >>
+            qpat_x_assum `!m. m < _ ==> _` (qspec_then `LENGTH t` mp_tac) >>
+            simp []))
+  (* Clauses of [zz_as_or] whose first argument [3] stays undecided
+     against the third step's [SUC n], and whose second clashes with it
+     or not. *)
+  fun order_clauses row =
+    [mk_eq (list_mk_comb (``zz_as_or``, [``3n``, row]), ``0n``),
+     ``!n h t. zz_as_or (SUC n) (h::t) =
+               zz_as_or (SUC (SUC n)) (REVERSE t)``]
   (* Each has a registered induction theorem whose steps a clause would
      follow one at a time: a redundant step; a member in a step's
      pattern; an inner binder named like the predicate; a hypothesis's
@@ -5573,6 +5593,10 @@ in
       has_evidence [map concl (CONJUNCTS listTheory.ZIP_def)] andalso
       has_evidence [map concl (CONJUNCTS zg5_def)] andalso
       cex_where is_genuine (refuted [] ``zz_as_g5 9 = 3``))
+  val _ = mf_test "a clash at any position leaves a step nothing to ask"
+    (fn () =>
+      has_evidence [order_clauses ``[] : num list``] andalso
+      not (has_evidence [order_clauses ``[x : num]``]))
   (* The copy of [zz_as_capture] at its function argument must not take
      the call at another function inside that argument. *)
   val _ = mf_test "a copy capturing its constant's call is never Genuine"
@@ -6177,13 +6201,22 @@ in
          ``(s : (num # num) set) (0, 1) ==> (0, 1) IN s``] andalso
       List.all genuine
         (outcomes ``(s : (num # num) set) (0, 1) ==> s (1, 0)``))
-  (* A finite map's atom is a function on the represented keys, and any
-     such function is a finite map's restriction: no FINITE is read. *)
-  val _ = mf_test "a finite map over a partial key type is definite"
+  (* A finite map's atom is a function on the represented keys, and where
+     each key atom is one key any such function is a finite map's
+     restriction: no FINITE is read.  Where a key atom stands for many
+     keys, only the liberal problem has models, which replay alone may
+     promote. *)
+  val _ = mf_test "a finite map is definite where each key atom is one key"
     (fn () =>
       List.all (genuine o refute unreplayed)
         [``!f : num |-> bool. FLOOKUP f 0 = NONE``,
-         ``!f : num |-> bool. FDOM f = {}``])
+         ``!f : num |-> bool. FDOM f = {}``,
+         ``!f : (bool -> bool) |-> bool. FLOOKUP f (\b. b) = NONE``] andalso
+      List.all (fn goal =>
+          let val outcome = refute unreplayed goal
+          in never_genuine outcome andalso liberal outcome end)
+        [``!f : (num -> bool) |-> bool. FLOOKUP f (\n. T) = NONE``,
+         ``!f : (num -> bool) |-> bool. FDOM f = {}``])
 end
 
 (* A user clause set acts only if all its theorems' clauses are pattern

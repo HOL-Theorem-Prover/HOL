@@ -3147,6 +3147,13 @@ val expected_constructors = Util.by_context
     (Util.count_stage "expected constructors";
      MFH.binarized_and_boxed_data_type_constrs context binarize ty))
 
+(* A finite map's atom is a real finite map only where each key atom is
+   one key: a row at a key atom standing for many keys gives the map an
+   infinite domain.  Elsewhere the sound problem has no model. *)
+fun real_fmap_atoms scope ({typ, ...} : data_type_spec) =
+  not (finite_mapSyntax.is_fmap_ty typ) orelse
+  MFS.is_concrete_type scope true (#1 (finite_mapSyntax.dest_fmap_ty typ))
+
 (* The needed-value equations read FINITE, TC and O by the variant's
    completeness, so they are left to [unsound]; the rest is built once. *)
 fun declarative_axioms_for_data_types context binarize need_us need_values
@@ -3174,8 +3181,10 @@ fun declarative_axioms_for_data_types context binarize need_us need_values
         relation_table data_types @
       maps (other_axioms_for_data_type bits offsets kk need_values
         relation_table) data_types
+    val real_fmaps = List.all (real_fmap_atoms scope) data_types
   in
     fn unsound =>
+      (if unsound orelse real_fmaps then [] else [KK.False]) @
       acyclicity @
       maps (needed_value_axioms_for_data_type offsets scope unsound kk
         data_types) need_values @

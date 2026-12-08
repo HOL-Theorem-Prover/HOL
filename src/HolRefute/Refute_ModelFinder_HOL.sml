@@ -5240,10 +5240,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         (Type.-->(rty, ty))
       val rep = retype_fmap_constant "finite_map" "FLOOKUP"
         (Type.-->(ty, rty))
-      (* Every function on the represented keys is the restriction of a
-         finite map, the one that is NONE at every other key.  So the atoms
-         need no membership condition, and none reads FINITE over a key
-         type the scope represents in part. *)
+      (* Where each key atom is one key, every function on the represented
+         keys is the restriction of a finite map, the one that is NONE at
+         every other key.  So the atoms need no membership condition, and
+         none reads FINITE over a key type the scope represents in part;
+         a scope where a key atom stands for many keys has no sound
+         problem (Refute_ModelFinder_Kodkod). *)
       val pred = Term.mk_abs (Term.mk_var ("f", rty), boolSyntax.T)
     in
       {ty = ty, rty = rty, abs = abs, rep = rep, pred = pred,
