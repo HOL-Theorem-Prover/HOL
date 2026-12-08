@@ -7195,6 +7195,7 @@ val _ = mf_test "the fraction tables read HOL's normal forms"
         [``refute$norm_frac 2 4 = (1, 2)``,
          ``refute$norm_frac 1 (-2) = (-1, 2)``,
          ``~refute$Frac (2, 4) /\ ~((-1, -2) IN refute$Frac)``,
+         ``refute$Frac (1, 2) /\ refute$Frac (-3, 4)``,
          ``rat$rat_cons 1 2 = rat$rat_cons 2 4``,
          ``rat$rat_cons 1 (-2) = rat$rat_cons (-1) 2``] andalso
       List.all (genuine o refute config)
