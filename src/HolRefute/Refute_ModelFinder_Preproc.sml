@@ -1387,6 +1387,13 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       Listsort.sort Term.compare (List.foldl add [] variables)
     end
 
+  (* A copy's parameters: every schematic variable of its fixed arguments,
+     whatever its kind (a binder's stand-in, a specialized clause's value
+     variable).  The copy takes them as its leading arguments, so its value
+     depends on each.  A free variable of the goal is no parameter: it has
+     one value per problem. *)
+  val copy_parameters = schematic_vars_in
+
   fun schematize_foralls avoids axiom =
     let
       val (variables, body) = boolSyntax.strip_forall axiom
@@ -1448,7 +1455,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
      a call too short to place them raises. *)
   fun unspecialize ((original, fixed_indices, fixed_args), special) =
     let
-      val bounds = schematic_vars_in fixed_args
+      val bounds = copy_parameters fixed_args
       val arity = length (#1 (boolSyntax.strip_fun (Term.type_of original)))
       fun merge index fixed live =
         if index = arity orelse (null fixed andalso null live) then live
@@ -1709,7 +1716,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                     selected_bounds
                   val fixed_args_in_axiom = map
                     (replace_bound selected_bounds standins) fixed_args
-                  val axiom_bounds = schematic_vars_in fixed_args_in_axiom
+                  val axiom_bounds = copy_parameters fixed_args_in_axiom
                   fun actual_bound schematic =
                     case List.find (fn (standin, _) =>
                            Term.aconv schematic standin)
@@ -1799,8 +1806,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       find indices terms
     end
 
-  (* The second copy's captured binders, renamed apart from every
-     variable of the two copies, keeping their order as parameters. *)
+  (* The second copy's parameters, renamed apart from every variable of
+     the two copies, keeping their order. *)
   fun captured_apart first_terms second_terms =
     let
       val used = List.concat (map Term.all_vars (first_terms @ second_terms))
@@ -1808,22 +1815,20 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         List.exists (fn other =>
           variable_name candidate = variable_name other) used
       fun rename (variable, (serial, renaming)) =
-        if is_bound_standin variable then
-          let
-            fun choose serial =
-              let val candidate = MFN.mk_bound_var serial
-                (Term.type_of variable)
-              in
-                if collides candidate then choose (serial + 1)
-                else (serial, candidate)
-              end
-            val (serial, fresh) = choose serial
-          in
-            (serial + 1, renaming @ [{redex = variable, residue = fresh}])
-          end
-        else (serial, renaming)
+        let
+          fun choose serial =
+            let val candidate = MFN.mk_bound_var serial
+              (Term.type_of variable)
+            in
+              if collides candidate then choose (serial + 1)
+              else (serial, candidate)
+            end
+          val (serial, fresh) = choose serial
+        in
+          (serial + 1, renaming @ [{redex = variable, residue = fresh}])
+        end
       val (_, renaming) =
-        List.foldl rename (0, []) (schematic_vars_in second_terms)
+        List.foldl rename (0, []) (copy_parameters second_terms)
     in
       Term.subst renaming
     end
@@ -1837,8 +1842,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       val first = (first_indices, first_terms, first_special)
       val second_terms = map apart raw_second_terms
       val second = (second_indices, second_terms, second_special)
-      val first_bounds = schematic_vars_in first_terms
-      val second_bounds = map apart (schematic_vars_in raw_second_terms)
+      val first_bounds = copy_parameters first_terms
+      val second_bounds = map apart (copy_parameters raw_second_terms)
       val (argument_types, _) = boolSyntax.strip_fun original_type
       val maximum = List.foldl Int.max (~1)
         (#1 first @ #1 second)
@@ -1909,11 +1914,9 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       (* Every two copies of a function are related, the original among
          them when it is seen: a copy related only through a third one
          loses its value where that third one has none.  A copy with
-         captured binders is related to itself too, at two values of
-         them, since its rows at different captured values may be equal
-         arguments. *)
-      fun captures (_, terms, _) =
-        List.exists is_bound_standin (schematic_vars_in terms)
+         parameters is related to itself too, at two values of them, since
+         its rows at different values may be equal arguments. *)
+      fun captures (_, terms, _) = not (null (copy_parameters terms))
       fun pairs original [] = []
         | pairs original ((triple as (_, _, special)) :: rest) =
             List.mapPartial (fn other as (_, _, other_special) =>
@@ -2207,10 +2210,8 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
             if assigned_side first then (MFA.Within, second, first)
             else if assigned_side second then (MFA.Within, first, second)
             else (MFA.Compat, first, second)
-          val variables = List.filter (fn variable =>
-            is_bound_standin variable orelse
-            MFN.is_cong_var_name (variable_name variable))
-            (Term.free_vars axiom)
+          (* Both copies' parameters and the congruence variables. *)
+          val variables = schematic_vars_in [axiom]
           val atoms = Lib.mapi (fn index => fn variable =>
             MFN.mk_atom_var index (Term.type_of variable)) variables
           val rename = Term.subst (ListPair.map (fn (redex, residue) =>

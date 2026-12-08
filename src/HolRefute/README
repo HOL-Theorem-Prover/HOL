@@ -302,12 +302,16 @@ Verdicts and trust
   - Choice and specialization congruences.  `$@ P` is read as its
     guarded value ("Hilbert choice").  A constant called with a fixed
     argument, such as `$@` at a predicate, is sent as one copy per fixed
-    argument.  A fixed argument may capture a bound variable of its
-    context, as `y` in `\y. @x. x MOD 2 = y MOD 2`; the copy then takes
-    it as a parameter.  Every two copies, the original among them when
-    the goal uses it, and each copy with captured parameters and no
-    assignment with itself, are related by a congruence asserted like
-    any other axiom, each side at captured values of its own:
+    argument.  A fixed argument may mention variables that stand for
+    many values: a bound variable of its context, as `y` in
+    `\y. @x. x MOD 2 = y MOD 2`, or a variable of a clause that is
+    itself a copy's.  The copy takes each such variable as a parameter,
+    whatever its kind, and the congruences read the same list.  A free
+    variable of the goal is no parameter: it has one value per problem.
+    Every two copies, the original among them when the goal uses it,
+    and each copy with parameters and no assignment with itself, are
+    related by a congruence asserted like any other axiom, each side at
+    parameter values of its own:
     `!ys zs. A ys = B zs ==> s ys = s' zs` on the remaining arguments.
     So unless their fixed arguments are definitely different, the two
     agree wherever both have a value, and an unassigned copy's values
@@ -317,7 +321,7 @@ Verdicts and trust
     HOL theorem and only removes models; where two fixed arguments agree
     on the atoms but not beyond them it over-constrains, which loses a
     model and never makes one wrong.  So copies at extensionally equal
-    arguments, at any captured values, never hold different definite
+    arguments, at any parameter values, never hold different definite
     values, also where no atom represents the argument, and filling each
     unknown from the values the others have keeps every copy
     single-valued.

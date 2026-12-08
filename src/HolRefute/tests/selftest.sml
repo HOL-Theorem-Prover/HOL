@@ -7212,23 +7212,25 @@ in
               (@p : (bool -> bool -> bool) # bool. SND p /\ T)``]))
 end
 
-(* A copy whose fixed argument captures a binder ([y] below) is related
-   to itself at two values of it, and to another copy at values of its
-   own: the rows at [y = 0] and [y = 2] have equal predicates, and a true
-   goal comparing them came out Genuine when copies were related only at
-   one shared value.  The binder comes from a lambda under [MAP], a
-   quantifier, a definition's parameter, and for a specified constant
-   with no assignment. *)
+(* A copy is related to itself at two values of each of its parameters,
+   and to another copy at values of its own: the rows at [y = 0] and
+   [y = 2] have equal predicates, and true goals comparing them came out
+   Genuine when copies were related only at one shared value.  The
+   parameter is a binder under [MAP] (a bound stand-in), a parameter of a
+   specialized clause that a nested [@] copy captures (a value variable),
+   and a binder of a set comprehension or of a universal premise, which
+   no skolem replaces.  Each row fails without the copy's congruence with
+   itself: the first two kinds as Genuine, the binders as a liberal
+   model. *)
 local
-  val _ = TotalDefn.Define `zz_cm (y : num) = @x : num. x MOD 2 = y MOD 2`
-  val _ = new_specification ("zz_ls_spec", ["zz_ls"],
-    prove (``?f. !p : num -> bool. (?x. p x) ==> p (f p)``,
-           qexists_tac `\p. @x. p x` >> rw [] >> metis_tac [SELECT_AX]))
+  val _ = TotalDefn.Define
+    `zz_ap (f : num -> num) (y : num) = @x : num. f x = f y`
   val configs = [mf |> upd_timeout 20.0, mf |> upd_timeout 20.0
                                            |> upd_certify false]
   fun row y = ``HD (MAP (\y. @x : num. x MOD 2 = y MOD 2) [^y])``
+  fun nested y = ``HD (MAP (\y. zz_ap (\n. n MOD 2) y) [^y])``
 in
-  val _ = mf_test "a copy at two captured values is related to itself"
+  val _ = mf_test "a copy at two parameter values is related to itself"
     (fn () =>
       List.all (fn goal =>
           List.all (fn config =>
@@ -7237,19 +7239,20 @@ in
         [``^(row ``0n``) = ^(row ``2n``)``,
          ``EL 0 (MAP (\y. @x : num. x MOD 2 = y MOD 2) [0; 2]) =
            EL 1 (MAP (\y. @x : num. x MOD 2 = y MOD 2) [0; 2])``,
-         ``!y. y < 2 ==>
-             (@x : num. x MOD 2 = y MOD 2) =
-             (@x : num. x MOD 2 = (y + 2) MOD 2)``,
-         ``zz_cm 0 = zz_cm 2``,
-         ``HD (MAP (\y. zz_ls (\x. x MOD 2 = y MOD 2)) [0]) =
-           HD (MAP (\y. zz_ls (\x. x MOD 2 = y MOD 2)) [2])``] andalso
+         ``^(nested ``0n``) = ^(nested ``2n``)``] andalso
+      List.all (fn goal =>
+          List.all (fn config =>
+              let val outcome = refute config goal
+              in not (is_cex outcome) andalso solver_ran outcome end)
+            configs)
+        [``{@x : num. x MOD 2 = y MOD 2 | y < 4} =
+           {@x : num. x MOD 2 = y MOD 2 | y < 2}``,
+         ``(!y : num. y < 4 ==> h y = (@x : num. x MOD 2 = y MOD 2)) ==>
+           h 0 = h 2``] andalso
       List.all (fn goal =>
           List.all (fn config => genuine (refute config goal)) configs)
         [``^(row ``0n``) = ^(row ``1n``)``,
-         ``!y. y < 2 ==>
-             (@x : num. x MOD 2 = y MOD 2) =
-             (@x : num. x MOD 2 = (y + 1) MOD 2)``,
-         ``zz_cm 0 = zz_cm 1``])
+         ``^(nested ``0n``) = ^(nested ``1n``)``])
 end
 
 (* A specialized copy took every call of its constant in its clause for
