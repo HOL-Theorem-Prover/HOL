@@ -6628,15 +6628,18 @@ local
   val fupdate_def = DB.fetch "refute" "fupdate'_def"
   val atom = mk_var ("refute$atom0$", ``:'a |-> 'b``)
   val renamed = GEN atom (SPEC atom fupdate_def)
-  fun outcome clause =
+  fun outcome config clause =
     with_clause clause (fn () =>
-      refute mf_short ``FEMPTY |+ (0n, T) = FEMPTY``)
+      refute config ``FEMPTY |+ (0n, T) = FEMPTY``)
   val refused = unknown_with "refused fact (reserved name refute$atom0$"
 in
   val _ = mf_test "an own statement binding a reserved name is refused"
     (fn () =>
-      genuine (outcome fupdate_def) andalso refused (outcome renamed) andalso
-      genuine (outcome fupdate_def))
+      List.all (fn config =>
+          genuine (outcome config fupdate_def) andalso
+          refused (outcome config renamed) andalso
+          genuine (outcome config fupdate_def))
+        [mf_short, mf_short |> upd_certify false])
 end
 
 (* A clause split from a user theorem keeps a binder it drops that names
@@ -6655,6 +6658,7 @@ local
   val zz_vf_def = mod_def "zz_vf"
   val zz_vg_def = mod_def "zz_vg"
   val zz_vh_def = mod_def "zz_vh"
+  val zz_vl_def = mod_def "zz_vl"
   val zz_vk_def = new_definition ("zz_vk_def",
     ``zz_vk (i : refute$bisim_iterator) = 0n``)
   val top = prove
@@ -6672,6 +6676,15 @@ local
   val free = prove
     (``zz_vk (i : refute$bisim_iterator) = 0 /\ zz_vh (n : num) = 0``,
      simp [zz_vk_def, zz_vh_def])
+  val zz_vm_def = new_definition ("zz_vm_def",
+    ``zz_vm (i : refute$bisim_iterator) = 0n``)
+  val local_free = prove
+    (``zz_vm (i : refute$bisim_iterator) = 0 /\ zz_vl (n : num) = 0``,
+     simp [zz_vm_def, zz_vl_def])
+  val _ = new_specification ("zz_vs_def[notuserdef]", ["zz_vs1", "zz_vs2"],
+    prove (``?f g. (!i : refute$bisim_iterator. f i = 0n) /\
+                   !n : num. g n = 0n``,
+           qexists_tac `\i. 0` >> qexists_tac `\n. 0` >> simp []))
   fun refused_goal goal =
     List.all (fn config =>
         unknown_with "refused fact (refute name bisim_iterator"
@@ -6684,11 +6697,18 @@ in
     refused nested ``zz_vc 3 = 1`` andalso
     refused hypothesis ``zz_vg 3 = 1`` andalso
     refused free ``zz_vh 3 = 1``)
-  (* DefnBase keeps only zz_vh's clause of [free], without [i] *)
+  (* DefnBase keeps only zz_vh's clause of [free], without [i], stored or
+     not, also once zz_vk is registered again; zz_vs2 is defined by the
+     second clause of a definition DefnBase does not hold *)
   val _ = mf_test "a registered definition keeps a binder it drops" (fn () =>
     (save_thm ("zz_vh_free", free);
      DefnBase.register_defn {tag = "user", thmname = "zz_vh_free"};
-     refused_goal ``zz_vh 3 = 1``))
+     DefnBase.register_defn {tag = "user", thmname = "zz_vk_def"};
+     ThmAttribute.local_attribute
+       {name = "zz_vl_free", attrname = "userdef", args = [],
+        thm = local_free};
+     refused_goal ``zz_vh 3 = 1`` andalso refused_goal ``zz_vl 3 = 1`` andalso
+     refused_goal ``zz_vs2 3 = 1``))
 end
 
 (* A user datatype wrapping the finder's own type, even under another, is

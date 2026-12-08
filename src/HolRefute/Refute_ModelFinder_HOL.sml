@@ -1382,17 +1382,40 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   fun has_presentation keys key = KNametab.defined keys key
 
-  (* DefnBase keeps of a registered theorem only the clauses of one
-     constant, each with only its own free variables: they are derived from
-     the stored theorem. *)
+  (* DefnBase keeps a registered theorem as each constant's clauses, each
+     with only its own free variables.  A clause is derived from the
+     theorem the database holds under the registered name when that holds
+     every clause DefnBase kept of it, and from those clauses otherwise (a
+     [local] or rebound name). *)
   fun standard_user_props presentations =
-    List.concat (List.mapPartial (fn {thm, thmname = {Thy, Name}, ...} =>
-      case thm of
-          DefnBase.STDEQNS theorem =>
-            SOME (split_clauses_from
-              (Option.getOpt (Lib.total (DB.fetch Thy) Name, theorem))
-              Drule.CONJUNCTS theorem)
-        | DefnBase.OTHER _ => NONE) presentations)
+    let
+      val stored = List.mapPartial (fn {thm, thmname, ...} =>
+          case thm of
+              DefnBase.STDEQNS theorem => SOME (thmname, theorem)
+            | DefnBase.OTHER _ => NONE) presentations
+      val registrations = List.foldl (fn ((thmname, theorem), table) =>
+          KNametab.cons_list (thmname, theorem) table)
+        KNametab.empty stored
+      fun source (thmname as {Thy, Name}) =
+        let
+          val kept =
+            Drule.LIST_CONJ (KNametab.lookup_list registrations thmname)
+          fun holds theorem =
+            let val clauses = map Thm.concl (Drule.CONJUNCTS theorem)
+            in
+              List.all (fn clause => Refute_Util.aconv_member clause clauses)
+                (map Thm.concl (Drule.CONJUNCTS kept))
+            end
+        in
+          case Lib.total (DB.fetch Thy) Name of
+              SOME theorem => if holds theorem then theorem else kept
+            | NONE => kept
+        end
+    in
+      List.concat (map (fn (thmname, theorem) =>
+          split_clauses_from (source thmname) Drule.CONJUNCTS theorem)
+        stored)
+    end
 
   (* Clean DefnBase equations take precedence.  In particular, this keeps
      TotalDefn functions on their STDEQNS rules instead of exposing WFREC;
@@ -1404,7 +1427,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         let
           fun usable (key, equation) =
             if has_presentation keys key then []
-            else clauses_of equation
+            else split_clauses_from theorem Drule.CONJUNCTS equation
         in
           List.concat (map usable (DefnBase.defn_eqns theorem))
         end handle DefnBase.nonstdform => []
