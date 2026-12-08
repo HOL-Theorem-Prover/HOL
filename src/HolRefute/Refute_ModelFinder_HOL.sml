@@ -4314,8 +4314,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     case Option.mapPartial resolve_operator (Lib.total type_operator_of ty) of
         SOME {input = SOME descriptor, ...} =>
           (case descriptor of
-               Refute_RegistrationData.Codata {witness, ...} =>
-                 Option.app use_theorem witness
+               Refute_RegistrationData.Codata
+                 {case_const, constructors, witness, ...} =>
+                 (List.app use_fact (case_const :: constructors);
+                  Option.app use_theorem witness)
              | Refute_RegistrationData.Typedef {absrep_thms, ...} =>
                  List.app use_theorem absrep_thms
              | Refute_RegistrationData.Quotient {equiv_thm, ...} =>

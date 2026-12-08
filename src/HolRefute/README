@@ -662,8 +662,9 @@ the type of any variable or constant, is refused, and so is one that
 binds a reserved variable or names a reserved type variable
 (`refute$...`; free ones are renamed).  A problem that uses a fact
 naming one is refused too (a definition, a clause, a fixpoint theorem, a
-registration's theorem, or a datatype's description whose constructors
-it reads), unless the fact is one of the finder's own statements: a
+registration's theorems, a codatatype registration's constructors and
+case constant, or a datatype's description whose constructors it
+reads), unless the fact is one of the finder's own statements: a
 closed theorem HOL's database holds for one of those theories, or a
 top-level conjunct of one, compared up to renaming of bound variables,
 or a clause the finder split or equationalized from one.  Those

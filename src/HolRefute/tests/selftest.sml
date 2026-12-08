@@ -6533,6 +6533,15 @@ val _ = mf_test "a goal binding an atom variable is refused" (fn () =>
       [mk_exists (n, ``5 < ^n``), mk_forall (n, ``^n < 5``)]
   end)
 
+(* [f] with [clause] among the user's clauses *)
+fun with_clause clause f =
+  let val saved = #getDB Refute_Core.refute_simp ()
+  in
+    Portable.finally (fn () => #temp_setDB Refute_Core.refute_simp saved)
+      (fn () => (#temp_setDB Refute_Core.refute_simp (clause :: saved);
+                 f ())) ()
+  end
+
 (* The constants and types of the finder's own theories are read by what
    the finder does with them, not by their HOL meaning: a goal naming one,
    at any depth or in a type, is refused, as are a needed value or an
@@ -6567,13 +6576,6 @@ local
   val fupdate_instance =
     GEN_ALL (ISPEC ``refute$abs_fmap' (g : num -> bool option)``
       (DB.fetch "refute" "fupdate'_def"))
-  fun with_clause clause f =
-    let val saved = #getDB Refute_Core.refute_simp ()
-    in
-      Portable.finally (fn () => #temp_setDB Refute_Core.refute_simp saved)
-        (fn () => (#temp_setDB Refute_Core.refute_simp
-                     (clause :: saved); f ())) ()
-    end
   val replays = [mf_short, mf_short |> upd_certify false]
   fun refused_in_goal goal =
     List.all (fn config =>
@@ -6597,7 +6599,8 @@ in
          ``refute$definite T = refute$definite (!n : num. n < n + 1)``,
          ``refute$safe_The (\b : bool. b) = refute$safe_The (\b. b /\ T)``,
          ``refute$abs_fmap' (\n : num. SOME T) =
-           refute$abs_fmap' (\n. SOME F)``]
+           refute$abs_fmap' (\n. SOME F)``,
+         ``!q. refuteRat$of_frac q = refuteRat$of_frac q``]
       andalso
       List.all (fn config =>
           unknown_with "refute name in user goal"
@@ -6625,19 +6628,12 @@ local
   val fupdate_def = DB.fetch "refute" "fupdate'_def"
   val atom = mk_var ("refute$atom0$", ``:'a |-> 'b``)
   val renamed = GEN atom (SPEC atom fupdate_def)
-  fun with_clause clause f =
-    let val saved = #getDB Refute_Core.refute_simp ()
-    in
-      Portable.finally (fn () => #temp_setDB Refute_Core.refute_simp saved)
-        (fn () => (#temp_setDB Refute_Core.refute_simp
-                     (clause :: saved); f ())) ()
-    end
   fun outcome clause =
     with_clause clause (fn () =>
       refute mf_short ``FEMPTY |+ (0n, T) = FEMPTY``)
   val refused = unknown_with "refused fact (reserved name refute$atom0$"
 in
-  val _ = mf_test "the finder's own statement binding a reserved name is refused"
+  val _ = mf_test "an own statement binding a reserved name is refused"
     (fn () =>
       genuine (outcome fupdate_def) andalso refused (outcome renamed) andalso
       genuine (outcome fupdate_def))
@@ -6676,13 +6672,6 @@ local
   val free = prove
     (``zz_vk (i : refute$bisim_iterator) = 0 /\ zz_vh (n : num) = 0``,
      simp [zz_vk_def, zz_vh_def])
-  fun with_clause clause f =
-    let val saved = #getDB Refute_Core.refute_simp ()
-    in
-      Portable.finally (fn () => #temp_setDB Refute_Core.refute_simp saved)
-        (fn () => (#temp_setDB Refute_Core.refute_simp
-                     (clause :: saved); f ())) ()
-    end
   fun refused clause goal =
     with_clause clause (fn () =>
       List.all (fn config =>
@@ -6705,6 +6694,16 @@ local
   val _ = Datatype.Datatype `zz_wuw = ZzWuw zz_wu`
   val _ = Datatype.Datatype `zz_wb = ZzWb (refute$unsigned_bit refute$bitword)`
   val _ = Datatype.Datatype `zz_wbw = ZzWbw zz_wb`
+  (* a codatatype whose constructors have no definitions to refuse *)
+  val _ = new_type ("zz_wc", 0)
+  val _ = new_constant ("ZzWc",
+    ``:refute$unsigned_bit refute$bitword -> zz_wc``)
+  val _ = new_constant ("zz_wc_case",
+    ``:zz_wc -> (refute$unsigned_bit refute$bitword -> 'a) -> 'a``)
+  val zz_wc_codata =
+    {tyop = {Thy = current_theory (), Tyop = "zz_wc"},
+     case_const = ``zz_wc_case``, constructors = [``ZzWc``],
+     witness = (NONE : thm option)}
 in
   val _ = mf_test "a user datatype wrapping the finder's own type is refused"
     (fn () =>
@@ -6712,9 +6711,17 @@ in
           List.all (fn config =>
               unknown_with "refused fact (refute name" (refute config goal))
             [mf_short, mf_short |> upd_certify false])
-        [``(?u : zz_wu. !v. v = u) ==> !a b c : zz_wb. a = b \/ a = c \/ b = c``,
+        [``(?u : zz_wu. !v. v = u) ==>
+           !a b c : zz_wb. a = b \/ a = c \/ b = c``,
          ``(?u : zz_wuw. !v. v = u) ==>
            !a b c : zz_wbw. a = b \/ a = c \/ b = c``])
+  val _ = mf_test "a codata registration naming the finder's type is refused"
+    (fn () => registration_context (fn () =>
+      (register_codatatype zz_wc_codata;
+       List.all (fn config =>
+           unknown_with "refused fact (refute name"
+             (refute config ``!a b c : zz_wc. a = b \/ a = c \/ b = c``))
+         [mf_short, mf_short |> upd_certify false])))
 end
 
 (* A type reached only through a constructor field passes the checks a
@@ -8756,6 +8763,8 @@ in
       no_evidence (refute cfg (wfrec ``1 : num``)) andalso
       is_unknown (refute cfg (wfrec ``2 : num``))
     end)
+  (* "a specialized copy keeps calls with other fixed arguments" runs this
+     capture through [WFREC] *)
   val _ = mf_test "a goal calling wf_wfrec' itself is refused" (fn () =>
     unknown_with "refute name in user goal: wf_wfrec'"
       (refute (cfg |> upd_certify false) (capture ``0n``)))
