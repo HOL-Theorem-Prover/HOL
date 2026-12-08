@@ -1058,6 +1058,17 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
   fun is_selector_like name =
     MFN.is_sel name andalso MFN.sel_no_from_name name >= 0
 
+  (* A free variable or nullary skolem, whose value at the tuples outside
+     the atoms is the counterexample's to choose: false there. *)
+  fun is_free_choice nut =
+    not (MFR.is_opt_rep (rep_of nut)) andalso
+    (case nut of
+         FreeName _ => true
+       | ConstName (name, _, _) =>
+           String.isPrefix MFN.skolem_prefix name andalso
+           MFN.skolem_arity name = SOME 0
+       | _ => false)
+
   (* [set l] of a list with an atom has no member outside the atoms, even
      where its members among them are unknown; a selector's set, a
      function box's included, holds only its atoms' members: not one *)
@@ -1841,18 +1852,10 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
          atoms may exist.  The liberal problem reads the atoms alone. *)
       fun open_carrier ty =
         not unsound andalso not (MFS.is_complete_type scope true ty)
-      (* A free variable of the goal, or a nullary skolem, has no real
-         meaning: the counterexample picks it false wherever an argument
-         has no atom.  A read exact in that extension is definite. *)
+      (* A free choice of a concrete type: a read exact in its one
+         extension is definite. *)
       fun chosen_outside ty nut =
-        MFS.is_concrete_type scope true ty andalso
-        not (MFR.is_opt_rep (rep_of nut)) andalso
-        (case nut of
-             FreeName _ => true
-           | ConstName (name, _, _) =>
-               String.isPrefix MFN.skolem_prefix name andalso
-               MFN.skolem_arity name = SOME 0
-           | _ => false)
+        MFS.is_concrete_type scope true ty andalso is_free_choice nut
       fun unknown_boolean constant ty polarity =
         let val effective_polarity =
           if unsound then Util.flip_polarity polarity else polarity

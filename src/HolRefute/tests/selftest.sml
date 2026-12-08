@@ -6051,8 +6051,8 @@ in
          ``?k : num. !r : num -> num -> bool.
              (!x y. r x y = (x = k /\ 5 < y \/ 5 < x /\ y = k + 1)) ==>
              TC r k (k + 1)``])
-  (* A curried relation over pairs keeps every successor of a node, and
-     a set of pairs reads as before. *)
+  (* A curried relation over pairs keeps every successor of a node, a
+     lambda's too, and a set of pairs reads as before. *)
   val _ = mf_test "a curried relation over pairs keeps every edge"
     (fn () =>
       List.all (List.all sound_and_solved o outcomes)
@@ -6067,6 +6067,11 @@ in
              (F, F, F) (F, F, T)``,
          ``r (F, F) (F, T) /\ r (F, F) (T, F) /\ r (F, F) (T, T) ==>
            TC (r : bool # bool -> bool # bool -> bool) (F, F) (T, T)``,
+         ``TC (\p q : bool # bool. p = (F, F) /\ (q = (F, T) \/ q = (T, F)) \/
+                                 p = (T, F) /\ q = (T, T)) (F, F) (T, T)``,
+         ``((\p q : bool # bool. p = (T, F) /\ q = (T, T)) O
+            (\p q : bool # bool. p = (F, F) /\ (q = (F, T) \/ q = (T, F))))
+             (F, F) (T, T)``,
          ``(s : (num # num) set) (0, 1) ==> (0, 1) IN s``] andalso
       List.all genuine
         (outcomes ``(s : (num # num) set) (0, 1) ==> s (1, 0)``))
@@ -10564,9 +10569,10 @@ val _ = mf_level2 "certificates replay at large and structured scopes"
            clean_certificate ``(r : num -> num -> bool) x y ==> r y x`` c
            andalso #backend c = "kodkod" andalso
            scope_of c ``:num`` = SOME 7 andalso
-           List.exists (fn (_, v) =>
+           (* a free relation is false outside the atoms, with no hole *)
+           not (List.exists (fn (_, v) =>
              List.exists (fn fv => #1 (Term.dest_var fv) = "?")
-               (Term.free_vars v)) (#bindings c)) andalso
+               (Term.free_vars v)) (#bindings c))) andalso
       replays (single |> upd_card [(SOME ``:num list``, [2]),
                                    (SOME ``:num``, [1]), (NONE, [1])]
                  |> upd_need (SOME [``[0] : num list``, ``[] : num list``]))

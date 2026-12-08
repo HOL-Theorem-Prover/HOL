@@ -74,6 +74,7 @@ signature Refute_ModelFinder_Nut = sig
   val the_rel : nut NameTable.table -> nut -> Refute_Forl.n_ary_index
   val nut_from_term : context -> term -> nut
   val is_fully_representable_set : nut -> bool
+  val is_free_choice : nut -> bool
   val choose_reps_for_free_vars :
     scope -> nut list -> rep NameTable.table ->
     nut list * rep NameTable.table

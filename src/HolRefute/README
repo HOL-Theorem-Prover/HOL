@@ -135,9 +135,10 @@ Verdicts and trust
   largest constructor depth among a member's chosen arguments drops on a
   strict call and doesn't grow on a flat one.  So descent on different
   parameters in different calls, lexicographic as in
-  `f (x::xs) (y::ys) = f xs (y::ys) + f (x::xs) ys`, is no evidence.  The chosen sets are
-  searched from the largest one whose every call passes such parts,
-  cutting one flat cycle at a time, with at most 256 tries per component.
+  `f (x::xs) (y::ys) = f xs (y::ys) + f (x::xs) ys`, is no evidence.
+  The chosen sets are searched from the largest one whose every call
+  passes such parts, cutting one flat cycle at a time, with at most 256
+  tries per component.
   The trust base: an inductive datatype is a TypeBase datatype with no
   registered class (codatatype, quotient, typedef), and a type registered
   by hand as a datatype whose constructors are not free and inductive is
@@ -243,10 +244,14 @@ Verdicts and trust
     choice, false.  So over a concrete type four reads of one are exact
     in that extension and definite: `TC` and `RTC` of it, a path's
     absence among the atoms; `O` of two, a middle value's absence;
-    `FINITE` of it, true; and the variable, or its converse, applied to
-    a value with no atom, false.  Every other definite value holds
-    whatever the variable is outside the atoms.  A constant, lambda,
-    bound variable or definition parameter keeps the strict reading.
+    `FINITE` of it, true; and a free variable (a skolem reads strictly
+    here), or its converse, applied to a value with no atom, false.
+    Every other definite value holds whatever the variable is outside
+    the atoms.  The model is decoded in that extension: a sound
+    problem's free variable or nullary skolem over a concrete type is
+    false outside its atoms in the certificate replay checks.  A
+    constant, lambda, bound variable or definition parameter keeps the
+    strict reading.
   - Operators over a whole type.  Only quantifiers, `FINITE`, `TC` and
     `O` range over one; every other operator reaches these through its
     definition.  `SUBSET`, `PSUBSET`, `DISJOINT`, `IMAGE`, `BIGUNION`,
@@ -299,15 +304,17 @@ Verdicts and trust
     the chosen parameters, or the theorem's relation), so by induction
     along it and by (1) the body's definite value, which `c x̄` equals
     in the model, is the real value of `c x̄`: the clauses are theorems.
-  - Guarded corecursion: the body reads members at the same arguments
-    (`LREPEAT x` is `LCons x (LREPEAT x)`), so there is no order to
-    induct along.  A definite value of a member at `x̄` is, by (1) and
-    the assignment, a constructor term whose fields are definite values
-    of terms without members or of members at member-free arguments; the
-    real constants satisfy the same clauses.  The pairs of such a value
-    and the real member's value at the same arguments, closed under
-    constructors, are a bisimulation, so by the coinduction principle of
-    the trust base above the two are equal.
+  - Guarded corecursion: a body may call members at arguments no smaller
+    than its own (`LREPEAT x` is `LCons x (LREPEAT x)`, `fromSeq f` is
+    `LCons (f 0) (fromSeq (f o SUC))`), so there is no order to induct
+    along.  A definite value of a member at `x̄` is, by (1) and the
+    assignment, a constructor term whose fields are definite values of
+    member-free terms or of member calls, each at its own member-free
+    arguments `ȳ`, evaluated; the real constants satisfy the same
+    clauses.  The pairs of a member's model value and its real value,
+    each at the same evaluated arguments, closed under constructors, are
+    a bisimulation, so by the coinduction principle of the trust base
+    above the two are equal.
   - A component of inductive predicates: its cases equations are
     theorems.  When the kernel proves its rules well-founded (or the
     user's `wfs` setting asserts it, trusted like an axiom), they are

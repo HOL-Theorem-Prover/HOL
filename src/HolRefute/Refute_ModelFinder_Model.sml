@@ -437,7 +437,28 @@ fun sort_terms ({replay_holes, ...} : context) pairs =
     map #3 (Listsort.sort compare (tag 0 pairs))
   end
 
-fun make_fun (context as {scope, ...} : context) actual_domain_ty
+(* A free choice's value outside the atoms, for a type ending in [bool]:
+   [F], [∅] or the constant function to one of them. *)
+fun false_value ty =
+  if ty = Type.bool then boolSyntax.F
+  else
+    let val (domain_ty, range_ty) = Type.dom_rng ty
+    in
+      if range_ty = Type.bool then
+        pred_setSyntax.mk_empty domain_ty
+      else combinSyntax.mk_K_1 (false_value range_ty, domain_ty)
+    end
+
+fun ends_in_bool ty =
+  ty = Type.bool orelse
+  (case Lib.total Type.dom_rng ty of
+       SOME (_, range_ty) => ends_in_bool range_ty
+     | NONE => false)
+
+(* [false_outside]: a free choice of a sound problem
+   ([Refute_ModelFinder_Nut.is_free_choice]), false outside the atoms
+   where the scope makes its domain concrete. *)
+fun make_fun (context as {scope, ...} : context) false_outside actual_domain_ty
       display_domain_ty display_range_ty pairs =
   let
     (* completeness is of the scope *)
@@ -448,8 +469,13 @@ fun make_fun (context as {scope, ...} : context) actual_domain_ty
     (* A function-valued hole leaves different unspecified points
        independent.  The public renderer spells such a hole [K ?]/[K _]
        and hides direct unknown-valued rows. *)
-    val base = fresh_replay_hole context DisplayFunctionFallback origin
-      (Type.-->(display_domain_ty, display_range_ty))
+    val base =
+      if false_outside andalso ends_in_bool display_range_ty andalso
+         MFS.is_concrete_type scope false actual_domain_ty
+      then combinSyntax.mk_K_1 (false_value display_range_ty,
+                                display_domain_ty)
+      else fresh_replay_hole context DisplayFunctionFallback origin
+        (Type.-->(display_domain_ty, display_range_ty))
     val _ = List.app (fn (_, value) =>
       if MFN.is_replay_hole value then
         set_replay_hole_origin context value UnknownFunctionPoint
@@ -460,8 +486,8 @@ fun make_fun (context as {scope, ...} : context) actual_domain_ty
       base (sort_terms context pairs)
   end
 
-fun make_set (context as {scope, ...} : context) maybe_opt actual_element_ty
-      display_element_ty pairs =
+fun make_set (context as {scope, ...} : context) maybe_opt false_outside
+      actual_element_ty display_element_ty pairs =
   let
     val present = map #1 (List.filter
       (fn (_, value) => Term.aconv value boolSyntax.T) pairs)
@@ -473,7 +499,10 @@ fun make_set (context as {scope, ...} : context) maybe_opt actual_element_ty
     val incomplete =
       not (MFS.is_complete_type scope false actual_element_ty)
     val elements =
-      if maybe_opt andalso incomplete then
+      if maybe_opt andalso incomplete andalso
+         not (false_outside andalso
+              MFS.is_concrete_type scope false actual_element_ty)
+      then
         present @ [fresh_replay_hole context DisplayUnrepresented
           UnrepresentedSetElement display_element_ty]
       else
@@ -489,16 +518,18 @@ fun make_set (context as {scope, ...} : context) maybe_opt actual_element_ty
       pred_setSyntax.prim_mk_set (elements, display_element_ty)
   end
 
-fun make_fun_or_set context maybe_opt ty pairs =
+fun make_fun_or_set context maybe_opt false_outside ty pairs =
   let
     val (domain_ty, _) = Type.dom_rng ty
     val display_ty = MFH.uniterize_unarize_unbox_etc_type ty
     val (display_domain_ty, display_range_ty) = Type.dom_rng display_ty
   in
     if pred_setSyntax.is_set_type ty then
-      make_set context maybe_opt domain_ty display_domain_ty pairs
+      make_set context maybe_opt false_outside domain_ty display_domain_ty
+        pairs
     else
-      make_fun context domain_ty display_domain_ty display_range_ty pairs
+      make_fun context false_outside domain_ty display_domain_ty
+        display_range_ty pairs
   end
 
 fun rebuild_value ty values =
@@ -516,7 +547,7 @@ fun rebuild_value ty values =
       | [] => raise err "rebuild_value" "not enough selector values"
 
 fun reconstruct_term (context as {scope, sel_names, ...} : context)
-      maybe_opt ty representation tuples =
+      maybe_opt false_outside ty representation tuples =
   let
     val {card_assigns, bits, data_types, ofs, ...} = scope
 
@@ -532,7 +563,7 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
         List.foldl (fn (tuple, total) => bit_value tuple + total) 0 tuples
       end
 
-    fun term_for_rep maybe_opt seen ty representation tuples =
+    fun term_for_rep maybe_opt false_outside seen ty representation tuples =
       case (representation, tuples) of
           (MFR.Any, _) => fresh_replay_hole context DisplayUnknown
             AnyRepresentation (MFH.uniterize_unarize_unbox_etc_type ty)
@@ -552,9 +583,9 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
                 val (left_ty, right_ty) = pairSyntax.dest_prod ty
                 val (left_tuple, right_tuple) =
                   Util.chop (MFR.arity_of_rep left_rep) tuple
-                val left = term_for_rep true seen left_ty left_rep
+                val left = term_for_rep true false seen left_ty left_rep
                   [left_tuple]
-                val right = term_for_rep true seen right_ty right_rep
+                val right = term_for_rep true false seen right_ty right_rep
                   [right_tuple]
               in
                 pairSyntax.mk_pair (left, right)
@@ -570,7 +601,7 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
               fun range chunk =
                 let
                   val value = MFH.unarize_unbox_etc_term
-                    (term_for_rep true seen range_ty range_rep [chunk])
+                    (term_for_rep true false seen range_ty range_rep [chunk])
                   val _ = case range_rep of
                       MFR.Any => set_replay_hole_origin context value
                         UnknownFunctionPoint
@@ -581,7 +612,7 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
               if length domains <> length ranges then
                 raise err "term_for_rep" "malformed vector tuple"
               else
-                make_fun_or_set context true ty
+                make_fun_or_set context true false ty
                   (ListPair.zip (domains, ranges))
             end
         | (MFR.Func (domain_rep, MFR.Formula _), _) =>
@@ -590,13 +621,13 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
               val combinations = MFR.all_combinations_for_rep domain_rep
               val domains = map (fn tuple =>
                 MFH.unarize_unbox_etc_term
-                  (term_for_rep true seen domain_ty domain_rep [tuple]))
+                  (term_for_rep true false seen domain_ty domain_rep [tuple]))
                 combinations
               val ranges = map (fn tuple =>
                 if Lib.mem tuple tuples then boolSyntax.T
                 else boolSyntax.F) combinations
             in
-              make_fun_or_set context maybe_opt ty
+              make_fun_or_set context maybe_opt false_outside ty
                 (ListPair.zip (domains, ranges))
             end
         | (MFR.Func (domain_rep, range_rep), _) =>
@@ -617,12 +648,13 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
                 rev (Option.getOpt (Redblackmap.peek (tail_table, tuple), []))
               val domains = map (fn tuple =>
                 MFH.unarize_unbox_etc_term
-                  (term_for_rep false seen domain_ty domain_rep [tuple]))
+                  (term_for_rep false false seen domain_ty domain_rep
+                     [tuple]))
                 combinations
               fun range tuple =
                 let
                   val value = MFH.unarize_unbox_etc_term
-                    (term_for_rep false seen range_ty range_rep
+                    (term_for_rep false false_outside seen range_ty range_rep
                       (tails tuple))
                   val _ = case range_rep of
                       MFR.Any => set_replay_hole_origin context value
@@ -631,12 +663,12 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
                 in value end
               val ranges = map range combinations
             in
-              make_fun_or_set context maybe_opt ty
+              make_fun_or_set context maybe_opt false_outside ty
                 (ListPair.zip (domains, ranges))
             end
         | (MFR.Opt inner, []) => fresh_replay_hole context DisplayUnknown
             OptionalAbsent (MFH.uniterize_unarize_unbox_etc_type ty)
-        | (MFR.Opt inner, _) => term_for_rep true seen ty inner tuples
+        | (MFR.Opt inner, _) => term_for_rep true false seen ty inner tuples
         | _ => raise err "term_for_rep"
             ("cannot decode " ^ MFR.string_for_rep representation ^
              " from " ^ Int.toString (length tuples) ^ " tuples")
@@ -651,7 +683,7 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
               val tuple = Util.nth_combination
                 (Util.replicate_list domain_card [(range_card, 0)]) atom
             in
-              term_for_rep true seen ty
+              term_for_rep true false seen ty
                 (MFR.Vect (domain_card, range_rep)) [tuple]
             end
         | NONE =>
@@ -773,7 +805,7 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
             val (name, selected) = selector_info index
             val range_rep = #2 (MFR.dest_Func (MFNT.rep_of name))
           in
-            term_for_rep true next_seen argument_ty range_rep selected
+            term_for_rep true false next_seen argument_ty range_rep selected
           end
         fun safe_the body =
           let
@@ -831,7 +863,7 @@ fun reconstruct_term (context as {scope, sel_names, ...} : context)
       end
   in
     MFH.unarize_unbox_etc_term
-      (term_for_rep maybe_opt [] ty representation tuples)
+      (term_for_rep maybe_opt false_outside [] ty representation tuples)
   end
 
 fun free_name_for_term free_names term =
@@ -1774,7 +1806,7 @@ fun sidecar_for holes (unconverted : reconstruction)
   end
 
 fun reconstruct_both
-      {context = format_context, formats, scope, atoms, special_funs,
+      {context = format_context, formats, scope, sound, atoms, special_funs,
        real_frees, eval_terms, free_names, sel_names, nonsel_names,
        rel_table, bounds} =
   let
@@ -1800,6 +1832,8 @@ fun reconstruct_both
             (MFH.uniterize_unarize_unbox_etc_type (MFNT.type_of name))
         | representation => reconstruct_term context
             (not (MFNT.is_fully_representable_set name))
+            (* a free choice is false outside the atoms *)
+            (sound andalso MFNT.is_free_choice name)
             (MFNT.type_of name) representation
             (tuples_for_name context name)
 
@@ -1928,7 +1962,7 @@ fun reconstruct_both
         val card = #card spec
         val offset = MFS.offset_of_type (#ofs scope) ty
         val values = List.tabulate (card, fn index =>
-          reconstruct_term context false ty (MFR.Atom (card, offset))
+          reconstruct_term context false false ty (MFR.Atom (card, offset))
             [[offset + index]])
         val complete = Util.fun_from_pair (#complete spec) false
       in

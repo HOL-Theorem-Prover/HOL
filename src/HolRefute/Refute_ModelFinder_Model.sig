@@ -71,6 +71,7 @@ signature Refute_ModelFinder_Model = sig
     {context : Refute_ModelFinder_HOL.mf_context,
      formats : (term option * int list) list,
      scope : scope,
+     sound : bool,
      atoms : (hol_type option * string list) list,
      special_funs : Refute_ModelFinder_HOL.special_fun list,
      real_frees : term list,

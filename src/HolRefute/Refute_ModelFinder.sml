@@ -1018,7 +1018,8 @@ fun run_instance deadline started (config : Refute_Core.config)
              replay_sidecar, postprocessors} =
           MFM.reconstruct_both
           {context = context, formats = #format mf,
-           scope = #scope extension, atoms = #atoms mf,
+           scope = #scope extension, sound = not (#unsound extension),
+           atoms = #atoms mf,
            special_funs = #entries (!(#special_funs context)),
            real_frees = real_frees,
            eval_terms = eval_terms,
