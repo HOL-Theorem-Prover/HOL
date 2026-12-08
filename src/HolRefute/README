@@ -330,7 +330,12 @@ Verdicts and trust
   rational ersatz (`Fracs`, `NormFrac`), the representations chosen for
   terms and the conversions between them in the Kodkod translation,
   shared subterms (`share_nut`), and the preprocessing the translation
-  reads (unfolding, specialization, boxing, the ersatz rows).
+  reads (unfolding, specialization, boxing, the ersatz rows).  Nor are
+  goals and facts naming refuteTheory's own constants and types, beyond
+  the markers such as `abs_fmap'` and `safe_The`, refused yet: the true
+  `FINITE (UNIV : unsigned_bit set) ==>
+   FINITE (UNIV : unsigned_bit bitword set)` is rated Genuine, since
+  `bitword` encodes `num` and is sized as `num`.
   (2) Some total extension gives every constant and type its real
   meaning: each atom denotes a distinct real value of its type, and
   each sent constant's definite values are its real ones, or for a
