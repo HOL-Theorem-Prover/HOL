@@ -1452,10 +1452,13 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
 
   (* The inverse of [specialize_fun_axiom]: each
      call of the copy becomes a call of its original at the fixed arguments;
-     a call too short to place them raises. *)
+     a call too short to place them raises.  A binder that a free variable
+     of the fixed arguments would fall under is renamed first. *)
   fun unspecialize ((original, fixed_indices, fixed_args), special) =
     let
       val bounds = copy_parameters fixed_args
+      val fixed_free = List.filter (fn variable =>
+        not (Util.aconv_member variable bounds)) (Term.free_varsl fixed_args)
       val arity = length (#1 (boolSyntax.strip_fun (Term.type_of original)))
       fun merge index fixed live =
         if index = arity orelse (null fixed andalso null live) then live
@@ -1470,7 +1473,15 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           let val (function, argument) = Term.dest_comb candidate
           in recurse (recurse [] argument :: arguments) function end
         else if Term.is_abs candidate then
-          let val (variable, body) = Term.dest_abs candidate
+          let
+            val (variable, body) = Term.dest_abs candidate
+            val (variable, body) =
+              if Util.aconv_member variable fixed_free then
+                let val fresh = Term.variant
+                  (fixed_free @ Term.all_vars body) variable
+                in (fresh, substitute variable fresh body) end
+              else
+                (variable, body)
           in
             Term.list_mk_comb
               (Term.mk_abs (variable, recurse [] body), arguments)

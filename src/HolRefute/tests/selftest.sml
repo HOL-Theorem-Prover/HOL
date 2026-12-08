@@ -5544,6 +5544,131 @@ local
       null (Refute_ModelFinder_Assign.recursion_evidence context
         {assigned = map group groups, specifications = [], copies = []})
     end
+  (* Recursion under a case over another function's result, each with
+     the induction theorem its definition registers. *)
+  val zpg_def = TotalDefn.Define
+    `zz_as_pg (SUC n) = SOME (n, 0n) /\ zz_as_pg 0 = NONE`
+  val zpz_def = TotalDefn.Define `zz_as_pz (x : num) = SOME x`
+  val _ = tDefine "zz_as_fc"
+    `zz_as_fc x = case zz_as_pg x of NONE => F | SOME (y, z) => zz_as_fc y`
+    (WF_REL_TAC `measure I` >> Cases >> rw [zpg_def])
+  val zll_def = TotalDefn.Define `zz_as_ll (SUC n) = [n] /\ zz_as_ll 0 = []`
+  val _ = tDefine "zz_as_nl"
+    `zz_as_nl x = case zz_as_ll x of [] => 0n | h :: t => zz_as_nl h + 1`
+    (WF_REL_TAC `measure I` >> Cases >> rw [zll_def])
+  val zhn_def = TotalDefn.Define `zz_as_hn (SUC n) = n /\ zz_as_hn 0 = 0`
+  val znn_def = tDefine "zz_as_nn"
+    `zz_as_nn x = case zz_as_hn x of 0 => 0n | SUC m => zz_as_nn m + 1`
+    (WF_REL_TAC `measure I` >> Cases >> rw [zhn_def] >> Cases_on `n` >>
+     gvs [zhn_def])
+  val _ = tDefine "zz_as_spc"
+    `zz_as_spc (p : num # num) (n : num) =
+       if n = 0 then 0n else zz_as_spc p (case p of (a, b) => n - 1 + a * 0)`
+    (WF_REL_TAC `measure SND` >> Cases_on `p` >> rw [])
+  val _ = tDefine "zz_as_sg"
+    `zz_as_sg (p : num # num) (n : num) =
+       if n = 0 then 0n
+       else if (case p of (a, b) => a < n) then zz_as_sg p (n - 1) else 1`
+    (WF_REL_TAC `measure SND` >> rw [])
+  val zpk_def = TotalDefn.Define
+    `zz_as_pk (k : num) (p : num # num) = case p of (a, b) => a + b + k`
+  (* Constants with an induction theorem registered by hand, each with
+     one hypothesis whose argument or guards hold a pair case. *)
+  val _ = TotalDefn.Define `zz_as_dz (x : num) (u : num) (v : num) = 0n`
+  val _ = registered "zz_as_dz"
+    (prove (``!P. (!(x : num) (u : num) (v : num).
+                     (!z. z = 1 /\ z = 2 ==>
+                          P (case (x, z) of (a, b) => a) u v) ==>
+                     P x u v) ==> !x u v. P x u v``,
+            rpt strip_tac >> first_x_assum irule >> simp []))
+  fun descending_induction name hypothesis =
+    let
+      val _ = TotalDefn.Define [ANTIQUOTE (mk_eq (
+                mk_comb (mk_var (name, ``:num -> num``), ``x : num``),
+                ``0n``))]
+    in
+      registered name
+        (prove (hypothesis,
+                gen_tac >> strip_tac >> completeInduct_on `x` >>
+                last_x_assum irule >> rw [] >> first_x_assum irule >>
+                simp []))
+    end
+  val _ = descending_induction "zz_as_dc"
+    ``!P. (!x : num. (!z : num. (case (x, z) of (a, b) => a <> 0) ==>
+                    P (case (x - 1, z) of (a, b) => a)) ==> P x) ==>
+          !x. P x``
+  val _ = descending_induction "zz_as_dn"
+    ``!P. (!x : num. (x <> 0 ==>
+                P (case (case (x - 1, x) of (a, b) => (b, a)) of
+                     (c, d) => d)) ==> P x) ==>
+          !x. P x``
+  val _ = descending_induction "zz_as_df"
+    ``!P. (!x : num. (x <> 0 ==> P (FST (x - 1, x))) ==> P x) ==> !x. P x``
+  (* Constants [F] everywhere, each with an induction theorem registered
+     by hand that descends through [zz_as_pg] or [SUC]. *)
+  fun descending_on name hypothesis =
+    let
+      val _ = TotalDefn.Define [ANTIQUOTE (mk_eq (
+                mk_comb (mk_var (name, ``:num -> bool``), ``x : num``), F))]
+    in
+      registered name
+        (prove (hypothesis,
+                gen_tac >> strip_tac >> completeInduct_on `x` >>
+                last_x_assum irule >> rw [] >> first_x_assum irule >>
+                Cases_on `x` >> gvs [zpg_def]))
+    end
+  val _ = descending_on "zz_as_zn"
+    ``!P. (!x. (!m. x = SUC m ==> P m) ==> P x) ==> !x. P x``
+  val _ = descending_on "zz_as_wc"
+    ``!P. (!x. (!v. zz_as_pg x = SOME v ==> P (x - 1)) ==> P x) ==>
+          !x. P x``
+  val _ = descending_on "zz_as_tz"
+    ``!P. (!x. (!y z. zz_as_pg x = SOME (y, z) /\ zz_as_pz x = SOME z ==>
+                      P y) ==> P x) ==> !x. P x``
+  val _ = descending_on "zz_as_tw"
+    ``!P. (!x. (!y z w. zz_as_pg x = SOME (y, z) /\ zz_as_pz x = SOME w ==>
+                        P y) ==> P x) ==> !x. P x``
+  val _ = descending_on "zz_as_fk"
+    ``!P. (!x. (!y z w. zz_as_pg z = SOME (y, w) /\ y < x ==> P y) ==> P x) ==>
+          !x. P x``
+  val _ = descending_on "zz_as_fh"
+    ``!P. (!x. (!y z u. zz_as_pg x = SOME (y, z) /\ u = (y, z) /\
+                       (case u of (a, b) => a < x) ==> P y) ==> P x) ==>
+          !x. P x``
+  (* A clause [!x. c x <=> body] on one of the constants above, [f] in
+     [body] standing for [c]. *)
+  fun descending_clause name body =
+    let val c = mk_const (name, ``:num -> bool``)
+    in
+      prove (mk_forall (``x : num``, mk_eq (mk_comb (c, ``x : num``),
+               subst [``f : num -> bool`` |-> c] body)),
+             rw [DB.fetch "-" (name ^ "_def")] >>
+             BasicProvers.EVERY_CASE_TAC >> simp [])
+    end
+  (* [zz_as_fxf (zz_as_fxh k)] makes a copy of [zz_as_fxf] at a copy of
+     [zz_as_fxh] at the goal's [k], and a clause of [zz_as_fxf] binds a [k]
+     of its own; through [zz_as_fxg], that [k] meets the goal's only once
+     the wrapper's copy is read too. *)
+  val _ = TotalDefn.Define
+    `(zz_as_fxh (p : bool) 0 = p) /\ (zz_as_fxh p (SUC m) = zz_as_fxh p m)`
+  val _ = TotalDefn.Define `zz_as_fxg (q : num -> bool) (x : num) = q x`
+  val zfxf_def = tDefine "zz_as_fxf"
+    `zz_as_fxf (q : num -> bool) (b : bool) = if b then T else zz_as_fxf q T`
+    (WF_REL_TAC `measure (\(q, b). if b then 0 else 1)`)
+  val _ = registered "zz_as_fxf"
+    (prove (``!P. (!q : num -> bool. P q T) /\ (!q : num -> bool. P q F) ==>
+                  !q b. P q b``, rpt strip_tac >> Cases_on `b` >> simp []))
+  val zfxf = prove (``!q b. zz_as_fxf q b``,
+    rw [Once zfxf_def] >> rw [Once zfxf_def])
+  val zfxf_clause =
+    prove (``!q b. zz_as_fxf q b =
+                   !k : bool. zz_as_fxh k 0 <> q 0 ==> zz_as_fxf q (~b)``,
+           simp [zfxf])
+  val zfxg_clause =
+    prove (``!q b. zz_as_fxf q b =
+                   !k : bool. zz_as_fxg (zz_as_fxh k) 0 <> q 0 ==>
+                              zz_as_fxf q (~b)``,
+           simp [zfxf])
   (* A model that leans on clauses without evidence says so. *)
   val no_evidence = cex_where (fn (c : counterexample) =>
     case #certainty c of
@@ -5910,6 +6035,160 @@ in
       let
         val outcome = refuted [] ``zz_as_rose_size (ZZRose [ZZRose []]) = 1``
       in solver_ran outcome andalso no_evidence outcome end)
+  (* [f ()] with [name]'s registered induction theorem replaced by one
+     whose step has no hypothesis, which no recursion follows. *)
+  fun without_induction name f =
+    let
+      val original as (theorem, keys) = valOf (DefnBase.lookup_indn
+        (prim_mk_const {Thy = current_theory (), Name = name}))
+      val P = #1 (dest_forall (concl theorem))
+      val xs = Lib.mapi (fn i => fn ty => mk_var ("x" ^ Int.toString i, ty))
+                 (#1 (strip_fun (type_of P)))
+      val all = list_mk_forall (xs, list_mk_comb (P, xs))
+      val _ = DefnBase.register_indn
+                (prove (mk_forall (P, mk_imp (all, all)), simp []), keys)
+      val result = f () handle e => (DefnBase.register_indn original; raise e)
+    in
+      DefnBase.register_indn original; result
+    end
+  (* Without replay a false goal is Genuine only through evidence, here
+     [name]'s induction theorem: without it the model says so. *)
+  fun told_apart (name, clauses, false_goal, true_goal) =
+    cex_where (circular_reason name) (without_induction name (fn () =>
+      refuted clauses false_goal)) andalso
+    List.all (fn config =>
+        let
+          val falsity = under clauses (fn () => refute config false_goal)
+          val truth = under clauses (fn () => refute config true_goal)
+        in
+          cex_where is_genuine falsity andalso
+          never_genuine truth andalso solver_ran truth
+        end)
+      [unreplayed, replayed]
+  (* Pair cases compile like other datatype cases, and an induction
+     hypothesis holding one is compared in its compiled form, proved equal
+     by the kernel. *)
+  val _ = mf_test "a recursion through a pair case keeps its induction evidence"
+    (fn () =>
+      List.all told_apart
+        [("zz_as_spc", [], ``zz_as_spc (1, 2) 3 = 5``,
+          ``zz_as_spc (1, 2) 3 = 0``),
+         ("zz_as_spc", [], ``zz_as_spc p 3 = 5``, ``zz_as_spc p 3 = 0``),
+         ("zz_as_sg", [], ``zz_as_sg (1, 2) 3 = 5``, ``zz_as_sg (1, 2) 3 = 1``),
+         ("zz_as_sg", [], ``zz_as_sg p 3 = 5``, ``zz_as_sg p 3 <= 1``)])
+  val _ = mf_test "a hypothesis is compared only in its kernel-proved pair form"
+    (fn () =>
+      has_evidence
+        [[``!x. zz_as_dc x = if x <> 0 then zz_as_dc (x - 1) else 0``]] andalso
+      has_evidence
+        [[``!x. zz_as_dn x = if x <> 0 then zz_as_dn (x - 1) else 0``]] andalso
+      not (has_evidence
+        [[``!x. zz_as_df x = if x <> 0 then zz_as_df (x - 1) else 0``]]))
+  (* Matched guard by guard, [z = 1] and [z = 2] would meet the call's
+     guards [u = 1] and [v = 2]; one substitution for the hypothesis
+     cannot. *)
+  val _ = mf_test "a bound variable the compiled argument drops stays unmatched"
+    (fn () =>
+      not (has_evidence [[``!x u v. zz_as_dz x u v =
+                               if u = 1 then if v = 2 then zz_as_dz x u v
+                                             else 0
+                               else 0``]]))
+  val _ = mf_test "a theorem with a pair_CASE clause is admitted"
+    (fn () =>
+      let
+        val theorem = CONJ pairTheory.pair_case_thm
+          (prove (``!k a b. zz_as_pk k (a, b) = a + b + k``, simp [zpk_def]))
+        val (outcome, text) =
+          capture 1 (fn () => under [theorem] (fn () =>
+            refute (unreplayed |> upd_quiet false) ``zz_as_pk 1 (2, 3) = 7``))
+      in
+        cex_where is_genuine outcome andalso
+        not (String.isSubstring "is not used" text)
+      end)
+  (* Rule (3) reads a compiled case: an implication's antecedent guards its
+     consequent, a tester (or every other constructor's tester negated, or
+     [~(e = 0)] for [SUC]) holds [e = C] of the selectors, and a guard
+     instantiated to [t = t] holds.  [zz_as_nn]'s first clause is
+     [num_case_unfold]'s rewrite of its [case], the second the same with
+     [0 <> e].  [zz_as_fk]'s [z] is fixed only by the tester's equation;
+     [zz_as_fh]'s pair case is read once [u] is instantiated. *)
+  val _ = mf_test "a call under a compiled case has induction evidence"
+    (fn () =>
+      let
+        val nn_clauses =
+          [BETA_RULE (ONCE_REWRITE_RULE [refuteTheory.num_case_unfold]
+                        znn_def),
+           prove (``!x. zz_as_nn x =
+                        if 0 <> zz_as_hn x then zz_as_nn (zz_as_hn x - 1) + 1
+                        else 0``,
+                  gen_tac >>
+                  CONV_TAC (LHS_CONV (ONCE_REWRITE_CONV [znn_def])) >>
+                  Cases_on `zz_as_hn x` >> simp [])]
+        fun under_tester name =
+          let val goal = mk_comb (mk_const (name, ``:num -> bool``), ``2n``)
+          in
+            (name, [descending_clause name
+                ``case zz_as_pg x of
+                    NONE => F
+                  | SOME (y, z) => if y < x then f y else F``],
+             goal, mk_neg goal)
+          end
+      in
+        List.all told_apart
+          ([("zz_as_fc", [], ``zz_as_fc 2``, ``~zz_as_fc 2``),
+            ("zz_as_nl", [], ``zz_as_nl 2 = 5``, ``zz_as_nl 2 = 2``)] @
+           map (fn clause => ("zz_as_nn", [clause], ``zz_as_nn 4 = 7``,
+                              ``zz_as_nn 4 = 2``)) nn_clauses @
+           map under_tester ["zz_as_fk", "zz_as_fh"])
+      end)
+  (* No evidence: [zz_as_zn]'s call is under no guard, so [x = SUC m]
+     can't be read at [x - 1]; [zz_as_wc]'s call is under [zz_as_pg]'s
+     [NONE] tester, where reading its [SOME] equation would cover it;
+     [zz_as_tz]'s [z] would have to be both of [zz_as_pg]'s
+     second selector and [zz_as_pz]'s, which [zz_as_tw]'s separate [w]
+     allows.  Each clause holds of the constant [F], so the false goal's
+     model says it has no evidence and the true goal is never Genuine. *)
+  val _ = mf_test "a compiled case gives no evidence the theorem lacks"
+    (fn () =>
+      let
+        val zn = descending_clause "zz_as_zn" ``f (x - 1 : num) : bool``
+        val wc = descending_clause "zz_as_wc"
+          ``case zz_as_pg x of NONE => f (x - 1) | SOME (y, z) => F``
+        fun nested name =
+          descending_clause name
+            ``case zz_as_pg x of
+                NONE => F
+              | SOME (y, z) => case zz_as_pz x of NONE => F | SOME w => f y``
+      in
+        List.all (fn (name, clauses, falsity) =>
+            cex_where (circular_reason name) (refuted clauses falsity) andalso
+            List.all (fn config =>
+                let
+                  val outcome =
+                    under clauses (fn () => refute config (mk_neg falsity))
+                in never_genuine outcome andalso solver_ran outcome end)
+              [unreplayed, replayed])
+          [("zz_as_zn", [zn], ``zz_as_zn 3``),
+           ("zz_as_wc", [wc], ``zz_as_wc 0``),
+           ("zz_as_tz", [nested "zz_as_tz"], ``zz_as_tz 2``)] andalso
+        cex_where is_genuine (refuted [nested "zz_as_tw"] ``zz_as_tw 2``)
+      end)
+  (* Read back through its original, a copy's fixed argument keeps the
+     goal's [k] free under the clause's binder [k]. *)
+  fun stays_short clause goal =
+    List.all (fn config =>
+        sound_and_solved (under [clause] (fn () => refute config goal)))
+      [unreplayed, replayed]
+  val _ = mf_test "a copy's fixed argument stays free under a clause's binder"
+    (fn () => stays_short zfxf_clause ``zz_as_fxf (zz_as_fxh k) F``)
+  val _ = mf_test "a fixed argument read only through another copy stays free"
+    (fn () =>
+      stays_short zfxg_clause ``zz_as_fxf (zz_as_fxg (zz_as_fxh k)) F``)
+  val _ = mf_test "the false twin of a captured goal stays Genuine" (fn () =>
+    List.all (fn clauses =>
+        cex_where is_genuine (under clauses (fn () =>
+          refute replayed ``~zz_as_fxf (zz_as_fxh k) F``)))
+      [[], [zfxf_clause]])
   val _ = mf_test "false goals over well-founded recursion stay Genuine"
     (fn () =>
       List.all (fn goal => cex_where is_genuine (refuted [] goal))
@@ -10035,11 +10314,13 @@ val _ = mf_group "Core_Nits"
   ("Eps bounded five range",
    ``($@ (\j : num. j > SUC 2 /\ j <= 5)) = x ==> x = 4 \/ x = 5``,
    core_num 6, V ExpectUnknown, CAny),
+  (* The pair case compiles like the Boolean one, so every conjunct
+     reduces to T and no type is left to search. *)
   ("destructors and ARB",
    ``((x : 'a) = (case T of T => x | F => x)) /\
      (x = (case (x, y) of (x', y') => x')) /\
      (ARB : 'b) = ARB /\ (f : 'b -> 'c) ARB = f ARB``, cards [2],
-   V ExpectUnknown, CAny)]
+   V ExpectNone, CAny)]
 
 val _ = mf_group "Refute_Nits" (cards [1, 2, 3, 4, 5, 6] o upd_max_potential 0)
   [("drinker", ``(?x : 'a. f x = g x ==> f = g)``, I, V ExpectUnknown, CAny),

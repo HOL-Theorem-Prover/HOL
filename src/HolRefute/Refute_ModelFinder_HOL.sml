@@ -6081,8 +6081,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           val constructors = TypeBasePure.constructors_of info
           val case_const = TypeBasePure.case_const_of info
         in
+          (* A pair's case compiles like a datatype's, so a closure
+             argument makes no specialized copy of it. *)
           if null constructors orelse is_codatatype ty orelse
-             not (is_data_type ty) then NONE
+             not (is_data_type ty orelse is_pair_type ty) then NONE
           else SOME (const_key case_const, (length constructors, 0))
         end handle HOL_ERR _ => NONE
       val raw = List.mapPartial entry (Refute_TypeBase.elts ())
@@ -8170,9 +8172,14 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                      refute_psimp_props, choice_spec_table},
            nondefs, nondef_table} = empty_context_fields ()
       val registered_cases = case_names ()
+      (* [pair_CASE] compiles like a datatype case but stays an admissible
+         head of user theorems. *)
+      val pair_case = const_key pairSyntax.pair_case_tm
       val (simp_table, psimp_table) =
-        user_tables registered_cases user_simp_table refute_simp_props
-          refute_psimp_props
+        user_tables
+          (List.filter (fn (key, _) => not (same_key key pair_case))
+             registered_cases)
+          user_simp_table refute_simp_props refute_psimp_props
       val max_bisim_depth = List.foldl Int.max (~1) (#bisim_depth mf)
       val ersatz_table = current_ersatz_table ()
       val counts = {definitions = ref 0, registry_scans = ref 0,
