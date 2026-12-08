@@ -502,14 +502,17 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   fun use_theorem theorem = use_fact (theorem_term theorem)
 
-  (* The clauses [split] makes of [theorem], each derived from it. *)
-  fun split_clauses split theorem =
+  (* The clauses [split] makes of [theorem], each derived from [source],
+     the theorem [theorem] was read from. *)
+  fun split_clauses_from source split theorem =
     let
-      val from = theorem_term theorem
-      val spine = Refute_Util.close_free (Thm.concl theorem)
+      val from = theorem_term source
+      val spine = Refute_Util.close_free (Thm.concl source)
     in
       map (derive_with spine from o theorem_term) (split theorem)
     end
+
+  fun split_clauses split theorem = split_clauses_from theorem split theorem
 
   val clauses_of = split_clauses Drule.CONJUNCTS
 
@@ -1379,10 +1382,16 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   fun has_presentation keys key = KNametab.defined keys key
 
+  (* DefnBase keeps of a registered theorem only the clauses of one
+     constant, each with only its own free variables: they are derived from
+     the stored theorem. *)
   fun standard_user_props presentations =
-    List.concat (List.mapPartial (fn {thm, ...} =>
+    List.concat (List.mapPartial (fn {thm, thmname = {Thy, Name}, ...} =>
       case thm of
-          DefnBase.STDEQNS theorem => SOME (clauses_of theorem)
+          DefnBase.STDEQNS theorem =>
+            SOME (split_clauses_from
+              (Option.getOpt (Lib.total (DB.fetch Thy) Name, theorem))
+              Drule.CONJUNCTS theorem)
         | DefnBase.OTHER _ => NONE) presentations)
 
   (* Clean DefnBase equations take precedence.  In particular, this keeps
@@ -5771,11 +5780,17 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                      SOME info =>
                        let val constructors = TypeBasePure.constructors_of info
                        in
-                         (* the datatype's description is a fact used *)
+                         (* the datatype's description is a fact used,
+                            and its constructors unless it is the
+                            finder's own *)
                          if null constructors then ()
                          else
-                           (case Lib.total TypeBasePure.nchotomy_of info of
-                                SOME nchotomy => use_theorem nchotomy
+                           (case Option.map theorem_term
+                                   (Lib.total TypeBasePure.nchotomy_of info) of
+                                SOME nchotomy =>
+                                  (use_fact nchotomy;
+                                   if own nchotomy then ()
+                                   else List.app use_fact constructors)
                               | NONE => List.app use_fact constructors);
                          map (TypeBasePure.cinst ty) constructors
                        end

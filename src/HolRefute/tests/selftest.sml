@@ -6672,18 +6672,23 @@ local
   val free = prove
     (``zz_vk (i : refute$bisim_iterator) = 0 /\ zz_vh (n : num) = 0``,
      simp [zz_vk_def, zz_vh_def])
-  fun refused clause goal =
-    with_clause clause (fn () =>
-      List.all (fn config =>
-          unknown_with "refused fact (refute name bisim_iterator"
-            (refute config goal))
-        [mf_short, mf_short |> upd_certify false])
+  fun refused_goal goal =
+    List.all (fn config =>
+        unknown_with "refused fact (refute name bisim_iterator"
+          (refute config goal))
+      [mf_short, mf_short |> upd_certify false]
+  fun refused clause goal = with_clause clause (fn () => refused_goal goal)
 in
   val _ = mf_test "a split clause keeps a binder it drops" (fn () =>
     refused top ``zz_vb 3 = 1`` andalso
     refused nested ``zz_vc 3 = 1`` andalso
     refused hypothesis ``zz_vg 3 = 1`` andalso
     refused free ``zz_vh 3 = 1``)
+  (* DefnBase keeps only zz_vh's clause of [free], without [i] *)
+  val _ = mf_test "a registered definition keeps a binder it drops" (fn () =>
+    (save_thm ("zz_vh_free", free);
+     DefnBase.register_defn {tag = "user", thmname = "zz_vh_free"};
+     refused_goal ``zz_vh 3 = 1``))
 end
 
 (* A user datatype wrapping the finder's own type, even under another, is
