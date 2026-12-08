@@ -4900,6 +4900,11 @@ fun solver_ran (Counterexample cexs) = not (List.all from_liberal cexs)
            | _ => false)) (reasons_of outcome)
 
 fun sound_and_solved outcome = never_genuine outcome andalso solver_ran outcome
+(* The sound problem alone, with replay and without. *)
+fun sound_and_solved_both config goal =
+  List.all (fn config => sound_and_solved (refute config goal))
+    [upd_genuine_only true config,
+     config |> upd_genuine_only true |> upd_certify false]
 (* A search that finished with no model, Potential ones discarded: replay
    dropping a sound model it contradicts, or a timeout, ends otherwise. *)
 fun no_sound_model config goal =
@@ -6184,9 +6189,10 @@ in
          ``FINITE (UNIV : (bool # num) set)``,
          ``~FINITE (UNIV : zz_pair_three set)``,
          ``FINITE (UNIV : zz_atid set)``, ``FINITE (UNIV : zz_bt set)``])
-  (* A free relation or set is the counterexample's to choose: false
-     wherever an argument has no atom, so a path, middle value or element
-     outside the atoms doesn't exist. *)
+  (* A free relation or set, or a nullary skolem such as the [r] of the
+     last goal, is the counterexample's to choose: false wherever an
+     argument has no atom, so a path, middle value or element outside the
+     atoms doesn't exist. *)
   val _ = mf_test "TC, O and FINITE over a free variable are definite"
     (fn () =>
       List.all (List.all genuine o outcomes)
@@ -6195,7 +6201,8 @@ in
          ``(r1 O (r2 : num -> num -> bool)) x y``,
          ``TC (r : bool # num -> bool # num -> bool) x y``,
          ``((r1 : num # bool -> num # bool -> bool) O r2) x y``,
-         ``~FINITE (s : num set)``])
+         ``~FINITE (s : num set)``,
+         ``~?(r : num -> num -> bool). ~TC r 0 1``])
   val _ = TotalDefn.Define `zz_tc q (x : num) y = TC q x y`
   (* A parameter, a lambda or an applied skolem is no free choice; 6 has
      no atom at cards up to 6. *)
@@ -7115,12 +7122,61 @@ end
 (* [FST] of a pair whose Boolean part may be unknown, under a disjunction
    read at neutral polarity: the disjunction's sides are translated at each
    polarity, where the projection must be a formula.  It used to stop the
-   translation with an internal error. *)
+   translation with an internal error.  The projection is true at positive
+   polarity only where it is the true atom, and false at negative polarity
+   only where it is the false atom: at [5], which has no atom, it is
+   neither. *)
 val _ = mf_test "a projected optional Boolean is a formula at a polarity"
   (fn () =>
-    is_cex (refute (mf |> upd_card [(NONE, [3])])
-      ``(f : bool -> num) (FST (if c then ((b : bool), 1) else (d, 5)) \/ z) =
-        0``))
+    let val config = mf |> upd_card [(NONE, [3])]
+    in
+      genuine (refute config
+        ``(f : bool -> num) (FST (if c then ((b : bool), 1) else (d, 5)) \/
+          z) = 0``) andalso
+      List.all (sound_and_solved_both (config |> upd_timeout 20.0))
+        [``b /\ d ==> FST (if c then ((b : bool), 1n) else (d, 5n))``,
+         ``~b /\ ~d ==> ~FST (if c then ((b : bool), 1n) else (d, 5n))``]
+    end)
+
+(* A Boolean read as a value is the true atom where it is definitely true,
+   the false atom where it is definitely false, and unknown otherwise:
+   with [4] and [5] outside [num]'s carrier, neither quantifier below is
+   definite. *)
+val _ = mf_test "a Boolean read as a value is unknown where it is unknown"
+  (fn () =>
+    let val config = mf_num3 |> upd_timeout 20.0
+    in
+      List.all (sound_and_solved_both config)
+        [``(f : bool -> num) (?n : num. 4 < n) = f T``,
+         ``(f : bool -> num) (!n : num. n < 5) = f F``] andalso
+      List.all (genuine o refute config)
+        [``(f : bool -> num) (?n : num. n < 1) = f F``,
+         ``(f : bool -> num) (!n : num. 4 < n) = f T``]
+    end)
+
+(* The signed word order at an exact carrier ([word4]) and at one below
+   its size ([word8]), across the sign boundary. *)
+val _ = mf_test "the signed word order is signed at every carrier"
+  (fn () =>
+    List.all (sound_and_solved_both (mf |> upd_timeout 20.0))
+      [``word_lt (15w : word4) 0w /\ word_le (8w : word4) 7w /\
+         ~word_lt (7w : word4) 8w``,
+       ``word_lt (255w : word8) 0w /\ ~word_lt (127w : word8) 128w``] andalso
+    List.all (genuine o refute mf)
+      [``word_lt (x : word4) 7w ==> ~word_msb x``,
+       ``~word_lt (255w : word8) 0w``])
+
+(* [gcd] and [lcm] read HOL's values, [0] at the zero arguments; [lcm 2 3]
+   has no atom at [num] size 4, so it is unknown there. *)
+val _ = mf_test "gcd and lcm read their HOL values"
+  (fn () =>
+    sound_and_solved_both (mf_num3 |> upd_timeout 20.0)
+      ``gcd 0 0 = 0 /\ lcm 0 0 = 0 /\ lcm 0 2 = 0 /\ gcd 0 2 = 2 /\
+        gcd 2 0 = 2 /\ gcd 2 2 = 2`` andalso
+    sound_and_solved_both
+      (mf |> upd_card [(SOME ``:num``, [4]), (NONE, [1])] |> upd_timeout 20.0)
+      ``lcm 2 3 <> 3 /\ lcm 3 2 <> 3 /\ lcm 3 3 = 3`` andalso
+    List.all (genuine o refute mf_num3) [``gcd 2 2 = 1``, ``lcm 1 2 = 1``])
 
 (* A specialization congruence held two copies strictly equal, so a copy
    with no assignment ([$@], or a constant whose clauses all drop) was

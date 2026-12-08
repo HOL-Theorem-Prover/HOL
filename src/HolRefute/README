@@ -222,16 +222,36 @@ Verdicts and trust
     `w2n`, `CHR`, `ORD` and the word operations relate atoms by their
     HOL values and are unknown where the result has no atom.  On a word
     or char carrier below its exact size each operation is its registry
-    row's table, unknown where it has no row.
+    row's table, unknown where it has no row.  `gcd` and `lcm`, as
+    refuteTheory's `nat_gcd` and `nat_lcm`, are tables of HOL's values
+    on `num`: `gcd 0 0` and `lcm` with an argument `0` are `0`, `gcd` is
+    never above its larger argument, so it has an atom at every pair of
+    atoms, and `lcm` is unknown where its value has none.  A problem
+    naming either encodes `num` without binary integers, so these
+    tables are what it reads.
   - Conditionals and let.  `if c then a else b` is the branch `c` picks;
     with `c` unknown it is definite only where both branches have one
     definite value.  A Boolean `if` read at one polarity reads its
     branches at that polarity.  `let` is substitution.
+  - Booleans as values.  A Boolean read as a value combines its two
+    readings: the true atom where it is true at positive polarity, the
+    false atom where it is false at negative polarity, and otherwise no
+    atom, unknown.  By (1) the two never both hold, since a total
+    extension exists, so the value is at most one atom.  `~` of such a
+    value swaps and negates its readings.  The other way round, an
+    optional Boolean read as a formula is true at positive polarity
+    only at the true atom and false at negative polarity only at the
+    false atom, so an unknown commits to nothing.
   - Constants, literals and orders.  A numeral, word or char literal is
     its atom; one outside its carrier has no atom.  `<` on `num` puts a
     value with no atom above every atom, so `x < 100` is true for an
     atom `x` when `100` has none; on `int`, words and chars such an
-    operand leaves the order unknown.  `unknown` and an unencoded
+    operand leaves the order unknown.  `word_lt`, `word_le`, `word_gt`
+    and `word_ge` are one signed `<` with the operands swapped or the
+    result negated.  At a word's exact carrier it is the unsigned order
+    of the operands with the sign bit added, a total addition that maps
+    the signed order onto the unsigned one, and below that size the
+    registry's `word_lt` row.  `unknown` and an unencoded
     operation are the empty relation.  A bound variable is its atom, a
     free variable or nullary skolem is free on the atoms, and any other
     constant is its relation, constrained only by the axioms sent for
@@ -338,9 +358,7 @@ Verdicts and trust
     (1) is argued for the formulas they guard: `definite p` and
     `sound_definite p` are true only where `p` is definitely true,
     `is_unknown t` where `t` is unknown.  A goal naming one is refused.
-  The other cases of the term translation are not yet argued: a Boolean
-  read as a value (`Triad`) and an optional Boolean cast to a polarity
-  (`Cast`), the signed order (`SignedLess`), `gcd` and `lcm`, the
+  The other cases of the term translation are not yet argued: the
   rational ersatz (`Fracs`, `NormFrac`), the representations chosen for
   terms and the conversions between them in the Kodkod translation,
   shared subterms (`share_nut`), and the preprocessing the translation
