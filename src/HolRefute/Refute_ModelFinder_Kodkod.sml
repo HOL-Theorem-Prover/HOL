@@ -3147,9 +3147,10 @@ val expected_constructors = Util.by_context
     (Util.count_stage "expected constructors";
      MFH.binarized_and_boxed_data_type_constrs context binarize ty))
 
-(* A finite map's atom is a real finite map only where each key atom is
-   one key: a row at a key atom standing for many keys gives the map an
-   infinite domain.  Elsewhere the sound problem has no model. *)
+(* A finite map's atom is surely a real finite map only where each key
+   atom is one key: a key atom that is not may stand for infinitely many,
+   and a row at it then gives the map an infinite domain.  Elsewhere the
+   sound problem has no model. *)
 fun real_fmap_atoms scope ({typ, ...} : data_type_spec) =
   not (finite_mapSyntax.is_fmap_ty typ) orelse
   MFS.is_concrete_type scope true (#1 (finite_mapSyntax.dest_fmap_ty typ))

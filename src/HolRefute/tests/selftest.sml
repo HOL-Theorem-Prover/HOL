@@ -6079,6 +6079,8 @@ in
          ``(@x:bool. ((\x y:num. 5 < x /\ y = 1) O
                       (\x y:num. x = 0 /\ 5 < y)) 0 (if x then 1 else 2)) = T``])
 
+  (* The bare free variables may also take the free-choice read; the set
+     expression and the lambdas take only the complete-carrier one. *)
   val _ = mf_test
     "FINITE, TC and O are definite over a complete type or a found path"
     (fn () =>
@@ -6086,6 +6088,9 @@ in
         [``(if FINITE (s : 'a set) then 1 else 0) = 0n``,
          ``TC (r : 'a -> 'a -> bool) x y``,
          ``(r1 O (r2 : 'a -> 'a -> bool)) x y``,
+         ``~FINITE {x : 'a | x <> y}``,
+         ``TC (\x y : bool. ~x /\ y) T F``,
+         ``((\x y : bool. ~x /\ y) O (\x y : bool. ~x /\ y)) F T``,
          ``~TC (\x y : num. x = 0 /\ y = 1 \/ x = 1 /\ y = 2) 0 2``,
          ``~((\x y : num. x = 1 /\ y = 2) O (\x y : num. x = 0 /\ y = 1))
              0 2``])
@@ -6516,7 +6521,8 @@ in
     List.all (unknown_with "scope-relative marker in user goal" o
               refute mf_short)
       [``refute$is_unknown (0 : num) = refute$is_unknown (SUC 0 - 1)``,
-       ``refute$definite T = refute$definite (!n : num. n < n + 1)``]
+       ``refute$definite T = refute$definite (!n : num. n < n + 1)``,
+       ``refute$safe_The (\b : bool. b) = refute$safe_The (\b. b /\ T)``]
     andalso
     List.all (unknown_with "refused fact (marker" o refute mf_short)
       [``!x. zz_mk_u x = zz_mk_u2 x``, ``!x. zz_mk_d x = zz_mk_d2 x``])

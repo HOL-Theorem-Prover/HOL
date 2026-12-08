@@ -131,7 +131,8 @@ Verdicts and trust
   member passed to an unspecialized corecursive function, and a codatatype
   the caller described.  Structural descent is evidence because the
   largest constructor depth among a member's chosen arguments drops on a
-  strict call and doesn't grow on a flat one.  So descent on different
+  strict call and doesn't grow on a flat one, and flat calls form no
+  cycle.  So descent on different
   parameters in different calls, lexicographic as in
   `f (x::xs) (y::ys) = f xs (y::ys) + f (x::xs) ys`, is no evidence.
   The chosen sets are searched from the largest one whose every call
@@ -298,8 +299,9 @@ Verdicts and trust
     arguments never hold different definite values, also where no atom
     represents the argument, and filling each unknown from the values
     the others have keeps every copy single-valued.
-  - The iterator predecessor.  `refute$safe_The` occurs only in a
-    codatatype's bisimulation axioms, as the predecessor
+  - The iterator predecessor.  A goal or fact naming `refute$safe_The`
+    is refused, so it occurs only in a codatatype's bisimulation axioms,
+    as the predecessor
     `safe_The (\m. bisim_suc m = n)` on the internal iterator type,
     whose successor is the tabulated step to the next atom of its
     sequence: one-to-one, so a predecessor is unique, and the first
@@ -321,11 +323,18 @@ Verdicts and trust
   constraints.  For (2), complete each assignment's unknowns from the
   real constant, and show that a definite value of `c x̄` in the model
   is the real one, by kind of evidence:
-  - No self-call or structural descent: the body at `x̄` reads `c` only
-    at arguments below `x̄` in a well-founded order (none at all, or the
-    largest constructor depth of the chosen parameters), so by induction
-    along it and by (1) the body's definite value, which `c x̄` equals
-    in the model, is the real value of `c x̄`: the clauses are theorems.
+  - No self-call or structural descent: order a member at its
+    arguments first by the largest constructor depth of its chosen
+    parameters, then by its rank in the graph of flat calls, the longest
+    path of flat calls from it, which exists because that graph has no
+    cycle.  Each chosen column of a call gets a chain of selectors of one
+    of the caller's chosen parameters, so the depth doesn't grow; a
+    strict call, every chain proper, lowers it; a flat call keeps it at
+    most and goes to a member of lower rank.  So the body of `c` at `x̄`
+    reads members only below `c x̄` in this well-founded order (nowhere,
+    without a self-call), and by induction along it and by (1) the
+    body's definite value, which `c x̄` equals in the model, is the real
+    value of `c x̄`: the clauses are theorems.
   - A registered induction theorem: read `P_i v` as "a definite value of
     the i-th member at `v` is the real one".  Every instance of every
     step holds for it.  A step's point is a value of `pat`, the same in
@@ -564,10 +573,10 @@ binding one is refused.
   everywhere.  Finite maps are a typedef over `'a -> 'b option` with
   `FLOOKUP` as `rep` and no membership condition: where the key type is
   concrete, every function on the represented keys is the restriction
-  of a finite map, the one that is `NONE` at every other key.  Where a
-  key atom stands for many keys, a row at it would give the map an
-  infinite domain, so a scope with such a finite map type has no sound
-  problem.
+  of a finite map, the one that is `NONE` at every other key.  A key
+  atom that is not one key may stand for infinitely many, and a row at
+  it would then give the map an infinite domain, so a scope with such a
+  finite map type has no sound problem.
 - Quotients are datatypes over normal forms.  Each atom's representation
   is its own normal form, and the relation between two representations
   with known normal forms forces those to be equal.  So two atoms'
