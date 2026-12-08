@@ -218,6 +218,33 @@ val zoo_bool_quot_def =
    registered generators shadow that check first. *)
 Theorem zoo_bool_quot_quotient_reg[quotient] = zoo_bool_quot_def
 
+(* [bool] by the full relation: one class, so [zoo_one_abs T] and
+   [zoo_one_abs F] are equal and the abstraction is no free
+   constructor. *)
+Definition zoo_one_rel_def:
+  zoo_one_rel (x : bool) (y : bool) = T
+End
+
+Theorem zoo_one_equiv:
+  !x y. zoo_one_rel x y = (zoo_one_rel x = zoo_one_rel y)
+Proof
+  simp [zoo_one_rel_def, FUN_EQ_THM]
+QED
+
+val zoo_one_def =
+  define_quotient_type "zoo_one" "zoo_one_abs" "zoo_one_rep" zoo_one_equiv;
+
+Theorem zoo_one_quotient_reg[quotient] = zoo_one_def
+
+Theorem zoo_one_ind:
+  !P. P (zoo_one_abs T) ==> !v. P v
+Proof
+  rpt strip_tac >>
+  `v = zoo_one_abs T` suffices_by (rw [] >> fs []) >>
+  assume_tac zoo_one_def >>
+  fs [quotientTheory.QUOTIENT_def, zoo_one_rel_def] >> metis_tac []
+QED
+
 Theorem zoo_three_exists[local]:
   ?n : num. (\n. n < 3) n
 Proof

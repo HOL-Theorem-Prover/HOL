@@ -5400,6 +5400,75 @@ local
      ([ztu_clause], ``zz_as_tu 0 = 1``),
      ([prove (``!n. zz_as_vi n = zz_as_vi n + 0``, simp [])],
       ``zz_as_vi 0 = 1``)]
+  fun registered name theorem =
+    DefnBase.register_indn (theorem, [{Thy = current_theory (), Name = name}])
+  val zic_def = TotalDefn.Define `zz_as_ic (b : bool) = T`
+  val _ = registered "zz_as_ic"
+    (prove (``!P. (!b. P (~b) ==> P b) /\ (!b. P b) ==> !b. P b``, simp []))
+  val zpin_def = TotalDefn.Define `zz_as_pin (n : num) = 0n`
+  val _ = registered "zz_as_pin"
+    (prove (``!P. P (zz_as_pin 0) /\ (!n. P 0 ==> P (SUC n)) ==> !v. P v``,
+            gen_tac >> strip_tac >> Cases >> fs [zpin_def]))
+  val zshp_def = TotalDefn.Define `zz_as_shp (b : bool) = T`
+  val _ = registered "zz_as_shp"
+    (prove (``!P. (!P b. P (~b) ==> P b) ==> !v : bool. P v``,
+            gen_tac >> disch_then (mp_tac o Q.SPECL [`\b. b`, `F`]) >>
+            simp []))
+  val zcap_def = TotalDefn.Define `zz_as_cap (b : bool) = T`
+  val _ = registered "zz_as_cap"
+    (prove (``!P. (!x. (!y : bool. x = T ==> P F) ==> P x) ==> !v. P v``,
+            gen_tac >> strip_tac >>
+            `P F` by (first_x_assum (qspec_then `F` mp_tac) >> simp []) >>
+            Cases >> simp [] >>
+            first_x_assum (qspec_then `T` mp_tac) >> simp []))
+  val zcap2_def = TotalDefn.Define `zz_as_cap2 (a : bool) (b : bool) = T`
+  val _ = registered "zz_as_cap2"
+    (prove (``!P. (!x1 x2. (!x2 : bool. x1 = T ==> P F F) ==> P x1 x2) ==>
+                  !v1 v2. P v1 v2``,
+            gen_tac >> strip_tac >>
+            `P F F` by (first_x_assum (qspecl_then [`F`, `F`] mp_tac) >>
+                        simp []) >>
+            rpt gen_tac >> first_x_assum (qspecl_then [`v1`, `v2`] mp_tac) >>
+            simp []))
+  val zdiag_def = TotalDefn.Define `zz_as_diag (a : bool) (b : bool) = T`
+  val _ = registered "zz_as_diag"
+    (prove (``!P. (!a b : bool. (a <> b ==> P a b) ==> P a b) ==> !v. P v v``,
+            rpt strip_tac >> first_x_assum (qspecl_then [`v`, `v`] mp_tac) >>
+            simp []))
+  val zsp_def = TotalDefn.Define `zz_as_sp (a : num) (b : num) = T`
+  val _ = registered "zz_as_sp"
+    (prove (``!P. (!(x : num) (y : num). P x y) ==> !x y. P x y``, simp []))
+  val zqf_def = TotalDefn.Define `zz_as_qf (x : zoo_one) = T`
+  val _ = registered "zz_as_qf" zoo_one_ind
+  val zg5_def = TotalDefn.Define
+    `zz_as_g5 (5 : num) = 1n /\ zz_as_g5 7 = 2 /\
+     zz_as_g5 n = if n = 0 then 0 else zz_as_g5 (n - 1)`
+  (* Each has a registered induction theorem whose steps a clause would
+     follow one at a time: a redundant step; a member in a step's
+     pattern; an inner binder named like the predicate; a hypothesis's
+     own variable that a binding could capture, at one argument and at
+     two; a conclusion at a repeated variable; a free goal variable in a
+     specialized copy's clause; a quotient's abstraction function. *)
+  val loose_ties =
+    map (fn (clauses, definition, goal) =>
+        (map (fn clause => prove (clause, simp [definition])) clauses, goal))
+      [([``!b. zz_as_ic b = zz_as_ic (~b)``], zic_def, ``!b. zz_as_ic b``),
+       ([``!n. n <> zz_as_pin 0 ==> zz_as_pin n = zz_as_pin 0``], zpin_def,
+        ``zz_as_pin 0 = 0``),
+       ([``!b. zz_as_shp b = zz_as_shp (~b)``], zshp_def,
+        ``!b. zz_as_shp b``),
+       ([``!y. zz_as_cap y = if T = T then zz_as_cap F else T``], zcap_def,
+        ``zz_as_cap F``),
+       ([``!a. zz_as_cap2 a a = if T = T then zz_as_cap2 F F else T``,
+         ``zz_as_cap2 T F = T``, ``zz_as_cap2 F T = T``], zcap2_def,
+        ``zz_as_cap2 F F``),
+       ([``!a b. zz_as_diag a b = if a <> b then zz_as_diag a b else T``],
+        zdiag_def, ``zz_as_diag T F``),
+       ([``!a b. zz_as_sp a b =
+                 if a = b then T else zz_as_sp (if a = 1 then 2 else 1) b``],
+        zsp_def, ``!x. zz_as_sp 1 x``),
+       ([``zz_as_qf (zoo_one_abs F) = zz_as_qf (zoo_one_abs F)``], zqf_def,
+        ``zz_as_qf (zoo_one_abs T)``)]
   fun under simps run =
     let val saved = #getDB Refute_Core.refute_simp ()
     in
@@ -5471,6 +5540,21 @@ in
       cex_where (circular_reason "zz_as_ncond")
         (refuted [] ``zz_as_ncond 1 = 1``) andalso
       cex_where is_genuine (refuted [] ``zz_as_nclean 1 = 1``))
+  val _ = mf_test "induction evidence ties each clause to every step"
+    (fn () =>
+      List.all (fn (simps, goal) =>
+          not (has_evidence [map concl simps]) andalso
+          under simps (fn () =>
+            never_genuine (refute replayed goal) andalso
+            never_genuine (refute unreplayed goal)))
+        loose_ties)
+  (* Neither descends structurally: their evidence is the tie to every
+     step, through a clash, a variable and a refuted guard. *)
+  val _ = mf_test "literal and overlapping patterns tie to every step"
+    (fn () =>
+      has_evidence [map concl (CONJUNCTS listTheory.ZIP_def)] andalso
+      has_evidence [map concl (CONJUNCTS zg5_def)] andalso
+      cex_where is_genuine (refuted [] ``zz_as_g5 9 = 3``))
   (* The copy of [zz_as_capture] at its function argument must not take
      the call at another function inside that argument. *)
   val _ = mf_test "a copy capturing its constant's call is never Genuine"

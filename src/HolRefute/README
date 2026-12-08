@@ -108,11 +108,9 @@ Verdicts and trust
   in each of them one of the caller's chosen parameters or a part of it
   reached through datatype constructors in the clause's patterns, the call
   strict when every one is a proper part and flat otherwise (a call in a
-  fixed term is flat), with the flat calls forming no cycle; clauses that
-  follow a registered induction theorem (`DefnBase.lookup_indn`) call by
-  call, unless the theorem has free variables (a schematic definition), is
-  not proved by the kernel alone, or does not conclude each predicate at
-  all its arguments; a component of inductive predicates only, which
+  fixed term is flat), with the flat calls forming no cycle; clauses tied
+  to a registered induction theorem (`DefnBase.lookup_indn`), below; a
+  component of inductive predicates only, which
   are sent as fixpoints; or guarded corecursion, tried last.  Guarded
   corecursion: every member is an assignment whose value at its
   parameters has a type T whose active codatatype description is the
@@ -139,12 +137,34 @@ Verdicts and trust
   The chosen sets are searched from the largest one whose every call
   passes such parts, cutting one flat cycle at a time, with at most 256
   tries per component.
+  Induction evidence: the theorem is proved by the kernel alone, with no
+  hypothesis and no free variable (a schematic definition's is none), and,
+  its bound variables renamed apart from its predicates `P_1..P_k`, from
+  each other and from the clauses' variables, has the form
+  `!P_1..P_k. steps ==> conclusion`.  The conclusion is `!v̄. P_i ā` for
+  every i, ā built from pairs and the variables v̄, each once.  Each step
+  is `!x̄. (/\ !ȳ. G ==> P_s a) ==> P_r pat` with no `P` in `G`, `a` or
+  `pat`, and `pat` built only from variables, free constructors (`,`,
+  `T`, `F`, `0`, `SUC` and the constructors of inductive datatypes: no
+  codatatype, quotient or other abstraction function) and numeral or
+  character literals.  Each clause is tied to every step at its member's
+  predicate.  Its left side has as many arguments as `pat`, none
+  mentioning a member, and the two lists are compared position by
+  position, each side read under the bindings so far: identical terms are
+  the same; a variable of x̄ or of the clause binds to the other side's
+  term, if that term doesn't contain it; free constructors are compared
+  argument by argument when equal and clash when not; closed terms the
+  kernel proves unequal clash; anything else is no evidence.  A clash asks
+  nothing of the clause.  Otherwise, with σ the bindings, every member
+  call in the clause under σ has its predicate's arity and is under a
+  guard that σ makes `~(t = t)`, or is an instance, for that hypothesis's
+  own ȳ only, of a hypothesis of the step under σ whose guards and
+  argument mention no member and whose guards are conditions of the
+  clause or branch guards enclosing the call.
   The trust base: an inductive datatype is a TypeBase datatype with no
   registered class (codatatype, quotient, typedef), and a type registered
   by hand as a datatype whose constructors are not free and inductive is
-  trusted like an axiom; a registered induction theorem is taken to
-  describe a well-founded relation that contains the definition's calls,
-  and one registered by hand is trusted like an axiom; the built-in
+  trusted like an axiom; the built-in
   codatatypes under their built-in descriptions, at any type arguments and
   taken together, have the coinduction principle for equality that the
   encoding's bisimulation axioms already state, in which every constructor
@@ -298,12 +318,23 @@ Verdicts and trust
   constraints.  For (2), complete each assignment's unknowns from the
   real constant, and show that a definite value of `c x̄` in the model
   is the real one, by kind of evidence:
-  - No self-call, structural descent or a registered induction theorem:
-    the body at `x̄` reads `c` only at arguments below `x̄` in a
-    well-founded order (none at all, the largest constructor depth of
-    the chosen parameters, or the theorem's relation), so by induction
+  - No self-call or structural descent: the body at `x̄` reads `c` only
+    at arguments below `x̄` in a well-founded order (none at all, or the
+    largest constructor depth of the chosen parameters), so by induction
     along it and by (1) the body's definite value, which `c x̄` equals
     in the model, is the real value of `c x̄`: the clauses are theorems.
+  - A registered induction theorem: read `P_i v` as "a definite value of
+    the i-th member at `v` is the real one".  Every instance of every
+    step holds for it.  A step's point is a value of `pat`, the same in
+    the model as in HOL because `pat` holds only free constructors and
+    literals.  A clause instance that defines that point coincides with
+    the step instance on an instance of σ, since free constructors are
+    injective and distinct, so after a clash none does.  The defined
+    value is the clause's right side evaluated, which reads members only
+    at calls whose guards hold, each a hypothesis of that step instance,
+    where the value is the real one by the hypothesis.  The theorem is a
+    kernel theorem concluding every `P_i` at every argument, so `P`
+    holds everywhere.  Nothing is assumed about who registered it.
   - Guarded corecursion: a body may call members at arguments no smaller
     than its own (`LREPEAT x` is `LCons x (LREPEAT x)`, `fromSeq f` is
     `LCons (f 0) (fromSeq (f o SUC))`), so there is no order to induct

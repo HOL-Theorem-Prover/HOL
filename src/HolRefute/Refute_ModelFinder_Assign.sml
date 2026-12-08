@@ -291,6 +291,88 @@ struct
               | _ => NONE
     end
 
+  (* An induction theorem proved by the kernel, with no hypothesis and no
+     oracle but the disk marker, is evidence; a cheated one is not. *)
+  fun proved theorem =
+    null (Thm.hyp theorem) andalso
+    (Tag.isEmpty (Thm.tag theorem) orelse Tag.isDisk (Thm.tag theorem))
+
+  fun arity_of predicate = length (#1 (strip_fun (type_of predicate)))
+
+  (* Constructors whose values are distinct and injective alike in HOL and
+     in the model. *)
+  fun is_free_constructor function =
+    is_const function andalso
+    (aconv function T orelse aconv function F orelse
+     same_const function numSyntax.zero_tm orelse inductive_step function)
+
+  fun free_application term =
+    let val (function, arguments) = strip_comb term
+    in
+      if is_free_constructor function then SOME (function, arguments)
+      else NONE
+    end
+
+  fun is_free_pattern term =
+    is_var term orelse numSyntax.is_numeral term orelse
+    can stringSyntax.fromHOLchar term orelse
+    (case free_application term of
+         SOME (_, arguments) => List.all is_free_pattern arguments
+       | NONE => false)
+
+  fun proved_unequal left right =
+    null (free_vars left) andalso null (free_vars right) andalso
+    (let val theorem = computeLib.EVAL_CONV (mk_eq (left, right))
+     in aconv (rhs (concl theorem)) F andalso proved theorem end
+     handle HOL_ERR _ => false)
+
+  fun is_refuted guard =
+    is_neg guard andalso
+    let val equation = dest_neg guard
+    in is_eq equation andalso aconv (lhs equation) (rhs equation) end
+
+  (* Two argument lists compared position by position, each side read
+     under the bindings so far: NONE on a clash anywhere, else the
+     bindings; a pair that neither binds, matches nor clashes raises
+     [Unusable]. *)
+  fun unify bindable pairs =
+    let
+      fun bindable_var term = is_var term andalso mem term bindable
+      fun bind (sigma, unknown) variable term =
+        if free_in variable term then (sigma, true)
+        else
+          (map (fn {redex, residue} =>
+             redex |-> subst [variable |-> term] residue) sigma @
+           [variable |-> term], unknown)
+      fun compare (sigma, unknown) [] = (SOME sigma, unknown)
+        | compare (sigma, unknown) ((left, right) :: rest) =
+            let
+              val left = subst sigma left
+              val right = subst sigma right
+            in
+              if aconv left right then compare (sigma, unknown) rest
+              else if bindable_var left then
+                compare (bind (sigma, unknown) left right) rest
+              else if bindable_var right then
+                compare (bind (sigma, unknown) right left) rest
+              else
+                case (free_application left, free_application right) of
+                    (SOME (c1, a1), SOME (c2, a2)) =>
+                      if aconv c1 c2 then
+                        compare (sigma, unknown)
+                          (ListPair.zip (a1, a2) @ rest)
+                      else (NONE, unknown)
+                  | _ =>
+                      if proved_unequal left right then (NONE, unknown)
+                      else compare (sigma, true) rest
+            end
+    in
+      case compare ([], false) pairs of
+          (NONE, _) => NONE
+        | (sigma, false) => sigma
+        | (_, true) => raise Unusable
+    end
+
   fun follows theorem keys (members : (term * clause list) list) =
     let
       val ordered = map (fn key =>
@@ -320,16 +402,44 @@ struct
         then () else raise Unusable
       val instantiated = inst theta (concl theorem)
       val (predicates, matrix) = strip_forall instantiated
-      val (antecedent, conclusion) = dest_imp matrix
-      fun concludes predicate =
-        List.exists (fn conjunct =>
-          let val (variables, body) = strip_forall conjunct
-          in
-            aconv (list_mk_comb (predicate, variables)) body
-          end) (strip_conj conclusion)
-      val _ = if List.all concludes predicates then () else raise Unusable
       val member_terms = map #1 ordered
-      fun is_member term = List.exists (aconv term) member_terms
+      val used = ref (predicates @ all_vars matrix @
+        List.concat (map (fn (_, clauses) =>
+          List.concat (map (all_vars o #source) clauses)) ordered))
+      fun apart term =
+        if is_comb term then mk_comb (apart (rator term), apart (rand term))
+        else if is_abs term then
+          let
+            val (bound, body) = dest_abs term
+            val fresh = variant (!used) bound
+          in
+            used := fresh :: !used;
+            mk_abs (fresh, apart (subst [bound |-> fresh] body))
+          end
+        else term
+      val (antecedent, conclusion) = dest_imp (apart matrix)
+      fun pair_variables term =
+        if is_var term then [term]
+        else
+          let val (first, second) = pairSyntax.dest_pair term
+          in pair_variables first @ pair_variables second end
+      fun concluded conjunct =
+        let
+          val (variables, body) = strip_forall conjunct
+          val (head, arguments) = strip_comb body
+          val occurring = List.concat (map pair_variables arguments)
+        in
+          if mem head predicates andalso
+             length arguments = arity_of head andalso
+             length occurring = length variables andalso
+             List.all (fn variable => mem variable occurring) variables
+          then head else raise Unusable
+        end
+      val heads = map concluded (strip_conj conclusion)
+      val _ = if length heads = length predicates andalso
+                 List.all (fn predicate => mem predicate heads) predicates
+              then () else raise Unusable
+      fun is_member term = mem term member_terms
       fun mentions_member term = can (find_term is_member) term
       fun mentions_predicate term =
         List.exists (fn predicate => free_in predicate term) predicates
@@ -358,8 +468,10 @@ struct
               let val (left, right) = dest_imp inner
               in (map parse_hypothesis (strip_conj left), right) end
             else ([], inner)
+          val (head, patterns) = predicate_application conclusion
         in
-          (variables, hypotheses, predicate_application conclusion)
+          if List.all is_free_pattern patterns
+          then (variables, hypotheses, (head, patterns)) else raise Unusable
         end
       val steps = map parse_step (strip_conj antecedent)
       fun predicate_of member =
@@ -368,9 +480,8 @@ struct
       fun clause_follows member ({source, ...} : clause) =
         let
           val (_, premises, _, arguments, right) = split_clause source
-          val allowed_premises = List.concat (map strip_conj premises)
           val predicate = predicate_of member
-          val avoid = all_vars source
+          val clause_variables = free_varsl (right :: premises @ arguments)
           fun walk guards term =
             if is_cond term then
               let val (test, yes, no) = dest_cond term
@@ -383,7 +494,7 @@ struct
               in
                 if is_member function then
                   if length call_arguments =
-                     length (#1 (strip_fun (type_of (predicate_of function))))
+                     arity_of (predicate_of function)
                   then
                     (function, call_arguments, guards) ::
                     List.concat (map (walk guards) call_arguments)
@@ -393,58 +504,52 @@ struct
                    else []) @
                   List.concat (map (walk guards) call_arguments)
               end
-          val calls =
-            List.concat (map (walk []) premises) @ walk [] right
-          fun under_step (variables, hypotheses, (head, patterns)) =
-            if not (aconv head predicate) orelse
-               length patterns <> length arguments then false
-            else
-              let
-                val (lhs_subst, lhs_types) = match_term
-                  (list_mk_comb (head, patterns))
-                  (list_mk_comb (head, arguments))
-                val bound_only =
-                  null lhs_types andalso
-                  List.all (fn {redex, ...} => mem redex variables) lhs_subst
-                fun call_follows (callee, call_arguments, guards) =
+          fun tie (variables, hypotheses, (head, patterns)) =
+            not (aconv head predicate) orelse
+            length patterns = length arguments andalso
+            case unify (variables @ clause_variables)
+                   (ListPair.zip (patterns, arguments)) of
+                NONE => true
+              | SOME sigma =>
                   let
-                    val allowed = allowed_premises @ guards
-                    val callee_predicate = predicate_of callee
-                    fun hypothesis_follows
-                          (bound, hyp_guards, (hyp_head, hyp_arguments)) =
-                      aconv hyp_head callee_predicate andalso
+                    val premises = map (subst sigma) premises
+                    val conditions = List.concat (map strip_conj premises)
+                    fun covered (callee, call_arguments, guards) =
                       let
-                        val fresh = List.foldl (fn (variable, made) =>
-                          made @ [variant (made @ avoid) variable]) [] bound
-                        val renaming = ListPair.map (op |->) (bound, fresh)
-                        fun at_left term =
-                          subst lhs_subst (subst renaming term)
-                        val pattern =
-                          list_mk_comb (hyp_head, map at_left hyp_arguments)
-                        val fixed = List.filter (fn variable =>
-                          not (mem variable fresh)) (free_vars pattern)
-                        val (call_subst, call_types) = match_terml []
-                          (HOLset.addList (empty_varset, fixed)) pattern
-                          (list_mk_comb (hyp_head, call_arguments))
-                        val instantiated_guards =
-                          map (subst call_subst o at_left) hyp_guards
+                        val allowed = conditions @ guards
+                        fun hypothesis_covers
+                              (bound, hyp_guards, (hyp_head, hyp_arguments)) =
+                          aconv hyp_head (predicate_of callee) andalso
+                          let
+                            val pattern = list_mk_comb
+                              (hyp_head, map (subst sigma) hyp_arguments)
+                            val (call_subst, call_types) = match_terml []
+                              (HOLset.addList (empty_varset,
+                                 List.filter (fn variable =>
+                                   not (mem variable bound))
+                                   (free_vars pattern)))
+                              pattern (list_mk_comb (hyp_head, call_arguments))
+                            val instantiated_guards =
+                              map (subst call_subst o subst sigma) hyp_guards
+                          in
+                            null call_types andalso
+                            not (List.exists mentions_member
+                                   (call_arguments @ instantiated_guards))
+                            andalso List.all (fn guard => mem guard allowed)
+                                      instantiated_guards
+                          end handle HOL_ERR _ => false
                       in
-                        null call_types andalso
-                        not (List.exists mentions_member
-                               (call_arguments @ instantiated_guards)) andalso
-                        List.all (fn guard => mem guard allowed)
-                          instantiated_guards
-                      end handle HOL_ERR _ => false
+                        List.exists is_refuted allowed orelse
+                        List.exists hypothesis_covers hypotheses
+                      end
                   in
-                    List.exists hypothesis_follows hypotheses
+                    List.all covered
+                      (List.concat (map (walk []) premises) @
+                       walk [] (subst sigma right))
                   end
-              in
-                bound_only andalso List.all call_follows calls
-              end
-              handle HOL_ERR _ => false
         in
           not (List.exists mentions_member arguments) andalso
-          List.exists under_step steps
+          List.all tie steps
         end
     in
       List.all (fn (member, clauses) =>
@@ -453,12 +558,6 @@ struct
     end
 
   datatype induction = Evidence | Schematic | NoEvidence
-
-  (* An induction theorem proved by the kernel, with no hypothesis and no
-     oracle but the disk marker, is evidence; a cheated one is not. *)
-  fun proved theorem =
-    null (Thm.hyp theorem) andalso
-    (Tag.isEmpty (Thm.tag theorem) orelse Tag.isDisk (Thm.tag theorem))
 
   (* Branch 3: one registered induction theorem whose steps the clauses
      follow call by call. *)
