@@ -1403,6 +1403,15 @@ end, and anything in the same flow above them goes out of sight.
   budget reports no cost at all — the attribution is a failure report,
   not telemetry, and a healthy proof stays silent.
 
+  The excerpts are sliced out of the proof body, so they are built
+  **before** `rebaseStepCosts` moves the recorded spans to file
+  offsets.  Reading a rebased span against the body excerpts a window
+  shifted by the proof's start: text from the wrong place, cut
+  mid-token.  Only the completed costs were ever affected — `inFlight`
+  is a separate ref the rebase does not touch — which is the asymmetry
+  to look for if the "slowest completed" excerpt ever reads as
+  gibberish while the in-flight one reads correctly.
+
   The outer budget has no step to name — nothing got far enough to
   count one — so it reports an `error` with no `failedRange`, and a
   client should read that as "this walk learned nothing" rather than
