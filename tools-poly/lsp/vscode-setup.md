@@ -259,6 +259,41 @@ Two things worth knowing:
   shows the last state it reached.  That tells you *where* the proof
   stopped making sense.
 
+## When a long proof says the goal state "timed out"
+
+Working out the goal under your cursor means replaying that proof's
+tactics from the top, and the server caps what one such replay may
+spend — 1.5 seconds by default, which is a keystroke's worth, because
+the pane follows the cursor as you move it.
+
+A long proof can need far more than that.  CakeML's `peg_sound` is
+1236 steps and about 27 seconds of replay, so at the default *every*
+position inside it reports the same thing:
+
+```
+walker exceeded its 1500ms budget in `simp[...]`, which had not
+finished (11 step(s) completed; slowest completed `...` at 50ms)
+```
+
+That is a statement about the budget, not about your proof — and
+until the budget is raised the proof cannot be examined at all.
+
+**To raise it:** put the cursor on the underlined tactic, open the
+quick-fix menu (the lightbulb, or `Ctrl+.` / `Cmd+.`), and choose
+**"Double the goal-state walk budget"**.  Choose it again if the walk
+is still cut short.  Nothing is saved to disk: the new budget lasts
+as long as this language server does, so a restart puts it back to
+1.5 seconds.
+
+This needs no extension changes — VS Code runs the command the server
+offers — so it works whichever version of the extension you built.
+
+The same menu offers **"Double the proof-checking timeout"** on the
+warning a proof draws when the worker pool stops waiting for it
+("proof not checked: still running after 120s").  That is a separate
+budget and a separate mechanism: it bounds each proof being *checked*
+in the background, rather than the replay that follows your cursor.
+
 ## Step 8 — Keeping it up to date
 
 The extension is still under development, so it changes.  To update:

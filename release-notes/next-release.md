@@ -21,6 +21,9 @@ Contents
 New features
 ------------
 
+-   `sptree$size_upto t k` counts entries in a sparse tree up to a cutoff.
+    It returns the exact size if it is at most `k`, or a value above `k`.
+
 -   Proof traces can be converted to version 0.1.0 binary PFT files and replayed in HOL4 or Candle.
     `src/postkernel/prooftrace/pft.sh` converts a theory's proof dump, and `pft.sh merge` combines selected exports and their dependencies into one file; see `src/postkernel/prooftrace/README.md`.
     Raw traces from earlier versions must be regenerated.
@@ -245,6 +248,9 @@ Bugs fixed
     In long-running sessions the cache accumulated entries — both in number of cached goals and in the per-key list of `(context, result)` pairs under each goal — and `simp` invocations slowed down approximately linearly with session length, dominated by linear scans of the per-key list under `boolSyntax.F`.
     The cache now uses LRU eviction on the keyspace and a per-key list cap, with both bounds set at cache-creation time.
     See the `Cache.sig` header for the new `{capacity, per_key_cap}` constructor argument.
+
+-   Removing many theory-qualified rewrite rules from a simpset with `-*`
+    is now faster.
 
 -   `goalFrag.close_paren`, which `goalFrag.finish` uses to close any frames left open, closed a `REPEAT` frame by applying its body to the whole goal list until that failed.
     Over an empty list nothing fails, so finishing a state where a repeat had solved every goal looped for ever; this hung the language server's try-tactic request with the cursor inside `rpt`'s argument.

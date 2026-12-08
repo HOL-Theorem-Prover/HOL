@@ -274,6 +274,47 @@ function M.set_check_proofs(on)
   end
 end
 
+-- Raise (or lower) a server budget for the running session. The server owns
+-- the value: a code action can change it from under us, so there's no local
+-- copy to keep in step.
+---@param command string
+---@param ms integer
+---@param what string
+local function set_budget(command, ms, what)
+  local clients = vim.lsp.get_clients { name = 'hol' }
+  if #clients == 0 then
+    vim.notify('hol4: no server for this buffer', vim.log.levels.WARN)
+    return
+  end
+  for _, client in ipairs(clients) do
+    client:request('workspace/executeCommand',
+      { command = command, arguments = { ms } }, function(err)
+        if err then
+          vim.notify('hol4: ' .. (err.message or 'failed'),
+            vim.log.levels.ERROR)
+        else
+          vim.notify(('hol4: %s now %dms'):format(what, ms))
+        end
+      end)
+  end
+end
+
+-- What one goal-state walk may spend. A proof long enough to outrun the
+-- default can't be inspected at all -- every position in it reports the same
+-- timeout -- so this is the way back in. When a timeout has been reported,
+-- `vim.lsp.buf.code_action()` on the diagnostic doubles it without a number.
+---@param ms integer
+function M.set_walk_budget(ms)
+  set_budget('hol.setWalkBudget', ms, 'walk budget')
+end
+
+-- What one proof replay may spend on the worker pool. Nothing to do with the
+-- walk above; 0 asks for no limit.
+---@param ms integer
+function M.set_proof_timeout(ms)
+  set_budget('hol.setProofTimeout', ms, 'proof timeout')
+end
+
 ---@param on boolean
 function M.set_goals_follow(on) goals.follow = on end
 

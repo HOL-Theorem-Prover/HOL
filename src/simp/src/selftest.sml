@@ -405,6 +405,24 @@ in
   if names = ["u","u"] then OK () else die (String.concatWith ", " names)
 end
 
+val _ = let
+  val keep = mk_var ("keep", bool)
+  val remove = List.tabulate (32, fn i => mk_var ("p" ^ Int.toString i, bool))
+  val names = map (fst o dest_var) remove
+  fun named thy (name, tm) =
+      ({Thy = thy, Name = name}, ASSUME (mk_eq (tm, T)))
+  val rules = ListPair.map (named "bool") (names, remove)
+  val ss = pureSimps.pure_ss ++
+           rewrites_with_names (named "combin" (hd names, keep) :: rules)
+  val dels = map (fn name => "bool." ^ name) names
+  fun reduce ss = map (rhs o concl o QCONV (SIMP_CONV ss [])) (keep :: remove)
+  fun check (original, remaining) =
+      List.all (aconv T) original andalso list_eq aconv (T :: remove) remaining
+in
+  tprint "Remove many theory-qualified rewrite names";
+  require (check_result check) (fn ss => (reduce ss, reduce (ss -* dels))) ss
+end
+
 fun printgoal (asms,w) =
     "([" ^ String.concatWith "," (map term_to_string asms) ^ "], " ^
     term_to_string w ^ ")"

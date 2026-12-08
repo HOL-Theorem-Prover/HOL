@@ -757,51 +757,41 @@ fun prepare_source_name_match pats =
 fun name_match matches ({thypart,ci,...}:net_conv_info) =
   matches thypart (#name ci)
 
-fun known_simpset_thy unknown_thy (thy,name) =
-  if mem thy (ancestry "-") then (SOME thy,name) else unknown_thy (thy,name)
-
 (* The dotted spelling of a user key: [Name], [Name.<digits>],
-   [Thy.Name] or [Thy.Name.Suffix].  [unknown_thy] reads a [Thy.Name] whose
-   [Thy] is not an ancestor. *)
-fun dotted_simpset_name unknown_thy p =
+   [Thy.Name] or [Thy.Name.Suffix]. [qualify] handles a [Thy.Name] key. *)
+fun dotted_simpset_name qualify p =
   case String.fields (equal #".") p of
       [_] => (NONE,p)
     | [s1,s2] =>
         if CharVector.all Char.isDigit s2 then (NONE,p)
-        else known_simpset_thy unknown_thy (s1,s2)
+        else qualify (s1,s2)
     | [s1,s2,s3] => (SOME s1,s2 ^ "." ^ s3)
     | _ => raise ERR ("-*", "User key has too many dots")
 
-(* A user key names a theorem in the kernel [Thy$Name] spelling, in the
-   [Thy.Name] spelling, or with no theory part at all.  A dot is not
-   decisive on its own: a theorem name can carry a numeric suffix, and can
-   itself contain a dot.  This extended reading is reserved for [rule:]
-   exclusions; bare exclusions and [-*] use [munge_simpset_name]. *)
-fun parse_simpset_name {unknown_thy} p =
-  case String.fields (equal #"$") p of
-      [thy,name] =>
-        if thy = "" orelse name = "" then dotted_simpset_name unknown_thy p
-        else known_simpset_thy unknown_thy (thy,name)
-    | _ => dotted_simpset_name unknown_thy p
+(* [Thy.Name] keys in [-*] and literal exclusions require an ancestor.
+   Look up the ancestry on demand and share it across the batch. *)
+fun munge_simpset_name () =
+  let
+    val loaded = Susp.delay (fn () => ancestry "-")
+    fun qualify (thy,name) =
+      if mem thy (Susp.force loaded) then (SOME thy,name)
+      else raise ERR ("-*", "bad theory name: "^thy)
+  in
+    dotted_simpset_name qualify
+  end
 
-(* The reading of [-*] and of every [Excl] name: the dotted spelling, with
-   a theory part that has to be an ancestor. *)
-fun munge_simpset_name p =
-  dotted_simpset_name
-    (fn (thy,_) => raise ERR ("-*", "bad theory name: "^thy)) p
-
-(* [rule:] exclusions have to be able to name what is installed.  A net
-   entry records whatever theory its rewrite was named with, and nothing
-   requires that
-   theory to be an ancestor of the theory being built: a fragment carrying
-   names from an unloaded theory sits in the net all the same, and its
-   qualified spelling is what a user writes to exclude it.  So for
-   exclusion a theory part whose only fault is not being an ancestor is
-   read positionally and matched against the entries. The dots-only
-   fallback still rejects keys with too many dots; a nonempty Thy$Name
-   spelling is split at the dollar instead, leaving dots literal. *)
+(* [rule:] exclusions can name entries from unloaded theories. A nonempty
+   [Thy$Name] key leaves dots in [Name] literal. Other keys use the dotted
+   spelling. *)
 fun excl_simpset_name p =
-  parse_simpset_name {unknown_thy = fn (thy,name) => (SOME thy,name)} p
+  let
+    fun dotted () = dotted_simpset_name (fn (thy,name) => (SOME thy,name)) p
+  in
+    case String.fields (equal #"$") p of
+        [thy,name] =>
+          if thy <> "" andalso name <> "" then (SOME thy,name) else dotted ()
+      | _ => dotted ()
+  end
 
 (* [Ho_Net.fold'] visits every entry; an exclusion only needs to know
    whether one of them matches, so a local exception stops the traversal at
@@ -885,13 +875,15 @@ fun delete_exclusions (excls : rule_exclusion list) (ss as SS s) =
         end
       end
 
-fun exclusion_of_name p : rule_exclusion =
-  {original = p, pattern = munge_simpset_name p, strict = true}
+fun exclusion_of_name munge p : rule_exclusion =
+  {original = p, pattern = munge p, strict = true}
 
-fun replay_exclusion (excl : rule_exclusion) =
-  if #strict excl then exclusion_of_name (#original excl) else excl
+fun replay_exclusion munge (excl : rule_exclusion) =
+  if #strict excl then exclusion_of_name munge (#original excl) else excl
 
-fun ss -* nms = delete_exclusions (map exclusion_of_name nms) ss
+fun ss -* [] = ss
+  | ss -* nms =
+    delete_exclusions (map (exclusion_of_name (munge_simpset_name ())) nms) ss
 fun remove_simps nms ss = ss -* nms
 
 
@@ -1431,7 +1423,7 @@ fun optional_target _ [] = NONE
 
 (* Parse once for extended resolution and immediate application. History
    replay retains the resolved rule pattern, including for bare names. *)
-fun resolve_exclusion {pending} ss original =
+fun resolve_exclusion munge {pending} ss original =
   let
     fun rule_target name pattern =
       let val excl = {original = name, pattern = pattern, strict = false}
@@ -1504,7 +1496,7 @@ fun resolve_exclusion {pending} ss original =
                            a rule name: it need not parse as one. *)
                         val rule_excl =
                           SOME {original=original,
-                                pattern=munge_simpset_name original,
+                                pattern=munge original,
                                 strict=false}
                           handle HOL_ERR _ => NONE
                       in
@@ -1538,13 +1530,15 @@ datatype exclusion_request = LiteralExclusion of string
    strategy event so history keeps the same order as direct application.
    Literal names never inspect the extended namespaces or strategy stores,
    and even unmatched ones record the same deletion as [-*]. *)
-fun apply_exclusions ss requests =
+fun apply_exclusions ss [] = ss
+  | apply_exclusions ss requests =
   let
+    val munge = munge_simpset_name ()
     fun flush (ss,pending) = delete_exclusions (List.rev pending) ss
     fun step (LiteralExclusion name,(ss,pending)) =
-          (ss,exclusion_of_name name :: pending)
+          (ss,exclusion_of_name munge name :: pending)
       | step (ExtendedExclusion name,state as (ss,pending)) =
-          case resolve_exclusion {pending=pending} ss name of
+          case resolve_exclusion munge {pending=pending} ss name of
               NONE => state
             | SOME (ExcludeRule excl) => (ss,excl::pending)
             | SOME target => (apply_exclusion (target,flush state),[])
@@ -2200,7 +2194,8 @@ fun build_from_history_with rebind h0 =
                     rebind event (ss,sf)
                 end
             | DELETE_EVENT excls =>
-                delete_exclusions (map replay_exclusion excls) ss
+                let val replay = replay_exclusion (munge_simpset_name ())
+                in delete_exclusions (map replay excls) ss end
             | ADDWEAKENER wd => add_weakener wd ss
             | STRATEGY_EVENT event => strategy_op event ss
             | SET_MK_REWRS mk_rewrs =>

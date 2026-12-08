@@ -174,8 +174,11 @@ local
     fun src (s, e) =
       if s >= 0 andalso e <= String.size tacText andalso e > s then let
         val t = String.substring (tacText, s, e - s)
-        val t = String.translate
-                  (fn c => if Char.isSpace c then " " else String.str c) t
+        (* Runs collapsed, not merely mapped to spaces: a step that
+           spans lines carries its indentation with it, and a window
+           only 60 characters wide cannot afford to spend twenty of
+           them on a margin. *)
+        val t = String.concatWith " " (String.tokens Char.isSpace t)
         in if String.size t > 60 then String.substring (t, 0, 57) ^ "..."
            else t
         end
@@ -195,7 +198,7 @@ local
                                 ^ Int.toString (#ms c) ^ "ms"
                    | NONE => "")
       | NONE => ""
-    in "walker exceeded its " ^ LargeInt.toString budget
+    in LSPExtension.walkBudgetReportPrefix ^ LargeInt.toString budget
        ^ "ms budget" ^ at ^ " (" ^ Int.toString (length costs)
        ^ " step(s) completed" ^ slow ^ ")"
     end
@@ -501,6 +504,22 @@ val () = LSPExtension.goalStateAtPos :=
                       tacText = tacText, startState = startState,
                       frags = fs, cursor = tacCursor,
                       stopAtFail = locate})
+           (* Built before the rebase below, which moves the recorded
+              step spans to file offsets.  `budgetReport' slices
+              `tacText', whose offsets are the proof body's, so reading
+              a rebased span against it excerpts a window shifted by
+              `tacStart': text from the wrong place, cut mid-token.
+              Only the completed costs were affected -- `inFlight' is a
+              separate ref the rebase does not touch -- which is why
+              the "which had not finished" excerpt read correctly while
+              "slowest completed" was gibberish.
+
+              Computed only on the timeout path: on the happy path the
+              string is not wanted and building it walks the costs. *)
+           val budgetMsg =
+               case walked of
+                   NONE => SOME (budgetReport (walkerBudgetMs (), tacText))
+                 | SOME _ => NONE
            (* Outside the timeout, so the spans are file offsets even
               when the walk was cut short -- a partial profile that
               points at the wrong lines is worse than none. *)
@@ -510,7 +529,7 @@ val () = LSPExtension.goalStateAtPos :=
                   {theorem = name, step = step,
                    goals = [], pretty = "", context = [],
                    note = NONE, status = "ok",
-                   error = SOME (budgetReport (walkerBudgetMs (), tacText)),
+                   error = budgetMsg,
                    failedRange =
                      Option.map (fn (s, e) => (tacStart + s, tacStart + e))
                                 (TacticWalker.inFlight ()),
