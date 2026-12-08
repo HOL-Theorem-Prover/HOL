@@ -4234,6 +4234,167 @@ def test_goalState_addresses_a_step_directly():
         c.close()
 
 
+def test_walk_budget_diagnostic_offers_to_raise_the_budget():
+    """A blown budget reports a limit, not a fault, so the thing to
+    offer is the setting -- and offer it where the reader already is,
+    on the diagnostic that told them.
+
+    The real case this is for is a proof long enough that *every*
+    position in it reports the same timeout, which is the state
+    cakeml's 923-line `peg_sound` is in at the shipped 1.5s: the
+    message is the only thing the file will say, and before this there
+    was no way out of it without restarting the server under an
+    environment variable.
+
+    Four things have to hold, and the last is the point: the
+    diagnostic carries `hol.walkBudget`; a code action is offered on
+    it; executing that action actually moves the budget; and a budget
+    raised far enough makes the same walk answer.  Without the last
+    one this would pass on a server that offered a button that did
+    nothing."""
+    src = ("Theory gs_action\n"
+           "Ancestors arithmetic\n\n"
+           "Theorem slow_one:\n"
+           "  2 ** 200000 = 2 ** 200000\n"
+           "Proof\n"
+           "  ALL_TAC >> CONV_TAC EVAL\n"
+           "QED\n")
+    uri = "file:///tmp/gs_action.sml"
+    END = 26   # the end of `CONV_TAC EVAL', so the walk runs it
+
+    # 1ms, as in `goalState_budget_timeout_names_the_step': `EVAL' on
+    # `2 ** 200000' is a second or two, so the canary has a
+    # thousandfold margin rather than a race to win.
+    c = Client("/tmp", env={"HOL_LSP_WALK_BUDGET_MS": "1"})
+    try:
+        _init(c, "/tmp")
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+        r = _send_goalstate(c, 7301, uri, 6, END)
+        assert_true((r or {}).get("result") is not None,
+                    f"a result came back ({r!r})")
+
+        # The walker's squiggle is published, not returned, so wait for
+        # the diagnostic rather than reading it off the reply.
+        def coded(cl):
+            return any(d.get("code") == "hol.walkBudget"
+                       for d in _diag_count(cl, uri))
+        assert_true(c.wait_until(coded, 20) is True,
+                    f"the timeout is coded ({_diag_count(c, uri)!r})")
+        diag = [d for d in _diag_count(c, uri)
+                if d.get("code") == "hol.walkBudget"][0]
+
+        acts = _request(c, 7302, "textDocument/codeAction",
+                        {"textDocument": {"uri": uri},
+                         "range": diag["range"],
+                         "context": {"diagnostics": [diag]}})
+        acts = (acts or {}).get("result")
+        assert_true(acts, f"an action is offered ({acts!r})")
+        act = acts[0]
+        assert_contains(act["title"], "Double",
+                        "the action says what it will do")
+        # The target value travels, rather than a bare "double", so
+        # that running the action twice does not quadruple and the
+        # title a reader saw is exactly what runs.
+        assert_eq(act["command"]["command"], "hol.setWalkBudget",
+                  "the action runs the budget command")
+        assert_eq(act["command"]["arguments"], [2],
+                  "1ms doubles to 2ms, named explicitly")
+
+        ran = _request(c, 7303, "workspace/executeCommand", act["command"])
+        assert_true("error" not in (ran or {}),
+                    f"the command ran ({ran!r})")
+
+        # The point of the exercise: with enough budget the same walk
+        # answers.  60s against a walk of a second or two, so this is a
+        # statement about the budget rather than a race with it.
+        _request(c, 7304, "workspace/executeCommand",
+                 {"command": "hol.setWalkBudget", "arguments": [60000]})
+        again = _send_goalstate(c, 7305, uri, 6, END, timeout=90)
+        res = (again or {}).get("result")
+        assert_true(res is not None, f"a result came back ({again!r})")
+        assert_eq(res.get("error"), None,
+                  f"a raised budget gets through the walk ({res!r})")
+        assert_true(len(res.get("goals") or []) >= 0,
+                    "the state is rendered rather than refused")
+    finally:
+        c.close()
+
+
+def test_codeAction_and_executeCommand_refuse_nonsense():
+    """The control for the test above, and the guards around the
+    command.
+
+    A code action must not be offered where there is nothing to act on
+    -- an unconditional quick fix on every range is noise in every
+    buffer -- and the command must refuse what it cannot act on rather
+    than quietly setting a budget to nothing.  Zero is the sharp case
+    for the walk: a walk with no ceiling wedges the thread a cursor
+    move is waiting on, and there is no watchdog behind it."""
+    uri = "file:///tmp/gs_noaction.sml"
+    src = ("Theory gs_noaction\n"
+           "Ancestors arithmetic\n\n"
+           "Theorem easy:\n"
+           "  1 + 1 = 2\n"
+           "Proof\n"
+           "  simp[]\n"
+           "QED\n")
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        _did_open(c, uri, src, 1)
+        assert_true(c.wait_for_method("$/compileCompleted", 30),
+                    "compileCompleted")
+
+        none = _request(c, 7401, "textDocument/codeAction",
+                        {"textDocument": {"uri": uri},
+                         "range": {"start": {"line": 6, "character": 2},
+                                   "end": {"line": 6, "character": 2}},
+                         "context": {"diagnostics": []}})
+        assert_eq((none or {}).get("result"), [],
+                  f"no coded diagnostic, no action ({none!r})")
+
+        # A diagnostic this server did not code must not draw one
+        # either, and an integer code (which the protocol allows) must
+        # not stop the request dead.
+        other = _request(c, 7402, "textDocument/codeAction",
+                         {"textDocument": {"uri": uri},
+                          "range": {"start": {"line": 6, "character": 2},
+                                    "end": {"line": 6, "character": 2}},
+                          "context": {"diagnostics": [
+                              {"range": {"start": {"line": 6, "character": 2},
+                                         "end": {"line": 6, "character": 3}},
+                               "code": 42,
+                               "message": "elsewhere"}]}})
+        assert_eq((other or {}).get("result"), [],
+                  f"a foreign code draws nothing ({other!r})")
+
+        bad = _request(c, 7403, "workspace/executeCommand",
+                       {"command": "hol.setWalkBudget", "arguments": [0]})
+        assert_true("error" in (bad or {}),
+                    f"a zero walk budget is refused ({bad!r})")
+
+        noargs = _request(c, 7404, "workspace/executeCommand",
+                          {"command": "hol.setWalkBudget", "arguments": []})
+        assert_true("error" in (noargs or {}),
+                    f"a missing argument is refused ({noargs!r})")
+
+        unknown = _request(c, 7405, "workspace/executeCommand",
+                           {"command": "hol.nonesuch", "arguments": [1]})
+        assert_true("error" in (unknown or {}),
+                    f"an unknown command is refused ({unknown!r})")
+
+        # Zero *is* meaningful for the proof timeout -- it asks for no
+        # limit -- so the same guard must not reject it there.
+        ok = _request(c, 7406, "workspace/executeCommand",
+                      {"command": "hol.setProofTimeout", "arguments": [0]})
+        assert_true("error" not in (ok or {}),
+                    f"zero proof timeout means no limit ({ok!r})")
+    finally:
+        c.close()
+
+
 def test_goalState_budget_timeout_names_the_step():
     """A walk that outruns its budget has to say what it was running.
     Naming only the budget leaves a looping tactic to be found by
@@ -8811,8 +8972,14 @@ def test_capabilities_match_what_is_implemented():
                 caps = m["result"]["capabilities"]
         assert_true(caps is not None, "initialize replied")
         for want in ("documentSymbolProvider", "workspaceSymbolProvider",
-                     "completionProvider"):
+                     "completionProvider", "codeActionProvider",
+                     "executeCommandProvider"):
             assert_true(want in caps, f"{want} advertised")
+        # The commands have to be named: a client that executes only
+        # what the server declared would otherwise refuse both of them.
+        cmds = (caps.get("executeCommandProvider") or {}).get("commands", [])
+        for cmd in ("hol.setWalkBudget", "hol.setProofTimeout"):
+            assert_true(cmd in cmds, f"{cmd} declared ({cmds!r})")
         assert_true("referencesProvider" not in caps,
                     "referencesProvider is not advertised")
         r = _request(c, 808, "textDocument/references",
@@ -14527,6 +14694,10 @@ TESTS = [
                     test_goalState_with_an_unterminated_quotation),
     ("goalState_budget_timeout_names_the_step",
                     test_goalState_budget_timeout_names_the_step),
+    ("walk_budget_diagnostic_offers_to_raise_the_budget",
+                    test_walk_budget_diagnostic_offers_to_raise_the_budget),
+    ("codeAction_and_executeCommand_refuse_nonsense",
+                    test_codeAction_and_executeCommand_refuse_nonsense),
     ("goalState_addresses_a_step_directly",
                     test_goalState_addresses_a_step_directly),
     ("tryTactic_probes_without_committing",

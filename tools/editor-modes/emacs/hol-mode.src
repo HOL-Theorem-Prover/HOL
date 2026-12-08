@@ -3334,21 +3334,87 @@ for the current server without a restart."
   :type 'boolean
   :group 'hol)
 
+(defcustom hol-lsp-walk-budget-ms nil
+  "Milliseconds one goal-state walk may spend, or nil for the server's.
+
+Putting the cursor in a proof makes the server replay that proof's
+tactics from the top to work out the state there, and this bounds
+what that replay may cost.  The server's own default suits a cursor
+being dragged about -- a keystroke's worth -- but a long proof can
+need far more than that, and until the budget is raised such a proof
+cannot be inspected at all: every position in it reports the same
+timeout.
+
+There is no need to guess a value in advance.  Leave this nil, and
+when a proof does time out use the code action offered on the
+diagnostic, which doubles the budget for the running server."
+  :type '(choice (const :tag "The server's default" nil) integer)
+  :group 'hol)
+
+(defcustom hol-lsp-proof-timeout-ms nil
+  "Milliseconds a proof replay may run, or nil for the server's.
+
+This is the other budget, and a different mechanism: it bounds each
+proof the worker pool replays when `hol-lsp-check-proofs' is on,
+rather than the cursor-following walk.  A proof that outruns it is
+reported as unchecked rather than as failed.  Zero means no limit."
+  :type '(choice (const :tag "The server's default" nil) integer)
+  :group 'hol)
+
 (defun hol-lsp--send-config ()
   "Tell this buffer's server the settings it cannot work out itself.
 Sent on every connection: the hover width when the user has chosen
-one, and whether to check proofs, which the server otherwise leaves
-off."
+one, whether to check proofs, which the server otherwise leaves off,
+and either budget the user has pinned."
   (let ((width (hol-lsp--hover-width))
         (server (hol-lsp--server))
         (params (list :checkProofs (if hol-lsp-check-proofs t :json-false))))
     (when width
       (setq params (append params (list :hoverWidth width))))
+    (when hol-lsp-walk-budget-ms
+      (setq params (append params
+                           (list :walkBudgetMs hol-lsp-walk-budget-ms))))
+    (when hol-lsp-proof-timeout-ms
+      (setq params (append params
+                           (list :proofTimeoutMs hol-lsp-proof-timeout-ms))))
     (when server
       (ignore-errors
         (jsonrpc-async-request server :$/setConfig params
                                :success-fn #'ignore
                                :error-fn #'ignore)))))
+
+(defun hol-lsp--set-budget (command ms what)
+  "Ask this buffer's server to set COMMAND's budget to MS, reporting WHAT.
+The server owns the value: these settings outlive any one buffer, and
+a client-side copy would go stale the moment a code action raised the
+budget from somewhere else."
+  (let ((server (hol-lsp--server)))
+    (unless server
+      (user-error "No HOL language server for this buffer"))
+    (jsonrpc-request server :workspace/executeCommand
+                     (list :command command :arguments (vector ms)))
+    (message "HOL: %s now %sms" what ms)))
+
+(defun hol-lsp-set-walk-budget (ms)
+  "Set this server's goal-state walk budget to MS milliseconds.
+The walk is the tactic replay that works out the goal state under the
+cursor; MS bounds what one of those may spend.
+
+Useful when a proof is long enough that it cannot be inspected at
+all -- every position in it reports the same timeout.  When a timeout
+has actually been reported, the code action on that diagnostic
+(`eglot-code-actions') doubles the budget without asking for a
+number."
+  (interactive "nGoal-state walk budget (ms): ")
+  (hol-lsp--set-budget "hol.setWalkBudget" ms "walk budget"))
+
+(defun hol-lsp-set-proof-timeout (ms)
+  "Set this server's proof-replay timeout to MS milliseconds.
+This bounds each proof the worker pool replays when
+`hol-lsp-check-proofs' is on, not the cursor-following walk.  Zero
+asks for no limit."
+  (interactive "nProof-replay timeout (ms): ")
+  (hol-lsp--set-budget "hol.setProofTimeout" ms "proof timeout"))
 
 (defun hol-lsp-toggle-check-proofs ()
   "Turn proof checking on or off for this buffer's server.

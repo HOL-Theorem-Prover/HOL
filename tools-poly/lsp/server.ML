@@ -1155,6 +1155,34 @@ val tryTacticParams =
              fieldO "step" int),
      tuple2 (field "tactic" string, fieldD "budgetMs" int 0))
 
+(* One diagnostic's `code', and only that.  Tolerant of anything that
+   is not a string -- the protocol allows an integer code, and a
+   diagnostic the client carried over from some other source is not
+   this server's to understand -- because a single odd entry must not
+   cost the whole request its actions. *)
+val diagCode = ofRaw (fn jv =>
+  case decode (fieldO "code" raw) jv of
+      SOME (JSON.STRING s) => SOME s
+    | _ => NONE)
+
+(* `textDocument/codeAction'.  The range is not read: every action this
+   server offers changes a server setting rather than the text, so what
+   decides is which coded diagnostic the client is standing on, not
+   where in the line it stands.  `uri' travels so the command can name
+   the file whose goals want recomputing. *)
+val codeActionParams =
+  map2 (fn (uri, codes) =>
+           {uri = uri, codes = List.mapPartial (fn c => c) codes})
+    (field "textDocument" (field "uri" string),
+     fieldD "context"
+       (fieldD "diagnostics" (array diagCode) []) [])
+
+(* `workspace/executeCommand'.  Arguments stay raw: each command reads
+   its own, and there is no shape they share. *)
+val executeCommandParams =
+  map2 (fn (command, arguments) => {command = command, arguments = arguments})
+    (field "command" string, fieldD "arguments" (array raw) [])
+
 val workspaceSymbolParams = field "query" string
 
 (* Each selector as the user typed it, quoting and all -- reading that
@@ -1861,6 +1889,13 @@ fun start {diag, dbg, warnings} = let
       ",\"documentSymbolProvider\":true",
       ",\"workspaceSymbolProvider\":true",
       ",\"completionProvider\":{\"triggerCharacters\":[\".\"]}",
+      (* Quick fixes only, and only on the two coded diagnostics: both
+         budgets report a limit rather than a fault, and the fix is to
+         raise the limit.  Advertising the kind lets a client that
+         pre-filters by kind ask at all. *)
+      ",\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]}",
+      ",\"executeCommandProvider\":{\"commands\":",
+      "[\"hol.setWalkBudget\",\"hol.setProofTimeout\"]}",
       (* No `referencesProvider'.  It was advertised for a long time
          with no handler behind it, so a client that believed it got
          "unknown method".  An honest implementation is not available
@@ -1890,6 +1925,27 @@ fun start {diag, dbg, warnings} = let
       method = "window/showMessage",
       params = fn print => (
         print "{\"type\":2,\"message\":"; encString str print; print "}")})
+  (* The two budgets have two ways in now -- `$/setConfig', which a
+     client sends once at startup, and `workspace/executeCommand',
+     which a reader triggers from the lightbulb on the diagnostic the
+     budget produced.  Both land here, so the bounds check and the log
+     line cannot come to differ between the route a client configures
+     by and the route a user clicks. *)
+  fun setWalkBudget ms =
+      (* Zero is not "no limit" here, unlike the proof timeout: a walk
+         with no ceiling wedges the thread that a cursor move is
+         waiting on, and there is no watchdog behind it to settle it
+         the way the proof pool has one. *)
+      if ms <= 0 then (logMessage ("ignoring walkBudgetMs " ^
+                                   Int.toString ms); false)
+      else (LSPExtension.walkBudgetMs := Int.toLarge ms;
+            logMessage ("walkBudgetMs = " ^ Int.toString ms); true)
+  fun setProofTimeout ms =
+      if ms < 0 then (logMessage ("ignoring proofTimeoutMs " ^
+                                  Int.toString ms); false)
+      else (LSPExtension.proofTimeout :=
+              Time.fromMilliseconds (IntInf.fromInt ms);
+            logMessage ("proofTimeoutMs = " ^ Int.toString ms); true)
   val _ = diag "started"
   val _ = logMessage "started"
   val _ = markServerStarted ()
@@ -2217,7 +2273,14 @@ fun start {diag, dbg, warnings} = let
        the squiggle or `$/hol/message'.  Empty for every report that
        does not come from a HOL exception carrying HOL values, which
        is most of them. *)
-    Error of {hard: bool, pos: range, msg: encode,
+    (* `code' is the protocol's `Diagnostic.code': a stable tag for
+       diagnostics an *action* is offered on, as against the message,
+       which is prose and changes with the numbers in it.  Set for the
+       two budgets -- "hol.walkBudget", "hol.proofTimeout" -- and NONE
+       for everything else, there being nothing to offer.  The
+       `textDocument/codeAction' handler matches on it, and so does a
+       client deciding whether to draw its own affordance. *)
+    Error of {hard: bool, pos: range, msg: encode, code: string option,
               segs: LSPExtension.pp_segment list}
   | CompilerOut of int * string list
   | ToplevelOut of int * string list
@@ -2231,10 +2294,18 @@ fun start {diag, dbg, warnings} = let
      JSON and differ only in which `lines' they have in hand, so this
      takes that and nothing else.  The other report kinds never reach
      a client: they are the compile's own channel.  *)
-  fun encDiagAt lines (Error {hard, pos, msg, ...}) print = (
+  fun encDiagAt lines (Error {hard, pos, msg, code, ...}) print = (
       print "{\"range\":"; encRangeLC lines pos print;
       print ",\"severity\":";
       encInt (if hard then ErrorSeverity else WarnSeverity) print;
+      (* Omitted, not sent as null, when there is none: a client that
+         shows the code beside the message would otherwise print
+         "null" against every ordinary diagnostic.  Parenthesised
+         because a bare `case' here would swallow the rest of the
+         sequence into its last arm. *)
+      (case code of
+           NONE => ()
+         | SOME c => (print ",\"code\":"; encString c print));
       print ",\"message\":"; msg print; print "}")
     | encDiagAt _ _ _ = raise Fail "unexpected report kind"
 
@@ -2863,7 +2934,8 @@ fun start {diag, dbg, warnings} = let
                   SOME m => encString m
                 | NONE => encPretty textWidth (exceptionMessage e)
   in
-    Error {hard = true, pos = pos, msg = msg, segs = segments}
+    Error {hard = true, pos = pos, msg = msg, code = NONE,
+           segs = segments}
   end
 
   fun exnToReport i e = exnToReportIn NONE (0, 0) i e
@@ -3001,13 +3073,13 @@ fun start {diag, dbg, warnings} = let
                    orelse String.isSubstring "expected" s
                    orelse String.isSubstring "does not match file" s
       in report (Error {hard = not soft, pos = pos, msg = encString s,
-                        segs = []}) end,
+                        code = NONE, segs = []}) end,
       compilerOut = fn s => report (CompilerOut (!lastPos, [s])),
       toplevelOut = fn s => report (ToplevelOut (!lastPos, [s])),
       progress = fn i => (lastPos := i; report (Progress i)),
       error = fn {hard, location, message, ...} => report (Error {
         hard = hard, pos = locToRange location,
-        msg = encPretty textWidth message, segs = []}),
+        msg = encPretty textWidth message, code = NONE, segs = []}),
       (* The declaration's own start as the floor for a claimed
          position, so an exception cannot squiggle something above the
          declaration that raised it. *)
@@ -3375,10 +3447,13 @@ fun start {diag, dbg, warnings} = let
   fun oneLine str =
       String.concatWith " " (String.tokens Char.isSpace str)
 
+  (* `(hard, code, message)'.  Only the timeout is coded: it is the one
+     verdict whose cure is a server setting rather than a change to the
+     proof. *)
   fun proofDiagOf status =
     case status of
         LSPExtension.Failed msg =>
-        SOME (true, "proof failed: " ^ oneLine msg)
+        SOME (true, NONE, "proof failed: " ^ oneLine msg)
       (* Not a diagnostic.  Suspending is how a long proof is meant
          to be split up, and the verdict is not a report that our
          model is wrong but the thing that *corrects* it: it puts the
@@ -3389,12 +3464,12 @@ fun start {diag, dbg, warnings} = let
          still travel, on the pool's `suspended' status. *)
       | LSPExtension.Suspended _ => NONE
       | LSPExtension.Diverged detail =>
-        SOME (false,
+        SOME (false, NONE,
               "proof produced " ^ detail ^
               ", so what elaboration stood in for this theorem was \
               \not what the proof gives")
       | LSPExtension.TimedOut t =>
-        SOME (false,
+        SOME (false, SOME "hol.proofTimeout",
               "proof not checked: still running after " ^ Time.fmt 0 t ^
               "s, so the server stopped waiting for it")
       | _ => NONE
@@ -3405,13 +3480,28 @@ fun start {diag, dbg, warnings} = let
      ends and the text between them, which is what is being written,
      is left clean.  The closing marker carries a message of its own:
      a client shows it on its own, away from the first. *)
-  fun failReports (pos, close, msg) =
-      Error {hard = true, pos = pos, msg = encString msg, segs = []} ::
-      (case close of
-           NONE => []
-         | SOME p =>
-           [Error {hard = true, pos = p,
-                   msg = encString "end of the failing branch", segs = []}])
+  fun failReports (pos, close, msg) = let
+    (* A blown budget is the one walker failure a reader can be offered
+       an action on, and the action raises the budget rather than
+       touching the file -- so it, and not a tactic that genuinely
+       failed, carries the code.  Decided here because this is the only
+       place walker failures become diagnostics, so there is nowhere
+       else for the two to be told apart inconsistently.
+
+       The closing marker is deliberately uncoded: it is the second
+       half of one failure, and offering the same action twice on the
+       same proof reads as two separate things to fix. *)
+    val code = if LSPExtension.isWalkBudgetReport msg
+               then SOME "hol.walkBudget" else NONE
+  in
+    Error {hard = true, pos = pos, msg = encString msg, code = code,
+           segs = []} ::
+    (case close of
+         NONE => []
+       | SOME p =>
+         [Error {hard = true, pos = p, code = NONE,
+                 msg = encString "end of the failing branch", segs = []}])
+  end
 
   (* Emit publishDiagnostics for `uri` combining the last-completed
      compile's diagnostics and any walker-observed runtime squiggles. *)
@@ -3468,10 +3558,10 @@ fun start {diag, dbg, warnings} = let
     fun republish () =
         if compileRunning compile then () else publishAllDiagnostics uri v
     val next =
-        Option.map (fn (hard, msg) =>
+        Option.map (fn (hard, code, msg) =>
                        Error {hard = hard,
                               pos = proofRange v (size text) offset,
-                              msg = encString msg, segs = []})
+                              msg = encString msg, code = code, segs = []})
                    (proofDiagOf status)
     (* One critical section.  Pool workers settle concurrently and every
        one of them lands here, so reading the map, deciding, and writing
@@ -4593,7 +4683,7 @@ fun start {diag, dbg, warnings} = let
          the only thing that does help. *)
       fun latchUntilRestart (pos, message) = (
         DArray.push (#diags (!trees), Error {
-          hard = true, pos = pos, segs = [],
+          hard = true, pos = pos, segs = [], code = NONE,
           msg = encString (message ^
             "\n\nrestart the language server to compile this file")});
         latchBlock message)
@@ -4609,7 +4699,7 @@ fun start {diag, dbg, warnings} = let
             describe (m, e) ^
             "\n\nnot compiling this file until its Ancestors / Libs change"
         val () = app (fn (m, pos, e) => DArray.push (diags, Error {
-                       hard = true, pos = pos, segs = [],
+                       hard = true, pos = pos, segs = [], code = NONE,
                        msg = encString (blockedText (m, e))})) fails
         val message = String.concatWith "; " (map (fn (m, _, e) =>
                         describe (m, e)) fails)
@@ -4709,7 +4799,7 @@ fun start {diag, dbg, warnings} = let
             NONE => ()
           | SOME pos =>
             DArray.push (diags, Error {
-              hard = false, pos = pos, segs = [],
+              hard = false, pos = pos, segs = [], code = NONE,
               msg = encString
                 (m ^ " is older than " ^ src ^ ", so this file is being \
                  \elaborated against the theory as it was built.  \
@@ -6074,7 +6164,8 @@ fun start {diag, dbg, warnings} = let
                                   Error {hard = true,
                                          pos = proofRange v (size text)
                                                          offset,
-                                         msg = encString msg, segs = []} ::
+                                         msg = encString msg, code = NONE,
+                                         segs = []} ::
                                   failReports
                                     (pos, failedCloseRange, msg)), true)
                             else (pd, false))
@@ -6486,7 +6577,7 @@ fun start {diag, dbg, warnings} = let
   val evalLayerAt : (int * int) ref = ref (~1, ~1)
 
   val busyReport = Error {
-    hard = true, pos = (0, 0), segs = [],
+    hard = true, pos = (0, 0), segs = [], code = NONE,
     msg = encString "$/eval: a compile holds the state; try again"}
 
   fun eval id args =
@@ -6797,12 +6888,7 @@ fun start {diag, dbg, warnings} = let
       case JSONDecode.decode
              (JSONDecode.fieldO "proofTimeoutMs" JSONDecode.int) params of
         NONE => ()
-      | SOME ms =>
-        if ms < 0 then logMessage ("ignoring proofTimeoutMs " ^
-                                   Int.toString ms)
-        else (LSPExtension.proofTimeout :=
-                Time.fromMilliseconds (IntInf.fromInt ms);
-              logMessage ("proofTimeoutMs = " ^ Int.toString ms));
+      | SOME ms => ignore (setProofTimeout ms);
       (* What one goal-state walk may spend.  The default is a
          keystroke's worth, because the shipped clients follow a
          cursor; a caller replaying a whole proof to measure it needs
@@ -6812,11 +6898,7 @@ fun start {diag, dbg, warnings} = let
       case JSONDecode.decode
              (JSONDecode.fieldO "walkBudgetMs" JSONDecode.int) params of
         NONE => ()
-      | SOME ms =>
-        if ms <= 0 then logMessage ("ignoring walkBudgetMs " ^
-                                    Int.toString ms)
-        else (LSPExtension.walkBudgetMs := Int.toLarge ms;
-              logMessage ("walkBudgetMs = " ^ Int.toString ms));
+      | SOME ms => ignore (setWalkBudget ms);
       (* Proof checking, switchable without a restart -- the CLI flag
          `--lsp-check-proofs' only sets the initial value.  Turning it
          on recompiles, because the proofs of a pass that has already
@@ -6893,6 +6975,79 @@ fun start {diag, dbg, warnings} = let
       send (mkResponse id (Ok encNull)))
       handle JSONDecode.JSONError _ =>
         send (mkResponse id (mkErr InvalidParams "json decode failed")))
+    (* The lightbulb on a budget diagnostic.  Both budgets report a
+       ceiling rather than a fault, so neither has a fix that edits the
+       file; what they have is a setting to raise, and this is how a
+       reader raises it without leaving the buffer.
+
+       Doubling, rather than a jump to some generous constant, because
+       what a walk needs cannot be read off a walk that did not finish
+       -- and the reader is the one who knows whether this particular
+       proof is worth waiting another N seconds for. *)
+    | Request {method = "textDocument/codeAction", id, params} =>
+      spawnJob id params codeActionParams (fn {codes, ...} => let
+        fun has c = List.exists (fn c' => c' = c) codes
+        (* A ceiling on the doubling: an `Int' that has been doubled
+           often enough wraps negative, and a budget read as negative
+           is a deadline already past, which would time out every walk
+           the instant it started. *)
+        val capMs = 3600000
+        fun double n = if n >= capMs then capMs else Int.min (n * 2, capMs)
+        val walkNow = LargeInt.toInt (!LSPExtension.walkBudgetMs)
+        val proofNow = LargeInt.toInt
+                         (Time.toMilliseconds (!LSPExtension.proofTimeout))
+        fun ms n = Int.toString n ^ "ms"
+        fun secs n = Int.toString (n div 1000) ^ "s"
+        fun encAction (title, cmd, arg) print = (
+          print "{\"title\":"; encString title print;
+          print ",\"kind\":\"quickfix\",\"command\":{\"title\":";
+          encString title print;
+          print ",\"command\":"; encString cmd print;
+          print ",\"arguments\":["; encInt arg print; print "]}}")
+        val walkActions =
+            if not (has "hol.walkBudget") orelse walkNow >= capMs then []
+            else let val next = double walkNow in
+              [("Double the goal-state walk budget (" ^ ms walkNow ^
+                " \226\134\146 " ^ ms next ^ ")", "hol.setWalkBudget", next)]
+            end
+        (* Nothing to offer when the timeout is already off: `0' means
+           no limit, and doubling it would still mean no limit while
+           reading as though it had changed something. *)
+        val proofActions =
+            if not (has "hol.proofTimeout") orelse proofNow <= 0
+               orelse proofNow >= capMs then []
+            else let val next = double proofNow in
+              [("Double the proof-checking timeout (" ^ secs proofNow ^
+                " \226\134\146 " ^ secs next ^ ")", "hol.setProofTimeout",
+                next)]
+            end
+        in Ok (encArray encAction (walkActions @ proofActions)) end)
+    (* The other half of the lightbulb.  Also usable on its own: a
+       client with its own "set the budget" UI sends the command
+       directly rather than going via a diagnostic. *)
+    | Request {method = "workspace/executeCommand", id, params} =>
+      spawnJob id params executeCommandParams (fn {command, arguments} => let
+        (* A JSON number reaches us as `INT' or `FLOAT' depending on
+           how the client's serialiser felt about it; both mean the
+           same thing here. *)
+        fun intArg () =
+            case arguments of
+                JSON.INT n :: _ => SOME (Int.fromLarge n)
+              | JSON.FLOAT r :: _ => SOME (Real.round r)
+              | _ => NONE
+        fun apply set =
+            case intArg () of
+                NONE => mkErr InvalidParams
+                          (command ^ " wants one integer argument")
+              | SOME n => if set n then Ok encNull
+                          else mkErr InvalidParams
+                                 (command ^ ": " ^ Int.toString n ^
+                                  " is out of range")
+        in case command of
+               "hol.setWalkBudget" => apply setWalkBudget
+             | "hol.setProofTimeout" => apply setProofTimeout
+             | _ => mkErr InvalidParams ("unknown command: " ^ command)
+        end)
     | Request {method = "$/eval", id, params} =>
       spawnJob id params evalParams (eval id)
     | Request {method = "$/hol/goalState", id, params} =>
