@@ -5615,8 +5615,8 @@ local
   val _ = descending_on "zz_as_zn"
     ``!P. (!x. (!m. x = SUC m ==> P m) ==> P x) ==> !x. P x``
   val _ = descending_on "zz_as_wc"
-    ``!P. (!x. (!v y z. zz_as_pg x = SOME v /\ v = (y, z) ==> P y) ==>
-               P x) ==> !x. P x``
+    ``!P. (!x. (!v. zz_as_pg x = SOME v ==> P (x - 1)) ==> P x) ==>
+          !x. P x``
   val _ = descending_on "zz_as_tz"
     ``!P. (!x. (!y z. zz_as_pg x = SOME (y, z) /\ zz_as_pz x = SOME z ==>
                       P y) ==> P x) ==> !x. P x``
@@ -6006,8 +6006,27 @@ in
       let
         val outcome = refuted [] ``zz_as_rose_size (ZZRose [ZZRose []]) = 1``
       in solver_ran outcome andalso no_evidence outcome end)
-  (* Without replay a false goal is Genuine only through evidence. *)
-  fun told_apart (clauses, false_goal, true_goal) =
+  (* [f ()] with [name]'s registered induction theorem replaced by one
+     whose step has no hypothesis, which no recursion follows. *)
+  fun without_induction name f =
+    let
+      val original as (theorem, keys) = valOf (DefnBase.lookup_indn
+        (prim_mk_const {Thy = current_theory (), Name = name}))
+      val P = #1 (dest_forall (concl theorem))
+      val xs = Lib.mapi (fn i => fn ty => mk_var ("x" ^ Int.toString i, ty))
+                 (#1 (strip_fun (type_of P)))
+      val all = list_mk_forall (xs, list_mk_comb (P, xs))
+      val _ = DefnBase.register_indn
+                (prove (mk_forall (P, mk_imp (all, all)), simp []), keys)
+      val result = f () handle e => (DefnBase.register_indn original; raise e)
+    in
+      DefnBase.register_indn original; result
+    end
+  (* Without replay a false goal is Genuine only through evidence, here
+     [name]'s induction theorem: without it the model says so. *)
+  fun told_apart (name, clauses, false_goal, true_goal) =
+    cex_where (circular_reason name) (without_induction name (fn () =>
+      refuted clauses false_goal)) andalso
     List.all (fn config =>
         let
           val falsity = under clauses (fn () => refute config false_goal)
@@ -6023,10 +6042,11 @@ in
   val _ = mf_test "a recursion through a pair case keeps its induction evidence"
     (fn () =>
       List.all told_apart
-        [([], ``zz_as_spc (1, 2) 3 = 5``, ``zz_as_spc (1, 2) 3 = 0``),
-         ([], ``zz_as_spc p 3 = 5``, ``zz_as_spc p 3 = 0``),
-         ([], ``zz_as_sg (1, 2) 3 = 5``, ``zz_as_sg (1, 2) 3 = 1``),
-         ([], ``zz_as_sg p 3 = 5``, ``zz_as_sg p 3 <= 1``)])
+        [("zz_as_spc", [], ``zz_as_spc (1, 2) 3 = 5``,
+          ``zz_as_spc (1, 2) 3 = 0``),
+         ("zz_as_spc", [], ``zz_as_spc p 3 = 5``, ``zz_as_spc p 3 = 0``),
+         ("zz_as_sg", [], ``zz_as_sg (1, 2) 3 = 5``, ``zz_as_sg (1, 2) 3 = 1``),
+         ("zz_as_sg", [], ``zz_as_sg p 3 = 5``, ``zz_as_sg p 3 <= 1``)])
   val _ = mf_test "a hypothesis is compared only in its kernel-proved pair form"
     (fn () =>
       has_evidence
@@ -6078,7 +6098,7 @@ in
         fun under_tester name =
           let val goal = mk_comb (mk_const (name, ``:num -> bool``), ``2n``)
           in
-            ([descending_clause name
+            (name, [descending_clause name
                 ``case zz_as_pg x of
                     NONE => F
                   | SOME (y, z) => if y < x then f y else F``],
@@ -6086,15 +6106,16 @@ in
           end
       in
         List.all told_apart
-          ([([], ``zz_as_fc 2``, ``~zz_as_fc 2``),
-            ([], ``zz_as_nl 2 = 5``, ``zz_as_nl 2 = 2``)] @
-           map (fn clause => ([clause], ``zz_as_nn 4 = 7``,
+          ([("zz_as_fc", [], ``zz_as_fc 2``, ``~zz_as_fc 2``),
+            ("zz_as_nl", [], ``zz_as_nl 2 = 5``, ``zz_as_nl 2 = 2``)] @
+           map (fn clause => ("zz_as_nn", [clause], ``zz_as_nn 4 = 7``,
                               ``zz_as_nn 4 = 2``)) nn_clauses @
            map under_tester ["zz_as_fk", "zz_as_fh"])
       end)
   (* No evidence: [zz_as_zn]'s call is under no guard, so [x = SUC m]
      can't be read at [x - 1]; [zz_as_wc]'s call is under [zz_as_pg]'s
-     [NONE] tester; [zz_as_tz]'s [z] would have to be both of [zz_as_pg]'s
+     [NONE] tester, where reading its [SOME] equation would cover it;
+     [zz_as_tz]'s [z] would have to be both of [zz_as_pg]'s
      second selector and [zz_as_pz]'s, which [zz_as_tw]'s separate [w]
      allows.  Each clause holds of the constant [F], so the false goal's
      model says it has no evidence and the true goal is never Genuine. *)
@@ -6103,23 +6124,24 @@ in
       let
         val zn = descending_clause "zz_as_zn" ``f (x - 1 : num) : bool``
         val wc = descending_clause "zz_as_wc"
-          ``case zz_as_pg x of NONE => f x | SOME (y, z) => F``
+          ``case zz_as_pg x of NONE => f (x - 1) | SOME (y, z) => F``
         fun nested name =
           descending_clause name
             ``case zz_as_pg x of
                 NONE => F
               | SOME (y, z) => case zz_as_pz x of NONE => F | SOME w => f y``
       in
-        List.all (fn (clauses, falsity) =>
-            no_evidence (refuted clauses falsity) andalso
+        List.all (fn (name, clauses, falsity) =>
+            cex_where (circular_reason name) (refuted clauses falsity) andalso
             List.all (fn config =>
                 let
                   val outcome =
                     under clauses (fn () => refute config (mk_neg falsity))
                 in never_genuine outcome andalso solver_ran outcome end)
               [unreplayed, replayed])
-          [([zn], ``zz_as_zn 3``), ([wc], ``zz_as_wc 0``),
-           ([nested "zz_as_tz"], ``zz_as_tz 2``)] andalso
+          [("zz_as_zn", [zn], ``zz_as_zn 3``),
+           ("zz_as_wc", [wc], ``zz_as_wc 0``),
+           ("zz_as_tz", [nested "zz_as_tz"], ``zz_as_tz 2``)] andalso
         cex_where is_genuine (refuted [nested "zz_as_tw"] ``zz_as_tw 2``)
       end)
   val _ = mf_test "false goals over well-founded recursion stay Genuine"
