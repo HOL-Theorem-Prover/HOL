@@ -11,6 +11,8 @@ MLSYSPortable.uo: Susp.ui Exn.ui Thread_Attributes.uo
 
 Multithreading.uo: ConcIsaLib.uo
 
+InterruptibleProcess.uo: ConcIsaLib.uo
+
 ConcIsaLib.uo: Exn.uo Thread_Attributes.uo Thread_Data.uo
 
 ifdef HAVE_WORD64

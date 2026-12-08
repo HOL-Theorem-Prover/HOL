@@ -391,3 +391,65 @@ val _ =
   in
     if all 0 then ok () else die "the lock was left held"
   end;
+
+val _ =
+  if Systeml.isUnix then
+    let
+      fun await message ready =
+        let val deadline = Time.now () + Time.fromSeconds 30
+        in
+          wait_until (fn () => ready () orelse Time.now () >= deadline);
+          if ready () then () else raise Fail message
+        end
+      fun running pid =
+        OS.Process.isSuccess
+          (OS.Process.system
+            ("ps -o stat= -p " ^ Int.toString pid ^ " | grep -qv '^ *Z'"))
+      fun remove path = OS.FileSys.remove path handle OS.SysErr _ => ()
+      fun check path =
+        let
+          val pending = path ^ ".tmp"
+          fun quote s = "'" ^ String.translate
+            (fn #"'" => "'\\''" | c => str c) s ^ "'"
+          val command =
+            "sleep 120 & child=$!; printf '%s\\n' \"$$\" \"$child\" > "
+            ^ quote pending ^ " && mv " ^ quote pending ^ " " ^ quote path
+            ^ " && wait \"$child\""
+          val result = ref NONE
+          fun run () =
+            let
+              val worker = Thread.fork
+                (fn () => result :=
+                  SOME (Exn.capture InterruptibleProcess.system command),
+                 one_shot)
+              val _ = await "command did not record its processes" (fn () =>
+                OS.FileSys.fileSize path > 0 handle OS.SysErr _ => false)
+              val record = Portable.bracket (fn () => TextIO.openIn path)
+                            TextIO.closeIn TextIO.inputAll
+              val pids = map (valOf o Int.fromString) (String.tokens
+                           Char.isSpace record)
+              val _ = case pids of
+                  [_,_] => if List.all running pids then ()
+                           else raise Fail "shell or child did not start"
+                | _ => raise Fail "expected shell and child PIDs"
+              val _ = Thread.interrupt worker
+              val _ = await "interrupt did not stop the caller" (fn () =>
+                not (Thread.isActive worker))
+              val reaped =
+                (ignore (Posix.Process.waitpid_nh
+                           (Posix.Process.W_ANY_CHILD, [])); false)
+                handle OS.SysErr (_, SOME code) => code = Posix.Error.child
+              val _ = if reaped then ()
+                      else raise Fail "launcher child was not reaped"
+              val _ = await "command or descendant survived interruption"
+                        (fn () => not (List.exists running pids))
+            in valOf (!result) end
+        in Portable.finally (fn () => remove pending) run () end
+    in
+      tprint "InterruptibleProcess: interrupt reaps the launcher and stops children";
+      (check_interrupt "command returned without an interrupt"
+         (Portable.bracket OS.FileSys.tmpName remove check);
+       ok ())
+      handle e => die (General.exnMessage e)
+    end
+  else ();
