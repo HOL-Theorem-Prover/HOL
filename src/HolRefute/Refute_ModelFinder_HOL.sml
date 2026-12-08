@@ -388,10 +388,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* A fact the problem uses that names a [marker] says nothing the finder
      can read by its HOL meaning: the problem is declined.  An entry the
-     finder keyed by a reserved variable of its own is exempt, and an
-     instance of [abs_fmap']'s definition, or of refuteTheory's
-     finite-map equations, which apply it only at functions of finite
-     support, may name it. *)
+     finder keyed by a reserved variable of its own is exempt, and
+     [abs_fmap']'s definition and refuteTheory's finite-map equations,
+     which apply it only at functions of finite support, may name it:
+     each up to types and renaming, never a term instance. *)
   fun refuse_marked term marked =
     case marked of
         NONE => ()
@@ -410,9 +410,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   fun is_fmap_equation term =
     List.exists (fn name =>
-        can (Term.match_term (#2 (boolSyntax.strip_forall
+        case Lib.total (Term.match_term (#2 (boolSyntax.strip_forall
                (Thm.concl (DB.fetch "refute" name)))))
-          (#2 (boolSyntax.strip_forall term)))
+               (#2 (boolSyntax.strip_forall term)) of
+            SOME (renaming, _) =>
+              List.all (Term.is_var o #residue) renaming
+          | NONE => false)
       ["abs_fmap'_def", "fupdate'_def", "fempty'_def"]
 
   fun use_entry key term =

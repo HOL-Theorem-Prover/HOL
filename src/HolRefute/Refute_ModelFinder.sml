@@ -594,6 +594,7 @@ fun prepare_instance_input (instance : Refute_Core.instance) =
         val (renamed, _, _) = MFN.rename_colliding_goal_vars
           (MFN.reserved_frees prepared) prepared
       in
+        MFN.assert_user_goal renamed;
         renamed
       end
   in

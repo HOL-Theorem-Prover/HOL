@@ -604,9 +604,10 @@ binding one is refused.
   it would then give the map an infinite domain, so a scope with such a
   finite map type has no sound problem.  The abstraction, `abs_fmap'`,
   is the real one only at a function of finite support: a goal, needed
-  value or fact naming it is refused, user clauses included, so it is
-  applied only by its definition and refuteTheory's own equations for
-  `FEMPTY` and `FUPDATE`, each at such a function.
+  value, evaluated term or fact naming it is refused, user clauses
+  included, so it is applied only by its definition and refuteTheory's
+  own equations for `FEMPTY` and `FUPDATE`, taken up to types and
+  renaming (never a term instance), each at such a function.
 - Quotients are datatypes over normal forms.  Each atom's representation
   is its own normal form, and the relation between two representations
   with known normal forms forces those to be equal.  So two atoms'

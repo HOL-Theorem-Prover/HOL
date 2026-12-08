@@ -6228,7 +6228,8 @@ in
          ``((\p q : bool # bool. p = (T, F) /\ q = (T, T)) O
             (\p q : bool # bool. p = (F, F) /\ (q = (F, T) \/ q = (T, F))))
              (F, F) (T, T)``,
-         ``(s : (num # num) set) (0, 1) ==> (0, 1) IN s``] andalso
+         ``(!p. p IN (s : (num # num) set) ==> FST p < SND p) ==>
+           ~s (1, 0)``] andalso
       List.all genuine
         (outcomes ``(s : (num # num) set) (0, 1) ==> s (1, 0)``))
   (* A finite map's atom is a function on the represented keys, and where
@@ -6537,8 +6538,9 @@ val _ = mf_test "a goal binding an atom variable is refused" (fn () =>
    through one is a refused fact.  So is the finite-map abstraction,
    real only at a function of finite support: the true
    [abs_fmap' (\n. SOME T) = abs_fmap' (\n. SOME F)] is never Genuine,
-   a needed value naming it is refused, and so is a user clause naming it,
-   even one for a finite-map operation. *)
+   a needed value or evaluated term naming it is refused, and so is a
+   user clause naming it, even one for a finite-map operation that is an
+   instance of the shipped equation. *)
 local
   val _ = new_definition ("zz_mk_u_def",
     ``zz_mk_u (x : num) = refute$is_unknown (x + 1 - 1)``)
@@ -6558,12 +6560,16 @@ local
            (\k. if FST kv = k then SOME (SND kv) else FLOOKUP fm k)``,
      rw [DB.fetch "refute" "fupdate'_def", FUN_EQ_THM,
          combinTheory.UPDATE_def])
-  fun with_fupdate_clause f =
+  (* an instance of the shipped equation at a map built by [abs_fmap'] *)
+  val fupdate_instance =
+    GEN_ALL (ISPEC ``refute$abs_fmap' (g : num -> bool option)``
+      (DB.fetch "refute" "fupdate'_def"))
+  fun with_clause clause f =
     let val saved = #getDB Refute_Core.refute_simp ()
     in
       Portable.finally (fn () => #temp_setDB Refute_Core.refute_simp saved)
         (fn () => (#temp_setDB Refute_Core.refute_simp
-                     (fupdate_clause :: saved); f ())) ()
+                     (clause :: saved); f ())) ()
     end
 in
   val _ = mf_test "a scope-relative marker is no HOL fact" (fn () =>
@@ -6579,14 +6585,17 @@ in
       [``!x. zz_mk_u x = zz_mk_u2 x``, ``!x. zz_mk_d x = zz_mk_d2 x``,
        ``!x. zz_mk_f x = zz_mk_f2 x``]
     andalso
-    unknown_with "scope-relative marker in user goal"
-      (refute (mf_short |> upd_need
-                 (SOME [``refute$abs_fmap' (\n : num. SOME T)``]))
-         ``FEMPTY |+ (0n, T) = FEMPTY``)
+    List.all (fn config =>
+        unknown_with "scope-relative marker in user goal"
+          (refute config ``FEMPTY |+ (0n, T) = FEMPTY``))
+      [mf_short |> upd_need
+         (SOME [``refute$abs_fmap' (\n : num. SOME T)``]),
+       mf_short |> upd_evals [``refute$abs_fmap' (\n : num. SOME T)``]]
     andalso
-    with_fupdate_clause (fn () =>
-      unknown_with "refused fact (marker"
-        (refute mf_short ``FEMPTY |+ (0n, T) = FEMPTY``)))
+    List.all (fn clause => with_clause clause (fn () =>
+        unknown_with "refused fact (marker"
+          (refute mf_short ``FEMPTY |+ (0n, T) = FEMPTY``)))
+      [fupdate_clause, fupdate_instance])
 end
 
 (* A theorem the finder did not build is user input, as a goal is: one
