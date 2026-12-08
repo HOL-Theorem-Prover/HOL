@@ -10164,16 +10164,40 @@ val _ = mf_level2 "polymorphic goals are certified at small scopes" (fn () =>
     is_genuine c andalso Option.isSome (#cert c) andalso
     scope_of c ``:'a`` = SOME 2))
 
-(* [zoo_simp_neg 0] is unconstrained (its user clause covers only [SUC n]),
-   so this true goal has models, which replay at card 3 discards.  At card 8
-   the replay is cut to the two atoms [c] and [d] name; the cut model need
-   not be a model, so one the evaluation makes true is kept uncertified. *)
+(* A circular [refute_simp] clause gives [zz_loose] no evidence that its
+   recursion is well-founded, so it fixes nothing: its models are Potential,
+   and the kernel, which evaluates by the definition, refutes them. *)
+val zz_loose_def = TotalDefn.Define
+  `zz_loose (n : num) = if n = 0 then 0n else zz_loose (n - 1)`
+val zz_loose_circular =
+  let
+    val zero = prove (``!n. zz_loose n = 0``,
+      Induct >> ONCE_REWRITE_TAC [zz_loose_def] >> simp [])
+  in
+    prove (``!n. zz_loose n = zz_loose (n - 1)``, simp [zero])
+  end
+fun with_loose_clause run =
+  let val saved = #getDB Refute_Core.refute_simp ()
+  in
+    Portable.finally
+      (fn () => #temp_setDB Refute_Core.refute_simp saved)
+      (fn () => (#temp_setDB Refute_Core.refute_simp
+                   (zz_loose_circular :: saved);
+                 run ()))
+      ()
+  end
+
+(* [zz_loose 0] is unconstrained, so this true goal has models, which
+   replay at card 3 discards.  At card 8 the replay is cut to the two atoms
+   [c] and [d] name; the cut model need not be a model, so one the
+   evaluation makes true is kept uncertified. *)
 val _ = mf_level2 "a cut universe that is no model stays uncertified"
   (fn () =>
     let
       val (outcome, text) = capture 2 (fn () =>
-        refute (mf |> cards [8] |> upd_quiet false)
-          ``(c : 'a) <> d ==> zoo_simp_neg 0``)
+        with_loose_clause (fn () =>
+          refute (mf |> cards [8] |> upd_quiet false)
+            ``(c : 'a) <> d ==> zz_loose 0 = 0``))
     in
       cex_where (fn c => uncertified c andalso scope_of c ``:'a`` = SOME 8)
         outcome andalso
@@ -11005,9 +11029,8 @@ fun capturing captured (req : KK.request) : KK.session =
       end
   in {next = next', cancel = cancel, close = close} end
 
-(* The models of [zoo_simp_neg 0] are Potential (its user clause covers
-   only [SUC n]), so the kernel's refutation drops them without counting a
-   refuted Genuine-rated model. *)
+(* The models of [zz_loose 0 = 0] are Potential, so the kernel's refutation
+   drops them without counting a refuted Genuine-rated model. *)
 val _ = mf_test "a timeout in replay tracing cannot revive a refuted model"
   (fn () =>
     let
@@ -11034,8 +11057,9 @@ val _ = mf_test "a timeout in replay tracing cannot revive a refuted model"
            max_solutions = max_solutions, problems = map allow_model problems}
       val (result, _) = capture_with see 2 (fn () =>
         KK.with_backend backend (fn () =>
-          refute (mf |> upd_card [(NONE, [2])] |> upd_timeout 4.0
-                     |> upd_quiet false) ``zoo_simp_neg 0``))
+          with_loose_clause (fn () =>
+            refute (mf |> upd_card [(NONE, [2])] |> upd_timeout 4.0
+                       |> upd_quiet false) ``zz_loose 0 = 0``)))
     in
       !blocked andalso unknown_with "timed out" result andalso
       refuted_models () = refuted
