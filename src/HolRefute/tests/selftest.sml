@@ -5440,6 +5440,14 @@ local
     (prove (``!P. (!(x : num) (y : num). P x y) ==> !x y. P x y``, simp []))
   val zqf_def = TotalDefn.Define `zz_as_qf (x : zoo_one) = T`
   val _ = registered "zz_as_qf" zoo_one_ind
+  val zrk1_def = TotalDefn.Define `zz_as_rk1 (b : bool) = T`
+  val zrk2_def = TotalDefn.Define `zz_as_rk2 (b : bool) = T`
+  val _ = DefnBase.register_indn
+    (prove (``!(P1 : bool -> bool) (P2 : bool -> bool).
+                (!x. P1 x) /\ (!x. P2 x) ==> (!x. P1 x) /\ (!x. P2 x)``,
+            simp []),
+     [{Thy = current_theory (), Name = "zz_as_rk2"},
+      {Thy = current_theory (), Name = "zz_as_rk2"}])
   val zg5_def = TotalDefn.Define
     `zz_as_g5 (5 : num) = 1n /\ zz_as_g5 7 = 2 /\
      zz_as_g5 n = if n = 0 then 0 else zz_as_g5 (n - 1)`
@@ -5448,27 +5456,34 @@ local
      pattern; an inner binder named like the predicate; a hypothesis's
      own variable that a binding could capture, at one argument and at
      two; a conclusion at a repeated variable; a free goal variable in a
-     specialized copy's clause; a quotient's abstraction function. *)
+     specialized copy's clause; a quotient's abstraction function; a
+     theorem registered for one member twice, which leaves the other
+     unchecked. *)
+  (* Per case: its clauses grouped by constant, and a true goal. *)
   val loose_ties =
-    map (fn (clauses, definition, goal) =>
-        (map (fn clause => prove (clause, simp [definition])) clauses, goal))
-      [([``!b. zz_as_ic b = zz_as_ic (~b)``], zic_def, ``!b. zz_as_ic b``),
-       ([``!n. n <> zz_as_pin 0 ==> zz_as_pin n = zz_as_pin 0``], zpin_def,
-        ``zz_as_pin 0 = 0``),
-       ([``!b. zz_as_shp b = zz_as_shp (~b)``], zshp_def,
+    map (fn (groups, definitions, goal) =>
+        (map (map (fn clause => prove (clause, simp definitions))) groups,
+         goal))
+      [([[``!b. zz_as_ic b = zz_as_ic (~b)``]], [zic_def], ``!b. zz_as_ic b``),
+       ([[``!n. n <> zz_as_pin 0 ==> zz_as_pin n = zz_as_pin 0``]],
+        [zpin_def], ``zz_as_pin 0 = 0``),
+       ([[``!b. zz_as_shp b = zz_as_shp (~b)``]], [zshp_def],
         ``!b. zz_as_shp b``),
-       ([``!y. zz_as_cap y = if T = T then zz_as_cap F else T``], zcap_def,
-        ``zz_as_cap F``),
-       ([``!a. zz_as_cap2 a a = if T = T then zz_as_cap2 F F else T``,
-         ``zz_as_cap2 T F = T``, ``zz_as_cap2 F T = T``], zcap2_def,
+       ([[``!y. zz_as_cap y = if T = T then zz_as_cap F else T``]],
+        [zcap_def], ``zz_as_cap F``),
+       ([[``!a. zz_as_cap2 a a = if T = T then zz_as_cap2 F F else T``,
+          ``zz_as_cap2 T F = T``, ``zz_as_cap2 F T = T``]], [zcap2_def],
         ``zz_as_cap2 F F``),
-       ([``!a b. zz_as_diag a b = if a <> b then zz_as_diag a b else T``],
-        zdiag_def, ``zz_as_diag T F``),
-       ([``!a b. zz_as_sp a b =
-                 if a = b then T else zz_as_sp (if a = 1 then 2 else 1) b``],
-        zsp_def, ``!x. zz_as_sp 1 x``),
-       ([``zz_as_qf (zoo_one_abs F) = zz_as_qf (zoo_one_abs F)``], zqf_def,
-        ``zz_as_qf (zoo_one_abs T)``)]
+       ([[``!a b. zz_as_diag a b = if a <> b then zz_as_diag a b else T``]],
+        [zdiag_def], ``zz_as_diag T F``),
+       ([[``!a b. zz_as_sp a b =
+                  if a = b then T else zz_as_sp (if a = 1 then 2 else 1) b``]],
+        [zsp_def], ``!x. zz_as_sp 1 x``),
+       ([[``zz_as_qf (zoo_one_abs F) = zz_as_qf (zoo_one_abs F)``]],
+        [zqf_def], ``zz_as_qf (zoo_one_abs T)``),
+       ([[``!x. zz_as_rk1 x <=> ~~zz_as_rk2 (~x)``],
+         [``!x. zz_as_rk2 x <=> zz_as_rk1 (~x)``]], [zrk1_def, zrk2_def],
+        ``!x. zz_as_rk1 x``)]
   fun under simps run =
     let val saved = #getDB Refute_Core.refute_simp ()
     in
@@ -5542,11 +5557,14 @@ in
       cex_where is_genuine (refuted [] ``zz_as_nclean 1 = 1``))
   val _ = mf_test "induction evidence ties each clause to every step"
     (fn () =>
-      List.all (fn (simps, goal) =>
-          not (has_evidence [map concl simps]) andalso
-          under simps (fn () =>
-            never_genuine (refute replayed goal) andalso
-            never_genuine (refute unreplayed goal)))
+      List.all (fn (groups, goal) =>
+          let val simps = List.concat groups
+          in
+            not (has_evidence (map (map concl) groups)) andalso
+            under simps (fn () =>
+              never_genuine (refute replayed goal) andalso
+              never_genuine (refute unreplayed goal))
+          end)
         loose_ties)
   (* Neither descends structurally: their evidence is the tie to every
      step, through a clash, a variable and a refuted guard. *)

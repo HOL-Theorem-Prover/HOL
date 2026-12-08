@@ -381,6 +381,8 @@ struct
                in {Thy = Thy, Name = Name} = key end) members of
             [member] => member
           | _ => raise Unusable) keys
+      val _ = if length (mk_set keys) = length keys then ()
+              else raise Unusable
       val predicates = #1 (strip_forall (concl theorem))
       val _ = if length predicates = length ordered then ()
               else raise Unusable
