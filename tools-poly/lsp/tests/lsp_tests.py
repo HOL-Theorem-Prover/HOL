@@ -4255,16 +4255,16 @@ def test_walk_budget_diagnostic_offers_to_raise_the_budget():
     src = ("Theory gs_action\n"
            "Ancestors arithmetic\n\n"
            "Theorem slow_one:\n"
-           "  2 ** 200000 = 2 ** 200000\n"
+           "  0 = 0\n"
            "Proof\n"
-           "  ALL_TAC >> CONV_TAC EVAL\n"
+           "  ALL_TAC >> (fn g => (OS.Process.sleep (Time.fromSeconds 1); "
+           "REFL_TAC g))\n"
            "QED\n")
     uri = "file:///tmp/gs_action.sml"
-    END = 26   # the end of `CONV_TAC EVAL', so the walk runs it
+    END = len(src.splitlines()[6])
 
-    # 1ms, as in `goalState_budget_timeout_names_the_step': `EVAL' on
-    # `2 ** 200000' is a second or two, so the canary has a
-    # thousandfold margin rather than a race to win.
+    # An interruptible wait gives the 1ms timer time to fire and keeps
+    # the runtime independent of the kernel.
     c = Client("/tmp", env={"HOL_LSP_WALK_BUDGET_MS": "1"})
     try:
         _init(c, "/tmp")
@@ -4306,9 +4306,7 @@ def test_walk_budget_diagnostic_offers_to_raise_the_budget():
         assert_true("error" not in (ran or {}),
                     f"the command ran ({ran!r})")
 
-        # The point of the exercise: with enough budget the same walk
-        # answers.  60s against a walk of a second or two, so this is a
-        # statement about the budget rather than a race with it.
+        # With enough budget, the same walk answers.
         _request(c, 7304, "workspace/executeCommand",
                  {"command": "hol.setWalkBudget", "arguments": [60000]})
         again = _send_goalstate(c, 7305, uri, 6, END, timeout=90)
