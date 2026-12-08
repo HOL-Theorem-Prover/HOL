@@ -2870,8 +2870,10 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       val box = MFH.boxes_anything context
       val needed_terms =
         case needs of
-            SOME terms => map_counted "unfolding the needed values"
-                            (MFH.unfold_defs_in_term context) terms
+            SOME terms =>
+              (List.app MFN.assert_user_goal terms;
+               map_counted "unfolding the needed values"
+                 (MFH.unfold_defs_in_term context) terms)
           | NONE => []
       (* The needed values pass through [uncurry_term] too, so the table
          is built from them as well: a constant they apply to fewer

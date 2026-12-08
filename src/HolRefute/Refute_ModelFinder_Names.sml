@@ -419,13 +419,7 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
 
   val marker = marker_among (fmap_abs_name :: own_markers)
 
-  (* refuteTheory defines its finite-map operations through [abs_fmap'],
-     each at a function of finite support. *)
-  fun fact_marker key term =
-    if Term.is_const key andalso
-       #Thy (Term.dest_thy_const key) = refute_theory
-    then marker_among own_markers term
-    else marker term
+  val marker_except_fmap_abs = marker_among own_markers
 
   fun marker_name term =
     if Term.is_var term then variable_name term

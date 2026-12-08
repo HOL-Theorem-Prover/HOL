@@ -81,8 +81,8 @@ signature Refute_ModelFinder_Names = sig
   (* A subterm the finder reads by its scope: a reserved variable or
      a marker constant such as [refute$is_unknown]. *)
   val marker : term -> term option
-  (* [marker] for the fact a table keeps under [key]. *)
-  val fact_marker : term -> term -> term option
+  (* [marker], [abs_fmap'] aside *)
+  val marker_except_fmap_abs : term -> term option
   val marker_name : term -> string
   val assert_user_goal : term -> unit
   val assert_no_reserved_in_theorem : string -> Thm.thm -> unit

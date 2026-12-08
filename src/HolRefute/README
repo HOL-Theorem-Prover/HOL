@@ -272,9 +272,9 @@ Verdicts and trust
     size.  A polymorphic user axiom in the ancestry caps every model
     below Genuine, and so does a monomorphic one unless `user_axioms`
     is true, which sends them all.  A sent axiom is asserted like the
-    negated goal, so it is definitely true and by (1) holds in every
-    total extension.  So with no axiom left out, a model at that size is
-    a model of the theory.
+    negated goal, so it is definitely true and, where (1) holds for the
+    cases it uses, holds in every total extension.  So with no axiom
+    left out, a model at that size is a model of the theory.
   - Free variables.  A free variable or nullary skolem has no real
     meaning: its values outside the atoms are the counterexample's
     choice, false.  So over a concrete type four reads of one are exact
@@ -390,7 +390,8 @@ Verdicts and trust
     So the real predicates satisfy what is sent.
   The other sent axioms are theorems too and hold in the real
   interpretation.  The model makes the negated goal definitely true, so
-  by (1) it is true in that extension, and by (2) the goal is false in
+  where (1) holds for the cases the negated goal and the sent axioms
+  use, it is true in that extension, and by (2) the goal is false in
   HOL.  Without evidence an assignment can have solutions other than
   the real constant, so (2) can fail and the model is only Potential;
   the liberal problem breaks (1) by design, so its models are Potential
@@ -597,9 +598,10 @@ binding one is refused.
   atom that is not one key may stand for infinitely many, and a row at
   it would then give the map an infinite domain, so a scope with such a
   finite map type has no sound problem.  The abstraction, `abs_fmap'`,
-  is the real one only at a function of finite support: a goal or fact
-  naming it is refused, so it is applied only by refuteTheory's own
-  finite-map operations, each at such a function.
+  is the real one only at a function of finite support: a goal, needed
+  value or fact naming it is refused, user clauses included, so it is
+  applied only by refuteTheory's own equations for `FEMPTY` and `FUPDATE`,
+  each at such a function.
 - Quotients are datatypes over normal forms.  Each atom's representation
   is its own normal form, and the relation between two representations
   with known normal forms forces those to be equal.  So two atoms'
