@@ -277,20 +277,22 @@ Verdicts and trust
   - Representations.  At each tuple of argument atoms a term's relation
     holds at most one value.  It holds exactly one where all it reads is
     total: a free variable or skolem, constrained to one atom at each
-    argument, a bound variable, an operation with an atom for each
-    result.  An unassigned constant is total when every type in the
-    scope has an exact carrier, and optional at any other scope.  Two
-    exceptions: `LIST_TO_SET`, `ALL_DISTINCT` and the orders are total
-    at a type whose own carrier is exact, and the `total_consts` option,
-    when set, overrides the scope rule: true makes every unassigned
-    constant total and keeps every model below Genuine, false leaves
-    only skolems and the bisimulation constants total.  A term may hold
-    none, unknown, where it reads an optional constant, an assigned one,
-    or an operation with no atom for some result.  A value with no
-    atom, such as a literal outside its carrier, is not an unknown: it
-    is known to lie outside the carrier ("Equality").  A selector is
-    empty at another constructor's atoms, and is read only under its
-    constructor's test or on a type with one constructor.  An optional
+    argument, a variable bound by a quantifier or a lambda, an
+    operation with an atom for each result.  A name bound by `let`
+    holds what its value holds, unknown where the value is.  An
+    unassigned constant is total when every type in the scope has an
+    exact carrier, and optional at any other scope.  Two exceptions:
+    `LIST_TO_SET`, `ALL_DISTINCT` and the orders are total at a type
+    whose own carrier is exact, and the `total_consts` option, when
+    set, overrides the scope rule: true makes every unassigned constant
+    total and keeps every model below Genuine, false applies the rule
+    as if no type were exact.  A term may hold none, unknown, where it
+    reads an optional constant, an assigned one, or an operation with
+    no atom for some result.  A value with no atom, such as a literal
+    outside its carrier, is not an unknown: it is known to lie outside
+    the carrier ("Equality").  A selector is empty at another
+    constructor's atoms, and is read only under its constructor's test
+    or on a type with one constructor.  An optional
     relation is never converted to one that is not: that is an internal
     error.  The other conversions but one recode each value and keep an
     empty relation empty: a tuple component by component, a vector as
