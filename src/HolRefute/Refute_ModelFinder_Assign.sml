@@ -1049,15 +1049,21 @@ struct
                             (Vector.sub (successor_table, only))
               | _ => true
           (* Clauses are read with every copy's call made a call of its
-             original: a single copy through its original's theorem at the
-             copy's fixed arguments, and a copy of [COND] as the [if] it
+             original, until none is left, as a copy's fixed arguments can
+             call another: a single copy through its original's theorem at
+             the copy's fixed arguments, and a copy of [COND] as the [if] it
              is. *)
+          fun read term =
+            let
+              val term' = List.foldl (fn ({unspecialize, ...}, term) =>
+                unspecialize term) term copies
+            in
+              if aconv term term' then term else read term'
+            end
           fun through_originals head clauses =
             map (fn {condition, right, source, row, proper, ...} : clause =>
               {head = head, condition = condition, right = right,
-               source = List.foldl (fn ({unspecialize, ...}, term) =>
-                 unspecialize term) source copies,
-               row = row, proper = proper}) clauses
+               source = read source, row = row, proper = proper}) clauses
           fun original_member term clauses =
             case List.find (fn {copy, ...} => aconv copy term) copies of
                 SOME {original, ...} =>

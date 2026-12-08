@@ -5640,6 +5640,30 @@ local
              rw [DB.fetch "-" (name ^ "_def")] >>
              BasicProvers.EVERY_CASE_TAC >> simp [])
     end
+  (* [zz_as_fxf (zz_as_fxh k)] makes a copy of [zz_as_fxf] at a copy of
+     [zz_as_fxh] at the goal's [k], and a clause of [zz_as_fxf] binds a [k]
+     of its own; through [zz_as_fxg], that [k] meets the goal's only once
+     the wrapper's copy is read too. *)
+  val _ = TotalDefn.Define
+    `(zz_as_fxh (p : bool) 0 = p) /\ (zz_as_fxh p (SUC m) = zz_as_fxh p m)`
+  val _ = TotalDefn.Define `zz_as_fxg (q : num -> bool) (x : num) = q x`
+  val zfxf_def = tDefine "zz_as_fxf"
+    `zz_as_fxf (q : num -> bool) (b : bool) = if b then T else zz_as_fxf q T`
+    (WF_REL_TAC `measure (\(q, b). if b then 0 else 1)`)
+  val _ = registered "zz_as_fxf"
+    (prove (``!P. (!q : num -> bool. P q T) /\ (!q : num -> bool. P q F) ==>
+                  !q b. P q b``, rpt strip_tac >> Cases_on `b` >> simp []))
+  val zfxf = prove (``!q b. zz_as_fxf q b``,
+    rw [Once zfxf_def] >> rw [Once zfxf_def])
+  val zfxf_clause =
+    prove (``!q b. zz_as_fxf q b =
+                   !k : bool. zz_as_fxh k 0 <> q 0 ==> zz_as_fxf q (~b)``,
+           simp [zfxf])
+  val zfxg_clause =
+    prove (``!q b. zz_as_fxf q b =
+                   !k : bool. zz_as_fxg (zz_as_fxh k) 0 <> q 0 ==>
+                              zz_as_fxf q (~b)``,
+           simp [zfxf])
   (* A model that leans on clauses without evidence says so. *)
   val no_evidence = cex_where (fn (c : counterexample) =>
     case #certainty c of
@@ -6144,6 +6168,22 @@ in
            ("zz_as_tz", [nested "zz_as_tz"], ``zz_as_tz 2``)] andalso
         cex_where is_genuine (refuted [nested "zz_as_tw"] ``zz_as_tw 2``)
       end)
+  (* Read back through its original, a copy's fixed argument keeps the
+     goal's [k] free under the clause's binder [k]. *)
+  fun stays_short clause goal =
+    List.all (fn config =>
+        sound_and_solved (under [clause] (fn () => refute config goal)))
+      [unreplayed, replayed]
+  val _ = mf_test "a copy's fixed argument stays free under a clause's binder"
+    (fn () => stays_short zfxf_clause ``zz_as_fxf (zz_as_fxh k) F``)
+  val _ = mf_test "a fixed argument read only through another copy stays free"
+    (fn () =>
+      stays_short zfxg_clause ``zz_as_fxf (zz_as_fxg (zz_as_fxh k)) F``)
+  val _ = mf_test "the false twin of a captured goal stays Genuine" (fn () =>
+    List.all (fn clauses =>
+        cex_where is_genuine (under clauses (fn () =>
+          refute replayed ``~zz_as_fxf (zz_as_fxh k) F``)))
+      [[], [zfxf_clause]])
   val _ = mf_test "false goals over well-founded recursion stay Genuine"
     (fn () =>
       List.all (fn goal => cex_where is_genuine (refuted [] goal))

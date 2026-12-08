@@ -223,6 +223,10 @@ Verdicts and trust
   unfixed variables of ȳ get one instance meeting all that hypothesis's
   guards together, found syntactically, with no prover and no rewriting
   beyond the pair form above.
+  A copy alone in its component is tied as its original: each copy's
+  call in its clauses is read as its original's call at the copy's fixed
+  arguments, until no copy's call is left, and a binder that a free
+  variable of the fixed arguments would fall under is renamed first.
   The trust base: an inductive datatype is a TypeBase datatype with no
   registered class (codatatype, quotient, typedef), and a type registered
   by hand as a datatype whose constructors are not free and inductive is
