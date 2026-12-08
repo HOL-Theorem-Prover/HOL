@@ -601,20 +601,6 @@ fun prepare_instance_input (instance : Refute_Core.instance) =
     (original, map rename_eval (#evals instance))
   end
 
-(* A quotient package type also has a kernel typedef theorem, so the raw
-   morphism guard discovers both classes.  Prefer the quotient theorem; only
-   if that validated harvest misses do we try the typedef bijections shape.
-   Iterate because one problem may mention several previously unseen types. *)
-fun harvest_guard terms =
-  case MFH.first_unregistered_typedef terms of
-      NONE => (NONE, false)
-    | SOME ty =>
-        if MFH.harvest_quotient ty orelse MFH.harvest_typedef ty then
-          let val (reason, _) = harvest_guard terms
-          in (reason, true) end
-        else
-          (MFH.unregistered_typedef_reason terms, false)
-
 exception RESTART_AFTER_HARVEST
 
 (* See [add_problem]. *)
@@ -752,7 +738,7 @@ fun run_instance deadline started (config : Refute_Core.config)
        was absent from the surface goal.  Scan the complete preprocessed
        problem as well as the early surface-goal guard in [run]. *)
     val _ =
-      case harvest_guard (nondef_ts @ def_ts) of
+      case MFH.harvest_typedefs (nondef_ts @ def_ts) of
           (SOME reason, _) => raise Util.NOT_SUPPORTED reason
         | (NONE, true) =>
             (* The first preprocessing pass did not know the harvested
@@ -1909,7 +1895,7 @@ fun run_body config instances =
       end
     val _ = Refute_Core.set_backend_diagnostics rejection_reasons
       report_rejections
-    val typedef_reason = #1 (harvest_guard
+    val typedef_reason = #1 (MFH.harvest_typedefs
       (List.concat (map (fn (instance : Refute_Core.instance) =>
         #original instance :: #evals instance) ordered)))
 

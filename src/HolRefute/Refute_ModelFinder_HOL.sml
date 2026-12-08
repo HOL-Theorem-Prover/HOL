@@ -386,49 +386,109 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         SOME key => rev (KNametab.lookup_list table key)
       | NONE => []
 
-  (* A fact the problem uses that names a [marker] says nothing the finder
-     can read by its HOL meaning: the problem is declined.  An entry the
-     finder keyed by a reserved variable of its own is exempt, and
-     [abs_fmap']'s definition and refuteTheory's finite-map equations,
-     which apply it only at functions of finite support, may name it:
-     each up to types and renaming, never a term instance. *)
-  fun refuse_marked term marked =
-    case marked of
-        NONE => ()
-      | SOME found =>
-          let val text = Parse.term_to_string term
-          in
-            raise Refute_ModelFinder_Util.NOT_SUPPORTED
-              ("refused fact (marker " ^
-               Refute_ModelFinder_Names.marker_name found ^ "): " ^
-               (if size text <= 160 then text
-                else String.substring (text, 0, 160) ^ "..."))
-          end
+  (* The statements HOL's database holds for the finder's own theories,
+     closed, each whole and each top-level conjunct, per theory once it is
+     loaded.  They are trusted as the finder's: they may name its own
+     vocabulary. *)
+  val catalogue =
+    Synchronized.var "Refute_ModelFinder_HOL.catalogue"
+      ([] : (string * term HOLset.set) list)
 
+  fun statements theory =
+    HOLset.addList (HOLset.empty Term.compare,
+      List.concat (map (fn (_, (theorem, _)) =>
+        map Refute_Util.close_free
+          (Thm.concl theorem :: boolSyntax.strip_conj (Thm.concl theorem)))
+        (DB.thy theory)))
+
+  fun catalogued term =
+    List.exists (fn theory =>
+      HOLset.member (
+        case Lib.assoc1 theory (Synchronized.value catalogue) of
+            SOME (_, set) => set
+          | NONE =>
+              let val set = statements theory
+              in
+                if HOLset.isEmpty set then ()
+                else Synchronized.change catalogue (fn sets =>
+                       (theory, set) :: sets);
+                set
+              end, term)) Refute_ModelFinder_Names.tool_theories
+
+  (* Terms [derive] made from the finder's own statements alone. *)
+  val derived =
+    Synchronized.var "Refute_ModelFinder_HOL.derived"
+      (HOLset.empty Term.compare)
+
+  fun own term =
+    catalogued term orelse HOLset.member (Synchronized.value derived, term)
+
+  (* The binders a split of [term] strips: its universal quantifiers and
+     those of its conjuncts, at any depth. *)
+  fun spine_binders term =
+    let val (binders, body) = boolSyntax.strip_forall term
+    in
+      if boolSyntax.is_conj body then
+        binders @ List.concat (map spine_binders (boolSyntax.strip_conj body))
+      else binders
+    end
+
+  (* [to], computed from [from] alone by a split of [spine] (the closed
+     statement [from] is read from) or a rewrite, as a fact: own when
+     [from] is.  A binder of [spine] that [to] drops and that names a
+     reserved name, or a refute name when [from] is not own, is put back
+     on [to], so the use of [to] is refused as the use of [from] is. *)
+  fun derive_with spine from to =
+    let
+      val is_own = own from
+      val kept = #1 (boolSyntax.strip_forall to)
+      val dropped = List.filter (fn binder =>
+          not (Refute_Util.aconv_member binder kept) andalso
+          (Option.isSome (Refute_ModelFinder_Names.reserved_name binder)
+           orelse not is_own andalso
+           Option.isSome (Refute_ModelFinder_Names.tool_name binder)))
+        (Refute_Util.distinct_terms (spine_binders spine))
+    in
+      if not (null dropped) then boolSyntax.list_mk_forall (dropped, to)
+      else
+        (if is_own
+         then Synchronized.change derived (fn terms => HOLset.add (terms, to))
+         else ();
+         to)
+    end
+
+  fun derive from to = derive_with from from to
+
+  (* A fact the problem uses that names a reserved name, or a refute name
+     and is not one of the finder's own statements, says nothing the finder
+     can read by its HOL meaning: the problem is declined. *)
   fun use_fact term =
-    refuse_marked term (Refute_ModelFinder_Names.marker term)
+    let
+      val closed = Refute_Util.close_free term
+      fun refuse kind name =
+        let val text = Parse.term_to_string term
+        in
+          raise Refute_ModelFinder_Util.NOT_SUPPORTED
+            ("refused fact (" ^ kind ^ " " ^ name ^ "): " ^
+             (if size text <= 160 then text
+              else String.substring (text, 0, 160) ^ "..."))
+        end
+    in
+      Option.app (refuse "reserved name")
+        (Refute_ModelFinder_Names.reserved_name closed);
+      if own closed then ()
+      else
+        Option.app (refuse "refute name")
+          (Refute_ModelFinder_Names.tool_name closed)
+    end
 
-  fun is_fmap_equation term =
-    List.exists (fn name =>
-        case Lib.total (Term.match_term (#2 (boolSyntax.strip_forall
-               (Thm.concl (DB.fetch "refute" name)))))
-               (#2 (boolSyntax.strip_forall term)) of
-            SOME (renaming, _) =>
-              List.all (Term.is_var o #residue) renaming
-          | NONE => false)
-      ["abs_fmap'_def", "fupdate'_def", "fempty'_def"]
-
+  (* An entry the finder keyed by a reserved variable of its own names its
+     own vocabulary. *)
   fun use_entry key term =
     if Term.is_var key andalso
        Refute_ModelFinder_Names.is_reserved_name (#1 (Term.dest_var key))
     then ()
-    else
-      refuse_marked term
-        (if is_fmap_equation term
-         then Refute_ModelFinder_Names.marker_except_fmap_abs term
-         else Refute_ModelFinder_Names.marker term)
-
-  fun use_theorem theorem = use_fact (Thm.concl theorem)
+    else use_fact term
 
   fun add_simps table constant axioms =
     let val key = const_key constant
@@ -440,7 +500,18 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      frees are not mistaken for freely interpreted model constants. *)
   val theorem_term = Refute_Util.theorem_term
 
-  fun clauses_of theorem = map theorem_term (Drule.CONJUNCTS theorem)
+  fun use_theorem theorem = use_fact (theorem_term theorem)
+
+  (* The clauses [split] makes of [theorem], each derived from it. *)
+  fun split_clauses split theorem =
+    let
+      val from = theorem_term theorem
+      val spine = Refute_Util.close_free (Thm.concl theorem)
+    in
+      map (derive_with spine from o theorem_term) (split theorem)
+    end
+
+  val clauses_of = split_clauses Drule.CONJUNCTS
 
   (* Hol_reln puts parameters outside the conjunction for some mutual
      groups.  Split at term level and restore those parameters on every
@@ -512,9 +583,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         not (List.exists (Term.aconv variable) variables))
         (Term.free_vars_lr equation)
     in
-      SOME (boolSyntax.list_mk_forall
+      SOME (derive term (boolSyntax.list_mk_forall
         (variables @ new_variables,
-         boolSyntax.list_mk_imp (premises, equation)))
+         boolSyntax.list_mk_imp (premises, equation))))
     end
     handle HOL_ERR _ =>
       (Refute_Core.Private.warn "Refute_ModelFinder_HOL"
@@ -1359,8 +1430,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* A conjunction under a user theorem's quantifiers is split into its
      clauses: kept whole it is keyed under [/\] and never used. *)
-  fun theorem_clauses theorem =
-    map theorem_term (Drule.BODY_CONJUNCTS theorem)
+  val theorem_clauses = split_clauses Drule.BODY_CONJUNCTS
 
   fun raw_theorem_set_props set =
     List.concat (map clauses_of (rev (#getDB set ())))
@@ -1473,8 +1543,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     ListPair.allEq (fn (lefts, rights) =>
       ListPair.allEq (fn (l, r) =>
         Portable.pointer_eq (l, r) orelse
-        (Term.aconv (Thm.concl l) (Thm.concl r) andalso
-         HOLset.equal (Thm.hypset l, Thm.hypset r))) (lefts, rights))
+        (Term.identical (Thm.concl l) (Thm.concl r) andalso
+         ListPair.allEq (Lib.uncurry Term.identical)
+           (Thm.hyp l, Thm.hyp r))) (lefts, rights))
       (#sets left, #sets right)
 
   (* Concurrent calls may build the same value twice; either is right for
@@ -5582,6 +5653,95 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                       | NONE => []))
     end handle HOL_ERR _ => []
 
+  fun is_classified_type ty =
+    is_interpreted_type ty orelse Option.isSome (class_of_type ty) orelse
+    is_raw_free_datatype ty
+
+  fun unregistered_typedef_type constant =
+    let
+      val (domain, range) = Type.dom_rng (Term.type_of constant)
+      fun candidate abstract representation =
+        if is_classified_type abstract then NONE
+        else
+          case raw_typedef_data abstract of
+              SOME {rty, ...} =>
+                if rty = representation then SOME abstract else NONE
+            | NONE => NONE
+    in
+      case candidate range domain of
+          SOME ty => SOME ty
+        | NONE => candidate domain range
+    end handle HOL_ERR _ => NONE
+
+  (* A typedef need not occur through Abs or Rep: it can occur solely in a
+     variable, binder, or equality.  Search every type in the term tree (and
+     all type arguments) before scopes are constructed. *)
+  fun first_unregistered_typedef terms =
+    let
+      fun type_parts ty =
+        #2 (Type.dest_type ty) handle HOL_ERR _ => []
+      fun types_beneath ty = ty :: List.concat (map types_beneath
+        (type_parts ty))
+      fun candidate ty =
+        if is_classified_type ty then NONE
+        else Option.map (fn _ => ty) (raw_typedef_data ty)
+      (* First-occurrence order, so the type reported is unchanged. *)
+      fun distinct tys = rev (#2 (List.foldl (fn (ty, (seen, kept)) =>
+          if HOLset.member (seen, ty) then (seen, kept)
+          else (HOLset.add (seen, ty), ty :: kept))
+        (HOLset.empty Type.compare, []) tys))
+      val subterms = List.concat
+        (map (HolKernel.find_terms (K true)) terms)
+      val types = distinct (List.concat (map types_beneath
+        (distinct (map Term.type_of subterms))))
+      val constants = List.concat
+        (map (HolKernel.find_terms Term.is_const) terms)
+    in
+      (* Retain the morphism-specialized check as a fallback for unusual
+         polymorphic constant instantiations. *)
+      case get_first candidate types of
+          SOME ty => SOME ty
+        | NONE => get_first unregistered_typedef_type constants
+    end
+
+  (* Advising [register_typedef] is only honest where registration can
+     actually succeed: it validates the type it is given, so a specialized
+     instance must be named generically, and an operator that validation
+     refuses outright cannot be registered at all. *)
+  fun unregistered_typedef_reason terms =
+    Option.map (fn ty =>
+      let
+        fun obstacle candidate =
+          (validate_registered_type "register_typedef" candidate; NONE)
+          handle HOL_ERR error => SOME (Feedback.message_of error)
+        val advice =
+          case obstacle ty of
+              NONE => "register with Refute.register_typedef"
+            | SOME _ =>
+                let val generic = generic_instance ty
+                in
+                  case obstacle generic of
+                      NONE => "register " ^ Parse.type_to_string generic ^
+                        " with Refute.register_typedef"
+                    | SOME message => "cannot be registered: " ^ message
+                end
+      in
+        "unregistered typedef " ^ #Tyop (Type.dest_thy_type ty) ^ ": " ^ advice
+      end)
+      (first_unregistered_typedef terms)
+
+  (* Every unregistered typedef among the types of [terms], and beneath
+     them, is harvested, or the reason the first one cannot be; [true]
+     when one was harvested.  A quotient package type also has a kernel
+     typedef theorem: the quotient harvest is tried first. *)
+  fun harvest_typedefs terms =
+    case first_unregistered_typedef terms of
+        NONE => (NONE, false)
+      | SOME ty =>
+          if harvest_quotient ty orelse harvest_typedef ty then
+            (#1 (harvest_typedefs terms), true)
+          else (unregistered_typedef_reason terms, false)
+
   (* Operator-level classification makes every [cart] a free datatype, but
      [mk_cart] takes a function into [:'a finite_image], whose defining
      predicate mentions [FINITE UNIV] and [ARB] (fcpScript.sml) and has no
@@ -5600,13 +5760,31 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
            "cart type " ^ Parse.type_to_string ty ^
            " is not encoded; only word types are")
     else
-      case registered_constructors ty of
-          constructors as _ :: _ => constructors
-        | [] =>
-            (case Refute_TypeBase.fetch ty of
-                 SOME info => map (TypeBasePure.cinst ty)
-                   (TypeBasePure.constructors_of info)
-               | NONE => [])
+      let
+        val constructors =
+          case registered_constructors ty of
+              constructors as _ :: _ => (use_registration ty; constructors)
+            | [] =>
+                (case Refute_TypeBase.fetch ty of
+                     SOME info =>
+                       let val constructors = TypeBasePure.constructors_of info
+                       in
+                         (* the datatype's description is a fact used *)
+                         if null constructors then ()
+                         else
+                           (case Lib.total TypeBasePure.nchotomy_of info of
+                                SOME nchotomy => use_theorem nchotomy
+                              | NONE => List.app use_fact constructors);
+                         map (TypeBasePure.cinst ty) constructors
+                       end
+                   | NONE => [])
+      in
+        (* a field's type passes the checks a type of the goal passes *)
+        Option.app (fn reason =>
+            raise Refute_ModelFinder_Util.NOT_SUPPORTED reason)
+          (#1 (harvest_typedefs constructors));
+        constructors
+      end
 
   fun data_type_constrs
         ({constr_cache, ...} : mf_context) ty =
@@ -5833,83 +6011,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     case typedef_for_rep term of
         SOME {abs, ...} => abs
       | NONE => raise err "mate_of_rep_fun" "unregistered Rep function"
-
-  fun is_classified_type ty =
-    is_interpreted_type ty orelse Option.isSome (class_of_type ty) orelse
-    is_raw_free_datatype ty
-
-  fun unregistered_typedef_type constant =
-    let
-      val (domain, range) = Type.dom_rng (Term.type_of constant)
-      fun candidate abstract representation =
-        if is_classified_type abstract then NONE
-        else
-          case raw_typedef_data abstract of
-              SOME {rty, ...} =>
-                if rty = representation then SOME abstract else NONE
-            | NONE => NONE
-    in
-      case candidate range domain of
-          SOME ty => SOME ty
-        | NONE => candidate domain range
-    end handle HOL_ERR _ => NONE
-
-  (* A typedef need not occur through Abs or Rep: it can occur solely in a
-     variable, binder, or equality.  Search every type in the term tree (and
-     all type arguments) before scopes are constructed. *)
-  fun first_unregistered_typedef terms =
-    let
-      fun type_parts ty =
-        #2 (Type.dest_type ty) handle HOL_ERR _ => []
-      fun types_beneath ty = ty :: List.concat (map types_beneath
-        (type_parts ty))
-      fun candidate ty =
-        if is_classified_type ty then NONE
-        else Option.map (fn _ => ty) (raw_typedef_data ty)
-      (* First-occurrence order, so the type reported is unchanged. *)
-      fun distinct tys = rev (#2 (List.foldl (fn (ty, (seen, kept)) =>
-          if HOLset.member (seen, ty) then (seen, kept)
-          else (HOLset.add (seen, ty), ty :: kept))
-        (HOLset.empty Type.compare, []) tys))
-      val subterms = List.concat
-        (map (HolKernel.find_terms (K true)) terms)
-      val types = distinct (List.concat (map types_beneath
-        (distinct (map Term.type_of subterms))))
-      val constants = List.concat
-        (map (HolKernel.find_terms Term.is_const) terms)
-    in
-      (* Retain the morphism-specialized check as a fallback for unusual
-         polymorphic constant instantiations. *)
-      case get_first candidate types of
-          SOME ty => SOME ty
-        | NONE => get_first unregistered_typedef_type constants
-    end
-
-  (* Advising [register_typedef] is only honest where registration can
-     actually succeed: it validates the type it is given, so a specialized
-     instance must be named generically, and an operator that validation
-     refuses outright cannot be registered at all. *)
-  fun unregistered_typedef_reason terms =
-    Option.map (fn ty =>
-      let
-        fun obstacle candidate =
-          (validate_registered_type "register_typedef" candidate; NONE)
-          handle HOL_ERR error => SOME (Feedback.message_of error)
-        val advice =
-          case obstacle ty of
-              NONE => "register with Refute.register_typedef"
-            | SOME _ =>
-                let val generic = generic_instance ty
-                in
-                  case obstacle generic of
-                      NONE => "register " ^ Parse.type_to_string generic ^
-                        " with Refute.register_typedef"
-                    | SOME message => "cannot be registered: " ^ message
-                end
-      in
-        "unregistered typedef " ^ #Tyop (Type.dest_thy_type ty) ^ ": " ^ advice
-      end)
-      (first_unregistered_typedef terms)
 
   (* The accessors and updaters of every record
      type, by key, the position of the field in its record; indexed once

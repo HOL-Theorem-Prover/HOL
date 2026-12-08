@@ -394,50 +394,80 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
     Type.is_vartype ty andalso
     String.isPrefix ("'" ^ reserved_prefix) (Type.dest_vartype ty)
 
-  fun reserved_type_variables term =
-    List.filter is_reserved_type_variable (Term.type_vars_in_term term)
+  (* The finder's own theories: their constants and types are read by what
+     the finder does with them, not by their HOL meaning, so user input
+     never names one.  The replay enumerations [rf1]..[rf10] and their
+     constructors are plain enumerations no path keys on. *)
+  val tool_theories = [refute_theory, "refuteRat"]
 
-  (* A subterm the model finder reads relative to its scope, not by its
-     HOL meaning: a reserved variable, free or bound, or one of the
-     markers [is_unknown], [definite], [sound_definite], [assign] and the
-     like.  [abs_fmap'] is the finite-map typedef's abstraction, whose
-     atoms have no membership condition: it is read as the real one only
-     at functions of finite support. *)
-  fun marker_among names term =
-    case reserved_variables term of
-        variable :: _ => SOME variable
-      | [] => Lib.total (HolKernel.find_term (fn candidate =>
-                Term.is_const candidate andalso
-                let val {Thy, Name, ...} = Term.dest_thy_const candidate
-                in Thy = refute_theory andalso Lib.mem Name names end)) term
+  val enumerations = List.tabulate (10, fn i => "rf" ^ Int.toString (i + 1))
 
-  val fmap_abs_name = "abs_fmap'"
+  fun is_enumeration {Thy, Tyop, ...} =
+    Thy = refute_theory andalso Lib.mem Tyop enumerations
 
-  val own_markers =
-    ["is_unknown", "definite", "sound_definite", "assign",
-     "assign_compat", "assign_within", "safe_The"]
+  fun tool_type ty =
+    case Lib.total Type.dest_thy_type ty of
+        SOME (operator as {Thy, Tyop, ...}) =>
+          if Lib.mem Thy tool_theories andalso not (is_enumeration operator)
+          then SOME Tyop else NONE
+      | NONE => NONE
 
-  val marker = marker_among (fmap_abs_name :: own_markers)
+  fun is_enumeration_constructor {Thy, Name, Ty} =
+    Thy = refute_theory andalso
+    (case Lib.total Type.dest_thy_type Ty of
+         SOME (operator as {Tyop, ...}) =>
+           is_enumeration operator andalso String.isPrefix (Tyop ^ "_") Name
+       | NONE => false)
 
-  val marker_except_fmap_abs = marker_among own_markers
+  fun find_type pick ty =
+    case pick ty of
+        NONE =>
+          if Type.is_vartype ty then NONE
+          else
+            Portable.get_first (find_type pick)
+              (#Args (Type.dest_thy_type ty))
+      | found => found
 
-  fun marker_name term =
-    if Term.is_var term then variable_name term
-    else #Name (Term.dest_thy_const term)
+  (* The first atom of [term], bound variables included, that [pick]
+     names. *)
+  fun find_atom pick term =
+    case Term.dest_term term of
+        Term.COMB (operator, operand) =>
+          (case find_atom pick operator of
+               NONE => find_atom pick operand
+             | found => found)
+      | Term.LAMB (variable, body) =>
+          (case pick variable of
+               NONE => find_atom pick body
+             | found => found)
+      | _ => pick term
+
+  fun reserved_name term =
+    find_atom (fn atom =>
+      if Term.is_var atom andalso is_reserved_name (variable_name atom)
+      then SOME (variable_name atom)
+      else find_type (fn ty =>
+             if is_reserved_type_variable ty
+             then SOME (Type.dest_vartype ty) else NONE)
+             (Term.type_of atom)) term
+
+  fun tool_name term =
+    find_atom (fn atom =>
+      case Lib.total Term.dest_thy_const atom of
+          SOME (constant as {Thy, Name, Ty}) =>
+            if Lib.mem Thy tool_theories andalso
+               not (is_enumeration_constructor constant)
+            then SOME Name
+            else find_type tool_type Ty
+        | NONE => find_type tool_type (Term.type_of atom)) term
 
   fun assert_user_goal term =
-    (Option.app (fn found =>
-       raise err "assert_user_goal"
-         ((if Term.is_var found then "reserved variable in user goal: "
-           else "scope-relative marker in user goal: ") ^
-          marker_name found))
-       (marker term);
-     case reserved_type_variables term of
-         ty :: _ =>
-           raise err "assert_user_goal"
-             ("reserved type variable in user goal: " ^
-              Type.dest_vartype ty)
-       | [] => ())
+    (Option.app (fn name =>
+       raise err "assert_user_goal" ("reserved name in user goal: " ^ name))
+       (reserved_name term);
+     Option.app (fn name =>
+       raise err "assert_user_goal" ("refute name in user goal: " ^ name))
+       (tool_name term))
 
   fun theorem_terms theorem = Thm.concl theorem :: Thm.hyp theorem
 

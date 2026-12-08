@@ -261,8 +261,10 @@ signature Refute_ModelFinder_HOL = sig
   val is_univ_typedef : hol_type -> bool
   val binarization_veto_test : unit -> term -> bool
   val is_data_type : hol_type -> bool
-  val harvest_quotient : hol_type -> bool
   val harvest_typedef : hol_type -> bool
+  (* Harvests each unregistered typedef among the terms' types: the reason
+     the first that cannot be harvested is refused, and whether one was. *)
+  val harvest_typedefs : term list -> string option * bool
   val harvest_registrations :
     unit ->
     {quotients : hol_type list,
@@ -282,8 +284,6 @@ signature Refute_ModelFinder_HOL = sig
   val is_datatype_constructor : term -> bool
   val is_rep_fun : term -> bool
   val mate_of_rep_fun : term -> term
-  val first_unregistered_typedef : term list -> hol_type option
-  val unregistered_typedef_reason : term list -> string option
   val is_record_get : mf_context -> term -> bool
   val tick : int ref -> unit
   val is_named_const : KernelSig.kernelname -> term -> bool
@@ -335,8 +335,11 @@ signature Refute_ModelFinder_HOL = sig
   val optimized_quot_type_axioms : mf_context -> hol_type -> term list
   val optimized_typedef_axioms : hol_type -> term list
   val codatatype_bisim_axioms : mf_context -> hol_type -> term list
-  (* A fact a problem uses that names a marker
-     (Refute_ModelFinder_Names.marker) declines the problem: NOT_SUPPORTED.
+  (* A fact a problem uses that names a reserved name, or a refute name
+     (Refute_ModelFinder_Names) and is not one of the finder's own
+     statements, declines the problem: NOT_SUPPORTED.  Own statements are
+     the closed statements HOL's database holds for the finder's theories,
+     their top-level conjuncts, and what the finder derives from one alone.
      [use_registration] applies it to the theorems registering a type. *)
   val use_fact : term -> unit
   val use_registration : hol_type -> unit

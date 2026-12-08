@@ -266,15 +266,17 @@ Verdicts and trust
     `TC`.  `EQC R` is `RC (TC (SC R))` by its definition, and `WF` is sent
     as `wf'`, which reads `TC` and `FINITE`.
   - Types with no constructors.  A typedef is harvested whether
-    registered or not, so its predicate bounds its atoms.  `ind` is the
-    one core type with an axiom, and is read as infinite: no finite
-    size, never complete.  Any other declared type takes the scope's
-    size.  A polymorphic user axiom in the ancestry caps every model
-    below Genuine, and so does a monomorphic one unless `user_axioms`
-    is true, which sends them all.  A sent axiom is asserted like the
-    negated goal, so it is definitely true and, where (1) holds for the
-    cases it uses, holds in every total extension.  So with no axiom
-    left out, a model at that size is a model of the theory.
+    registered or not, so its predicate bounds its atoms, and one that
+    cannot be is refused, also where it occurs only as the type of a
+    datatype's constructor field.  `ind` is the one core type with an
+    axiom, and is read as infinite: no finite size, never complete.  Any
+    other declared type takes the scope's size.  A polymorphic user
+    axiom in the ancestry caps every model below Genuine, and so does a
+    monomorphic one unless `user_axioms` is true, which sends them all.
+    A sent axiom is asserted like the negated goal, so it is definitely
+    true and, where (1) holds for the cases it uses, holds in every
+    total extension.  So with no axiom left out, a model at that size is
+    a model of the theory.
   - Free variables.  A free variable or nullary skolem has no real
     meaning: its values outside the atoms are the counterexample's
     choice, false.  So over a concrete type four reads of one are exact
@@ -344,12 +346,7 @@ Verdicts and trust
   rational ersatz (`Fracs`, `NormFrac`), the representations chosen for
   terms and the conversions between them in the Kodkod translation,
   shared subterms (`share_nut`), and the preprocessing the translation
-  reads (unfolding, specialization, boxing, the ersatz rows).  Nor are
-  goals and facts naming refuteTheory's own constants and types, beyond
-  the markers such as `abs_fmap'` and `safe_The`, refused yet: the true
-  `FINITE (UNIV : unsigned_bit set) ==>
-   FINITE (UNIV : unsigned_bit bitword set)` is rated Genuine, since
-  `bitword` encodes `num` and is sized as `num`.
+  reads (unfolding, specialization, boxing, the ersatz rows).
   (2) Some total extension gives every constant and type its real
   meaning: each atom denotes a distinct real value of its type, and
   each sent constant's definite values are its real ones, or for a
@@ -623,11 +620,10 @@ binding one is refused.
   atom that is not one key may stand for infinitely many, and a row at
   it would then give the map an infinite domain, so a scope with such a
   finite map type has no sound problem.  The abstraction, `abs_fmap'`,
-  is the real one only at a function of finite support: a goal, needed
-  value, evaluated term or fact naming it is refused, user clauses
-  included, so it is applied only by its definition and refuteTheory's
-  own equations for `FEMPTY` and `FUPDATE`, taken up to types and
-  renaming (never a term instance), each at such a function.
+  is the real one only at a function of finite support.  As a constant
+  of the finder's own theory it is refused in user input (below), so it
+  is applied only by its definition and refuteTheory's own equations
+  for `FEMPTY` and `FUPDATE`, each at such a function.
 - Quotients are datatypes over normal forms.  Each atom's representation
   is its own normal form, and the relation between two representations
   with known normal forms forces those to be equal.  So two atoms'
@@ -655,11 +651,32 @@ binding one is refused.
 A predicate's quantifiers follow the rule of any nondefinition and its
 equalities stay ordinary ones.  Read as a definition, a typedef such as
 `\x. x = 0 \/ !n. n < 2` gave true goals Genuine models.
-`refute$is_unknown`, `refute$definite` and `refute$sound_definite` are
-read relative to the scope, not by their HOL meaning.  A goal that names
-one, or binds a reserved variable, is refused, and so is a problem that
-uses a fact naming one: a definition, a clause, a fixpoint theorem or a
-registration's theorem.
+The constants and types of the finder's own theories, `refute` and
+`refuteRat`, are read by what the finder does with them, not by their
+HOL meaning: the scope-relative markers (`is_unknown`, `definite`,
+`sound_definite`), the ersatz and boxing constants and types, `bitword`
+(binary integers read `unsigned_bit bitword` as `num`), the
+bisimulation iterator, `Quot`, `safe_The`, `abs_fmap'` and the rest.  A
+goal, needed value or evaluated term that names one, at any depth or in
+the type of any variable or constant, is refused, and so is one that
+binds a reserved variable or names a reserved type variable
+(`refute$...`; free ones are renamed).  A problem that uses a fact
+naming one is refused too (a definition, a clause, a fixpoint theorem, a
+registration's theorem, or a datatype's description whose constructors
+it reads), unless the fact is one of the finder's own statements: a
+closed theorem HOL's database holds for one of those theories, or a
+top-level conjunct of one, compared up to renaming of bound variables,
+or a clause the finder split or equationalized from one.  Those
+theorems are trusted as the finder's; anything else derived from them is
+user input.  A clause split from a theorem keeps, as a vacuous
+quantifier, a binder it drops that names a reserved variable, or one of
+these names when the theorem is not the finder's own, so the clause is
+refused as the theorem would be.  A reserved name is refused even in an
+own statement.  The one exception: the enumerations `rf1`..`rf10` and
+their constructors, plain enumerations no code path keys on.  Replay
+instantiating a goal's type variable to `rfN` while the goal names
+`rfN` gives an instance of the goal, and a counterexample to an
+instance refutes the goal.
 
 Only the equations a user wrote are harvested for a function: HOL4
 completes a non-exhaustive pattern set with `ARB`, but that completion

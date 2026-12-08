@@ -6529,18 +6529,18 @@ val _ = mf_test "a goal binding an atom variable is refused" (fn () =>
   let val n = mk_var ("refute$atom0$", ``:num``)
   in
     List.all (fn goal =>
-      unknown_with "reserved variable in user goal" (refute mf_short goal))
+      unknown_with "reserved name in user goal" (refute mf_short goal))
       [mk_exists (n, ``5 < ^n``), mk_forall (n, ``^n < 5``)]
   end)
 
-(* [is_unknown] and [definite] are read relative to the scope, not by
-   their HOL meaning: a goal naming one is refused, and a definition
-   through one is a refused fact.  So is the finite-map abstraction,
-   real only at a function of finite support: the true
-   [abs_fmap' (\n. SOME T) = abs_fmap' (\n. SOME F)] is never Genuine,
-   a needed value or evaluated term naming it is refused, and so is a
-   user clause naming it, even one for a finite-map operation that is an
-   instance of the shipped equation. *)
+(* The constants and types of the finder's own theories are read by what
+   the finder does with them, not by their HOL meaning: a goal naming one,
+   at any depth or in a type, is refused, as are a needed value or an
+   evaluated term naming one, and a fact naming one is a refused fact
+   unless it is one of the finder's own statements.  The finder reads
+   [unsigned_bit bitword] as num, so the true bitword goals had Genuine
+   models; so did the true [abs_fmap'] goal, the finite-map abstraction
+   being real only at a function of finite support. *)
 local
   val _ = new_definition ("zz_mk_u_def",
     ``zz_mk_u (x : num) = refute$is_unknown (x + 1 - 1)``)
@@ -6550,10 +6550,13 @@ local
     ``zz_mk_d (x : num) = refute$definite (x < x + 1)``)
   val _ = new_definition ("zz_mk_d2_def",
     ``zz_mk_d2 (x : num) = refute$definite T``)
-  val _ = new_definition ("zz_mk_f_def",
-    ``zz_mk_f (x : num) = refute$abs_fmap' (\n : num. SOME (x = x))``)
-  val _ = new_definition ("zz_mk_f2_def",
-    ``zz_mk_f2 (x : num) = refute$abs_fmap' (\n : num. SOME (x <> x))``)
+  val _ = new_definition ("zz_allT_def",
+    ``zz_allT = refute$abs_fmap' (\n : num. SOME T)``)
+  val _ = new_definition ("zz_allF_def",
+    ``zz_allF = refute$abs_fmap' (\n : num. SOME F)``)
+  (* tied to the finder's theory by a type only *)
+  val _ = new_definition ("zz_ty_def",
+    ``zz_ty (x : num) <=> !i : refute$bisim_iterator. i = i``)
   val fupdate_clause = prove
     (``!(fm : num |-> bool) kv. refute$fupdate' fm kv =
          refute$abs_fmap'
@@ -6571,41 +6574,195 @@ local
         (fn () => (#temp_setDB Refute_Core.refute_simp
                      (clause :: saved); f ())) ()
     end
-in
-  val _ = mf_test "a scope-relative marker is no HOL fact" (fn () =>
-    List.all (unknown_with "scope-relative marker in user goal" o
-              refute mf_short)
-      [``refute$is_unknown (0 : num) = refute$is_unknown (SUC 0 - 1)``,
-       ``refute$definite T = refute$definite (!n : num. n < n + 1)``,
-       ``refute$safe_The (\b : bool. b) = refute$safe_The (\b. b /\ T)``,
-       ``refute$abs_fmap' (\n : num. SOME T) =
-         refute$abs_fmap' (\n. SOME F)``]
-    andalso
-    List.all (unknown_with "refused fact (marker" o refute mf_short)
-      [``!x. zz_mk_u x = zz_mk_u2 x``, ``!x. zz_mk_d x = zz_mk_d2 x``,
-       ``!x. zz_mk_f x = zz_mk_f2 x``]
-    andalso
+  val replays = [mf_short, mf_short |> upd_certify false]
+  fun refused_in_goal goal =
     List.all (fn config =>
-        unknown_with "scope-relative marker in user goal"
-          (refute config ``FEMPTY |+ (0n, T) = FEMPTY``))
-      [mf_short |> upd_need
-         (SOME [``refute$abs_fmap' (\n : num. SOME T)``]),
-       mf_short |> upd_evals [``refute$abs_fmap' (\n : num. SOME T)``]]
-    andalso
-    List.all (fn clause => with_clause clause (fn () =>
-        unknown_with "refused fact (marker"
-          (refute mf_short ``FEMPTY |+ (0n, T) = FEMPTY``)))
-      [fupdate_clause, fupdate_instance])
+      unknown_with "refute name in user goal" (refute config goal)) replays
+  fun refused_fact goal =
+    List.all (fn config =>
+      unknown_with "refused fact (refute name" (refute config goal)) replays
+in
+  val _ = mf_test "a goal naming the finder's own constant or type is refused"
+    (fn () =>
+      List.all refused_in_goal
+        [``FINITE (UNIV : refute$unsigned_bit set) ==>
+           FINITE (UNIV : refute$unsigned_bit refute$bitword set)``,
+         ``FINITE (UNIV : refute$signed_bit set) ==>
+           FINITE (UNIV : refute$signed_bit refute$bitword set)``,
+         ``!f : (num, bool) refute$funbox. f = f``,
+         ``!p : (num, bool) refute$pairbox. p = p``,
+         ``!i : refute$bisim_iterator. i = i``,
+         ``?x y : bool. x <> y /\ (refute$Quot x : one) = refute$Quot y``,
+         ``refute$is_unknown (0 : num) = refute$is_unknown (SUC 0 - 1)``,
+         ``refute$definite T = refute$definite (!n : num. n < n + 1)``,
+         ``refute$safe_The (\b : bool. b) = refute$safe_The (\b. b /\ T)``,
+         ``refute$abs_fmap' (\n : num. SOME T) =
+           refute$abs_fmap' (\n. SOME F)``]
+      andalso
+      List.all (fn config =>
+          unknown_with "refute name in user goal"
+            (refute config ``FEMPTY |+ (0n, T) = FEMPTY``))
+        [mf_short |> upd_need
+           (SOME [``refute$abs_fmap' (\n : num. SOME T)``]),
+         mf_short |> upd_evals [``refute$abs_fmap' (\n : num. SOME T)``]])
+  val _ = mf_test "a user fact naming the finder's own name is refused"
+    (fn () =>
+      List.all refused_fact
+        [``!x. zz_mk_u x = zz_mk_u2 x``, ``!x. zz_mk_d x = zz_mk_d2 x``,
+         ``zz_allT = zz_allF``, ``!x. zz_ty x``]
+      andalso
+      List.all (fn clause => with_clause clause (fn () =>
+          unknown_with "refused fact (refute name"
+            (refute mf_short ``FEMPTY |+ (0n, T) = FEMPTY``)))
+        [fupdate_clause, fupdate_instance])
+end
+
+(* The finder's own statement binding a reserved name is user input: an
+   atom variable's quantifier ranges over the atoms only.  The tables
+   built for the renamed statement are not those of the statement, in
+   either order. *)
+local
+  val fupdate_def = DB.fetch "refute" "fupdate'_def"
+  val atom = mk_var ("refute$atom0$", ``:'a |-> 'b``)
+  val renamed = GEN atom (SPEC atom fupdate_def)
+  fun with_clause clause f =
+    let val saved = #getDB Refute_Core.refute_simp ()
+    in
+      Portable.finally (fn () => #temp_setDB Refute_Core.refute_simp saved)
+        (fn () => (#temp_setDB Refute_Core.refute_simp
+                     (clause :: saved); f ())) ()
+    end
+  fun outcome clause =
+    with_clause clause (fn () =>
+      refute mf_short ``FEMPTY |+ (0n, T) = FEMPTY``)
+  val refused = unknown_with "refused fact (reserved name refute$atom0$"
+in
+  val _ = mf_test "the finder's own statement binding a reserved name is refused"
+    (fn () =>
+      genuine (outcome fupdate_def) andalso refused (outcome renamed) andalso
+      genuine (outcome fupdate_def))
+end
+
+(* A clause split from a user theorem keeps a binder it drops that names
+   the finder's own type: one at the top, one under an inner quantifier,
+   one under a hypothesis and one free.  Each such binder is the
+   theorem's only tie to that type. *)
+local
+  fun mod_def name =
+    new_definition (name ^ "_def",
+      mk_eq (mk_comb (mk_var (name, ``:num -> num``), ``n : num``),
+             ``n MOD 1``))
+  val zz_vb_def = mod_def "zz_vb"
+  val zz_vc_def = mod_def "zz_vc"
+  val zz_vd_def = mod_def "zz_vd"
+  val zz_ve_def = mod_def "zz_ve"
+  val zz_vf_def = mod_def "zz_vf"
+  val zz_vg_def = mod_def "zz_vg"
+  val zz_vh_def = mod_def "zz_vh"
+  val zz_vk_def = new_definition ("zz_vk_def",
+    ``zz_vk (i : refute$bisim_iterator) = 0n``)
+  val top = prove
+    (``!(i : refute$bisim_iterator) (n : num). zz_vd n = 0 /\ zz_vb n = 0``,
+     simp [zz_vb_def, zz_vd_def])
+  val nested = prove
+    (``!n : num. zz_ve 0 = 0 /\
+         !(i : refute$bisim_iterator) (m : num).
+           zz_ve (SUC m) = 0 /\ zz_vc n = 0``,
+     simp [zz_vc_def, zz_ve_def])
+  val hypothesis = ADD_ASSUM ``0n = 0``
+    (prove (``!(i : refute$bisim_iterator) (n : num).
+                zz_vf n = 0 /\ zz_vg n = 0``,
+            simp [zz_vf_def, zz_vg_def]))
+  val free = prove
+    (``zz_vk (i : refute$bisim_iterator) = 0 /\ zz_vh (n : num) = 0``,
+     simp [zz_vk_def, zz_vh_def])
+  fun with_clause clause f =
+    let val saved = #getDB Refute_Core.refute_simp ()
+    in
+      Portable.finally (fn () => #temp_setDB Refute_Core.refute_simp saved)
+        (fn () => (#temp_setDB Refute_Core.refute_simp
+                     (clause :: saved); f ())) ()
+    end
+  fun refused clause goal =
+    with_clause clause (fn () =>
+      List.all (fn config =>
+          unknown_with "refused fact (refute name bisim_iterator"
+            (refute config goal))
+        [mf_short, mf_short |> upd_certify false])
+in
+  val _ = mf_test "a split clause keeps a binder it drops" (fn () =>
+    refused top ``zz_vb 3 = 1`` andalso
+    refused nested ``zz_vc 3 = 1`` andalso
+    refused hypothesis ``zz_vg 3 = 1`` andalso
+    refused free ``zz_vh 3 = 1``)
+end
+
+(* A user datatype wrapping the finder's own type, even under another, is
+   a refused fact: the finder reads [unsigned_bit bitword] as num, so the
+   true goals had Genuine models. *)
+local
+  val _ = Datatype.Datatype `zz_wu = ZzWu refute$unsigned_bit`
+  val _ = Datatype.Datatype `zz_wuw = ZzWuw zz_wu`
+  val _ = Datatype.Datatype `zz_wb = ZzWb (refute$unsigned_bit refute$bitword)`
+  val _ = Datatype.Datatype `zz_wbw = ZzWbw zz_wb`
+in
+  val _ = mf_test "a user datatype wrapping the finder's own type is refused"
+    (fn () =>
+      List.all (fn goal =>
+          List.all (fn config =>
+              unknown_with "refused fact (refute name" (refute config goal))
+            [mf_short, mf_short |> upd_certify false])
+        [``(?u : zz_wu. !v. v = u) ==> !a b c : zz_wb. a = b \/ a = c \/ b = c``,
+         ``(?u : zz_wuw. !v. v = u) ==>
+           !a b c : zz_wbw. a = b \/ a = c \/ b = c``])
+end
+
+(* A type reached only through a constructor field passes the checks a
+   type of the goal passes: an unregistered typedef there is harvested or
+   refused, never sized freely.  Each [zz_tf*] type has three elements. *)
+local
+  fun three name =
+    new_type_definition (name,
+      prove (``?n : num. (\n. n < 3) n``, qexists_tac `0` >> simp []))
+  fun bijections name =
+    define_new_type_bijections
+      {name = name ^ "_absrep", ABS = name ^ "_abs", REP = name ^ "_rep",
+       tyax = three name}
+  val _ = three "zz_tf"
+  val _ = Datatype.Datatype `zz_tfw = ZzTfw zz_tf`
+  val _ = Datatype.Datatype `zz_tfww = ZzTfww zz_tfw`
+  val _ = bijections "zz_tfh"
+  val _ = Datatype.Datatype `zz_tfhw = ZzTfhw zz_tfh`
+  val registered = bijections "zz_tfr"
+  val _ = register_typedef
+    {ty = ``:zz_tfr``, abs = ``zz_tfr_abs``, rep = ``zz_tfr_rep``,
+     absrep_thms = [registered]}
+  val _ = Datatype.Datatype `zz_tfrw = ZzTfrw zz_tfr`
+  val replays = [mf_short, mf_short |> upd_certify false]
+  fun outcomes goal = map (fn config => refute config goal) replays
+in
+  val _ = mf_test "an unregistered typedef in a constructor field is refused"
+    (fn () =>
+      List.all (unknown_with "unregistered typedef zz_tf")
+        (outcomes ``?a b c : zz_tfw. a <> b /\ a <> c /\ b <> c`` @
+         outcomes ``?a b c : zz_tfww. a <> b /\ a <> c /\ b <> c``) andalso
+      List.all (fn outcome =>
+          never_genuine outcome andalso cex_where (K true) outcome)
+        (outcomes ``?a b c : zz_tfhw. a <> b /\ a <> c /\ b <> c``))
+  val _ = mf_test "a registered typedef in a constructor field keeps its model"
+    (fn () =>
+      List.all (cex_where (K true))
+        (outcomes ``?a b c d : zz_tfrw. ALL_DISTINCT [a; b; c; d]``))
 end
 
 (* A theorem the finder did not build is user input, as a goal is: one
    that binds a variable with the finder's reserved prefix (an atom
-   variable's quantifier ranges over the atoms only), or names a marker,
-   is a refused fact.  One per way a user statement enters: a typedef
-   predicate, a definition, an inductive rule, a quotient relation, a user
-   clause replacing a definition and a definition reached through a frac
-   carrier (the marker in a definition: "a scope-relative marker is no HOL
-   fact"). *)
+   variable's quantifier ranges over the atoms only), or names one of
+   the finder's own constants, is a refused fact.  One per way a user
+   statement enters: a typedef predicate, a definition, an inductive rule,
+   a quotient relation, a user clause replacing a definition and a
+   definition reached through a frac carrier (a definition alone: "a user
+   fact naming the finder's own name is refused"). *)
 local
   val atom = mk_var ("refute$atom0$", ``:num``)
   val forged = mk_forall (atom, ``^atom < 2``)
@@ -6677,7 +6834,7 @@ in
         val card2 = mf |> upd_card [(SOME ``:num``, [2]), (NONE, [2])]
                        |> upd_timeout 20.0
         fun refusal reason =
-          String.isSubstring "refused fact (marker" reason
+          String.isSubstring "refused fact (" reason
         fun marker_refused (Unknown reasons) = List.exists refusal reasons
           | marker_refused _ = false
         fun mentions_refusal (Counterexample cs) =
@@ -8599,13 +8756,9 @@ in
       no_evidence (refute cfg (wfrec ``1 : num``)) andalso
       is_unknown (refute cfg (wfrec ``2 : num``))
     end)
-  val _ = mf_test "a wf_wfrec' copy capturing other calls is never Genuine"
-    (fn () =>
-      let val unreplayed = cfg |> upd_certify false in
-        let val truth = refute unreplayed (capture ``0n``)
-        in never_genuine truth andalso solver_ran truth end andalso
-        no_evidence (refute unreplayed (capture ``1n``))
-      end)
+  val _ = mf_test "a goal calling wf_wfrec' itself is refused" (fn () =>
+    unknown_with "refute name in user goal: wf_wfrec'"
+      (refute (cfg |> upd_certify false) (capture ``0n``)))
 end
 
 val _ = mf_test "a proposition and its negation are never both certified"

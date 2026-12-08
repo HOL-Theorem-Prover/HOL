@@ -78,12 +78,13 @@ signature Refute_ModelFinder_Names = sig
   val mk_generated_binder : string -> hol_type -> term
   val is_generated_binder_name : string -> bool
   val reserved_frees : term -> term list
-  (* A subterm the finder reads by its scope: a reserved variable or
-     a marker constant such as [refute$is_unknown]. *)
-  val marker : term -> term option
-  (* [marker], [abs_fmap'] aside *)
-  val marker_except_fmap_abs : term -> term option
-  val marker_name : term -> string
+  (* What user input may not name, at any depth and in any type: a
+     reserved variable or type variable ([reserved_name]), and a constant
+     or type of [tool_theories] other than the enumerations [rf1]..[rf10]
+     and their constructors ([tool_name]). *)
+  val tool_theories : string list
+  val reserved_name : term -> string option
+  val tool_name : term -> string option
   val assert_user_goal : term -> unit
   val assert_no_reserved_in_theorem : string -> Thm.thm -> unit
   val rename_colliding_goal_vars :
