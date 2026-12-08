@@ -7167,7 +7167,8 @@ val _ = mf_test "the signed word order is signed at every carrier"
        ``~word_lt (255w : word8) 0w``])
 
 (* [gcd] and [lcm] read HOL's values, [0] at the zero arguments; [lcm 2 3]
-   has no atom at [num] size 4, so it is unknown there. *)
+   has no atom at [num] size 4, so it is unknown there: any atom there
+   would make [3 < lcm 2 3] false. *)
 val _ = mf_test "gcd and lcm read their HOL values"
   (fn () =>
     sound_and_solved_both (mf_num3 |> upd_timeout 20.0)
@@ -7175,7 +7176,7 @@ val _ = mf_test "gcd and lcm read their HOL values"
         gcd 2 0 = 2 /\ gcd 2 2 = 2`` andalso
     sound_and_solved_both
       (mf |> upd_card [(SOME ``:num``, [4]), (NONE, [1])] |> upd_timeout 20.0)
-      ``lcm 2 3 <> 3 /\ lcm 3 2 <> 3 /\ lcm 3 3 = 3`` andalso
+      ``3 < lcm 2 3 /\ 3 < lcm 3 2 /\ lcm 3 3 = 3`` andalso
     List.all (genuine o refute mf_num3) [``gcd 2 2 = 1``, ``lcm 1 2 = 1``])
 
 (* A specialization congruence held two copies strictly equal, so a copy
