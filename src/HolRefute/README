@@ -99,7 +99,11 @@ Verdicts and trust
 * Definitions as assignments: the model finder sends each defined constant
   as one assignment, `c x̄` equal to the right side of the first clause
   whose condition holds, else unknown, so an argument no clause covers
-  reads unknown.  A recursive definition fixes its constant only with
+  reads unknown.  Its parameters range over the atoms and each stands for
+  every value of its atom, so two of them at one atom are equal only on
+  a concrete type: a repeated variable (`c x x`) or an equation between
+  parameters is unknown at an atom that stands for several values.  A
+  recursive definition fixes its constant only with
   evidence that its recursion is well-founded, per component of the call
   graph after specialization: no self-call; structural descent, where each
   member, original or copy, has a nonempty chosen set of parameters of
@@ -114,7 +118,7 @@ Verdicts and trust
   are sent as fixpoints; or guarded corecursion, tried last.  Guarded
   corecursion: every member is an assignment whose value at its
   parameters has a type T whose active codatatype description is the
-  finder's own (the built-in case constant and constructor set), members
+  finder's own, which no registration has replaced, members
   possibly with different T, and only T's constructors count; a member
   occurs in a member's clauses only in a right side, as a call with all
   its assignment's parameters, none of which contains a member; each right
@@ -129,7 +133,7 @@ Verdicts and trust
   partly applied in a function field (`itree_unfold` with `Vis`), a bare
   self-call that ends only through a measure (`LFLATTEN`, `LFILTER`), a
   member passed to an unspecialized corecursive function, and a codatatype
-  the caller described.  Structural descent is evidence because the
+  the caller described, even with the built-in constructors.  Structural descent is evidence because the
   largest constructor depth among a member's chosen arguments drops on a
   strict call and doesn't grow on a flat one, and flat calls form no
   cycle.  So descent on different
@@ -189,16 +193,22 @@ Verdicts and trust
   is empty.  Case by case:
   - Connectives and quantifiers.  `~` swaps the polarity, and `/\`, `\/`
     and `==>` are Kleene's: a definite result follows from definite
-    operands.  `!` and `?` over a complete type, or over atom variables,
-    range over the atoms, which show every value.  Over another type a
-    counterexample or a witness among the atoms is definite, but `!` is
-    true and `?` false only if the body is too at a value with no atom
-    (an unknown function, at a function type).
+    operands.  `!` and `?` over a complete type range over the atoms,
+    which show every value.  Over another type a counterexample or a
+    witness among the atoms is definite, but `!` is true and `?` false
+    only if the body is too at a value with no atom (an unknown
+    function, at a function type).  A binder marked as ranging over the
+    atoms, an encoding axiom's atom variable or an assignment's
+    parameter, ranges over the atoms whatever the type, with no such
+    guard: an encoding axiom speaks of the atoms ("Encodings"), and an
+    assignment fixes its constant at each atom, so for every value the
+    atom stands for (condition 2 below).
   - Equality.  Function equality is extensional: a quantifier over the
     domain.  Otherwise `x = y` is false where the two atoms differ or
     one side has an atom and the other has none, unknown where neither
     has one, and true where both are one atom only on a concrete type,
-    between atom variables, or on a codatatype at an atom with one
+    between an encoding axiom's atom variables, or on a codatatype at
+    an atom with one
     unfolding ("Encodings"): elsewhere two values can share an atom.  A
     side has no atom when it is a literal outside its carrier, the value
     a quantifier's guard reads, or built from one by a constructor,
@@ -234,9 +244,8 @@ Verdicts and trust
     `SND` project it.
   - Set and relation operators.  `inv R` transposes `R`.  `$= x`, the
     set `{x}`, is `\y. x = y`, so its membership is the equality above.
-    `FINITE s` is true over an exact type (complete and concrete:
-    finitely many values) and otherwise unknown.  Before translation it
-    is folded to true over a type with finitely many values, where a
+    `FINITE s` is folded before translation to true over a type with
+    finitely many values, where a
     type variable or a declared type, whose size is open, counts as
     finite, and an array of a symbolic dimension over an infinite type
     does not, and `FINITE UNIV` to false over one infinite in every model:
@@ -252,9 +261,10 @@ Verdicts and trust
     all have atoms, and by (1) its edges there are not definitely false,
     so they form such a path.  `R O S` is true through a middle atom with
     both edges definitely true, and false only over a complete middle
-    type, where no middle atom has both edges possibly true.  `RTC`, `RC`
-    and `EQC` reach `TC` through their definitions, and `WF` is sent as
-    `wf'`, which reads `TC` and `FINITE`.
+    type, where no middle atom has both edges possibly true.  `RC R x y`
+    reads `x = y \/ R x y`, and `RTC R` reads `RC (TC R)`, so both reach
+    `TC`.  `EQC R` is `RC (TC (SC R))` by its definition, and `WF` is sent
+    as `wf'`, which reads `TC` and `FINITE`.
   - Types with no constructors.  A typedef is harvested whether
     registered or not, so its predicate bounds its atoms.  A user axiom
     in the ancestry caps every model below Genuine, so a declared type
@@ -550,7 +560,8 @@ Encodings.  A model is Genuine only if each atom of an encoded type can
 stand for a value of that type, distinct atoms for distinct values.  The
 axioms that make this so are sent as ordinary formulas, read in the
 sound polarity; only a quantifier over atom variables (reserved names
-`refute$atom<k>$`), at any depth, ranges over the atoms without a
+`refute$atom<k>$`) or over an assignment's parameters
+(`refute$param<k>$`), at any depth, ranges over the atoms without a
 guard.  A marked binder ranges over the atoms under `!` and
 `?` alike, since a pass may rewrite `!x. ~φ` to `~?x. φ`.  The mark
 matters only for `!` at positive and `?` at negative polarity; the guard

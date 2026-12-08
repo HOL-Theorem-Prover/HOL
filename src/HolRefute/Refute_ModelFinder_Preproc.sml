@@ -46,14 +46,14 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         SOME (name, _) => MFN.is_special_name name
       | NONE => false
 
-  fun is_atom_var term =
+  fun ranges_over_atoms term =
     case Lib.total Term.dest_var term of
-        SOME (name, _) => MFN.is_atom_var_name name
+        SOME (name, _) => MFN.ranges_over_atoms name
       | NONE => false
 
   fun is_schematic_var term =
     is_value_var term orelse is_bound_standin term orelse
-    is_congruence_var term orelse is_atom_var term
+    is_congruence_var term orelse ranges_over_atoms term
 
   fun is_generated_const term =
     case Lib.total Term.dest_var term of
@@ -2318,7 +2318,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           then (made @ [argument], substitution, kept)
           else
             let
-              val tuple = MFN.mk_atom_var (length params + length made)
+              val tuple = MFN.mk_param_var (length params + length made)
                 (Term.type_of argument)
             in
               (made @ [tuple],
@@ -2506,7 +2506,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
          argument's type in the boxed head, so the assignment fixes the head
          on its whole domain. *)
       and parameter_type variable =
-        if not (is_atom_var variable) then NONE
+        if not (ranges_over_atoms variable) then NONE
         else
           let
             val matrix = #2 (boolSyntax.strip_forall original)

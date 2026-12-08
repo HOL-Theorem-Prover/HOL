@@ -1397,8 +1397,10 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
   fun untuple f (Tuple (_, _, nuts)) = List.concat (map (untuple f) nuts)
     | untuple f nut = [f nut]
 
-  fun is_atom_var (BoundName (_, _, _, name)) = MFN.is_atom_var_name name
-    | is_atom_var _ = false
+  fun bound_name_is predicate (BoundName (_, _, _, name)) = predicate name
+    | bound_name_is _ _ = false
+  val is_atom_var = bound_name_is MFN.is_atom_var_name
+  val ranges_over_atoms = bound_name_is MFN.ranges_over_atoms
 
   (* The constructor is looked up in the scope's
      map of constructors, not by a search through every data type. *)
@@ -2131,13 +2133,11 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
             | Op1 (SoundDefinite, ty, _, first) =>
                 Op1 (SoundDefinite, ty, MFR.Formula Util.Neut,
                   choose_reps_with NONE scope false table first)
-            (* FINITE is true of every set over a type with finitely
-               many values: one whose atoms each stand for one value and
-               show every value. *)
+            (* FINITE over a type with finitely many values was folded
+               to true before; what is left is true only of a free
+               variable false outside its atoms. *)
             | Op1 (Finite, ty, _, first) =>
-                if MFS.is_exact_type scope true
-                     (domain_type (type_of first)) orelse
-                   not unsound andalso
+                if not unsound andalso
                    chosen_outside (domain_type (type_of first)) (sub first)
                 then
                   aux table polarity (Cst (True, ty, MFR.Any))
@@ -2259,7 +2259,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                   (* concreteness is of the scope *)
                   (* Two atom variables denote their atoms' values, so
                      they are equal exactly when the atoms are (README,
-                     "Encodings"). *)
+                     "Encodings").  An assignment's parameters stand for
+                     every value of their atoms and compare as any term. *)
                   if unsound orelse polarity = Util.Neg orelse
                      MFS.is_concrete_type scope true (type_of first) orelse
                      (is_atom_var first andalso is_atom_var second) then
@@ -2342,14 +2343,15 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                         val quantified = s_op2 operator ty
                           (MFR.Formula polarity) binder' body'
                         (* completeness is of the scope, and a
-                           quantifier over atom variables ranges over the
-                           atoms (README, "Encodings") *)
+                           quantifier over atom variables or an
+                           assignment's parameters ranges over the atoms
+                           (README, "Encodings") *)
                         val omit_guard =
                           (unsound andalso
                            ((polarity = Util.Pos) = (operator = All))) orelse
                           MFS.is_complete_type scope true
                             (type_of binder) orelse
-                          List.all is_atom_var
+                          List.all ranges_over_atoms
                             (untuple (fn item => item) binder)
                       in
                         if omit_guard then quantified

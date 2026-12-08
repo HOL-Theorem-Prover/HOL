@@ -219,7 +219,7 @@ struct
          takes its argument's type in the boxed head, and its body the type
          of its left side. *)
       and parameter_type variable =
-        if not (MFN.is_atom_var_name
+        if not (MFN.ranges_over_atoms
                   (#1 (Term.dest_var variable))) then NONE
         else
           let

@@ -24,6 +24,7 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
   val bound_var_prefix = reserved_prefix ^ "b"
   val cong_var_prefix = reserved_prefix ^ "c"
   val atom_var_prefix = reserved_prefix ^ "atom"
+  val param_var_prefix = reserved_prefix ^ "param"
   val uncurry_prefix = reserved_prefix ^ "unc"
   val eval_prefix = reserved_prefix ^ "eval"
   val replay_hole_prefix = reserved_prefix ^ "replay_hole" ^ name_sep
@@ -152,10 +153,15 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
 
   (* The primes of [Term.variant] keep the mark: passes rename a binder
      with it, and never make a new one from another binder's name. *)
-  fun is_atom_var_name name =
-    is_indexed_var_name atom_var_prefix
+  fun is_marked_var_name prefix name =
+    is_indexed_var_name prefix
       (Substring.string (Substring.dropr (fn c => c = #"'")
          (Substring.full name)))
+
+  val is_atom_var_name = is_marked_var_name atom_var_prefix
+
+  fun ranges_over_atoms name =
+    is_atom_var_name name orelse is_marked_var_name param_var_prefix name
 
   fun sel_no_from_name name =
     if String.isPrefix discr_prefix name then
@@ -260,6 +266,9 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
 
   fun mk_atom_var index ty =
     mk_reserved_var (atom_var_prefix ^ Int.toString index ^ name_sep) ty
+
+  fun mk_param_var index ty =
+    mk_reserved_var (param_var_prefix ^ Int.toString index ^ name_sep) ty
 
   fun mk_cong_var index ty =
     if index < 0 then raise err "mk_cong_var" "negative congruence index"

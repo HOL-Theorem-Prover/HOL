@@ -5471,6 +5471,11 @@ local
     [mk_eq (list_mk_comb (``zz_as_or``, [``3n``, row]), ``0n``),
      ``!n h t. zz_as_or (SUC n) (h::t) =
                zz_as_or (SUC (SUC n)) (REVERSE t)``]
+  (* An atom of [zz_as_box] stands for every function on num that agrees
+     with it on num's atoms; an atom of num is one number. *)
+  val _ = Datatype.Datatype `zz_as_box = ZZAsBox (num -> bool)`
+  val zsb_def = TotalDefn.Define `zz_as_same (a : zz_as_box) b = (a = b)`
+  val zsn_def = TotalDefn.Define `zz_as_samen (m : num) n = (m = n)`
   (* Each has a registered induction theorem whose steps a clause would
      follow one at a time: a redundant step; a member in a step's
      pattern; an inner binder named like the predicate; a hypothesis's
@@ -5597,6 +5602,18 @@ in
     (fn () =>
       has_evidence [order_clauses ``[] : num list``] andalso
       not (has_evidence [order_clauses ``[x : num]``]))
+  (* An assignment's parameters stand for every value of their atoms, so
+     a repeated variable fixes the diagonal over num, where an atom is one
+     number, and not at an atom of [zz_as_box], which stands for many
+     functions.  The false goals show which. *)
+  val _ = mf_test "a repeated variable fixes a diagonal only of single values"
+    (fn () =>
+      never_genuine (refuted [prove (``!a. zz_as_same a a = T``,
+                                     simp [zsb_def])] ``~zz_as_same a a``)
+      andalso
+      cex_where is_genuine (refuted [prove (``!n. zz_as_samen n n = T``,
+                                            simp [zsn_def])]
+                                    ``~zz_as_samen n n``))
   (* The copy of [zz_as_capture] at its function argument must not take
      the call at another function inside that argument. *)
   val _ = mf_test "a copy capturing its constant's call is never Genuine"
@@ -5826,7 +5843,8 @@ in
   (* [zz_co_C t = t] makes [lbtree] cyclic with one constructor, as a
      caller's description with a witness: under it, a call guarded by
      [zz_co_C], or by [Nd], which is no longer a constructor, fixes
-     nothing. *)
+     nothing.  Nor does a call guarded by [Nd] under a caller's
+     description that names the built-in constructors. *)
   val _ = mf_test "guarded corecursion counts only the finder's own description"
     (fn () =>
       let
@@ -5841,7 +5859,13 @@ in
               witness = SOME (prove (``?t : 'a lbtree. t = zz_co_C t``,
                                      simp [zcC_def]))};
            not (has_evidence [cyclic]) andalso
-           not (has_evidence [outside])))
+           not (has_evidence [outside]))) andalso
+        registration_context (fn () =>
+          (register_codatatype
+             {tyop = {Thy = "lbtree", Tyop = "lbtree"},
+              case_const = ``lbtree_case``, constructors = [``Lf``, ``Nd``],
+              witness = NONE};
+           not (has_evidence [cyclic])))
       end)
   val _ = mf_test "cycles that do not descend leave true goals short of Genuine"
     (fn () =>
@@ -6079,8 +6103,9 @@ in
          ``(@x:bool. ((\x y:num. 5 < x /\ y = 1) O
                       (\x y:num. x = 0 /\ 5 < y)) 0 (if x then 1 else 2)) = T``])
 
-  (* The bare free variables may also take the free-choice read; the set
-     expression and the lambdas take only the complete-carrier one. *)
+  (* The bare free variables may also take the free-choice read; the
+     lambdas take only the complete-carrier one, and FINITE over a type
+     variable is folded to true before translation. *)
   val _ = mf_test
     "FINITE, TC and O are definite over a complete type or a found path"
     (fn () =>
@@ -8735,7 +8760,11 @@ val _ = test "a registration made during a Refute call completes" (fn () =>
     is_cex (refute exhaustive ``(r : rg_reentrant) = RGR0``)
   end)
 
+(* In a registration context: a caller's description of a built-in
+   codatatype, even one naming its own constructors, would take guarded
+   corecursion away from every later test. *)
 val _ = test "codatatype registrations are validated" (fn () =>
+  registration_context (fn () =>
   let
     fun llist constructors = register_codatatype
       {tyop = {Thy = "llist", Tyop = "llist"},
@@ -8793,7 +8822,7 @@ val _ = test "codatatype registrations are validated" (fn () =>
         {tyop = {Thy = "refuteTableZoo", Tyop = "zoo_nat0"},
          case_const = ``zoo_nat0_CASE``,
          constructors = [``ZooZero``, ``zoo_id``], witness = NONE})
-  end)
+  end))
 
 val _ = test "codatatype witnesses are validated" (fn () =>
   let

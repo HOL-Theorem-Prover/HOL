@@ -29,7 +29,9 @@ signature Refute_ModelFinder_Names = sig
   val is_bound_var_name : string -> bool
   val is_cong_var_name : string -> bool
   val is_atom_var_name : string -> bool
+  val ranges_over_atoms : string -> bool
   val mk_atom_var : int -> hol_type -> term
+  val mk_param_var : int -> hol_type -> term
   val sel_no_from_name : string -> int
   val mk_reserved_var : string -> hol_type -> term
   val mk_numeral : int -> hol_type -> term

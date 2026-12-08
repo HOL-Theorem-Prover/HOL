@@ -4237,19 +4237,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       | SOME operator => class_of_operator operator
 
   (* The constructors of a codatatype a problem has, when its active
-     description is the finder's own: the trust base of guarded
-     corecursion (Refute_ModelFinder_Assign). *)
+     description is the finder's own, which no registration replaced: the
+     trust base of guarded corecursion (Refute_ModelFinder_Assign). *)
   fun builtin_codatatype_constructors ty =
-    case (class_of_type ty,
-          Option.mapPartial builtin_codatatype_for
-            (Lib.total type_operator_of ty)) of
-        (SOME (Codatatype {case_const, constructors, ...}),
-         SOME (builtin : codatatype_info)) =>
-          if Term.same_const (#case_const builtin) case_const andalso
-             length (#constructors builtin) = length constructors andalso
-             List.all (fn c => List.exists (Term.same_const c) constructors)
-               (#constructors builtin)
-          then SOME constructors else NONE
+    case Option.mapPartial resolve_operator (Lib.total type_operator_of ty) of
+        SOME {class = Codatatype {constructors, ...}, input = NONE} =>
+          SOME constructors
       | _ => NONE
 
   fun codatatype_for operator =

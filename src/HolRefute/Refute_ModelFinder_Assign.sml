@@ -69,7 +69,7 @@ struct
   fun clause_arity clause = length (#4 (split_clause clause))
 
   fun parameters head arity =
-    Lib.mapi (fn index => fn ty => MFN.mk_atom_var index ty)
+    Lib.mapi (fn index => fn ty => MFN.mk_param_var index ty)
       (List.take (#1 (strip_fun (type_of head)), arity))
 
   fun clause_of context schematic arity clause =
