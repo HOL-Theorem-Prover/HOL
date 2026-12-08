@@ -248,6 +248,7 @@ signature Refute_Core = sig
        running call are Potential ([refutation_cap]). *)
     val note_refuted_model : string -> unit
     val refuted_models : unit -> int
+    val refuted_in_call : string -> bool
     val refutation_cap : counterexample -> counterexample
     val trace : HOLFlags.flag
   end

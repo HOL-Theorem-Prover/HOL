@@ -11454,57 +11454,115 @@ val _ = mf_test "a timeout displaying a certificate keeps the decoded model"
 
 (* Kodkodi solves the first problem of each request with its formula
    replaced by [True], so it finds a model of the true goal, as an unsound
-   encoding would.  Replay refutes the first such model; the next one's
-   replay is held to the deadline, so it would be Genuine without a
-   certificate, and is Potential with a reason naming the refutation.  A
-   later call with no refutation keeps such a model Genuine. *)
+   encoding would, one model per request.  [plan n] says what replay does
+   with [zz_cap_probe] while the model of the [n]th request is replayed:
+   [Refutes] reduces it, so replay refutes the model; [Stuck] leaves it,
+   so the model gets no certificate; [Holds] blocks until the deadline.
+   Each call has a goal of its own, so none is answered from another's
+   cached batch. *)
+local
+  datatype replay = Refutes | Stuck | Holds
+  val definition = new_definition ("zz_cap_probe_def",
+    ``zz_cap_probe (n : num) = n``)
+  val requests = ref 0
+  fun strip ({comment, settings, univ_card, tuple_assigns, bounds,
+              int_bounds, expr_assigns, ...} : KK.problem) =
+    {comment = comment, settings = settings, univ_card = univ_card,
+     tuple_assigns = tuple_assigns, bounds = bounds, int_bounds = int_bounds,
+     expr_assigns = expr_assigns, formula = KK.True}
+  fun stripping ({debug, overlord, deadline, max_threads, max_file_size,
+                  problems, ...} : KK.request) =
+    (requests := !requests + 1;
+     KK.kodkodi_session
+       {debug = debug, overlord = overlord, deadline = deadline,
+        max_threads = max_threads, max_file_size = max_file_size,
+        max_solutions = 1, problems = strip (hd problems) :: tl problems})
+  val never = Synchronized.var "refuted model cap tests" ()
+  fun replaying plan body =
+    let
+      fun probe tm =
+        case plan (!requests) of
+            Refutes => Conv.REWR_CONV definition tm
+          | Stuck => raise Conv.UNCHANGED
+          | Holds =>
+              (Synchronized.guarded_access never (fn _ => NONE); REFL tm)
+    in
+      requests := 0;
+      with_eval_conversion ``zz_cap_probe`` probe body
+    end
+  fun stripped plan config goal =
+    replaying plan (fn () =>
+      KK.with_backend stripping (fn () => refute config goal))
+  fun kodkod_cexs (Counterexample cexs) =
+        List.filter (fn c => #backend c = "kodkod") cexs
+    | kodkod_cexs _ = []
+  fun capped (c : counterexample) =
+    uncertified c andalso
+    (case #certainty c of
+         Potential reasons => List.exists
+           (String.isPrefix "kernel replay refuted another model") reasons
+       | _ => false)
+  fun all_capped outcome =
+    List.all capped (kodkod_cexs outcome) andalso
+    not (List.exists is_genuine (kodkod_cexs outcome))
+  fun first_refutes n = if n <= 1 then Refutes else Stuck
+  val config = mf |> upd_timeout 4.0
+in
+(* The model after the refuted one is held to the deadline, so it would be
+   Genuine without a certificate.  A later call with no refutation keeps
+   such a model Genuine, and with replay off the true goal is never
+   Genuine. *)
 val _ = mf_test "a refuted model caps the backend's uncertified ones"
   (fn () =>
     let
       val refuted = refuted_models ()
-      val definition = new_definition ("zz_cap_probe_def",
-        ``zz_cap_probe (n : num) = n``)
-      fun strip ({comment, settings, univ_card, tuple_assigns, bounds,
-                  int_bounds, expr_assigns, ...} : KK.problem) =
-        {comment = comment, settings = settings, univ_card = univ_card,
-         tuple_assigns = tuple_assigns, bounds = bounds,
-         int_bounds = int_bounds, expr_assigns = expr_assigns,
-         formula = KK.True}
-      fun stripping ({debug, overlord, deadline, max_threads, max_file_size,
-                      max_solutions, problems} : KK.request) =
-        KK.kodkodi_session
-          {debug = debug, overlord = overlord, deadline = deadline,
-           max_threads = max_threads, max_file_size = max_file_size,
-           max_solutions = max_solutions,
-           problems = strip (hd problems) :: tl problems}
-      val evaluated = ref false
-      val never = Synchronized.var "refuted model cap test" ()
-      fun probe tm =
-        if !evaluated then
-          (Synchronized.guarded_access never (fn _ => NONE); REFL tm)
-        else (evaluated := true; Conv.REWR_CONV definition tm)
-      fun kodkod_cexs (Counterexample cexs) =
-            List.filter (fn c => #backend c = "kodkod") cexs
-        | kodkod_cexs _ = []
-      fun capped (c : counterexample) =
-        uncertified c andalso
-        (case #certainty c of
-             Potential reasons => List.exists
-               (String.isPrefix "kernel replay refuted another model")
-               reasons
-           | _ => false)
-      val (stripped, twin) =
-        with_eval_conversion ``zz_cap_probe`` probe (fn () =>
-          (KK.with_backend stripping (fn () =>
-             refute (mf |> upd_timeout 4.0) ``zz_cap_probe 0 = 0``),
-           refute (mf |> upd_timeout 4.0) ``zz_cap_probe 0 = 1``))
+      val result =
+        stripped (fn n => if n <= 1 then Refutes else Holds) config
+          ``zz_cap_probe 0 = 0``
+      val twin = replaying (K Holds) (fn () =>
+        refute config ``zz_cap_probe 0 = 1``)
+      val unreplayed =
+        refute (config |> upd_certify false) ``zz_cap_probe 1 = 1``
     in
       refuted_models () = refuted + 1 andalso
-      List.exists capped (kodkod_cexs stripped) andalso
-      not (List.exists is_genuine (kodkod_cexs stripped)) andalso
+      List.exists capped (kodkod_cexs result) andalso all_capped result
+      andalso
       List.exists (fn c => is_genuine c andalso uncertified c)
-        (kodkod_cexs twin)
+        (kodkod_cexs twin) andalso
+      not (List.exists is_genuine (kodkod_cexs unreplayed))
     end)
+
+(* The first model gets no certificate and spends one of two Genuine
+   slots; replay refutes the second.  The first is capped once the run
+   ends. *)
+val _ = mf_test "a model kept before the refutation is capped"
+  (fn () =>
+    let
+      val refuted = refuted_models ()
+      val result =
+        stripped (fn n => if n = 2 then Refutes else Stuck)
+          (config |> upd_max_genuine 2) ``zz_cap_probe 2 = 2``
+    in
+      refuted_models () = refuted + 1 andalso
+      not (null (kodkod_cexs result)) andalso all_capped result
+    end)
+
+(* After the refutation every model is uncertified and capped: each spends
+   a Potential slot, none is reported once none is left, and the search
+   goes on. *)
+val _ = mf_test "a capped model spends a Potential slot"
+  (fn () =>
+    let
+      val none_left = stripped first_refutes
+        (config |> upd_max_potential 0) ``zz_cap_probe 3 = 3``
+      val one_slot = stripped first_refutes
+        (config |> upd_max_potential 1) ``zz_cap_probe 4 = 4``
+    in
+      null (kodkod_cexs none_left) andalso
+      length (kodkod_cexs one_slot) = 1 andalso all_capped one_slot andalso
+      !requests > 2
+    end)
+end
 
 local
   structure MFM = Refute_ModelFinder_Model
@@ -11712,6 +11770,40 @@ val _ = mf_test "an unnumbered solver error is counted and tied to the problems"
       progress_has ["solver errors 2"] result andalso
       not (bounds_clean result)
     end)
+
+(* A solver that finds no model of any problem.  The batches it answers
+   are cached as a real solver's are, so only the hook keeps its answers
+   and the real solver's apart. *)
+local
+  val finished = KK.Ended {ending = KK.Finished, message = "", errors = []}
+  fun no_models calls =
+    scripted calls
+      (fn req => List.tabulate (length (#problems req), KK.Unsat) @ [finished])
+      (fn _ => finished)
+  val config = mf |> upd_card [(NONE, [3])]
+in
+val _ = mf_test "a scripted answer is not used after its backend hook"
+  (fn () =>
+    let
+      val goal = ``(n : num) <> 1``
+      val _ = KK.with_backend (no_models (ref [])) (fn () =>
+        refute config goal)
+    in
+      refute config goal |> cex_where (fn c =>
+        kodkod_genuine c andalso binding_is c ``n : num`` ``1n``)
+    end)
+
+val _ = mf_test "an answer cached before a backend hook is not used in it"
+  (fn () =>
+    let
+      val goal = ``(n : num) + 0 = n``
+      val calls = ref []
+      val _ = refute config goal
+      val _ = KK.with_backend (no_models calls) (fn () => refute config goal)
+    in
+      not (null (!calls))
+    end)
+end
 
 (* ------------------------------------------------------------------- *)
 (* The boxing pass on shared terms.           *)
@@ -11973,9 +12065,9 @@ val _ = mf_test "every shared nut expanded to the tree pass's"
 
 (* A model the encoding rates Genuine that replay refutes marks an unsound
    encoding, whatever the goal or the outcome; the only ones counted here
-   are the certify test's own and the one the cap test stages. *)
+   are the certify test's own and the four the cap tests stage. *)
 val _ = test "no call met a Genuine-rated model that replay refutes"
-  (fn () => refuted_models () = 2)
+  (fn () => refuted_models () = 5)
 
 val _ =
   if null (!failed_tests) then ()

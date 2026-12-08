@@ -1890,15 +1890,23 @@ structure Refute_Forl :> Refute_Forl = struct
 
   val backend = ref kodkodi_session
 
-  fun with_backend replacement work =
-    let val previous = !backend
-    in
-      backend := replacement;
-      Portable.finally (fn () => backend := previous) work ()
-    end
-
   val cached_session = Refute_Session.state "kodkodi_outcome"
     (NONE : ((int * int * problem list) * event list) option)
+
+  (* The cache is the backend's: [work] starts with none, and the one
+     before it is back when it ends. *)
+  fun with_backend replacement work =
+    let
+      val previous = !backend
+      val cached = Refute_Session.read cached_session
+      fun restore () =
+        (backend := previous;
+         Refute_Session.publish cached_session (Lib.K cached))
+    in
+      backend := replacement;
+      Refute_Session.publish cached_session (Lib.K NONE);
+      Portable.finally restore work ()
+    end
 
   (* ListPair.allEq is already false on unequal lengths. *)
   fun problem_lists_equivalent (first, second) =

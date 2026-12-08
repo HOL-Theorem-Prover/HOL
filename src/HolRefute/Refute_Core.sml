@@ -2585,6 +2585,9 @@ structure Refute_Core :> Refute_Core = struct
 
     fun refuted_models () = !refuted
 
+    fun refuted_in_call backend =
+      Lib.mem backend (Synchronized.value refuted_backends)
+
     fun refutation_cap (cex : counterexample) =
       let
         val reason = "kernel replay refuted another model " ^ #backend cex ^
@@ -2595,8 +2598,7 @@ structure Refute_Core :> Refute_Core = struct
            evals = #evals cex, cert = #cert cex, scope = #scope cex,
            model = #model cex, stats = #stats cex} : counterexample
       in
-        if Option.isSome (#cert cex) orelse
-           not (Lib.mem (#backend cex) (Synchronized.value refuted_backends))
+        if Option.isSome (#cert cex) orelse not (refuted_in_call (#backend cex))
         then cex
         else
           case #certainty cex of
@@ -3399,30 +3401,28 @@ structure Refute_Core :> Refute_Core = struct
 
   fun add_reasons (more, reasons) = List.foldl add_reason reasons more
 
-  (* Each backend's run has its own clock, started when it starts,
-     whatever the others or the work before it took; it shares only the
-     call's memo. *)
   (* A backend's answer, once its run has ended, with its models capped by
      [Private.refutation_cap]: every refutation of its own models was made
-     in that run.  [genuine_only] drops the capped ones, as the backends
-     drop their own Potential ones. *)
+     in that run.  [genuine_only] drops the models the cap demoted, as the
+     backends drop their own Potential ones. *)
   fun without_refuted (cfg : config) result =
     let
       fun potential_reasons (cex : counterexample) =
         case #certainty cex of Potential reasons => SOME reasons | _ => NONE
+      val is_potential = Option.isSome o potential_reasons
       fun settle make found =
         let
           val capped = map Private.refutation_cap found
+          fun wanted (original, cex) =
+            not (#genuine_only cfg) orelse is_potential original orelse
+            not (is_potential cex)
+          val kept =
+            map #2 (List.filter wanted (ListPair.zip (found, capped)))
         in
-          if #genuine_only cfg andalso not (null capped) andalso
-             List.all (Option.isSome o potential_reasons) capped
-          then
-            Unknown (List.foldl add_reason []
-              (List.concat (List.mapPartial potential_reasons capped)))
-          else if #genuine_only cfg then
-            make (List.filter (not o Option.isSome o potential_reasons)
-              capped)
-          else make capped
+          if null kept andalso not (null found) then
+            Unknown (add_reasons
+              (List.concat (List.mapPartial potential_reasons capped), []))
+          else make kept
         end
     in
       case result of
@@ -3431,6 +3431,9 @@ structure Refute_Core :> Refute_Core = struct
         | _ => result
     end
 
+  (* Each backend's run has its own clock, started when it starts,
+     whatever the others or the work before it took; it shares only the
+     call's memo. *)
   fun run_backend context memo (cfg : config) ceiling forms selected
         (backend, result_ref) =
     let

@@ -1260,11 +1260,13 @@ fun run_instance deadline started (config : Refute_Core.config)
                        constrain it: that constant is free, so its
                        uncertified models may be spurious and each spends
                        a [max_potential] slot, or is dropped when none is
-                       left.  Only a genuine model spends a [max_genuine]
-                       slot, so the search for one carries on past the
-                       weaker models it reported.  This diverges from
-                       upstream, whose sound branch charges a slot to every
-                       sound model it prints, quasi-genuine ones included;
+                       left; so does each uncertified model once replay
+                       refuted one of this call's models.  Only a genuine
+                       model spends a [max_genuine] slot, so the search for
+                       one carries on past the weaker models it reported.
+                       This diverges from upstream, whose sound branch
+                       charges a slot to every sound model it prints,
+                       quasi-genuine ones included;
                        its [num_genuine] belongs to the unsound branch,
                        where it is identically 0.  [reconstruct] already
                        raises [discarded_sound_model] on each of its own
@@ -1285,7 +1287,9 @@ fun run_instance deadline started (config : Refute_Core.config)
                                 if certainty_is_genuine (#certainty cex) then
                                   if max_genuine <= 0 then (0, 0)
                                   else (keep_counterexample cex; (1, 0))
-                                else if underdetermined then
+                                else if underdetermined orelse
+                                        Refute_Core.Private.refuted_in_call
+                                          (#backend cex) then
                                   if max_potential <= 0 then (0, 0)
                                   else (keep_counterexample cex; (0, 1))
                                 else (keep_counterexample cex; (0, 0))
