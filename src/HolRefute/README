@@ -238,6 +238,9 @@ Verdicts and trust
     table returns: each is in lowest terms, and each such pair of atoms
     is its own normal form, so the set is exact.  With one integer atom
     there is no denominator `1`, and the set is empty.
+    This argues the two tables only: whether the ersatz rows built on
+    them give `rat` and `real` their HOL values, as at a zero
+    denominator, is a question for the ersatz rows (below).
   - Conditionals and let.  `if c then a else b` is the branch `c` picks;
     with `c` unknown it is definite only where both branches have one
     definite value.  A Boolean `if` read at one polarity reads its
