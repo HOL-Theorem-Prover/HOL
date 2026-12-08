@@ -169,6 +169,60 @@ Verdicts and trust
   hypothesis's own ȳ only, of a hypothesis of the step under σ whose
   guards and argument mention no member and whose guards are conditions
   of the clause or branch guards enclosing the call.
+  Before a call is compared with a hypothesis of a step, the hypothesis's
+  argument `a` under σ may be replaced by a term a', and each of its
+  guards under σ and the ȳ instance by a term g', when a hypothesis-free
+  kernel theorem that passes the induction theorem's check (proved by the
+  kernel alone) proves the original equal to the replacement and the
+  replacement has no free variable the original lacks. The call is then
+  compared with a' and the clause's guards with g'; the conditions that
+  the instantiated guards and argument mention no component member hold of
+  the original and of the replacement. The tool uses this for one purpose:
+  an application of `pair_CASE` in a hypothesis is put in the form the
+  clauses have it in, `f x y` for `pair_CASE (x,y) f` and
+  `f (FST s) (SND s)` otherwise, beta-reduced. Nothing in the clauses is
+  replaced. Why this is evidence: the step instance with the replacements
+  is equivalent in HOL to the original instance, whatever the variables'
+  values, so every instance of every step still holds for P read as
+  before, and the rest of the argument is unchanged.
+  Three additions to what the induction evidence reads in a clause. (a) A
+  member occurrence in `t` of a subterm `g ==> t` of a condition or right
+  side is under the branch guards that are the conjuncts of g, as an
+  occurrence in the first branch of an `if` is under its test. (b) Where
+  the guards of a call (the clause's condition conjuncts and the call's
+  enclosing branch guards, under σ) hold the tool's tester of a
+  constructor C at a term e, or the negation of the tool's tester at e of
+  every other constructor of C's datatype (none, for a datatype with one
+  constructor), and e mentions no component member, the equation
+  `e = C s_1 .. s_n` counts among those guards: each s_i is the tool's
+  selector term of C's i-th argument at e in the form its case compilation
+  writes it (for an argument of a pair type, the pair, nested as the type
+  is, of its factors' selectors). C is a constructor of an inductive
+  datatype in structural descent's sense, or `SUC`, or `,`. (c) An
+  instantiated guard of a hypothesis that is `t = t` needs no counterpart
+  among the clause's guards. The instance of a hypothesis's own ȳ stays
+  one substitution for the whole hypothesis; a variable of ȳ that the
+  call's argument does not fix may be given any term that mentions no
+  component member. Why this is evidence: (a) the value of `g ==> t` does
+  not depend on t where g is false, so the right side's classical value
+  depends on a call in t only where g holds. (b) In the extension the
+  tool's tester of C holds exactly of the values C builds, and where it
+  holds the tool's selectors of C return C's arguments: this is the
+  datatype part of condition (2), on which structural descent and every
+  sent compiled case already rest. The constructors of an inductive
+  datatype are exhaustive, so where every other constructor's tester is
+  false C's holds. So the equation holds wherever the guards it is read
+  from hold. (c) `t = t` holds. The rest of the argument is unchanged:
+  every call the classical value depends on is at an instance of a
+  hypothesis of that step whose guards hold.
+  The tool reads `SUC`'s tester as `~(0 = e)` or `~(e = 0)` (the negated
+  tester of `0`), with selector `e - 1`; `num`'s empty constructor list
+  never counts as every other tester negated. A one-constructor datatype
+  is a real inductive datatype with exactly one constructor, or the pair.
+  An implication is read by `is_imp_only`, so a negation is not one. The
+  unfixed variables of ȳ get one instance meeting all that hypothesis's
+  guards together, found syntactically, with no prover and no rewriting
+  beyond the pair form above.
   The trust base: an inductive datatype is a TypeBase datatype with no
   registered class (codatatype, quotient, typedef), and a type registered
   by hand as a datatype whose constructors are not free and inductive is

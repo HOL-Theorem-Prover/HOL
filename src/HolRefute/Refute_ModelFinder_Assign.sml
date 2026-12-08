@@ -374,7 +374,85 @@ struct
         | (_, true) => raise Unusable
     end
 
-  fun follows theorem keys (members : (term * clause list) list) =
+  local
+    fun pair_case_conv term =
+      let val {pairtm, ...} = pairSyntax.dest_pair_case term
+      in
+        (REWR_CONV (if pairSyntax.is_pair pairtm then pairTheory.pair_case_thm
+                    else pairTheory.pair_CASE_def) THENC
+         TRY_CONV (RATOR_CONV BETA_CONV THENC TRY_CONV BETA_CONV)) term
+      end
+  in
+    (* [term] with its pair cases in the clauses' compiled form, by a
+       kernel theorem. *)
+    fun in_clause_form term =
+      if not (can (find_term pairSyntax.is_pair_case) term) then term
+      else
+        let
+          val theorem = QCONV (REDEPTH_CONV pair_case_conv) term
+          val replacement = rhs (concl theorem)
+        in
+          if proved theorem andalso
+             List.all (fn variable => free_in variable term)
+               (free_vars replacement)
+          then replacement else raise Unusable
+        end
+  end
+
+  (* The equations [e = C s] that [guards] hold through the tool's testers
+     at [e]: the tester of C or the negated tester of every other
+     constructor of C's datatype; for [SUC] the negated tester of [0]. *)
+  fun read_equations context guards e =
+    let
+      fun holds guard = mem guard guards
+      fun equation constructor =
+        mk_eq (e, list_mk_comb (constructor,
+          Lib.mapi (fn index => fn ty =>
+            MFH.select_nth_constr_arg context constructor e index ty)
+            (MFH.constructor_arg_types constructor)))
+    in
+      if type_of e = numSyntax.num then
+        if holds (mk_neg (mk_eq (numSyntax.zero_tm, e))) orelse
+           holds (mk_neg (mk_eq (e, numSyntax.zero_tm)))
+        then [equation numSyntax.suc_tm] else []
+      else
+        let
+          val constructors = MFH.constructors_for context (type_of e)
+          fun tested constructor =
+            MFH.discriminate_value context constructor e
+          fun read constructor =
+            (MFH.is_pair_constructor constructor orelse
+             MFH.is_datatype_constructor constructor) andalso
+            (holds (tested constructor) orelse
+             List.all (fn other => same_const other constructor orelse
+                         holds (mk_neg (tested other))) constructors)
+        in
+          map equation (List.filter read constructors)
+        end
+    end
+    handle HOL_ERR _ => []
+
+  (* [theta] extended over [bindable] so that [left] and [right] become
+     the same term, with no residue [excluded]. *)
+  fun unified excluded bindable theta (left, right) =
+    let
+      val left = subst theta left
+      val right = subst theta right
+      val env = Unify.simp_unify_terms
+        (List.filter (fn variable => not (mem variable bindable))
+           (free_varsl [left, right])) left right
+    in
+      if List.all (fn {redex, residue} =>
+           mem redex bindable andalso not (excluded residue)) env andalso
+         aconv (subst env left) (subst env right)
+      then
+        SOME (map (fn {redex, residue} => redex |-> subst env residue) theta @
+              env)
+      else NONE
+    end
+    handle HOL_ERR _ => NONE
+
+  fun follows context theorem keys (members : (term * clause list) list) =
     let
       val ordered = map (fn key =>
         case List.filter (fn (member, _) =>
@@ -492,6 +570,12 @@ struct
                 walk guards test @ walk (strip_conj test @ guards) yes @
                 walk (mk_neg test :: guards) no
               end
+            else if is_imp_only term then
+              let val (antecedent, consequent) = dest_imp term
+              in
+                walk guards antecedent @
+                walk (strip_conj antecedent @ guards) consequent
+              end
             else
               let val (function, call_arguments) = strip_comb term
               in
@@ -517,33 +601,100 @@ struct
                   let
                     val premises = map (subst sigma) premises
                     val conditions = List.concat (map strip_conj premises)
+                    fun hypothesis_covers (callee, call_arguments, allowed)
+                          (bound, hyp_guards, (hyp_head, hyp_arguments)) =
+                      aconv hyp_head (predicate_of callee) andalso
+                      let
+                        val originals = map (subst sigma) hyp_arguments
+                        val pattern =
+                          list_mk_comb (hyp_head, map in_clause_form originals)
+                        val (call_subst, call_types) = match_terml []
+                          (HOLset.addList (empty_varset,
+                             List.filter (fn variable =>
+                               not (mem variable bound)) (free_vars pattern)))
+                          pattern (list_mk_comb (hyp_head, call_arguments))
+                        val guards =
+                          map (subst call_subst o subst sigma) hyp_guards
+                        val unfixed = List.filter (fn variable =>
+                          not (List.exists (aconv variable o #redex)
+                                 call_subst)) bound
+                        val solve = unified mentions_member unfixed
+                        fun ground term =
+                          not (List.exists (fn variable =>
+                                 free_in variable term) unfixed)
+                        (* A guard, in the clauses' form once instantiated,
+                           holds as [t = t], as one of [allowed] or as an
+                           equation they hold by a tester. *)
+                        fun options theta guard =
+                          let val guard = in_clause_form (subst theta guard)
+                          in
+                            (if is_eq guard then
+                               (lhs guard, rhs guard) ::
+                               (if ground (lhs guard) andalso
+                                   not (mentions_member (lhs guard))
+                                then map (fn equation => (guard, equation))
+                                       (read_equations context allowed
+                                          (lhs guard))
+                                else [])
+                             else []) @
+                            map (fn guard' => (guard, guard')) allowed
+                          end
+                        (* One instance of the unfixed variables for every
+                           guard: ground guards first, then each order. *)
+                        fun discharged theta [] = true
+                          | discharged theta guards =
+                              case List.partition (ground o subst theta)
+                                     guards of
+                                  (first :: rest, others) =>
+                                    Option.isSome (Lib.get_first
+                                      (fn pair => solve theta pair)
+                                      (options theta first)) andalso
+                                    discharged theta (rest @ others)
+                                | ([], others) =>
+                                    List.exists (fn index =>
+                                      let
+                                        val rest =
+                                          List.take (others, index) @
+                                          List.drop (others, index + 1)
+                                      in
+                                        List.exists (fn pair =>
+                                          case solve theta pair of
+                                              SOME theta' =>
+                                                discharged theta' rest
+                                            | NONE => false)
+                                          (options theta
+                                             (List.nth (others, index)))
+                                      end) (List.tabulate (length others, I))
+                      in
+                        null call_types andalso
+                        not (List.exists mentions_member
+                               (call_arguments @
+                                map (subst call_subst) originals @ guards))
+                        andalso discharged [] guards
+                      end handle HOL_ERR _ => false
+                    fun tested guard =
+                      let
+                        val guard = if is_neg guard then dest_neg guard
+                                    else guard
+                      in
+                        if is_eq guard then [lhs guard, rhs guard]
+                        else if is_comb guard then [rand guard] else []
+                      end
+                    (* A call's guards, with the equations they hold by a
+                       tester at each member-free term they test. *)
                     fun covered (callee, call_arguments, guards) =
                       let
                         val allowed = conditions @ guards
-                        fun hypothesis_covers
-                              (bound, hyp_guards, (hyp_head, hyp_arguments)) =
-                          aconv hyp_head (predicate_of callee) andalso
-                          let
-                            val pattern = list_mk_comb
-                              (hyp_head, map (subst sigma) hyp_arguments)
-                            val (call_subst, call_types) = match_terml []
-                              (HOLset.addList (empty_varset,
-                                 List.filter (fn variable =>
-                                   not (mem variable bound))
-                                   (free_vars pattern)))
-                              pattern (list_mk_comb (hyp_head, call_arguments))
-                            val instantiated_guards =
-                              map (subst call_subst o subst sigma) hyp_guards
-                          in
-                            null call_types andalso
-                            not (List.exists mentions_member
-                                   (call_arguments @ instantiated_guards))
-                            andalso List.all (fn guard => mem guard allowed)
-                                      instantiated_guards
-                          end handle HOL_ERR _ => false
+                        val read =
+                          List.concat (map (read_equations context allowed)
+                            (List.filter (not o mentions_member)
+                               (List.concat (map tested allowed))))
                       in
                         List.exists is_refuted allowed orelse
-                        List.exists hypothesis_covers hypotheses
+                        List.exists
+                          (hypothesis_covers
+                             (callee, call_arguments, allowed @ read))
+                          hypotheses
                       end
                   in
                     List.all covered
@@ -564,7 +715,7 @@ struct
 
   (* Branch 3: one registered induction theorem whose steps the clauses
      follow call by call. *)
-  fun induction members =
+  fun induction context members =
     case DefnBase.lookup_indn (#1 (hd members)) of
         NONE => NoEvidence
       | SOME (theorem, keys) =>
@@ -572,7 +723,8 @@ struct
           else if not (proved theorem) orelse
                   length keys <> length members then NoEvidence
           else
-            (if follows theorem keys members then Evidence else NoEvidence)
+            (if follows context theorem keys members then Evidence
+             else NoEvidence)
             handle HOL_ERR _ => NoEvidence
             | Unusable => NoEvidence
             | Subscript => NoEvidence
@@ -937,7 +1089,7 @@ struct
           else
             SOME (heads,
                   (case induction_members () handle HOL_ERR _ => NONE of
-                       SOME group => induction group = Evidence
+                       SOME group => induction context group = Evidence
                      | NONE => false) orelse
                   corecursive members)
         end
