@@ -749,10 +749,16 @@ user input.  A clause split from a theorem, also one a registered
 definition holds for a single constant, keeps, as a vacuous
 quantifier, a binder it drops that names a reserved variable, or one of
 these names when the theorem is not the finder's own, so the clause is
-refused as the theorem would be.  A reserved name is refused even in an
-own statement.  The one exception: the enumerations `rf1`..`rf10` and
-their constructors, plain enumerations no code path keys on.  Replay
-instantiating a goal's type variable to `rfN` while the goal names
+refused as the theorem would be.  One case keeps no such binder: a
+registered theorem HOL's database no longer holds under its name (a
+`[local]` theorem, or a rebound name), one of whose other constants has
+been registered again since, loses that constant's clause and its
+binders.  The clauses read are still consequences of the theorem and
+name none of these names, so only the refusal is lost, never a rating.
+A reserved name is refused even in an own statement.  The one
+exception: the enumerations `rf1`..`rf10` and their constructors,
+plain enumerations no code path keys on.  Replay instantiating a
+goal's type variable to `rfN` while the goal names
 `rfN` gives an instance of the goal, and a counterexample to an
 instance refutes the goal.
 
