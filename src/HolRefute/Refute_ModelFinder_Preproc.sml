@@ -1799,12 +1799,46 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       find indices terms
     end
 
-  fun special_congruence_axiom original_type
-        (first as (_, first_terms, first_special) : special_triple)
-        (second as (_, second_terms, second_special) : special_triple) =
+  (* The second copy's captured binders, renamed apart from every
+     variable of the two copies, keeping their order as parameters. *)
+  fun captured_apart first_terms second_terms =
     let
+      val used = List.concat (map Term.all_vars (first_terms @ second_terms))
+      fun collides candidate =
+        List.exists (fn other =>
+          variable_name candidate = variable_name other) used
+      fun rename (variable, (serial, renaming)) =
+        if is_bound_standin variable then
+          let
+            fun choose serial =
+              let val candidate = MFN.mk_bound_var serial
+                (Term.type_of variable)
+              in
+                if collides candidate then choose (serial + 1)
+                else (serial, candidate)
+              end
+            val (serial, fresh) = choose serial
+          in
+            (serial + 1, renaming @ [{redex = variable, residue = fresh}])
+          end
+        else (serial, renaming)
+      val (_, renaming) =
+        List.foldl rename (0, []) (schematic_vars_in second_terms)
+    in
+      Term.subst renaming
+    end
+
+  fun special_congruence_axiom original_type
+        ((first_indices, first_terms, first_special) : special_triple)
+        ((second_indices, raw_second_terms, second_special)
+           : special_triple) =
+    let
+      val apart = captured_apart first_terms raw_second_terms
+      val first = (first_indices, first_terms, first_special)
+      val second_terms = map apart raw_second_terms
+      val second = (second_indices, second_terms, second_special)
       val first_bounds = schematic_vars_in first_terms
-      val second_bounds = schematic_vars_in second_terms
+      val second_bounds = map apart (schematic_vars_in raw_second_terms)
       val (argument_types, _) = boolSyntax.strip_fun original_type
       val maximum = List.foldl Int.max (~1)
         (#1 first @ #1 second)
@@ -1874,7 +1908,12 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
          else triples)) raw_groups
       (* Every two copies of a function are related, the original among
          them when it is seen: a copy related only through a third one
-         loses its value where that third one has none. *)
+         loses its value where that third one has none.  A copy with
+         captured binders is related to itself too, at two values of
+         them, since its rows at different captured values may be equal
+         arguments. *)
+      fun captures (_, terms, _) =
+        List.exists is_bound_standin (schematic_vars_in terms)
       fun pairs original [] = []
         | pairs original ((triple as (_, _, special)) :: rest) =
             List.mapPartial (fn other as (_, _, other_special) =>
@@ -1882,7 +1921,9 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                 NONE
               else
                 SOME (special_congruence_axiom (Term.type_of original)
-                  triple other)) rest @ pairs original rest
+                  triple other))
+              (if captures triple then triple :: rest else rest) @
+            pairs original rest
     in
       List.concat (map (fn (original, triples) =>
         pairs original triples) groups)

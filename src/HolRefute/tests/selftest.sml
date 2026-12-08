@@ -6336,7 +6336,7 @@ local
      ``(@b : bool. b) = T``,
      ``zz_across 1 = 7``]
 in
-  val _ = mf_test "conditional clauses are not definitions" (fn () =>
+  val _ = mf_test "true goals under user clause sets are never Genuine" (fn () =>
     with_clauses (fn () =>
       List.all (fn config =>
         List.all (sound_and_solved o refute config) true_goals)
@@ -7210,6 +7210,46 @@ in
               (@f : (bool -> bool) -> bool. f (\x. x))``,
             ``(@p : (bool -> bool -> bool) # bool. SND p) =
               (@p : (bool -> bool -> bool) # bool. SND p /\ T)``]))
+end
+
+(* A copy whose fixed argument captures a binder ([y] below) is related
+   to itself at two values of it, and to another copy at values of its
+   own: the rows at [y = 0] and [y = 2] have equal predicates, and a true
+   goal comparing them came out Genuine when copies were related only at
+   one shared value.  The binder comes from a lambda under [MAP], a
+   quantifier, a definition's parameter, and for a specified constant
+   with no assignment. *)
+local
+  val _ = TotalDefn.Define `zz_cm (y : num) = @x : num. x MOD 2 = y MOD 2`
+  val _ = new_specification ("zz_ls_spec", ["zz_ls"],
+    prove (``?f. !p : num -> bool. (?x. p x) ==> p (f p)``,
+           qexists_tac `\p. @x. p x` >> rw [] >> metis_tac [SELECT_AX]))
+  val configs = [mf |> upd_timeout 20.0, mf |> upd_timeout 20.0
+                                           |> upd_certify false]
+  fun row y = ``HD (MAP (\y. @x : num. x MOD 2 = y MOD 2) [^y])``
+in
+  val _ = mf_test "a copy at two captured values is related to itself"
+    (fn () =>
+      List.all (fn goal =>
+          List.all (fn config =>
+              sound_and_solved (refute (upd_genuine_only true config) goal))
+            configs)
+        [``^(row ``0n``) = ^(row ``2n``)``,
+         ``EL 0 (MAP (\y. @x : num. x MOD 2 = y MOD 2) [0; 2]) =
+           EL 1 (MAP (\y. @x : num. x MOD 2 = y MOD 2) [0; 2])``,
+         ``!y. y < 2 ==>
+             (@x : num. x MOD 2 = y MOD 2) =
+             (@x : num. x MOD 2 = (y + 2) MOD 2)``,
+         ``zz_cm 0 = zz_cm 2``,
+         ``HD (MAP (\y. zz_ls (\x. x MOD 2 = y MOD 2)) [0]) =
+           HD (MAP (\y. zz_ls (\x. x MOD 2 = y MOD 2)) [2])``] andalso
+      List.all (fn goal =>
+          List.all (fn config => genuine (refute config goal)) configs)
+        [``^(row ``0n``) = ^(row ``1n``)``,
+         ``!y. y < 2 ==>
+             (@x : num. x MOD 2 = y MOD 2) =
+             (@x : num. x MOD 2 = (y + 1) MOD 2)``,
+         ``zz_cm 0 = zz_cm 1``])
 end
 
 (* A specialized copy took every call of its constant in its clause for

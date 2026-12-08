@@ -302,15 +302,25 @@ Verdicts and trust
   - Choice and specialization congruences.  `$@ P` is read as its
     guarded value ("Hilbert choice").  A constant called with a fixed
     argument, such as `$@` at a predicate, is sent as one copy per fixed
-    argument.  Every two copies, the original among them when the goal
-    uses it, are related by a congruence asserted like any other axiom:
-    unless their fixed arguments are definitely different, the two agree
-    wherever both have a value, and an unassigned copy's values lie
-    within an assigned one's.  Two assigned copies are fixed by their
-    assignments and get no congruence.  So copies at extensionally equal
-    arguments never hold different definite values, also where no atom
-    represents the argument, and filling each unknown from the values
-    the others have keeps every copy single-valued.
+    argument.  A fixed argument may capture a bound variable of its
+    context, as `y` in `\y. @x. x MOD 2 = y MOD 2`; the copy then takes
+    it as a parameter.  Every two copies, the original among them when
+    the goal uses it, and each copy with captured parameters and no
+    assignment with itself, are related by a congruence asserted like
+    any other axiom, each side at captured values of its own:
+    `!ys zs. A ys = B zs ==> s ys = s' zs` on the remaining arguments.
+    So unless their fixed arguments are definitely different, the two
+    agree wherever both have a value, and an unassigned copy's values
+    lie within an assigned one's.  Two assigned copies are fixed by
+    their assignments and get no congruence.  Each congruence is an
+    instance of function congruence for the real constant, so it is a
+    HOL theorem and only removes models; where two fixed arguments agree
+    on the atoms but not beyond them it over-constrains, which loses a
+    model and never makes one wrong.  So copies at extensionally equal
+    arguments, at any captured values, never hold different definite
+    values, also where no atom represents the argument, and filling each
+    unknown from the values the others have keeps every copy
+    single-valued.
   - The iterator predecessor.  A goal or fact naming `refute$safe_The`
     is refused, so it occurs only in a codatatype's bisimulation axioms,
     as the predecessor
@@ -393,8 +403,14 @@ Verdicts and trust
     registered (co)induction theorem when the problem is built, and one
     not proved leaves the model Potential (`cases of p not proved ...`).
     So the real predicates satisfy what is sent.
-  The other sent axioms are theorems too and hold in the real
-  interpretation.  The model makes the negated goal definitely true, so
+  The other sent HOL facts are theorems too and hold in the real
+  interpretation.  The problem also carries constraints that are not
+  HOL statements: symmetry breaks that order a datatype's atoms, and
+  needed-value pins that fix which atom stands for a requested value.
+  They only restrict which models the solver may return; a returned
+  model satisfies every sent HOL fact as well, and the argument here is
+  about that model alone, so they can hide a model but never make one
+  wrong.  The model makes the negated goal definitely true, so
   where (1) holds for the cases the negated goal and the sent axioms
   use, it is true in that extension, and by (2) the goal is false in
   HOL.  Without evidence an assignment can have solutions other than
