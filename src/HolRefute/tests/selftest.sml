@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Twenty-one deliberate reaches outside the [Refute] signature.  One is a
+(* Twenty-three deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -101,7 +101,15 @@ local open byteTheory in end
    registered backend in "a certificate completed before the replay cutoff
    is kept" and "the backend deadline defers until replay publication":
    where a backend's timer lands between replay and publication cannot be
-   fixed through [Refute]. *)
+   fixed through [Refute].  The twenty-second is
+   [Refute_ModelFinder_Assign]'s [clause_of], [clause_arity] and
+   [recursion_evidence], called by [has_evidence] in the recursion
+   evidence tests: which clause sets have evidence shows through [Refute]
+   only as a model's rating, which also depends on everything else the
+   model reads.  The twenty-third is
+   [Refute_ModelFinder_Rep.binary_rel_types], called by "a relation's
+   carriers are read curried before paired": no goal reaches its paired
+   reading. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -5570,7 +5578,9 @@ in
         [unreplayed, replayed])
   (* [zz_mc_e] passes its list unchanged, a flat self-loop that only
      dropping that column cuts, and [zz_mc_nd]'s first column is passed
-     unchanged and never descends. *)
+     unchanged and never descends.  Descent on one column in one call and
+     on the other in the next, though lexicographic, is no evidence: a
+     call is strict only when every chosen column descends. *)
   val _ = mf_test
     "clauses on several parameters have evidence only where they descend"
     (fn () =>
@@ -5591,6 +5601,12 @@ in
         andalso
         not (has_evidence [[``!x. zz_mc_nd x [] = zz_mc_nd x []``,
                             ``!x h t. zz_mc_nd x (h :: t) = zz_mc_nd x t``]])
+        andalso
+        not (has_evidence [[``!l. zz_mc_nd [] l = 0``,
+                            ``!h t. zz_mc_nd (h :: t) [] = 0``,
+                            ``!x xs y ys. zz_mc_nd (x :: xs) (y :: ys) =
+                                zz_mc_nd xs (y :: ys) +
+                                zz_mc_nd (x :: xs) ys``]])
       end)
   (* Clause sets with more than one solution, each of whose true goals a
      wrong solution refutes. *)

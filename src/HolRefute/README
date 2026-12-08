@@ -133,7 +133,9 @@ Verdicts and trust
   member passed to an unspecialized corecursive function, and a codatatype
   the caller described.  Structural descent is evidence because the
   largest constructor depth among a member's chosen arguments drops on a
-  strict call and doesn't grow on a flat one.  The chosen sets are
+  strict call and doesn't grow on a flat one.  So descent on different
+  parameters in different calls, lexicographic as in
+  `f (x::xs) (y::ys) = f xs (y::ys) + f (x::xs) ys`, is no evidence.  The chosen sets are
   searched from the largest one whose every call passes such parts,
   cutting one flat cycle at a time, with at most 256 tries per component.
   The trust base: an inductive datatype is a TypeBase datatype with no
@@ -268,6 +270,13 @@ Verdicts and trust
     arguments never hold different definite values, also where no atom
     represents the argument, and filling each unknown from the values
     the others have keeps every copy single-valued.
+  - The iterator predecessor.  `refute$safe_The` occurs only in a
+    codatatype's bisimulation axioms, as the predecessor
+    `safe_The (\m. bisim_suc m = n)` on the internal iterator type,
+    whose successor is the tabulated step to the next atom of its
+    sequence: one-to-one, so a predecessor is unique, and the first
+    atom has none, where the read is the empty relation, unknown.  So
+    the read is definite only at the one real predecessor.
   - Tests on the partial model.  `refute$definite`,
     `refute$sound_definite` and `is_unknown` are not HOL functions, and
     (1) is argued for the formulas they guard: `definite p` and
@@ -282,10 +291,34 @@ Verdicts and trust
   of `c x̄` and its body), a congruence (`DefCompat`, `DefWithin`) and
   the axioms over atom variables occur only as top-level positive
   constraints.  For (2), complete each assignment's unknowns from the
-  real constant.  With recursion evidence the body at `x̄` reads `c`
-  only at arguments below `x̄` in a well-founded order, so by induction
-  along it and by (1) the body's definite value, which `c x̄` equals in
-  the model, is the real value of `c x̄`: the clauses are theorems.
+  real constant, and show that a definite value of `c x̄` in the model
+  is the real one, by kind of evidence:
+  - No self-call, structural descent or a registered induction theorem:
+    the body at `x̄` reads `c` only at arguments below `x̄` in a
+    well-founded order (none at all, the largest constructor depth of
+    the chosen parameters, or the theorem's relation), so by induction
+    along it and by (1) the body's definite value, which `c x̄` equals
+    in the model, is the real value of `c x̄`: the clauses are theorems.
+  - Guarded corecursion: the body reads members at the same arguments
+    (`LREPEAT x` is `LCons x (LREPEAT x)`), so there is no order to
+    induct along.  A definite value of a member at `x̄` is, by (1) and
+    the assignment, a constructor term whose fields are definite values
+    of terms without members or of members at member-free arguments; the
+    real constants satisfy the same clauses.  The pairs of such a value
+    and the real member's value at the same arguments, closed under
+    constructors, are a bisimulation, so by the coinduction principle of
+    the trust base above the two are equal.
+  - A component of inductive predicates: its cases equations are
+    theorems.  When the kernel proves its rules well-founded (or the
+    user's `wfs` setting asserts it, trusted like an axiom), they are
+    sent as they stand and the real predicates are their only solution.
+    Otherwise they come with an encoding of their least (`gfp`:
+    greatest) solution: a bound and the starred linear form rest on the
+    real predicates being that solution, the unrolled iteration on the
+    cases bodies being monotone.  The kernel proves each from the
+    registered (co)induction theorem when the problem is built, and one
+    not proved leaves the model Potential (`cases of p not proved ...`).
+    So the real predicates satisfy what is sent.
   The other sent axioms are theorems too and hold in the real
   interpretation.  The model makes the negated goal definitely true, so
   by (1) it is true in that extension, and by (2) the goal is false in
