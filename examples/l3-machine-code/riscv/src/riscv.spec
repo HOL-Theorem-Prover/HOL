@@ -898,21 +898,6 @@ unit accrueFlags(f::ieee_flags) =
 ; when f.Precision    do setFP_Inexact()
 }
 
--- The sign of a zero result of a conversion is that of its operand, and an
--- integer zero converts to +0 (IEEE 754-2008 6.3).  HOL's conversions go
--- through the real value, which has no sign: they give +0, or -0 under
--- roundTowardNegative.
-
-bits(32) FP32_ZeroSign(v::bits(32), neg::bool) =
-    if FP32_IsZero(v) then (if neg then FP32_NegZero else FP32_PosZero) else v
-
-bits(64) FP64_ZeroSign(v::bits(64), neg::bool) =
-    if FP64_IsZero(v) then (if neg then FP64_NegZero else FP64_PosZero) else v
-
--- FCVT.D.S is exact
-bits(64) FP64_FromFP32(a::bits(32)) =
-    FP64_ZeroSign(FP32_ToFP64(a), FP32_Sign(a))
-
 ---------------------------------------------------------------------------
 -- Rounding to nearest, ties to max magnitude (RMM)
 ---------------------------------------------------------------------------
@@ -1055,11 +1040,9 @@ fp64_result FP64_MulAddR(rnd::Rounding, a::bits(64), b::bits(64), c::bits(64)) =
                        FP64_Scaled(c) * 0i2 ** 1074, 0i2 ** 1074)
     else FP64_MulAdd_(ieeeRounding(rnd), a, b, c)
 
--- FCVT.S.D: the unit of a double is 2^-925 of that of a single.  The sign
--- of a zero is set first, so that n + 1 has the sign of the operand.
+-- FCVT.S.D: the unit of a double is 2^-925 of that of a single.
 fp32_result FP64_ToFP32R(rnd::Rounding, a::bits(64)) =
-{ (f, v) = FP64_ToFP32_(ieeeRounding(rnd), a)
-; n = FP32_ZeroSign(v, FP64_Sign(a))
+{ (f, n) = FP64_ToFP32_(ieeeRounding(rnd), a)
 ; (f, if rnd == RMM and f.Precision
       then FP32_NearestAway(n, FP64_Scaled(a), 0i2 ** 925) else n)
 }
@@ -1067,14 +1050,12 @@ fp32_result FP64_ToFP32R(rnd::Rounding, a::bits(64)) =
 -- An integer i to a single or a double
 
 bits(32) FP32_FromIntR(rnd::Rounding, i::int) =
-    if i == 0 then FP32_PosZero
-    else if rnd == RMM
+    if rnd == RMM
     then FP32_NearestAway(FP32_FromInt(roundTiesToEven, i), i * 0i2 ** 149, 1)
     else FP32_FromInt(ieeeRounding(rnd), i)
 
 bits(64) FP64_FromIntR(rnd::Rounding, i::int) =
-    if i == 0 then FP64_PosZero
-    else if rnd == RMM
+    if rnd == RMM
     then FP64_NearestAway(FP64_FromInt(roundTiesToEven, i), i * 0i2 ** 1074, 1)
     else FP64_FromInt(ieeeRounding(rnd), i)
 
@@ -1088,8 +1069,7 @@ bits(32) FP32_FromU64(r::ieee_rounding, x::dword) =
     else FP32_Mul(r, FP32_FromInt(r, [(x >>+ 1) || (x && 1)]::int), 0x40000000)
 
 bits(32) FP32_FromU64R(rnd::Rounding, x::dword) =
-    if x == 0 then FP32_PosZero
-    else if rnd == RMM
+    if rnd == RMM
     then FP32_NearestAway(FP32_FromU64(roundTiesToEven, x),
                           ([0`1 : x]::int) * 0i2 ** 149, 1)
     else FP32_FromU64(ieeeRounding(rnd), x)
@@ -1105,8 +1085,7 @@ bits(64) FP64_FromS64(r::ieee_rounding, x::dword) =
                   0x4000000000000000)
 
 bits(64) FP64_FromS64R(rnd::Rounding, x::dword) =
-    if x == 0 then FP64_PosZero
-    else if rnd == RMM
+    if rnd == RMM
     then FP64_NearestAway(FP64_FromS64(roundTiesToEven, x),
                           ([x]::int) * 0i2 ** 1074, 1)
     else FP64_FromS64(ieeeRounding(rnd), x)
@@ -3467,12 +3446,8 @@ define FArith > FDIV_S(rd::reg, rs1::reg, rs2::reg, fprnd::fprnd) =
 define FArith > FSQRT_S(rd::reg, rs::reg, fprnd::fprnd) =
     if not fpEnabled() then signalException(Illegal_Instr)
     else { match round(fprnd)
-           { case Some(r) => { a = FPRS(rs)
-                             ; (f, v) = FP32_Sqrt_(ieeeRounding(r), a)
-                             -- no flag for a quiet NaN (IEEE 754-2008 6.2); HOL's
-                             -- float_sqrt raises NV for a negative one
-                             ; when not FP32_IsNan(a) or FP32_IsSignalingNan(a)
-                               do accrueFlags(f)
+           { case Some(r) => { (f, v) = FP32_Sqrt_(ieeeRounding(r), FPRS(rs))
+                             ; accrueFlags(f)
                              ; writeFPRS(rd, canonS(v))
                              }
              case None    => signalException(Illegal_Instr)
@@ -4061,12 +4036,8 @@ define FArith > FDIV_D(rd::reg, rs1::reg, rs2::reg, fprnd::fprnd) =
 define FArith > FSQRT_D(rd::reg, rs::reg, fprnd::fprnd) =
     if not fpEnabled() then signalException(Illegal_Instr)
     else { match round(fprnd)
-           { case Some(r) => { a = FPRD(rs)
-                             ; (f, v) = FP64_Sqrt_(ieeeRounding(r), a)
-                             -- no flag for a quiet NaN (IEEE 754-2008 6.2); HOL's
-                             -- float_sqrt raises NV for a negative one
-                             ; when not FP64_IsNan(a) or FP64_IsSignalingNan(a)
-                               do accrueFlags(f)
+           { case Some(r) => { (f, v) = FP64_Sqrt_(ieeeRounding(r), FPRD(rs))
+                             ; accrueFlags(f)
                              ; writeFPRD(rd, canonD(v))
                              }
              case None    => signalException(Illegal_Instr)
@@ -4405,7 +4376,7 @@ define FConv > FCVT_D_S(rd::reg, rs::reg, fprnd::fprnd) =
     then { a = FPRS(rs)
          -- only a signalling NaN raises a flag (NV)
          ; when FP32_IsSignalingNan(a) do setFP_Invalid()
-         ; writeFPRD(rd, canonD(FP64_FromFP32(a)))
+         ; writeFPRD(rd, canonD(FP32_ToFP64(a)))
          }
     else signalException(Illegal_Instr)
 

@@ -896,7 +896,7 @@ local
       [FP32_AddR_def, FP32_MulR_def, FP64_AddR_def, FP64_ToFP32R_def,
        FP32_TiesAway_def, FP64_TiesAway_def, FP32_NearestAway_def,
        FP64_NearestAway_def, FP32_Scaled_def, FP64_Scaled_def, absInt_def,
-       FP32_ZeroSign_def, FP64_Sign_def, ieeeRounding_def]
+       ieeeRounding_def]
   val _ = binary_ieeeLib.add_ieee_to_compset (computeLib.the_compset ())
   val infinities =
     [binary_ieeeTheory.float_plus_infinity_def,
