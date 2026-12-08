@@ -1072,10 +1072,15 @@ fun run_instance deadline started (config : Refute_Core.config)
           postprocessors displayed prepared (fn
               MFM.Drop => (discard (); finish NONE)
             | MFM.Keep cex =>
-                if #genuine_only config andalso
-                   certainty_is_potential (#certainty cex)
-                then (discard (); finish NONE)
-                else finish (SOME cex))
+                (* Once replay refuted a sound model in this call, a model
+                   without a certificate counts as Potential. *)
+                let val cex = Refute_Core.Private.refutation_cap cex
+                in
+                  if #genuine_only config andalso
+                     certainty_is_potential (#certainty cex)
+                  then (discard (); finish NONE)
+                  else finish (SOME cex)
+                end)
       end
 
     fun reconstruct problem bounds accept =

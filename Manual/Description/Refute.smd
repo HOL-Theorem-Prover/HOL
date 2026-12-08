@@ -404,7 +404,9 @@ A `counterexample` records its `backend`, `substrate`, `certainty`,
 
 `refuted_models ()` counts the models rated Genuine by the model finder's
 encoding that replay has refuted in this process, quiet calls included;
-each marks an unsound encoding, whatever the call's outcome.
+each marks an unsound encoding, whatever the call's outcome.  In a call
+where that happened, the model finder's models without a certificate are
+`Potential`, with a reason naming the refutation.
 
 ### Extending Refute
 

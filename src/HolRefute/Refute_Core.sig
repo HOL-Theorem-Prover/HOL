@@ -243,8 +243,12 @@ signature Refute_Core = sig
     val enabled : int -> bool
     val say : int -> string -> unit
     val warn : string -> string -> string -> unit
-    val note_refuted_model : unit -> unit
+    (* Replay of the named backend refuted a model of a sound problem: it
+       is counted, and that backend's models without a certificate in the
+       running call are Potential ([refutation_cap]). *)
+    val note_refuted_model : string -> unit
     val refuted_models : unit -> int
+    val refutation_cap : counterexample -> counterexample
     val trace : HOLFlags.flag
   end
 end

@@ -11452,6 +11452,60 @@ val _ = mf_test "a timeout displaying a certificate keeps the decoded model"
               end)
     end)
 
+(* Kodkodi solves the first problem of each request with its formula
+   replaced by [True], so it finds a model of the true goal, as an unsound
+   encoding would.  Replay refutes the first such model; the next one's
+   replay is held to the deadline, so it would be Genuine without a
+   certificate, and is Potential with a reason naming the refutation.  A
+   later call with no refutation keeps such a model Genuine. *)
+val _ = mf_test "a refuted model caps the backend's uncertified ones"
+  (fn () =>
+    let
+      val refuted = refuted_models ()
+      val definition = new_definition ("zz_cap_probe_def",
+        ``zz_cap_probe (n : num) = n``)
+      fun strip ({comment, settings, univ_card, tuple_assigns, bounds,
+                  int_bounds, expr_assigns, ...} : KK.problem) =
+        {comment = comment, settings = settings, univ_card = univ_card,
+         tuple_assigns = tuple_assigns, bounds = bounds,
+         int_bounds = int_bounds, expr_assigns = expr_assigns,
+         formula = KK.True}
+      fun stripping ({debug, overlord, deadline, max_threads, max_file_size,
+                      max_solutions, problems} : KK.request) =
+        KK.kodkodi_session
+          {debug = debug, overlord = overlord, deadline = deadline,
+           max_threads = max_threads, max_file_size = max_file_size,
+           max_solutions = max_solutions,
+           problems = strip (hd problems) :: tl problems}
+      val evaluated = ref false
+      val never = Synchronized.var "refuted model cap test" ()
+      fun probe tm =
+        if !evaluated then
+          (Synchronized.guarded_access never (fn _ => NONE); REFL tm)
+        else (evaluated := true; Conv.REWR_CONV definition tm)
+      fun kodkod_cexs (Counterexample cexs) =
+            List.filter (fn c => #backend c = "kodkod") cexs
+        | kodkod_cexs _ = []
+      fun capped (c : counterexample) =
+        uncertified c andalso
+        (case #certainty c of
+             Potential reasons => List.exists
+               (String.isPrefix "kernel replay refuted another model")
+               reasons
+           | _ => false)
+      val (stripped, twin) =
+        with_eval_conversion ``zz_cap_probe`` probe (fn () =>
+          (KK.with_backend stripping (fn () =>
+             refute (mf |> upd_timeout 4.0) ``zz_cap_probe 0 = 0``),
+           refute (mf |> upd_timeout 4.0) ``zz_cap_probe 0 = 1``))
+    in
+      refuted_models () = refuted + 1 andalso
+      List.exists capped (kodkod_cexs stripped) andalso
+      not (List.exists is_genuine (kodkod_cexs stripped)) andalso
+      List.exists (fn c => is_genuine c andalso uncertified c)
+        (kodkod_cexs twin)
+    end)
+
 local
   structure MFM = Refute_ModelFinder_Model
   fun wait_until time =
@@ -11918,10 +11972,10 @@ val _ = mf_test "every shared nut expanded to the tree pass's"
   (fn () => !Refute_ModelFinder_Kodkod.sharing_checks > 0)
 
 (* A model the encoding rates Genuine that replay refutes marks an unsound
-   encoding, whatever the goal or the outcome; the only one counted here is
-   the certify test's own. *)
+   encoding, whatever the goal or the outcome; the only ones counted here
+   are the certify test's own and the one the cap test stages. *)
 val _ = test "no call met a Genuine-rated model that replay refutes"
-  (fn () => refuted_models () = 1)
+  (fn () => refuted_models () = 2)
 
 val _ =
   if null (!failed_tests) then ()

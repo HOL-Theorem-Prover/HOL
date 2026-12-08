@@ -2566,15 +2566,46 @@ structure Refute_Core :> Refute_Core = struct
     val refuted = ref 0
     val refuted_lock = Mutex.mutex ()
 
+    (* The backends whose replay refuted a model of a sound problem in the
+       running call; calls run one at a time.  Their encoding is unsound
+       for this goal, so none of their models without a certificate counts
+       as more than Potential, whether it came before the refutation or
+       after it. *)
+    val refuted_backends =
+      Synchronized.var "refuted backends" ([] : string list)
+
     (* Deferred rather than masked, so a Ctrl-C during replay's rejection
        is not dropped. *)
-    fun note_refuted_model () =
+    fun note_refuted_model backend =
       ParList.uninterruptible_defer (fn _ => fn () =>
         (Mutex.lock refuted_lock;
          refuted := !refuted + 1;
-         Mutex.unlock refuted_lock)) ()
+         Mutex.unlock refuted_lock;
+         Synchronized.change refuted_backends (Lib.insert backend))) ()
 
     fun refuted_models () = !refuted
+
+    fun refutation_cap (cex : counterexample) =
+      let
+        val reason = "kernel replay refuted another model " ^ #backend cex ^
+          " found for this goal, so its encoding is unsound here"
+        fun capped certainty =
+          {backend = #backend cex, substrate = #substrate cex,
+           certainty = certainty, bindings = #bindings cex,
+           evals = #evals cex, cert = #cert cex, scope = #scope cex,
+           model = #model cex, stats = #stats cex} : counterexample
+      in
+        if Option.isSome (#cert cex) orelse
+           not (Lib.mem (#backend cex) (Synchronized.value refuted_backends))
+        then cex
+        else
+          case #certainty cex of
+              Genuine => capped (Potential [reason])
+            | QuasiGenuine more => capped (Potential (reason :: more))
+            | Potential more =>
+                if Lib.mem reason more then cex
+                else capped (Potential (reason :: more))
+      end
 
     fun expectation_to_string NoExpectation = "NoExpectation"
       | expectation_to_string ExpectNone = "ExpectNone"
@@ -3371,6 +3402,35 @@ structure Refute_Core :> Refute_Core = struct
   (* Each backend's run has its own clock, started when it starts,
      whatever the others or the work before it took; it shares only the
      call's memo. *)
+  (* A backend's answer, once its run has ended, with its models capped by
+     [Private.refutation_cap]: every refutation of its own models was made
+     in that run.  [genuine_only] drops the capped ones, as the backends
+     drop their own Potential ones. *)
+  fun without_refuted (cfg : config) result =
+    let
+      fun potential_reasons (cex : counterexample) =
+        case #certainty cex of Potential reasons => SOME reasons | _ => NONE
+      fun settle make found =
+        let
+          val capped = map Private.refutation_cap found
+        in
+          if #genuine_only cfg andalso not (null capped) andalso
+             List.all (Option.isSome o potential_reasons) capped
+          then
+            Unknown (List.foldl add_reason []
+              (List.concat (List.mapPartial potential_reasons capped)))
+          else if #genuine_only cfg then
+            make (List.filter (not o Option.isSome o potential_reasons)
+              capped)
+          else make capped
+        end
+    in
+      case result of
+          Counterexample cexs => settle Counterexample cexs
+        | Model models => settle Model models
+        | _ => result
+    end
+
   fun run_backend context memo (cfg : config) ceiling forms selected
         (backend, result_ref) =
     let
@@ -3420,8 +3480,8 @@ structure Refute_Core :> Refute_Core = struct
         | _ => List.app (fn reason => Private.say 2
             ("Refute backend " ^ name ^ ": " ^ reason ^ "\n"))
             ((#1 (!backend_diagnostics)) ())
-      val result = preserve_polymorphic_bounds backend forms instances
-        raw_result
+      val result = without_refuted cfg
+        (preserve_polymorphic_bounds backend forms instances raw_result)
       val _ = result_ref := SOME result
     in
       if decisive cfg ceiling result then SOME result else NONE
@@ -3695,6 +3755,7 @@ structure Refute_Core :> Refute_Core = struct
              | Timeout.TIMEOUT _ => Unknown ["preprocessing timed out"]
              | Interrupt => raise Interrupt
              | e => Unknown [exception_reason e]
+      val _ = Synchronized.change Private.refuted_backends (Lib.K [])
       val result = Thread_Data.setmp active_search_context
         (SOME preprocessing)
         (Portable.finally release_run_resources attempt) ()
