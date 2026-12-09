@@ -11478,20 +11478,20 @@ local
     (requests := !requests + 1;
      sent := !sent @ [map #univ_card (#problems request)];
      session request)
-  fun one_model rewrite ({debug, overlord, deadline, max_threads,
-                          max_file_size, problems, ...} : KK.request) =
-    KK.kodkodi_session
-      {debug = debug, overlord = overlord, deadline = deadline,
-       max_threads = max_threads, max_file_size = max_file_size,
-       max_solutions = 1, problems = rewrite problems}
+  fun one_model_request rewrite
+        ({debug, overlord, deadline, max_threads, max_file_size, problems,
+          ...} : KK.request) : KK.request =
+    {debug = debug, overlord = overlord, deadline = deadline,
+     max_threads = max_threads, max_file_size = max_file_size,
+     max_solutions = 1, problems = rewrite problems}
+  fun one_model rewrite = KK.kodkodi_session o one_model_request rewrite
   val stripping =
     counting (one_model (fn problems => strip (hd problems) :: tl problems))
+  val finished = KK.Ended {ending = KK.Finished, message = "", errors = []}
+  fun answered events = KK.static_session (events @ [finished])
   fun recording event =
     counting (fn request =>
-      if !requests = 1 then
-        KK.static_session
-          [event, KK.Ended {ending = KK.Finished, message = "", errors = []}]
-      else one_model I request)
+      if !requests = 1 then answered [event] else one_model I request)
   val never = Synchronized.var "refuted model cap tests" ()
   fun replaying plan body =
     let
@@ -11509,19 +11509,30 @@ local
   fun stripped plan config goal =
     replaying plan (fn () =>
       KK.with_backend stripping (fn () => refute config goal))
-  (* [seed] differs from [goal] in a numeral only, so their problems are
-     laid out alike. *)
-  fun recorded seed plan config goal =
+  (* The model a real solve of [seed] finds for the [index]th problem of
+     its first request.  [seed] differs from the goal it is staged in by a
+     numeral only, so their problems are laid out alike. *)
+  fun record config seed index =
     let
       val captured = ref NONE
-      val _ = KK.with_backend (capturing captured) (fn () =>
-        refute config seed)
+      val first = ref true
+      fun only request =
+        if !first then
+          (first := false;
+           capturing captured (one_model_request (fn problems =>
+             [List.nth (problems, index)]) request))
+        else answered []
+      val _ = KK.with_backend only (fn () => refute config seed)
     in
-      Option.map (fn event =>
-          replaying plan (fn () =>
-            KK.with_backend (recording event) (fn () => refute config goal)))
-        (!captured)
+      case !captured of
+          SOME (KK.Sat (_, model)) => SOME (KK.Sat (index, model))
+        | _ => NONE
     end
+  fun recorded backend seed plan config goal =
+    Option.map (fn event =>
+        replaying plan (fn () =>
+          KK.with_backend (backend event) (fn () => refute config goal)))
+      (record config seed 0)
   fun kodkod_cexs (Counterexample cexs) =
         List.filter (fn c => #backend c = "kodkod") cexs
     | kodkod_cexs _ = []
@@ -11603,7 +11614,7 @@ val _ = mf_test
       val refuted = refuted_models ()
       fun goal k =
         ``zz_cap_probe n <> ^k /\ (xs : (num -> bool) list) <> [\n. T]``
-      val result = recorded (goal ``0n``) first_refutes
+      val result = recorded recording (goal ``0n``) first_refutes
         (config |> upd_max_genuine 2 |> upd_max_potential 1) (goal ``1n``)
       fun twice cards card =
         length (List.filter (fn other => other = card) cards) > 1
@@ -11624,7 +11635,7 @@ val _ = mf_test "a certified model after a refutation spends a Genuine slot"
   (fn () =>
     let
       val refuted = refuted_models ()
-      val result = recorded ``zz_cap_probe n <> 0`` (K Refutes)
+      val result = recorded recording ``zz_cap_probe n <> 0`` (K Refutes)
         (config |> upd_max_potential 0) ``zz_cap_probe n <> 1``
       fun certified (c : counterexample) =
         is_genuine c andalso not (uncertified c) andalso
@@ -11634,6 +11645,43 @@ val _ = mf_test "a certified model after a refutation spends a Genuine slot"
       (case result of
            SOME outcome => List.exists certified (kodkod_cexs outcome)
          | NONE => false)
+    end)
+
+(* One round answers three recorded models: one of [n = 1] from the first
+   scope's sound problem, one of [n = 0] from the same problem and one of
+   [n = 1] from its liberal problem.  Replay is stuck on the first, which
+   spends a Genuine slot and leaves no Potential one, and refutes the
+   second.  The liberal model is then replayed, and its certificate fills
+   the other Genuine slot. *)
+val _ = mf_test "a liberal model after a refutation can fill a Genuine slot"
+  (fn () =>
+    let
+      fun goal k =
+        ``zz_cap_probe n <> ^k /\ (xs : (num -> bool) list) <> [\m. m = 9]``
+      val config =
+        config |> upd_card [(NONE, [1, 2])] |> upd_max_genuine 2
+      val events = List.mapPartial (fn (seed, index) =>
+          record config (goal seed) index)
+        [(``1n``, 0), (``0n``, 0), (``1n``, 1)]
+      val refuted = refuted_models ()
+      val handed = ref 0
+      fun staged _ =
+        let
+          val {next, cancel, close} =
+            answered (if !requests = 1 then events else [])
+        in
+          {next = fn () => (handed := !handed + 1; next ()),
+           cancel = cancel, close = close}
+        end
+      val result =
+        replaying (fn _ => if !handed <= 1 then Stuck else Refutes)
+          (fn () =>
+            KK.with_backend (counting staged) (fn () =>
+              refute config (goal ``1n``)))
+    in
+      length events = 3 andalso refuted_models () = refuted + 1 andalso
+      List.exists (fn c => is_genuine c andalso not (uncertified c))
+        (kodkod_cexs result)
     end)
 end
 
@@ -12138,9 +12186,10 @@ val _ = mf_test "every shared nut expanded to the tree pass's"
 
 (* A model the encoding rates Genuine that replay refutes marks an unsound
    encoding, whatever the goal or the outcome; the only ones counted here
-   are the certify test's own and the six the cap tests stage. *)
+   are the certify test's own and the seven the cap tests stage, which run
+   only with Kodkodi. *)
 val _ = test "no call met a Genuine-rated model that replay refutes"
-  (fn () => refuted_models () = 7)
+  (fn () => refuted_models () = (if kodkodi_configured then 8 else 1))
 
 val _ =
   if null (!failed_tests) then ()

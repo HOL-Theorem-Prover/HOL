@@ -1110,6 +1110,11 @@ fun run_instance deadline started (config : Refute_Core.config)
        result are submitted again, as upstream's loop did. *)
     fun solve_batch state first_time problems =
       let
+        (* Once replay refuted one of this call's models, the search goes
+           on for a certified one, from the liberal problems too: the
+           models capped since may have spent the Potential slots, and a
+           Genuine one kept before is capped once the run ends. *)
+        fun refuted () = Refute_Core.Private.refuted_in_call "kodkod"
         val (found_really_genuine, raw_max_potential,
              raw_max_genuine, donno) = state
         val _ = last_donno := donno
@@ -1241,7 +1246,8 @@ fun run_instance deadline started (config : Refute_Core.config)
                           potential genuine
                       end
                   in
-                    if found_really_genuine andalso max_potential <= 0
+                    if found_really_genuine andalso max_potential <= 0 andalso
+                       not (refuted () andalso max_genuine > 0)
                     then deliver NONE
                     else reconstruct problem bounds deliver
                   end
@@ -1342,11 +1348,6 @@ fun run_instance deadline started (config : Refute_Core.config)
                    bump (#starved_problems progress) never_started)
                 else ()
               end
-
-            (* Once replay refuted one of this call's models, a round goes
-               on for a certified one, from the liberal problems too: its
-               capped models may have spent the Potential slots. *)
-            fun refuted () = Refute_Core.Private.refuted_in_call "kodkod"
 
             fun remaining_problems (_, max_potential, _, _) =
               Util.filter_out_indices
