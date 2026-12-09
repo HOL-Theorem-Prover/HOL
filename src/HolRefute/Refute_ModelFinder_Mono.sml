@@ -36,7 +36,8 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
      alpha_ty : Type.hol_type,
      max_fresh : int ref,
      data_type_mcache : (Type.hol_type * mtyp) list ref,
-     constr_mcache : (Term.term * mtyp) list ref}
+     constr_mcache : (Term.term * mtyp) list ref,
+     reach_mcache : (Type.hol_type * bool) list ref}
 
   exception UNSOLVABLE of unit
   exception MTYPE of string * mtyp list * Type.hol_type list
@@ -46,6 +47,13 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
     in counter := result; result end
 
   fun same_term (left, right) = Term.aconv left right
+
+  (* [deviation from upstream] The problem's constructors are retyped
+     copies (boxed, binarized) of the ones the mtype walk reads, so they
+     match by name and type, not by term. *)
+  fun same_constr (left, right) =
+    MFH.constructor_name left = MFH.constructor_name right andalso
+    Util.same_type (Term.type_of left) (Term.type_of right)
 
   fun update equal (key, value) pairs =
     (key, value) ::
@@ -74,21 +82,45 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
      alpha_ty = alpha_ty,
      max_fresh = ref 0,
      data_type_mcache = ref [],
-     constr_mcache = ref []}
+     constr_mcache = ref [],
+     reach_mcache = ref []}
 
   fun type_arguments ty =
     if Type.is_vartype ty then []
     else #Args (Type.dest_thy_type ty)
 
-  fun could_exist_alpha_subtype alpha_ty ty =
-    Util.same_type alpha_ty ty orelse
-    List.exists (could_exist_alpha_subtype alpha_ty) (type_arguments ty)
-
-  fun could_exist_alpha_sub_mtype _ alpha_ty ty =
-    if Type.is_vartype alpha_ty then
-      could_exist_alpha_subtype alpha_ty ty
-    else
-      Util.same_type alpha_ty ty orelse MFH.is_data_type ty
+  (* [deviation from upstream] Whether [alpha_ty] is reachable from [ty]
+     through type arguments and constructor fields, as the encoder boxes
+     and binarizes them; a word or char carrier is atomic, and function,
+     pair and [bool] types have no constructors.  Upstream asks only for
+     a data type (or syntactic type arguments), so a constant at a data
+     type over [alpha_ty] with no type arguments, such as [=] at
+     [zz = Zz (bool list)], escaped the check, and so did every
+     non-nullary constructor. *)
+  fun reaches_alpha
+        ({context, binarize, alpha_ty, reach_mcache, ...} : mdata) ty =
+    let
+      fun successors current =
+        type_arguments current @
+        (if Type.is_vartype current orelse MFH.is_fun_type current orelse
+            MFH.is_pair_type current orelse MFH.is_boolean_type current orelse
+            MFH.is_exact_carrier_type current then []
+         else
+           List.concat (map MFH.constructor_arg_types
+             (MFH.binarized_and_boxed_data_type_constrs
+                context binarize current)))
+      fun search _ [] = false
+        | search seen (current :: rest) =
+            Util.same_type alpha_ty current orelse
+            (if Util.member_type current seen then search seen rest
+             else search (current :: seen) (successors current @ rest))
+    in
+      case AList.lookup (Lib.uncurry Util.same_type) (!reach_mcache) ty of
+          SOME result => result
+        | NONE =>
+            let val result = search [] [ty]
+            in reach_mcache := (ty, result) :: !reach_mcache; result end
+    end
 
   fun exists_alpha_sub_mtype MAlpha = true
     | exists_alpha_sub_mtype (MFun (left, _, right)) =
@@ -145,7 +177,7 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
 
   fun repair_constr_mcache dtype_cache constr_cache =
     List.app (fn (constructor, mtype) =>
-      constr_cache := update same_term
+      constr_cache := update same_constr
         (constructor, repair_mtype dtype_cache [] mtype)
         (!constr_cache)) (!constr_cache)
 
@@ -179,8 +211,9 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
            constr_mcache, ...} : mdata)
         all_minus ty =
     let
+      (* [deviation from upstream] Guarded by [reaches_alpha]. *)
       fun nominal_type current =
-        if not (could_exist_alpha_sub_mtype context alpha_ty current) then
+        if not (reaches_alpha mdata current) then
           MType (type_name current, [])
         else
           case AList.lookup (Lib.uncurry Util.same_type)
@@ -198,8 +231,11 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
                     let
                       val binder_mtypes = map do_type
                         (MFH.constructor_arg_types constructor)
+                      (* [deviation from upstream] Every field over alpha
+                         is an argument, a contravariant one too, so that
+                         concreteness of the type reaches it. *)
                       val new_mtypes = List.filter
-                        exists_alpha_sub_mtype_fresh binder_mtypes
+                        exists_alpha_sub_mtype binder_mtypes
                     in
                       (union_mtypes new_mtypes all_mtypes,
                        constr_mtype_for_binders current binder_mtypes ::
@@ -217,7 +253,7 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
                     (current, mtype) (!data_type_mcache)
                   val _ = ListPair.appEq
                     (fn (constructor, constructor_mtype) =>
-                      constr_mcache := update same_term
+                      constr_mcache := update same_constr
                         (constructor, constructor_mtype) (!constr_mcache))
                     (constructors, constructor_mtypes)
                 in
@@ -255,37 +291,41 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
       do_type ty
     end
 
+  (* [deviation from upstream] The guard reads the constructor's result
+     type, so a non-nullary constructor of a type over alpha shares the
+     mtype its data type's walk cached; a constructor of alpha itself maps
+     its fields to alpha, as a nullary one is alpha. *)
   fun mtype_for_constr
-        (mdata as {context, alpha_ty, constr_mcache, ...} : mdata)
-        constructor =
-    let val ty = Term.type_of constructor
+        (mdata as {alpha_ty, constr_mcache, ...} : mdata) constructor =
+    let val result_ty = MFH.constructor_result_type constructor
     in
-      if could_exist_alpha_sub_mtype context alpha_ty ty then
-        case AList.lookup same_term (!constr_mcache) constructor of
+      if reaches_alpha mdata result_ty then
+        case AList.lookup same_constr (!constr_mcache) constructor of
             SOME mtype => mtype
           | NONE =>
-              if Util.same_type ty alpha_ty then
+              if Util.same_type result_ty alpha_ty then
                 let
-                  val mtype = fresh_mtype_for_type mdata false ty
-                  val _ = constr_mcache := update same_term
+                  val mtype = List.foldr (fn (argument_ty, result) =>
+                    MFun (fresh_mtype_for_type mdata false argument_ty,
+                          A Gen, result))
+                    MAlpha (MFH.constructor_arg_types constructor)
+                  val _ = constr_mcache := update same_constr
                     (constructor, mtype) (!constr_mcache)
                 in
                   mtype
                 end
               else
-                let
-                  val _ = fresh_mtype_for_type mdata false
-                    (MFH.constructor_result_type constructor)
+                let val _ = fresh_mtype_for_type mdata false result_ty
                 in
-                  case AList.lookup same_term (!constr_mcache)
+                  case AList.lookup same_constr (!constr_mcache)
                          constructor of
                       SOME mtype => mtype
                     | NONE => raise MTYPE
                         ("Refute_ModelFinder_Mono.mtype_for_constr",
-                         [], [ty])
+                         [], [Term.type_of constructor])
                 end
       else
-        fresh_mtype_for_type mdata false ty
+        fresh_mtype_for_type mdata false (Term.type_of constructor)
     end
 
   datatype comp_op = Eq | Neq | Leq
@@ -993,7 +1033,7 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
       NONE
 
   fun consider_term
-        (mdata as {context, alpha_ty, max_fresh, ...} : mdata) =
+        (mdata as {context, max_fresh, ...} : mdata) =
     let
       val mtype_for = fresh_mtype_for_type mdata false
 
@@ -1165,7 +1205,8 @@ structure Refute_ModelFinder_Mono :> Refute_ModelFinder_Mono = struct
             case lookup_term term consts of
                 SOME mtype => (mtype, accum)
               | NONE =>
-                  if not (could_exist_alpha_subtype alpha_ty ty) then
+                  (* [deviation from upstream] Guarded by [reaches_alpha]. *)
+                  if not (reaches_alpha mdata ty) then
                     (mtype_for ty, accum)
                   else if MFH.is_named_const {Thy = "bool", Name = "!"}
                             term then
