@@ -231,6 +231,12 @@ signature Refute_Core = sig
      is interrupted. *)
   val settle_backend : string -> unit
   val await_backend : string -> unit
+  (* Replay of the named backend refuted a model of a sound problem: it
+     is counted, and that backend's models without a certificate in the
+     running call are Potential ([refutation_cap]). *)
+  val note_refuted_model : string -> unit
+  val refuted_in_call : string -> bool
+  val refutation_cap : counterexample -> counterexample
   (* The limit of the backend [name] in [config]. *)
   val backend_timeout : config -> string -> real
   val add_reason : ''a * ''a list -> ''a list
@@ -243,13 +249,7 @@ signature Refute_Core = sig
     val enabled : int -> bool
     val say : int -> string -> unit
     val warn : string -> string -> string -> unit
-    (* Replay of the named backend refuted a model of a sound problem: it
-       is counted, and that backend's models without a certificate in the
-       running call are Potential ([refutation_cap]). *)
-    val note_refuted_model : string -> unit
     val refuted_models : unit -> int
-    val refuted_in_call : string -> bool
-    val refutation_cap : counterexample -> counterexample
     val trace : HOLFlags.flag
   end
 end

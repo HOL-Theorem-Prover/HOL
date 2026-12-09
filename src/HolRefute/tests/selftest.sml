@@ -11683,6 +11683,65 @@ val _ = mf_test "a liberal model after a refutation can fill a Genuine slot"
       List.exists (fn c => is_genuine c andalso not (uncertified c))
         (kodkod_cexs result)
     end)
+
+(* A call ended by [Thread.kill] while its model finder replays leaves
+   that replay running: with a second backend, which answers at once, the
+   model finder runs on a worker of its own.  The replay refutes its
+   first model, of [zz_cap_probe 5], only once the next call replays its
+   own, and leaves its later models uncertified, so the killed call ends.
+   The refutation caps nothing in the next call, whose model replay
+   leaves uncertified. *)
+val _ = mf_test "a refutation left by a killed call does not cap the next"
+  (fn () =>
+    let
+      val refuted = refuted_models ()
+      val config = config |> upd_timeout 60.0
+      val enabled = ref false
+      val _ = register_backend
+        (stub "selftest-killed-replay-peer" ~77 enabled
+           (fn _ => fn _ => Unknown []))
+      val killed = config |> upd_sequential false
+        |> only [ModelFinder, RegisteredBackend "selftest-killed-replay-peer"]
+      (* Whether the killed call's replay started, and may go on. *)
+      val gate = Synchronized.var "killed call's replay" (false, false)
+      fun until_refuted tries =
+        if refuted_models () > refuted orelse tries = 0 then ()
+        else (OS.Process.sleep (Time.fromMilliseconds 50);
+              until_refuted (tries - 1))
+      val held = ref true
+      fun probe tm =
+        if aconv (rand tm) ``5n`` then
+          if !held then
+            (held := false;
+             Synchronized.change gate (fn (_, go) => (true, go));
+             Synchronized.guarded_access gate (fn state =>
+               if #2 state then SOME ((), state) else NONE);
+             Conv.REWR_CONV definition tm)
+          else raise Conv.UNCHANGED
+        else
+          (Synchronized.change gate (fn (started, _) => (started, true));
+           until_refuted 1200;
+           raise Conv.UNCHANGED)
+    in
+      with_enabled [enabled] (fn () =>
+      with_eval_conversion ``zz_cap_probe`` probe (fn () =>
+        KK.with_backend stripping (fn () =>
+          let
+            val caller = Standard_Thread.fork
+              {name = "selftest killed replay caller", stack_limit = NONE,
+               interrupts = false}
+              (fn () => ignore (refute killed ``zz_cap_probe 5 = 5``)
+                        handle _ => ())
+            val _ = Synchronized.guarded_access gate (fn state =>
+              if #1 state then SOME ((), state) else NONE)
+            val _ = Thread.kill caller
+            val result = refute config ``zz_cap_probe 6 = 6``
+          in
+            refuted_models () = refuted + 1 andalso
+            List.exists (fn c => is_genuine c andalso uncertified c)
+              (kodkod_cexs result)
+          end)))
+    end)
 end
 
 local
@@ -12186,10 +12245,10 @@ val _ = mf_test "every shared nut expanded to the tree pass's"
 
 (* A model the encoding rates Genuine that replay refutes marks an unsound
    encoding, whatever the goal or the outcome; the only ones counted here
-   are the certify test's own and the seven the cap tests stage, which run
+   are the certify test's own and the eight the cap tests stage, which run
    only with Kodkodi. *)
 val _ = test "no call met a Genuine-rated model that replay refutes"
-  (fn () => refuted_models () = (if kodkodi_configured then 8 else 1))
+  (fn () => refuted_models () = (if kodkodi_configured then 9 else 1))
 
 val _ =
   if null (!failed_tests) then ()

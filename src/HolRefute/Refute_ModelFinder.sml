@@ -1074,7 +1074,7 @@ fun run_instance deadline started (config : Refute_Core.config)
             | MFM.Keep cex =>
                 (* Once replay refuted a sound model in this call, a model
                    without a certificate counts as Potential. *)
-                let val cex = Refute_Core.Private.refutation_cap cex
+                let val cex = Refute_Core.refutation_cap cex
                 in
                   if #genuine_only config andalso
                      certainty_is_potential (#certainty cex)
@@ -1114,7 +1114,7 @@ fun run_instance deadline started (config : Refute_Core.config)
            on for a certified one, from the liberal problems too: the
            models capped since may have spent the Potential slots, and a
            Genuine one kept before is capped once the run ends. *)
-        fun refuted () = Refute_Core.Private.refuted_in_call "kodkod"
+        fun refuted () = Refute_Core.refuted_in_call "kodkod"
         val (found_really_genuine, raw_max_potential,
              raw_max_genuine, donno) = state
         val _ = last_donno := donno
@@ -1294,7 +1294,7 @@ fun run_instance deadline started (config : Refute_Core.config)
                                   if max_genuine <= 0 then (0, 0)
                                   else (keep_counterexample cex; (1, 0))
                                 else if underdetermined orelse
-                                        Refute_Core.Private.refuted_in_call
+                                        Refute_Core.refuted_in_call
                                           (#backend cex) then
                                   if max_potential <= 0 then (0, 0)
                                   else (keep_counterexample cex; (0, 1))
