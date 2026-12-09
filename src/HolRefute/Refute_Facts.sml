@@ -23,36 +23,20 @@ structure Refute_Facts :> Refute_Facts = struct
   (* The refusals of the innermost [capture] running on this thread. *)
   val captured : string list ref Thread_Data.var = Thread_Data.var ()
 
-  (* The refusals the innermost [tentative] on this thread holds back. *)
-  val held : string list ref Thread_Data.var = Thread_Data.var ()
-
   fun add reasons reason =
     if Lib.mem reason (!reasons) then () else reasons := !reasons @ [reason]
 
-  (* A [capture] inside a [tentative] sees the refusal at once, so that
-     no cache keeps a value resting on it. *)
   fun refuse reason =
     (Option.app (fn reasons => add reasons reason) (Thread_Data.get captured);
-     case Thread_Data.get held of
-        SOME reasons => add reasons reason
-      | NONE =>
-          (* only a thread working for the call ([Refute_Session.bind]):
-             a registration on another thread caps nothing *)
-          if Option.isSome (Refute_Session.current ()) then
-            Synchronized.change record (fn
-                NONE => NONE
-              | SOME reasons =>
-                  SOME (if Lib.mem reason reasons then reasons
-                        else reasons @ [reason]))
-          else ())
-
-  fun tentative f =
-    let
-      val reasons = ref []
-      val result = Thread_Data.setmp held (SOME reasons) f ()
-    in
-      List.app refuse (!reasons); result
-    end
+     (* only a thread working for the call ([Refute_Session.bind]): a
+        registration on another thread caps nothing *)
+     if Option.isSome (Refute_Session.current ()) then
+       Synchronized.change record (fn
+           NONE => NONE
+         | SOME reasons =>
+             SOME (if Lib.mem reason reasons then reasons
+                   else reasons @ [reason]))
+     else ())
 
   fun describe theorem =
     let

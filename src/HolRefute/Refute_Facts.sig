@@ -28,10 +28,6 @@ signature Refute_Facts = sig
      thread, for a cache that must not keep a value resting on a refused
      fact. *)
   val capture : (unit -> 'a) -> 'a * string list
-  (* [tentative f] runs [f ()] and keeps what it refused only if it
-     returns: an attempt that raises (a reading the caller then abandons)
-     leaves no refusal behind. *)
-  val tentative : (unit -> 'a) -> 'a
   (* What the running call has refused so far, and whether anything. *)
   val refused : unit -> string list
   val any_refused : unit -> bool

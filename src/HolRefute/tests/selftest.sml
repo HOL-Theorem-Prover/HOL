@@ -8,7 +8,7 @@ open Refute
 open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 
-(* Nine deliberate reaches outside the [Refute] signature.  One is a
+(* Eleven deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -30,10 +30,16 @@ local open Refute_Rat Refute_Real in end
    finder did not make.  The seventh is [Refute_Facts.check], called by
    stubs that stand for a back end reading a refused fact, with
    [Refute_Core.publish_counterexamples] for one that has published a
-   candidate before it is stopped.  The eighth is
-   [Refute_Core.normal_conv], called by "a constructor equation beside a
-   binder equation is unwound": the shape a goal is normalised to before
-   the backends see it is not visible through [Refute].  The ninth is
+   candidate before it is stopped.  The eighth is [Refute_Eval]'s
+   substrate registry, called by "a caller's substrate is refused": no
+   public route registers a substrate.  The ninth is
+   [Refute_ModelFinder_HOL.instantiated_fixpoint_group] with
+   [Refute_Facts.capture], called by "a cached fixpoint group is checked
+   again": which lookup a cache serves is not visible through [Refute].
+   The tenth is [Refute_Core.normal_conv], called by "a constructor
+   equation beside a binder equation is unwound": the shape a goal is
+   normalised to before the backends see it is not visible through
+   [Refute].  The eleventh is
    [Refute_ModelFinder_Util.apply_within_budget] with its clock
    [Refute_ThreadClock], called by the model finder's inner-proof budget
    tests: the budget is CPU time, which only a loaded machine would show
@@ -1531,6 +1537,99 @@ in
             SOME c => is_genuine c
           | NONE => false))
 end
+
+(* A caller's QC substrate is a registration the finder did not make.  The
+   copy of Compute runs first for this test, then last. *)
+val _ = test "a caller's substrate is refused" (fn () =>
+  let
+    val compute = valOf (List.find (fn s => #name s = "compute")
+      (Refute_Eval.get_substrates ()))
+    fun copy priority : Refute_Eval.substrate =
+      {name = "selftest-compute", priority = priority,
+       accepts = #accepts compute, preflight = #preflight compute,
+       compile = #compile compute}
+    val _ = Refute_Eval.register_substrate (copy ~100)
+    val (outcome, exhausted) =
+      (refute (qc |> upd_certify false |> upd_timeout 20.0)
+         ``!n : num. n < 3``,
+       refute (exhaustive |> upd_timeout 20.0) ``!b : bool. b \/ ~b``)
+      handle e => (Refute_Eval.register_substrate (copy 1000); raise e)
+    val _ = Refute_Eval.register_substrate (copy 1000)
+  in
+    unknown_with "refused registration" exhausted andalso
+    case outcome of
+        Counterexample cs =>
+          List.all (fn (c : counterexample) =>
+            case #certainty c of
+                Potential reasons => List.exists (String.isPrefix
+                  "refused registration the finder did not make: substrate")
+                  reasons
+              | _ => false) cs
+      | _ => false
+  end)
+
+(* Constructors and case expressions are read
+   from a type operator's entry at its generic type, which an entry for
+   the instance in the goal does not replace: an assumed generic entry
+   caps an extracted evaluation at the instance.  The generic entry is
+   restored; the instance entry stays. *)
+local
+  val _ = Datatype.Datatype `rf_chk_pbox = RFPBox 'a | RFPEmpty`
+  val pbox_info =
+    valOf (TypeBase.read {Thy = current_theory (), Tyop = "rf_chk_pbox"})
+  val nchotomy = TypeBasePure.nchotomy_of pbox_info
+  val assumed_info = TypeBasePure.put_nchotomy
+    (Thm.ASSUME (Thm.concl nchotomy)) pbox_info
+  val bool_pbox = ``:bool rf_chk_pbox``
+  val instance_info = TypeBasePure.mk_nondatatype_info (bool_pbox,
+    {nchotomy = SOME (Thm.INST_TYPE [Type.alpha |-> Type.bool] nchotomy),
+     induction = NONE, size = NONE, encode = NONE})
+  val goal = ``!b. rf_chk_pbox_CASE (RFPBox b) (\m. m) F = b``
+in
+  val _ = test "an assumed generic entry caps a goal at an instance" (fn () =>
+    (TypeBase.write [instance_info, assumed_info];
+     Portable.finally (fn () => TypeBase.write [pbox_info])
+       (fn () =>
+          isSome (TypeBase.fetch bool_pbox) andalso
+          List.all (fn config =>
+            unknown_with "refused fact"
+              (refute (config |> upd_timeout 5.0) goal))
+            [exhaustive, random]) ()))
+end
+
+(* A mutual inductive group is cached under each member; its theorems are
+   checked again whenever the cache gives it out, so a cache that keeps
+   nothing resting on a refused fact sees the refusal for every member. *)
+local
+  val (rules, _, _) = IndDefLib.Hol_reln
+    `rf_chk_ev 0 /\ (!n. rf_chk_od n ==> rf_chk_ev (SUC n)) /\
+     (!n. rf_chk_ev n ==> rf_chk_od (SUC n))`
+  val _ = Theory.delete_binding "rf_chk_ev_rules"
+  (* tagged, not assumed: the finder reads a theorem as [hyps ==> concl],
+     and an assumed rules theorem then fails the group's shape, so no
+     group would be cached *)
+  val _ = save_thm ("rf_chk_ev_rules", Tactical.prove (concl rules, cheat))
+  val context = Refute_ModelFinder_HOL.make_context (#mf default_config) []
+  fun refusals relation = #2 (Refute_Facts.capture (fn () =>
+    Refute_ModelFinder_HOL.instantiated_fixpoint_group context relation))
+in
+  val _ = test "a cached fixpoint group is checked again" (fn () =>
+    List.all (not o null o refusals)
+      [``rf_chk_ev``, ``rf_chk_od``, ``rf_chk_ev``])
+end
+
+(* A vacuous outer binder, which the instance drops, leaves the binders
+   after it traced to their values, and with type variables merged the
+   model finder reports the instance it searched. *)
+val _ = mf_test "binders after a vacuous one keep their values" (fn () =>
+  case first_cex (refute (mf |> upd_merge_type_vars true)
+         ``!v:num. !(f:'a -> 'b) (x:'a) (y:'a). f x = f y``) of
+      SOME c =>
+        List.exists (fn (binder, _) => #1 (Term.dest_var binder) = "f")
+          (#values (#statement c)) andalso
+        Type.type_subst (#types (#statement c)) Type.alpha =
+          Type.type_subst (#types (#statement c)) Type.beta
+    | NONE => false)
 
 local
   val _ = new_specification ("rf_chk_kk_def", ["rf_chk_kk"],
