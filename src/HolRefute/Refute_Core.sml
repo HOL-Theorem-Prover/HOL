@@ -386,9 +386,8 @@ structure Refute_Core :> Refute_Core = struct
     end
 
   fun backend_timeout (cfg : config) name =
-    case Lib.assoc1 name (#backend_timeouts cfg) of
-        SOME (_, value) => value
-      | NONE => #timeout cfg
+    Option.getOpt (AList.lookup (op =) (#backend_timeouts cfg) name,
+                   #timeout cfg)
   fun upd_backends value = change_config (ConfigBackends value)
   fun upd_sequential value = change_config (ConfigSequential value)
   fun upd_genuine_only value = change_config (ConfigGenuineOnly value)
@@ -1050,26 +1049,26 @@ structure Refute_Core :> Refute_Core = struct
             then NONE
             else
               let
-                val avoid = ref (avoid @ binders)
-                fun variable (argument, (vs, tests)) =
+                fun variable (argument, (vs, tests, avoid)) =
                   if is_binder binders argument andalso
                      not (is_binder vs argument)
-                  then (vs @ [argument], tests)
+                  then (argument :: vs, tests, avoid)
                   else
                     let
-                      val v = Term.variant (!avoid)
+                      val v = Term.variant avoid
                                 (Term.mk_var ("v", Term.type_of argument))
+                      val test =
+                        if flipped then boolSyntax.mk_eq (argument, v)
+                        else boolSyntax.mk_eq (v, argument)
                     in
-                      avoid := v :: !avoid;
-                      (vs @ [v],
-                       tests @ [if flipped then boolSyntax.mk_eq (argument, v)
-                                else boolSyntax.mk_eq (v, argument)])
+                      (v :: vs, test :: tests, v :: avoid)
                     end
-                val (vs, tests) = List.foldl variable ([], []) arguments
+                val (vs, tests, _) =
+                  List.foldl variable ([], [], avoid @ binders) arguments
               in
                 if not (null tests) andalso pairSyntax.is_pair pattern
                 then NONE
-                else SOME (e, constructor, vs, tests)
+                else SOME (e, constructor, rev vs, rev tests)
               end
     fun constructor_equation avoid binders conj =
       case Lib.total boolSyntax.dest_eq conj of
@@ -1508,9 +1507,9 @@ structure Refute_Core :> Refute_Core = struct
             else raise Conv.UNCHANGED
         | SOME (parts as (_, _, branches)) =>
             Lib.tryfind (lift_at parts tm)
-              (List.filter
-                 (fn i => leading_quantifier (List.nth (branches, i)))
-                 (List.tabulate (length branches, Lib.I)))
+              (List.mapPartial (fn (index, branch) =>
+                 if leading_quantifier branch then SOME index else NONE)
+                 (Lib.enumerate 0 branches))
             handle Feedback.HOL_ERR _ => raise Conv.UNCHANGED
     (* after a lift the case sits under the new binder, where the next
        branch's quantifier (or the next binder of [?y z. P]) is lifted *)
@@ -1644,12 +1643,12 @@ structure Refute_Core :> Refute_Core = struct
     (* [(x, S, B)] of [!x. x IN S ==> B] or [?x. x IN S /\ B] *)
     fun parts tm =
       let
-        val (variable, body) =
-          if boolSyntax.is_forall tm then boolSyntax.dest_forall tm
-          else boolSyntax.dest_exists tm
-        val (guard, rest) =
-          if boolSyntax.is_forall tm then boolSyntax.dest_imp_only body
-          else boolSyntax.dest_conj body
+        val (dest_binder, dest_body) =
+          if boolSyntax.is_forall tm then
+            (boolSyntax.dest_forall, boolSyntax.dest_imp_only)
+          else (boolSyntax.dest_exists, boolSyntax.dest_conj)
+        val (variable, body) = dest_binder tm
+        val (guard, rest) = dest_body body
         val (element, set) = pred_setSyntax.dest_in guard
       in
         if Term.aconv element variable andalso

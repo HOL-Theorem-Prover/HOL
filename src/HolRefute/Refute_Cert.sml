@@ -142,17 +142,15 @@ structure Refute_Cert :> Refute_Cert = struct
       case previous of SOME f => f head | NONE => false
     fun is_owhile head =
       Term.is_const head andalso
-      (case Term.dest_thy_const head of
-           {Name = "OWHILE", Thy = "While", ...} => true
-         | _ => false)
-    fun stop head =
+      Refute_Core.constant_key head = ("OWHILE", "While")
+    fun budget_exhausted head =
       case Thread_Data.get unfoldings_left of
-          SOME left =>
-            if is_owhile head then
-              if !left <= 0 then true
-              else (left := !left - 1; previous_stop head)
-            else previous_stop head
-        | NONE => previous_stop head
+          NONE => false
+        | SOME left =>
+            if not (is_owhile head) then false
+            else if !left <= 0 then true
+            else (left := !left - 1; false)
+    fun stop head = budget_exhausted head orelse previous_stop head
     val _ = computeLib.stoppers := SOME stop
   in
     fun bounded_owhile f x =
