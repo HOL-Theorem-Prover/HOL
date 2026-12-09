@@ -60,7 +60,9 @@ Verdicts and trust
   never reports it for a quantified goal.
 * `certainty` (`Genuine` / `QuasiGenuine` / `Potential`) is the semantic
   strength; `cert` says whether a HOL theorem was built.  They are
-  independent: `Genuine` with `cert = NONE` is valid and expected.
+  independent: `Genuine` with `cert = NONE` is valid and expected, except
+  in a call where replay refuted a Genuine-rated model-finder model of a
+  sound problem, whose uncertified models are then Potential (below).
 * Substrates are untrusted accelerators.  With `certify = true` (default)
   `Refute_Cert` replays a QC hit with computeLib: true discards it, false
   attaches a theorem, stuck leaves the substrate verdict with `cert = NONE`.
@@ -68,7 +70,8 @@ Verdicts and trust
   values are replayed by `Refute_Cert_Model` (Skolem provenance, bindings,
   bounded synthesis, one-layer cases, single-property induction, tautology,
   Presburger, `REAL_ARITH`); replay is deterministic and fail-closed and
-  never weakens the encoding-derived certainty.  A model replay stops as
+  never weakens the encoding-derived certainty of the model it replays (a
+  model it refutes caps the backend's others, below).  A model replay stops as
   `memory-exhausted` when the process's live heap grows 3 GiB above its
   size at the replay's start; other threads' allocations count too, so
   concurrent backends can stop a replay early, leaving its model
@@ -79,21 +82,33 @@ Verdicts and trust
 * SETTLED, do not revisit without the owner: Refute trusts Kodkodi exactly
   as Nitpick trusts Kodkod and is never stricter.  A model-finder verdict is
   decided by the encoding (`Refute_ModelFinder_Model.fallback_certainty`),
-  never by whether a certificate was built.  One exception is a problem
-  where an assigned constant's recursion has no evidence that it is
-  well-founded (its assignment does not fix it, as "Definitions as
-  assignments" below says): its models are Potential, and only a replay that
-  certifies one makes it Genuine.  So are the models of a problem that sends
-  nothing for a constant: no definition, specification or axiom.  HOL
-  records no constant as unspecified, and a typedef's bijections
+  never by whether a certificate was built.  One exception is a call where
+  replay refuted a Genuine-rated model of a sound problem (below).
+  Another is a problem where an assigned constant's recursion has no
+  evidence that it is well-founded (its assignment does not fix it, as
+  "Definitions as assignments" below says):
+  its models are Potential, and only a replay that certifies one makes it
+  Genuine.  So are the models of a problem that sends nothing for a
+  constant: no definition, specification or axiom.  HOL records no
+  constant as unspecified, and a typedef's bijections
   (`llist_rep`, `REP_num`) or a specification a theory does not store look
   the same, so a bare `new_constant` is capped too; refuteTheory's own
   constants are not.  A constant some sent axiom mentions is taken to be
   constrained by its axioms alone: one that also has a specification HOL did
   not store would get through.  `max_potential` bounds models of the unsound
-  liberal problem and the uncertified models of these two kinds.  Of the
-  other models of a sound problem, a Genuine one spends a `max_genuine` slot
-  and a QuasiGenuine one is reported without spending either budget.
+  liberal problem, the uncertified models of these two kinds, and those of
+  a call where replay refuted a Genuine-rated model of a sound problem
+  (below).  Of the other models of a sound problem, a Genuine one spends a
+  `max_genuine` slot and a QuasiGenuine one is reported without spending
+  either budget.
+  A Genuine-rated model of a sound problem that replay refutes can only
+  come from an unsound encoding, so in a call where that happened every
+  model of the same backend without a certificate is Potential, with a
+  reason naming the refutation, whether it came before the refutation or
+  after it; certified models and other backends' are unaffected.  From
+  the refutation on, such a model spends a `max_potential` slot, or is
+  dropped when none is left, and the search goes on; a model kept as
+  Genuine before it keeps the `max_genuine` slot it spent.
   3948a7bed, 2db19131b and 92c24de7e required a certificate and were
   reverted.
 * Definitions as assignments: the model finder sends each defined constant
