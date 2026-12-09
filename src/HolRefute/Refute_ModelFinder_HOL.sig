@@ -278,6 +278,7 @@ signature Refute_ModelFinder_HOL = sig
   val is_constructor_pattern_gen : ('a -> term -> bool) -> 'a -> term -> bool
   val is_constructor_pattern_formula_gen :
     (term list -> term -> bool) -> term -> bool
+  val has_free_constructors : hol_type -> bool
   val is_free_constr : term -> bool
   val is_constr : term -> bool
   val is_datatype_type : hol_type -> bool

@@ -1261,7 +1261,8 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
           not (MFR.is_opt_rep (rep_of condition)) andalso
           List.all is_constructive [left, right]
       | Tuple (_, _, nuts) => List.all is_constructive nuts
-      | Construct (_, _, _, nuts) => List.all is_constructive nuts
+      | Construct (_, ty, _, nuts) =>
+          MFH.has_free_constructors ty andalso List.all is_constructive nuts
       | _ => false
 
   (* Kodkod reads a word atom's value from its universe index, which is that

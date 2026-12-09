@@ -5964,17 +5964,16 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     else
       false
 
+  fun has_free_constructors ty =
+    not (is_quot_type ty) andalso
+    (case typedef_for_type ty of
+         SOME {univ, ...} => univ
+       | NONE => true)
+
   fun is_free_constr term =
-    if not (is_nonfree_constr term) then false
-    else
-      let val result_ty = #2 (boolSyntax.strip_fun (Term.type_of term))
-      in
-        if is_quot_type result_ty then false
-        else
-          case typedef_for_type result_ty of
-              SOME {univ, ...} => univ
-            | NONE => true
-      end handle HOL_ERR _ => false
+    is_nonfree_constr term andalso
+    has_free_constructors (#2 (boolSyntax.strip_fun (Term.type_of term)))
+    handle HOL_ERR _ => false
 
   fun is_constr term =
     is_nonfree_constr term andalso

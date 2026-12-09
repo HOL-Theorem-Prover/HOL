@@ -6425,6 +6425,22 @@ in
          ``~FINITE {f : num -> bool # bool | FST (f 0)}``,
          ``~FINITE {f : num -> char | f 0 = #"a"}``,
          ``?x y : real. x <> y``])
+  (* An abstraction applied outside its carrier is some value of the
+     type, HOL leaves which: unlike a free constructor's value outside the
+     scope, it may be any atom.  [abs_frac (0, 0)] is one too. *)
+  val _ = mf_test "an abstraction outside its carrier is no definite value"
+    (fn () =>
+      List.all (List.all sound_and_solved o sound_outcomes)
+        [``!x y z : zz_three.
+              zz_three_rep x = 0 /\ zz_three_rep y = 1 /\
+              zz_three_rep z = 2 ==>
+              zz_three_abs 3 = x \/ zz_three_abs 3 = y \/
+              zz_three_abs 3 = z``,
+         ``!z : zz_one. zz_one_abs F = z``,
+         ``!z : frac. frac$rep_frac z = (0, 1) ==>
+              frac$abs_frac (0, 0) = z``] andalso
+      List.all (List.all genuine o outcomes)
+        [``!x : zz_three. x <> zz_three_abs 1``])
   (* The folds size num and int as HOL has them, not as their binary
      encoding, which has finitely many values. *)
   val _ = mf_test "FINITE folds read num and int, not their encoding"

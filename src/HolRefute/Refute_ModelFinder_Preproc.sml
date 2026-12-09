@@ -769,6 +769,16 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                 (Term.mk_abs (variable, build variable), candidate)
             end
         end
+      (* [abs r] with [r] outside a restricted carrier, or a quotient
+         class, is not taken apart: [r = rep v] would be definite. *)
+      fun free_destructible term =
+        case MFH.destructible_constructor term of
+            SOME (constructor, arguments) =>
+              if MFH.has_free_constructors
+                   (MFH.constructor_result_type constructor)
+              then SOME (constructor, arguments)
+              else NONE
+          | NONE => NONE
       fun recurse bound candidate =
         if boolSyntax.is_imp_only candidate then
           let val (left, right) = boolSyntax.dest_imp candidate
@@ -810,7 +820,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
            negation it means no such thing.  One that is a premise is
            dropped by [destroy_universal_equalities]. *)
         else
-          case MFH.destructible_constructor right of
+          case free_destructible right of
               SOME (constructor, arguments) =>
                 let
                   val argument_tys =
