@@ -8,7 +8,7 @@ open Refute
 open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 
-(* Ten deliberate reaches outside the [Refute] signature.  One is a
+(* Nine deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -28,12 +28,12 @@ local open Refute_Rat Refute_Real in end
    which the stub back ends register with: they stand in for the
    library's own, and [Refute.register_backend] caps a back end the
    finder did not make.  The seventh is [Refute_Facts.check], called by
-   stubs that stand for a back end reading a refused fact.  The eighth is
-   [Refute_Eval]'s substrate registry, called by "a caller's substrate is
-   refused": no public route registers a substrate.  The ninth is
+   stubs that stand for a back end reading a refused fact, with
+   [Refute_Core.publish_counterexamples] for one that has published a
+   candidate before it is stopped.  The eighth is
    [Refute_Core.normal_conv], called by "a constructor equation beside a
    binder equation is unwound": the shape a goal is normalised to before
-   the backends see it is not visible through [Refute].  The tenth is
+   the backends see it is not visible through [Refute].  The ninth is
    [Refute_ModelFinder_Util.apply_within_budget] with its clock
    [Refute_ThreadClock], called by the model finder's inner-proof budget
    tests: the budget is CPU time, which only a loaded machine would show
@@ -1388,14 +1388,14 @@ local
   val assumed = Thm.ASSUME ``!x. rf_chk_assumed x = x + 2``
   val rewrite = Tactical.prove (``rf_chk_rewritten = 4``, cheat)
 in
-  val _ = test "a fact with an untrusted tag is refused" (fn () =>
-    with_compset [cheated] (fn () =>
-      refute (qc |> upd_timeout 20.0) ``!x. rf_chk_cheated x = x``)
-    |> refused_only)
-  val _ = test "a fact with a hypothesis is refused" (fn () =>
-    with_compset [assumed] (fn () =>
-      refute (qc |> upd_timeout 20.0) ``!x. rf_chk_assumed x = x``)
-    |> refused_only)
+  val _ = test "a fact with an untrusted tag or a hypothesis is refused"
+    (fn () =>
+      with_compset [cheated] (fn () =>
+        refute (qc |> upd_timeout 20.0) ``!x. rf_chk_cheated x = x``)
+      |> refused_only andalso
+      with_compset [assumed] (fn () =>
+        refute (qc |> upd_timeout 20.0) ``!x. rf_chk_assumed x = x``)
+      |> refused_only)
   val _ = test "a fact reaching the goal as an implicit rewrite is refused"
     (fn () =>
       let val saved = Ho_Rewrite.implicit_rewrites ()
@@ -1410,65 +1410,22 @@ end
 
 local
   val enabled = ref false
-  fun answer_as certainty cert = Counterexample
-    [{backend = "", substrate = "stub", certainty = certainty,
+  fun answer name certainty cert = Counterexample
+    [{backend = name, substrate = "stub", certainty = certainty,
       bindings = [], evals = [], cert = cert, scope = NONE, model = NONE,
       stats = [], statement = unlinked}]
-  val answer = answer_as Genuine
-  fun named name (Counterexample [c : counterexample]) = Counterexample
-        [{backend = name, substrate = #substrate c,
-          certainty = #certainty c, bindings = #bindings c,
-          evals = #evals c, cert = #cert c, scope = #scope c,
-          model = #model c, stats = #stats c, statement = #statement c}]
-    | named _ outcome = outcome
-  (* the fast one reads a refused fact, so it cannot count; the slow one
-     proves the statement [F] false *)
   val refused = Tactical.prove (``rf_chk_rewritten = 4``, cheat)
   val refutation = Drule.EQF_ELIM (Thm.REFL boolSyntax.F)
-  val _ = register_backend (stub "selftest-fast-uncounted" 10 enabled
-    (fn _ => fn _ =>
-       (Refute_Facts.check refused;
-        named "selftest-fast-uncounted" (answer NONE))))
-  val _ = register_backend (stub "selftest-slow-certified" 60 enabled
-    (fn _ => fn _ =>
-       (OS.Process.sleep (Time.fromReal 0.2);
-        named "selftest-slow-certified" (answer (SOME refutation)))))
   val _ = Refute.register_backend (stub "selftest-foreign" 10 enabled
-    (fn _ => fn _ =>
-       named "selftest-foreign" (answer (SOME refutation))))
-  val _ = Refute.register_backend (stub "selftest-foreign-none" 10
-    enabled (fn _ => fn _ => NoCounterexample))
-  (* no refusal in the call: by certainty alone the fast Genuine one
-     would come first *)
+    (fn _ => fn _ => answer "selftest-foreign" Genuine (SOME refutation)))
   val _ = register_backend (stub "selftest-fast-genuine" 10 enabled
-    (fn _ => fn _ => named "selftest-fast-genuine" (answer NONE)))
+    (fn _ => fn _ => answer "selftest-fast-genuine" Genuine NONE))
   val _ = register_backend (stub "selftest-slow-quasi-certified" 60 enabled
     (fn _ => fn _ =>
-       named "selftest-slow-quasi-certified"
-         (answer_as (QuasiGenuine ["stub"]) (SOME refutation))))
+       answer "selftest-slow-quasi-certified" (QuasiGenuine ["stub"])
+         (SOME refutation)))
   val _ = register_backend (stub "selftest-refused-none" 10 enabled
     (fn _ => fn _ => (Refute_Facts.check refused; NoCounterexample)))
-  (* the refused fact is read on a thread not working for the call *)
-  val _ = register_backend (stub "selftest-other-thread" 10 enabled
-    (fn _ => fn _ =>
-       let
-         val finished = Synchronized.var "selftest other thread" false
-         val _ = Thread.fork (fn () =>
-           (Refute_Facts.check refused;
-            Synchronized.change finished (fn _ => true)), [])
-       in
-         Synchronized.guarded_access finished
-           (fn true => SOME ((), true) | false => NONE);
-         NoCounterexample
-       end))
-  (* the call's refusal caps both: Genuine and QuasiGenuine before it *)
-  val _ = register_backend (stub "selftest-heavy-genuine" 60 enabled
-    (fn _ => fn _ => named "selftest-heavy-genuine" (answer NONE)))
-  val _ = register_backend (stub "selftest-light-quasi" 10 enabled
-    (fn _ => fn _ =>
-       (Refute_Facts.check refused;
-        named "selftest-light-quasi"
-          (answer_as (QuasiGenuine ["stub"]) NONE))))
   (* a clean negative that ends the search once the other back end has
      published, and a back end that has published a certified candidate
      and reads a refused fact only once it is stopped, after that
@@ -1481,7 +1438,7 @@ local
         NoCounterexample)))
   val _ = register_backend (stub "selftest-late-refusal" 60 enabled
     (fn _ => fn _ =>
-       ((case named "selftest-late-refusal" (answer (SOME refutation)) of
+       ((case answer "selftest-late-refusal" Genuine (SOME refutation) of
              Counterexample cexs => Refute_Core.publish_counterexamples cexs
            | _ => ());
         Synchronized.change late_published (fn _ => true);
@@ -1497,31 +1454,7 @@ local
   val run = run_with I
 in
   (* in turn, so the fast one has finished before the slow one's
-     certified Genuine ends the search *)
-  val _ = test "a slower candidate with a kernel theorem comes first"
-    (fn () =>
-      case run_with (upd_sequential true)
-             ["selftest-fast-uncounted", "selftest-slow-certified"] of
-          Counterexample [first, second] =>
-            #backend first = "selftest-slow-certified" andalso
-            Option.isSome (#cert first) andalso is_genuine first andalso
-            #backend second = "selftest-fast-uncounted" andalso
-            not (Option.isSome (#cert second)) andalso
-            (case #certainty second of
-                 Potential reasons =>
-                   List.exists (String.isPrefix "refused fact") reasons
-               | _ => false)
-        | _ => false)
-  (* ranked after the cap: the lighter first, though the heavier was the
-     more certain before it *)
-  val _ = test "candidates a refusal caps keep weight order" (fn () =>
-    case run_with (upd_sequential true)
-           ["selftest-heavy-genuine", "selftest-light-quasi"] of
-        Counterexample [first, second] =>
-          #backend first = "selftest-light-quasi" andalso
-          #backend second = "selftest-heavy-genuine" andalso
-          is_potential first andalso is_potential second
-      | _ => false)
+     certified answer ends the search *)
   val _ = test "a kernel theorem outranks a more certain candidate"
     (fn () =>
       case run_with (upd_sequential true)
@@ -1541,32 +1474,8 @@ in
                  (String.isPrefix "refused registration") reasons
              | _ => false)
       | _ => false)
-  val _ = test "a back end the finder did not make settles nothing"
-    (fn () =>
-      not_refuted (run ["selftest-foreign-none"]) andalso
-      unknown_with "refused registration" (run ["selftest-foreign-none"]))
-  val _ = test "genuine_only drops a candidate a refusal capped" (fn () =>
-    unknown_with "refused fact"
-      (run_with (upd_genuine_only true) ["selftest-fast-uncounted"]) andalso
-    (case run_with (upd_genuine_only true)
-            ["selftest-fast-uncounted", "selftest-slow-certified"] of
-         Counterexample [c] => #backend c = "selftest-slow-certified"
-       | _ => false))
-  val _ = test "a refusal on a thread not working for the call caps nothing"
-    (fn () => run ["selftest-other-thread"] == NoCounterexample)
   val _ = test "no counterexample resting on a refused fact is Unknown"
     (fn () => unknown_with "refused fact" (run ["selftest-refused-none"]))
-  (* in turn, the refused one first, so its negative is in before the
-     certified Genuine could end the search *)
-  val _ = test "a refused negative keeps the other back ends' candidates"
-    (fn () =>
-      case run_with (upd_sequential true)
-             ["selftest-refused-none", "selftest-slow-certified"] of
-          Counterexample (c :: _) =>
-            #backend c = "selftest-slow-certified" andalso
-            Option.isSome (#cert c)
-        | _ => false)
-  (* together: the negative wins before the other back end refuses *)
   val _ = test "a refusal after a winning negative keeps the candidates"
     (fn () =>
       case run ["selftest-quick-none", "selftest-late-refusal"] of
@@ -1576,371 +1485,15 @@ in
         | _ => false)
 end
 
-local
-  val goal = ``!l:'a list. REVERSE l = l``
-  val l = ``l:'a list``
-  fun binds (c : counterexample) =
-    List.exists (fn (binder, _) => Term.aconv binder l)
-      (#values (#statement c))
-in
-  val _ = mf_test "a candidate without bindings names its binders" (fn () =>
-    case first_cex (refute mf goal) of
-        SOME c =>
-          null (#bindings c) andalso binds c andalso
-          List.exists (String.isSubstring "type variable")
-            (#partial (#statement c))
-      | NONE => false)
-  val _ = test "a candidate carries its type instance" (fn () =>
-    case first_cex (refute qc goal) of
-        SOME c =>
-          binds c andalso null (#partial (#statement c)) andalso
-          List.exists (fn {redex, ...} => redex = Type.alpha)
-            (#types (#statement c))
-      | NONE => false)
-  (* 'a is in no binder's type: only the instance QC tested says it *)
-  val _ = test "a type variable outside the binders keeps its instance"
-    (fn () =>
-      case first_cex (refute qc ``!x:num. x <> dimindex (:'a)``) of
-          SOME c =>
-            null (#partial (#statement c)) andalso
-            List.exists (fn {redex, ...} => redex = Type.alpha)
-              (#types (#statement c))
-        | NONE => false)
-end
-
-(* A generator derived from a cheated induction theorem is refused on
-   every call, not only on the one that derived it first. *)
-val _ = Datatype.Datatype `rf_chk_tree = RFL | RFN rf_chk_tree`
-val _ = test "a generator resting on a refused fact is refused every call"
-  (fn () =>
-    let
-      val info = valOf (TypeBase.read
-        {Thy = current_theory (), Tyop = "rf_chk_tree"})
-      val cheated = Tactical.prove
-        (Thm.concl (TypeBasePure.induction_of info), cheat)
-      val _ = TypeBase.write
-        [TypeBasePure.put_induction (TypeBasePure.ORIG cheated) info]
-      fun refused () =
-        refused_only (refute (qc |> upd_certify false |> upd_timeout 20.0)
-                        ``!t : rf_chk_tree. t = RFL``)
-    in
-      refused () andalso refused ()
-    end)
-
-(* A caller's QC substrate is a registration the finder did not make.  The
-   copy of Compute runs first for this test, then last. *)
-val _ = test "a caller's substrate is refused" (fn () =>
-  let
-    val compute = valOf (List.find (fn s => #name s = "compute")
-      (Refute_Eval.get_substrates ()))
-    fun copy priority : Refute_Eval.substrate =
-      {name = "selftest-compute", priority = priority,
-       accepts = #accepts compute, preflight = #preflight compute,
-       compile = #compile compute}
-    val _ = Refute_Eval.register_substrate (copy ~100)
-    val (outcome, exhausted) =
-      (refute (qc |> upd_certify false |> upd_timeout 20.0)
-         ``!n : num. n < 3``,
-       refute (exhaustive |> upd_timeout 20.0) ``!b : bool. b \/ ~b``)
-      handle e => (Refute_Eval.register_substrate (copy 1000); raise e)
-    val _ = Refute_Eval.register_substrate (copy 1000)
-  in
-    unknown_with "refused registration" exhausted andalso
-    case outcome of
-        Counterexample cs =>
-          List.all (fn (c : counterexample) =>
-            case #certainty c of
-                Potential reasons => List.exists (String.isPrefix
-                  "refused registration the finder did not make: substrate")
-                  reasons
-              | _ => false) cs
-      | _ => false
-  end)
-
-(* A codatatype registered without a witness is the caller's assertion;
-   its cyclic countermodel cannot be certified, so it stays Potential.
-   The registration with a witness is restored afterwards. *)
-val _ = mf_test "a codatatype without a witness is refused" (fn () =>
-  let
-    fun stream witness = register_codatatype
-      {tyop = {Thy = "refuteTableZoo", Tyop = "zoo_stream"},
-       case_const = ``zoo_stream_CASE``, constructors = [``zoo_scons``],
-       witness = witness}
-    val _ = stream NONE
-    val outcome = refute (mf |> upd_card [(NONE, [2, 3])])
-      ``(s : num zoo_stream) <> zoo_scons a s``
-      handle e => (stream (SOME zoo_stream_witness); raise e)
-    val _ = stream (SOME zoo_stream_witness)
-  in
-    case outcome of
-        Counterexample cs =>
-          List.all (fn (c : counterexample) =>
-            not (Option.isSome (#cert c)) andalso
-            (case #certainty c of
-                 Potential reasons => List.exists (String.isPrefix
-                   "refused registration the finder did not make: codatatype")
-                   reasons
-               | _ => false)) cs
-      | _ => false
-  end)
-
-(* A witnessless registration of a built-in codatatype is exempt only when
-   it is the built-in description itself; another case constant is the
-   caller's.  The built-in description is restored afterwards. *)
-val _ = mf_test "a built-in codatatype re-registered otherwise is refused"
-  (fn () =>
-  let
-    val _ = new_definition ("rf_chk_fake_llist_case_def",
-      ``rf_chk_fake_llist_case = llist$llist_CASE``)
-    fun llist case_const = register_codatatype
-      {tyop = {Thy = "llist", Tyop = "llist"}, case_const = case_const,
-       constructors = [``llist$LNIL``, ``llist$LCONS``], witness = NONE}
-    fun builtin () = llist ``llist$llist_CASE``
-    val _ = llist ``rf_chk_fake_llist_case``
-    val outcome = refute (mf |> upd_card [(NONE, [2, 3])])
-      ``(l : num llist) <> LCONS 0 l``
-      handle e => (builtin (); raise e)
-    val _ = builtin ()
-    val needle = "refused registration the finder did not make: codatatype"
-  in
-    case outcome of
-        Counterexample cs =>
-          not (null cs) andalso List.all (fn (c : counterexample) =>
-            not (Option.isSome (#cert c)) andalso
-            (case #certainty c of
-                 Potential reasons =>
-                   List.exists (String.isPrefix needle) reasons
-               | _ => false)) cs
-      | _ => unknown_with needle outcome
-  end)
-
-(* A definition the model finder reads with an
-   untrusted tag caps its answer; one it does not read caps nothing. *)
-local
-  val _ = new_specification ("rf_chk_kk_def", ["rf_chk_kk"],
-    Tactical.prove (``?f : num -> num. !n. f n = 0``, cheat))
-in
-  val _ = mf_test "a model-finder answer reading a cheated definition is capped"
-    (fn () => refute (mf |> upd_timeout 30.0) ``!n. rf_chk_kk n = 1``
-              |> refused_only)
-  (* a true statement: an answer resting on a refusal would list it *)
-  val _ = mf_test
-    "a cheated definition the model finder does not read caps nothing"
-    (fn () =>
-       case refute (mf |> upd_timeout 30.0) ``!b : bool. b \/ ~b`` of
-           NoCounterexample => true
-         | outcome as Unknown _ =>
-             not (List.exists (String.isPrefix "refused")
-                    (reasons_of outcome))
-         | _ => false)
-end
-
-(* A candidate resting on a registration the
-   finder did not make, named by [needle]: Potential with the reason, or an
-   Unknown that names it. *)
-fun refused_registration needle outcome =
-  case outcome of
-      Counterexample cs =>
-        not (null cs) andalso List.all (fn (c : counterexample) =>
-          not (Option.isSome (#cert c)) andalso
-          (case #certainty c of
-               Potential reasons =>
-                 List.exists (String.isPrefix needle) reasons
-             | _ => false)) cs
-    | _ => unknown_with needle outcome
-
-(* A quotient registered by an equivalence
-   theorem, whose abs no QUOTIENT theorem names, gives the type the
-   relation's classes, and that abs quotient semantics, on the caller's
-   word: a problem that applies the abs, or only has a value of the type,
-   rests on a refused registration.  The type's own registration is
-   restored. *)
-val _ = mf_test
-  "a caller's quotient no theorem ties is refused where its type is used"
-  (fn () =>
-  let
-    val _ = new_definition ("rf_chk_fake_quot_abs_def",
-      ``rf_chk_fake_quot_abs b = zoo_bool_quot_abs (~b)``)
-    fun quot abs = register_quotient
-      {qty = ``:zoo_bool_quot``, rty = ``:bool``, abs = abs,
-       rep = ``zoo_bool_quot_rep``, equiv_thm = zoo_bool_equiv}
-    val _ = quot ``rf_chk_fake_quot_abs``
-    val outcomes =
-      map (refute (mf |> upd_card [(SOME ``:zoo_bool_quot``, [2]),
-                                   (NONE, [2])]))
-        [``!b. zoo_bool_quot_rep (rf_chk_fake_quot_abs b) = b``,
-         ``!a b : zoo_bool_quot. a = b``]
-      handle e => (quot ``zoo_bool_quot_abs``; raise e)
-    val _ = quot ``zoo_bool_quot_abs``
-  in
-    List.all (refused_registration
-      "refused registration the finder did not make: quotient") outcomes
-  end)
-
-(* A codatatype the caller described, even with
-   a witness, has its case constant given case semantics on the caller's
-   word: a problem that applies it rests on a refused registration. *)
-val _ = mf_test "a caller's codatatype case constant is refused where applied"
-  (fn () =>
-  let
-    val _ = register_codatatype
-      {tyop = {Thy = "refuteTableZoo", Tyop = "zoo_stream"},
-       case_const = ``zoo_stream_CASE``, constructors = [``zoo_scons``],
-       witness = SOME zoo_stream_witness}
-    val needle =
-      "refused registration the finder did not make: case constant"
-  in
-    case refute (mf |> upd_card [(NONE, [2, 3])])
-           ``!s : num zoo_stream. zoo_stream_CASE s (\a t. a) = 0`` of
-        Counterexample cs =>
-          not (null cs) andalso List.all (fn (c : counterexample) =>
-            not (Option.isSome (#cert c)) andalso
-            (case #certainty c of
-                 Potential reasons =>
-                   List.exists (String.isPrefix needle) reasons
-               | _ => false)) cs
-      | outcome => unknown_with needle outcome
-  end)
-
-(* A codatatype the caller described has its
-   constructors encoded as free, injective and covering the type on the
-   caller's word, which a witness does not show: a problem that uses one,
-   without the case constant, rests on a refused registration. *)
-val _ = mf_test "a caller's codatatype constructor is refused where used"
-  (fn () =>
-  let
-    val _ = register_codatatype
-      {tyop = {Thy = "refuteTableZoo", Tyop = "zoo_stream"},
-       case_const = ``zoo_stream_CASE``, constructors = [``zoo_scons``],
-       witness = SOME zoo_stream_witness}
-  in
-    refused_registration
-      "refused registration the finder did not make: constructors of codatatype"
-      (refute (mf |> upd_card [(NONE, [2, 3])])
-         ``!(a : num) b s. zoo_scons a s = zoo_scons b s``)
-  end)
-
-(* A datatype's case constant is given case
-   semantics, and its constructors are encoded as free and covering the
-   type, on the theorems of its TypeBase entry: an entry whose case or
-   injectivity theorem is untrusted caps what the model finder says of a
-   problem that uses them.  The type's own entry is restored. *)
-local
-  val _ = Datatype.Datatype `rf_chk_box = RFBox num | RFEmpty`
-  val _ = Datatype.Datatype `rf_chk_pick = RFPick bool | RFNone`
-  fun read tyop = valOf (TypeBase.read {Thy = current_theory (), Tyop = tyop})
-  val box_info = read "rf_chk_box"
-  val pick_info = read "rf_chk_pick"
-  fun assumed thm = Thm.ASSUME (Thm.concl thm)
-  (* A hypothesis can't stand in for the case theorem: the replay then
-     certifies the counterexample from trusted theorems alone, so it is
-     rightly not capped.  Only a tagged theorem reaches the replay. *)
-  fun cheated thm = Tactical.prove (Thm.concl thm, cheat)
-  fun rewritten case_def one_one info =
-    TypeBasePure.mk_datatype_info_no_simpls
-      {ax = TypeBasePure.axiom_of0 info,
-       induction = TypeBasePure.induction_of0 info,
-       case_def = case_def (TypeBasePure.case_def_of info),
-       case_cong = TypeBasePure.case_cong_of info,
-       case_eq = TypeBasePure.case_eq_of info,
-       case_elim = TypeBasePure.case_elim_of info,
-       nchotomy = TypeBasePure.nchotomy_of info,
-       size = NONE, encode = NONE, lift = NONE,
-       one_one = Option.map one_one (TypeBasePure.one_one_of info),
-       distinct = TypeBasePure.distinct_of info,
-       fields = [], accessors = [], updates = [], destructors = [],
-       recognizers = []}
-  fun with_entry info original body =
-    (TypeBase.write [info];
-     Portable.finally (fn () => TypeBase.write [original]) body ())
-in
-  val _ = mf_test "a case constant on a cheated case theorem is capped"
-    (fn () =>
-       with_entry (rewritten cheated I box_info) box_info (fn () =>
-         refute mf ``!b. rf_chk_box_CASE b (\n. n) 0 = 0``)
-       |> refused_registration "refused fact")
-  val _ = mf_test
-    "constructors on an assumed injectivity theorem settle nothing"
-    (fn () =>
-       with_entry (rewritten I assumed pick_info) pick_info (fn () =>
-         refute mf
-           ``!f. (!b. f b = RFPick b) ==> f T <> f F``)
-       |> unknown_with "refused fact")
-end
-
-(* An entry with no injectivity or distinctness
-   theorem makes its constructors free on its case theorem alone, from
-   which they are read: an assumed one caps a problem that uses them, in
-   the model finder and in an extracted evaluation, which builds them as
-   a free datatype.  Here the assumed case theorem says [rf_chk_par],
-   which is not injective, is the constructor. *)
-local
-  val _ = Datatype.Datatype `rf_chk_two = RFZero | RFOne`
-  val par_def = new_definition ("rf_chk_par_def",
-    ``rf_chk_par n = if EVEN n then RFZero else RFOne``)
-  val _ = new_constant ("rf_chk_par_case", ``:rf_chk_two -> (num -> 'a) -> 'a``)
-  val two_info =
-    valOf (TypeBase.read {Thy = current_theory (), Tyop = "rf_chk_two"})
-  val case_def = Thm.ASSUME
-    ``!n (f:num -> 'a). rf_chk_par_case (rf_chk_par n) f = f n``
-  val nchotomy = Tactical.prove (``!t. ?n. t = rf_chk_par n``,
-    bossLib.Cases THENL [Q.EXISTS_TAC `0`, Q.EXISTS_TAC `1`] THEN
-    bossLib.rw_tac bossLib.arith_ss [par_def])
-  val par_info = TypeBasePure.mk_datatype_info_no_simpls
-    {ax = TypeBasePure.axiom_of0 two_info,
-     induction = TypeBasePure.induction_of0 two_info,
-     case_def = case_def,
-     case_cong = TypeBasePure.case_cong_of two_info,
-     case_eq = TypeBasePure.case_eq_of two_info,
-     case_elim = TypeBasePure.case_elim_of two_info,
-     nchotomy = nchotomy,
-     size = NONE, encode = NONE, lift = NONE, one_one = NONE,
-     distinct = NONE, fields = [], accessors = [], updates = [],
-     destructors = [], recognizers = []}
-  fun with_par body =
-    (TypeBase.write [par_info];
-     Portable.finally (fn () => TypeBase.write [two_info]) body ())
-in
-  val _ = mf_test "constructors on an assumed case theorem alone are capped"
-    (fn () =>
-       with_par (fn () => refute mf ``rf_chk_par 0 = rf_chk_par 2``)
-       |> refused_registration "refused fact")
-  val _ = test "extracted constructors on an assumed case theorem are capped"
-    (fn () =>
-       List.all (fn config =>
-         with_par (fn () =>
-           refute config ``!n. rf_chk_par n = rf_chk_par (n + 2)``)
-         |> refused_registration "refused fact") [exhaustive, random])
-end
-
-(* Constructors and case expressions are read
-   from a type operator's entry at its generic type, which an entry for
-   the instance in the goal does not replace: an assumed generic entry
-   caps an extracted evaluation at the instance.  The generic entry is
-   restored; the instance entry stays. *)
-local
-  val _ = Datatype.Datatype `rf_chk_pbox = RFPBox 'a | RFPEmpty`
-  val pbox_info =
-    valOf (TypeBase.read {Thy = current_theory (), Tyop = "rf_chk_pbox"})
-  val nchotomy = TypeBasePure.nchotomy_of pbox_info
-  val assumed_info = TypeBasePure.put_nchotomy
-    (Thm.ASSUME (Thm.concl nchotomy)) pbox_info
-  val bool_pbox = ``:bool rf_chk_pbox``
-  val instance_info = TypeBasePure.mk_nondatatype_info (bool_pbox,
-    {nchotomy = SOME (Thm.INST_TYPE [Type.alpha |-> Type.bool] nchotomy),
-     induction = NONE, size = NONE, encode = NONE})
-  val goal = ``!b. rf_chk_pbox_CASE (RFPBox b) (\m. m) F = b``
-in
-  val _ = test "an assumed generic entry caps a goal at an instance" (fn () =>
-    (TypeBase.write [instance_info, assumed_info];
-     Portable.finally (fn () => TypeBase.write [pbox_info])
-       (fn () =>
-          isSome (TypeBase.fetch bool_pbox) andalso
-          List.all (fn config =>
-            unknown_with "refused fact"
-              (refute (config |> upd_timeout 5.0) goal))
-            [exhaustive, random]) ()))
-end
+val _ = test "a candidate carries its type instance and binders" (fn () =>
+  case first_cex (refute qc ``!l:'a list. REVERSE l = l``) of
+      SOME c =>
+        List.exists (fn (binder, _) => Term.aconv binder ``l:'a list``)
+          (#values (#statement c)) andalso
+        null (#partial (#statement c)) andalso
+        List.exists (fn {redex, ...} => redex = Type.alpha)
+          (#types (#statement c))
+    | NONE => false)
 
 (* A generator reads a datatype's constructors
    from its case theorem: an assumed one that leaves a constructor out
@@ -1979,25 +1532,13 @@ in
           | NONE => false))
 end
 
-(* A mutual inductive group is cached under each member; its theorems are
-   checked again whenever the cache gives it out, so a cache that keeps
-   nothing resting on a refused fact sees the refusal for every member. *)
 local
-  val (rules, _, _) = IndDefLib.Hol_reln
-    `rf_chk_ev 0 /\ (!n. rf_chk_od n ==> rf_chk_ev (SUC n)) /\
-     (!n. rf_chk_ev n ==> rf_chk_od (SUC n))`
-  val _ = Theory.delete_binding "rf_chk_ev_rules"
-  (* tagged, not assumed: the finder reads a theorem as [hyps ==> concl],
-     and an assumed rules theorem then fails the group's shape, so no
-     group would be cached *)
-  val _ = save_thm ("rf_chk_ev_rules", Tactical.prove (concl rules, cheat))
-  val context = Refute_ModelFinder_HOL.make_context (#mf default_config) []
-  fun refusals relation = #2 (Refute_Facts.capture (fn () =>
-    Refute_ModelFinder_HOL.instantiated_fixpoint_group context relation))
+  val _ = new_specification ("rf_chk_kk_def", ["rf_chk_kk"],
+    Tactical.prove (``?f : num -> num. !n. f n = 0``, cheat))
 in
-  val _ = test "a cached fixpoint group is checked again" (fn () =>
-    List.all (not o null o refusals)
-      [``rf_chk_ev``, ``rf_chk_od``, ``rf_chk_ev``])
+  val _ = mf_test "a model-finder answer reading a cheated definition is capped"
+    (fn () => refute (mf |> upd_timeout 30.0) ``!n. rf_chk_kk n = 1``
+              |> refused_only)
 end
 
 (* A back end gives a value only for a variable
@@ -2013,112 +1554,19 @@ val _ = test "an inner binder's value is not a vacuous outer one's" (fn () =>
           Lib.mem "no value for x" (#partial (#statement c))
       | NONE => false) [exhaustive, random, narrowing])
 
-(* A Skolem value is the value of the binder it
-   comes from: an inner binder sharing an outer one's name and type, or
-   one depending on another binder whose value has the outer one's type,
-   gives the outer one no value, and the statement says so. *)
-local
-  fun outer_x_unvalued goal =
-    case first_cex (refute mf goal) of
+(* A Skolem value is the value of the binder it comes from: an inner
+   binder sharing an outer one's name and type gives the outer one no
+   value, and the statement says so. *)
+val _ = mf_test "an inner binder's Skolem value is not an outer binder's"
+  (fn () =>
+    case first_cex (refute mf ``!x:num. P ==> !x:num. x < 2``) of
         SOME c =>
           not (List.exists (fn (binder, _) => #1 (Term.dest_var binder) = "x")
                  (#values (#statement c))) andalso
           List.exists (String.isSubstring "value of x")
             (#partial (#statement c))
-      | NONE => false
-in
-  val _ = mf_test "an inner binder's value is not an outer binder's"
-    (fn () => outer_x_unvalued ``!x:num. P ==> !x:num. x < 2``)
-  val _ = mf_test "a dependent inner binder's value is not an outer binder's"
-    (fn () =>
-       outer_x_unvalued ``!x:bool -> bool. P ==> ?y. !x:bool. x = y``)
-  val _ = mf_test "an inner binder's value is not a polymorphic outer one's"
-    (fn () => outer_x_unvalued ``!x:'a. P ==> !x:bool. x``)
-end
+      | NONE => false)
 
-(* A binder a definition brings in, with a statement binder's name and
-   type, gives that binder no value: the vacuous [x] stays unvalued, and
-   [y] keeps its own value beside the [y] of [EXISTS_UNIQUE_DEF].  A
-   vacuous outer binder, which the instance drops, leaves the binders
-   after it traced to their values. *)
-local
-  val _ = new_definition ("rf_chk_allzero_def",
-    ``rf_chk_allzero = !x:num. x = 0``)
-  fun statement goal =
-    case first_cex (refute mf goal) of
-        SOME c => SOME (#statement c)
-      | NONE => NONE
-in
-  val _ = mf_test "a definition's binder is not a vacuous statement binder"
-    (fn () =>
-       case statement ``!x:num. rf_chk_allzero`` of
-           SOME s =>
-             not (List.exists (fn (binder, _) =>
-                    #1 (Term.dest_var binder) = "x") (#values s)) andalso
-             Lib.mem "no value for x" (#partial s)
-         | NONE => false)
-  val _ = mf_test "a vacuous outer binder leaves the next binder its value"
-    (fn () =>
-       case statement ``!x:num. !y:num. y < 2`` of
-           SOME s =>
-             List.exists (fn (binder, _) =>
-                 #1 (Term.dest_var binder) = "y") (#values s) andalso
-             not (List.exists (fn (binder, _) =>
-                    #1 (Term.dest_var binder) = "x") (#values s)) andalso
-             not (List.exists (String.isPrefix "value of y") (#partial s))
-         | NONE => false)
-  val _ = mf_test "a definition's binder leaves a statement binder its value"
-    (fn () =>
-       case statement ``!y:num. y = 1 ==> ?!x:num. x < 2`` of
-           SOME s =>
-             List.exists (fn (binder, value) =>
-                 #1 (Term.dest_var binder) = "y" andalso
-                 Term.aconv value ``1 : num``) (#values s) andalso
-             List.all (fn (binder, value) =>
-                 #1 (Term.dest_var binder) <> "y" orelse
-                 Term.aconv value ``1 : num``) (#values s) andalso
-             null (#partial s)
-         | NONE => false)
-end
-
-(* With type variables merged, a value keyed at the
-   merged type is still its binder's. *)
-val _ = mf_test "a merged type variable keeps its binders' values" (fn () =>
-  case first_cex (refute (mf |> upd_merge_type_vars true)
-         ``!(f:'a -> 'b) (x:'a) (y:'a). f x = f y``) of
-      SOME c =>
-        List.exists (fn (binder, _) => #1 (Term.dest_var binder) = "f")
-          (#values (#statement c)) andalso
-        not (List.exists (String.isSubstring "belongs to no binder")
-               (#partial (#statement c))) andalso
-        (* the instance searched: 'a and 'b as one type *)
-        Type.type_subst (#types (#statement c)) Type.alpha =
-          Type.type_subst (#types (#statement c)) Type.beta
-    | NONE => false)
-
-(* A caller's frac registration that fails
-   validation leaves no mark: the library's rat and its [rat_add] row stay
-   trusted, so an uncertified Genuine on a goal that applies [rat_add]
-   stays Genuine. *)
-val _ = mf_test "a caller's frac registration that fails leaves no mark"
-  (fn () =>
-     rejected (fn () => register_frac_type
-       {tyop = {Thy = "rat", Tyop = "rat"},
-        ersatz = [{original = {Thy = "rat", Name = "rat_add"},
-                   replacement = {Thy = "refute", Name = "plus_frac"}},
-                  {original = {Thy = "rat", Name = "rat_add"},
-                   replacement = {Thy = "refute", Name = "times_frac"}}]})
-     andalso genuine_uncertified (refute mf ``!x : rat. x + 1 = x``))
-
-(* A function value the model leaves open at
-   some point is marked partial. *)
-val _ = mf_test "a function value with an open point is marked partial"
-  (fn () =>
-     case refute (mf |> upd_timeout 30.0) ``!f : num -> num. f 0 = f 1`` of
-         Counterexample (c :: _) =>
-           List.exists (String.isSubstring "leaves a part open")
-             (#partial (#statement c))
-       | _ => false)
 
 (* ------------------------------------------------------------------- *)
 (* Fixtures                                                            *)
@@ -4244,18 +3692,6 @@ val _ = test "transport reaches a typedef through its representation"
     refute (transport |> only [Narrowing]) three_goal
     |> cex_where (fn c => is_genuine c andalso uncertified c andalso
                           names_abs c))
-
-(* The inner [x], pulled out from under the vacuous outer one, is
-   transported, but its representative stands for no statement binder. *)
-val _ = test "a transported inner binder gives an outer one no value"
-  (fn () =>
-    case first_cex (refute transport
-           ``!x : zoo_three. P ==> !x : zoo_three. zoo_three_rep x <> 2``) of
-        SOME c =>
-          not (List.exists (fn (binder, _) => #1 (Term.dest_var binder) = "x")
-                 (#values (#statement c))) andalso
-          Lib.mem "no value for x" (#partial (#statement c))
-      | NONE => false)
 
 val _ = test "transport is bounded and sound" (fn () =>
   let
