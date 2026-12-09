@@ -287,6 +287,18 @@ Verdicts and trust
     atoms, and `lcm` is unknown where its value has none.  A problem
     naming either encodes `num` without binary integers, so these
     tables are what it reads.
+    refuteTheory's `norm_frac` and `Frac`, from which its fractions for
+    `rat` and `real` are built, are tables on the integer atoms too.
+    `norm_frac` is HOL's value, the sign moved to the numerator and both
+    divided by their gcd, `(0, 1)` at a zero argument, and is unknown
+    where the result has no atom.  `Frac`, the pairs in lowest terms
+    with a positive denominator, is the set of pairs the `norm_frac`
+    table returns: each is in lowest terms, and each such pair of atoms
+    is its own normal form, so the set is exact.  With one integer atom
+    there is no denominator `1`, and the set is empty.
+    This argues the two tables only: whether the ersatz rows built on
+    them give `rat` and `real` their HOL values, as at a zero
+    denominator, is a question for the ersatz rows (below).
   - Conditionals and let.  `if c then a else b` is the branch `c` picks;
     with `c` unknown it is definite only where both branches have one
     definite value.  A Boolean `if` read at one polarity reads its
@@ -320,6 +332,51 @@ Verdicts and trust
     discriminators are relations the datatype's axioms fix.  A tuple is
     the product of its components, unknown if one is, and `FST` and
     `SND` project it.
+  - Representations.  At each tuple of argument atoms a term's relation
+    holds at most one value.  It holds exactly one where all it reads is
+    total: a free variable or skolem, constrained to one atom at each
+    argument, a variable bound by a quantifier or a lambda, an
+    operation with an atom for each result.  A name bound by `let`
+    holds what its value holds, unknown where the value is.  An
+    unassigned constant is total when every type in the scope has an
+    exact carrier, and optional at any other scope.  Two exceptions:
+    `LIST_TO_SET`, `ALL_DISTINCT` and the orders are total at a type
+    whose own carrier is exact, and the `total_consts` option, when
+    set, overrides the scope rule: true makes every unassigned constant
+    total and keeps every model below Genuine, false applies the rule
+    as if no type were exact.  A term may hold none, unknown, where it
+    reads an optional constant, an assigned one, or an operation with
+    no atom for some result.  A value with no atom, such as a literal
+    outside its carrier, is not an unknown: it is known to lie outside
+    the carrier ("Equality").  A selector is empty at another
+    constructor's atoms, and is read only under its constructor's test
+    or on a type with one constructor.  An optional
+    relation is never converted to one that is not: that is an internal
+    error.  The other conversions but one recode each value and keep an
+    empty relation empty: a tuple component by component, a vector as
+    the product of its entries, a function by a comprehension over its
+    arguments, and an atom of a function or pair type to its components,
+    or to another encoding of the type's atoms, and back.  Such an atom
+    stands for the value at its place in the enumeration of its
+    components' atoms, the first component most significant, which is
+    the order the model is read back in.  Every such conversion pairs
+    the atoms of two encodings of one term, so of one type in one scope,
+    in that one order, and only where both have as many atoms.  A pair
+    type's carrier has the product of its components' carrier sizes, and
+    a function type's the power, also where a component's carrier holds
+    only part of its type, so both encodings enumerate the same carrier
+    values in the same order, and the conversion takes each value's atom
+    to that value's components.  The one exception: a set, a function
+    into formulas, becomes atoms by its membership test at each
+    argument.  Its relation is two-valued, so a missing member is false,
+    not unknown, and the result holds one value at every argument.  A
+    set applied to an argument tests whether the argument's relation
+    lies in the set, which an empty one always does, so at positive
+    polarity the application is guarded, unknown where the argument has
+    no value; at negative polarity the test stands, and holding there is
+    how an unknown reads at that polarity.  A formula read at one
+    polarity becomes an atom only in a Boolean `if` on an unknown
+    condition, read back at that polarity ("Booleans as values").
   - Set and relation operators.  `inv R` transposes `R`.  `$= x`, the
     set `{x}`, is `\y. x = y`, so its membership is the equality above.
     `FINITE s` is folded before translation to true over a type with
@@ -418,10 +475,8 @@ Verdicts and trust
     (1) is argued for the formulas they guard: `definite p` and
     `sound_definite p` are true only where `p` is definitely true,
     `is_unknown t` where `t` is unknown.  A goal naming one is refused.
-  The other cases of the term translation are not yet argued: the
-  rational ersatz (`Fracs`, `NormFrac`), the representations chosen for
-  terms and the conversions between them in the Kodkod translation,
-  shared subterms (`share_nut`), and the preprocessing the translation
+  The other cases of the term translation are not yet argued: shared
+  subterms (`share_nut`), and the preprocessing the translation
   reads (unfolding, specialization, boxing, the ersatz rows).
   (2) Some total extension gives every constant and type its real
   meaning: each atom denotes a distinct real value of its type, and

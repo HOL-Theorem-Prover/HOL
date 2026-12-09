@@ -7622,14 +7622,17 @@ val _ = mf_test "a Boolean read as a value is unknown where it is unknown"
          ``(f : bool -> num) (!n : num. 4 < n) = f T``]
     end)
 
-(* The signed word order at an exact carrier ([word4]) and at one below
-   its size ([word8]), across the sign boundary. *)
+(* The signed word order at an exact carrier ([word4] at its 16 values)
+   and at one below its size ([word8]), across the sign boundary. *)
 val _ = mf_test "the signed word order is signed at every carrier"
   (fn () =>
-    List.all (sound_and_solved_both (mf |> upd_timeout 20.0))
-      [``word_lt (15w : word4) 0w /\ word_le (8w : word4) 7w /\
-         ~word_lt (7w : word4) 8w``,
-       ``word_lt (255w : word8) 0w /\ ~word_lt (127w : word8) 128w``] andalso
+    sound_and_solved_both
+      (mf |> upd_card [(SOME ``:word4``, [16]), (NONE, [1])]
+          |> upd_timeout 20.0)
+      ``word_lt (15w : word4) 0w /\ word_le (8w : word4) 7w /\
+        ~word_lt (7w : word4) 8w`` andalso
+    sound_and_solved_both (mf |> upd_timeout 20.0)
+      ``word_lt (255w : word8) 0w /\ ~word_lt (127w : word8) 128w`` andalso
     List.all (genuine o refute mf)
       [``word_lt (x : word4) 7w ==> ~word_msb x``,
        ``~word_lt (255w : word8) 0w``])
@@ -7646,6 +7649,71 @@ val _ = mf_test "gcd and lcm read their HOL values"
       (mf |> upd_card [(SOME ``:num``, [4]), (NONE, [1])] |> upd_timeout 20.0)
       ``3 < lcm 2 3 /\ 3 < lcm 3 2 /\ lcm 3 3 = 3`` andalso
     List.all (genuine o refute mf_num3) [``gcd 2 2 = 1``, ``lcm 1 2 = 1``])
+
+(* [norm_frac] and [Frac] are HOL's values on the integer atoms, at a
+   carrier that holds the numbers named.  The [rat_cons] rows are
+   separate coverage: they do not reach the two tables. *)
+val _ = mf_test "the fraction tables read HOL's normal forms"
+  (fn () =>
+    let
+      val config =
+        mf |> upd_card [(SOME ``:int``, [9]), (NONE, [3])]
+           |> upd_timeout 20.0
+    in
+      List.all (sound_and_solved_both config)
+        [``refute$norm_frac 2 4 = (1, 2)``,
+         ``refute$norm_frac 1 (-2) = (-1, 2)``,
+         ``~refute$Frac (2, 4) /\ ~((-1, -2) IN refute$Frac)``,
+         ``refute$Frac (1, 2) /\ refute$Frac (-3, 4)``,
+         ``rat$rat_cons 1 2 = rat$rat_cons 2 4``,
+         ``rat$rat_cons 1 (-2) = rat$rat_cons (-1) 2``] andalso
+      List.all (genuine o refute config)
+        [``refute$norm_frac 2 4 = (2, 4)``,
+         ``rat$rat_add x rat$rat_0 = rat$rat_0``]
+    end)
+
+(* A value with no atom, an unknown or one outside the carrier, is never
+   read as a definite one: not through a set applied to it, at either
+   polarity, nor through an equality with a represented value. *)
+val _ = mf_test "a value with no atom is never a definite one"
+  (fn () =>
+    let val num3 = mf_num3 |> upd_binary_ints (SOME false) |> upd_timeout 20.0
+    in
+      sound_and_solved_both
+        (mf |> upd_card [(SOME ``:num``, [4]), (NONE, [1])]
+            |> upd_timeout 20.0)
+        ``(!n. ~(P : num -> bool) n) ==> ~P (lcm 2 3)`` andalso
+      List.all (sound_and_solved_both num3)
+        [``(P : bool -> bool) T /\ P F ==> P (?n : num. 4 < n)``,
+         ``(x : num) = 5 ==> x <> 2``,
+         ``(x : num option) = SOME 5 ==> x <> SOME 2``] andalso
+      genuine (refute num3 ``(x : num) = 2 ==> x <> 2``)
+    end)
+
+(* A Boolean [if] on an unknown condition is definite only where its
+   branches agree, at either polarity. *)
+val _ = mf_test "an if on an unknown condition commits to no branch"
+  (fn () =>
+    let val num3 = mf_num3 |> upd_binary_ints (SOME false) |> upd_timeout 20.0
+    in
+      List.all (sound_and_solved_both num3)
+        [``b ==> (if (?n : num. 4 < n) then b else F)``,
+         ``(if (?n : num. 4 < n) then b else T) ==> b``] andalso
+      genuine (refute num3 ``(if (?n : num. n < 2) then T else b) ==> b``)
+    end)
+
+(* A case reads a constructor's selectors only under its test. *)
+val _ = mf_test "a case reads its selectors under their constructor"
+  (fn () =>
+    let val config = mf |> upd_card [(NONE, [3])] |> upd_timeout 20.0
+    in
+      sound_and_solved_both config
+        ``!x : num + num.
+            ISR x ==> (case x of INL a => 0 | INR b => b + 1) <> 0`` andalso
+      genuine (refute config
+        ``!x : num + num.
+            ISL x ==> (case x of INL a => a | INR b => b + 1) <> 0``)
+    end)
 
 (* A specialization congruence held two copies strictly equal, so a copy
    with no assignment ([$@], or a constant whose clauses all drop) was
@@ -10873,9 +10941,7 @@ val _ = sound_group "rat soundness" frac_bounds (List.map (fn (n, g) =>
   ("inverse equality",
    ``(rat$rat_ainv x = rat$rat_ainv y) <=> x = (y : rat$rat)``),
   ("cancellation",
-   ``(rat$rat_add z x = rat$rat_add z y) <=> x = (y : rat$rat)``),
-  ("normalized literal",
-   ``rat$rat_cons (1 : int) (2 : int) = rat$rat_cons (2 : int) (4 : int)``)])
+   ``(rat$rat_add z x = rat$rat_add z y) <=> x = (y : rat$rat)``)])
 
 val _ = sound_group "real soundness" frac_bounds (List.map (fn (n, g) =>
   (n, g, ExpectUnknown)) [

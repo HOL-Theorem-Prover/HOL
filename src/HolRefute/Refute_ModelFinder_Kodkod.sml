@@ -2451,24 +2451,11 @@ fun kodkod_formula_from_nut offsets exact_common scope unsound
                     MFR.Opt bool_atom_rep)) first)
                 true_atom
             else
-              to_rep
-                (MFR.Func (representation, MFR.Formula Util.Neut))
-                first
+              raise MFNT.NUT ("Refute_ModelFinder_Kodkod.to_r", [candidate])
         | MFNT.Op1 (MFNT.First, _, representation, first) =>
             to_nth_pair_sel 0 representation first
         | MFNT.Op1 (MFNT.Second, _, representation, first) =>
             to_nth_pair_sel 1 representation first
-        | MFNT.Op1 (MFNT.Cast, _, representation, first) =>
-            ((case MFNT.rep_of first of
-                  MFR.Formula _ =>
-                    (case MFR.unopt_rep representation of
-                         MFR.Atom (2, offset) =>
-                           atom_from_formula kk offset (to_f first)
-                       | _ => raise Util.SAME ())
-                | _ => raise Util.SAME ())
-             handle Util.SAME () =>
-               rel_expr_from_rel_expr kk representation
-                 (MFNT.rep_of first) (to_r first))
         | MFNT.Op2 (MFNT.All, ty, representation as MFR.Opt _,
             first, second) =>
             to_r (MFNT.Op1 (MFNT.Not, ty, representation,
