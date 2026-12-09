@@ -11465,6 +11465,8 @@ local
   val definition = new_definition ("zz_cap_probe_def",
     ``zz_cap_probe (n : num) = n``)
   val requests = ref 0
+  (* The universe sizes of each request's problems, in order. *)
+  val sent = ref ([] : int list list)
   fun strip ({comment, settings, univ_card, tuple_assigns, bounds,
               int_bounds, expr_assigns, ...} : KK.problem) =
     {comment = comment, settings = settings, univ_card = univ_card,
@@ -11473,6 +11475,7 @@ local
   fun stripping ({debug, overlord, deadline, max_threads, max_file_size,
                   problems, ...} : KK.request) =
     (requests := !requests + 1;
+     sent := !sent @ [map #univ_card problems];
      KK.kodkodi_session
        {debug = debug, overlord = overlord, deadline = deadline,
         max_threads = max_threads, max_file_size = max_file_size,
@@ -11488,6 +11491,7 @@ local
               (Synchronized.guarded_access never (fn _ => NONE); REFL tm)
     in
       requests := 0;
+      sent := [];
       with_eval_conversion ``zz_cap_probe`` probe body
     end
   fun stripped plan config goal =
@@ -11561,6 +11565,22 @@ val _ = mf_test "a capped model spends a Potential slot"
       null (kodkod_cexs none_left) andalso
       length (kodkod_cexs one_slot) = 1 andalso all_capped one_slot andalso
       !requests > 2
+    end)
+
+(* With two Genuine slots, the second model is capped and spends the only
+   Potential slot.  The round still goes on with the problems of the batch
+   that have no result yet. *)
+val _ = mf_test
+  "a spent Potential slot does not end the round after a refutation"
+  (fn () =>
+    let
+      val _ = stripped first_refutes
+        (config |> upd_max_genuine 2 |> upd_max_potential 1)
+        ``zz_cap_probe 5 = 5``
+    in
+      case !sent of
+          _ :: second :: third :: _ => third = tl second
+        | _ => false
     end)
 end
 
@@ -12065,9 +12085,9 @@ val _ = mf_test "every shared nut expanded to the tree pass's"
 
 (* A model the encoding rates Genuine that replay refutes marks an unsound
    encoding, whatever the goal or the outcome; the only ones counted here
-   are the certify test's own and the four the cap tests stage. *)
+   are the certify test's own and the five the cap tests stage. *)
 val _ = test "no call met a Genuine-rated model that replay refutes"
-  (fn () => refuted_models () = 5)
+  (fn () => refuted_models () = 6)
 
 val _ =
   if null (!failed_tests) then ()

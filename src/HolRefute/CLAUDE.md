@@ -115,10 +115,11 @@ repository.
   where an assigned constant's recursion has no evidence that it is
   well-founded (its assignment does not fix it) or a constant is sent with
   no definition, specification or axiom, which are Potential unless replay
-  certifies them, and once replay refuted one of a backend's Genuine-rated
-  models in a call, that backend's uncertified models in the call.  Every
-  other model of a sound problem is charged to `max_genuine` (QuasiGenuine
-  spends neither).
+  certifies them, and, from the moment replay refuted one of a backend's
+  Genuine-rated models in a call, that backend's later uncertified models
+  in the call (one kept as Genuine before it keeps its `max_genuine` slot
+  and is Potential in the answer).  Every other model of a sound problem
+  is charged to `max_genuine` (QuasiGenuine spends neither).
 - Substrate selection: `Auto` falls through inapplicable substrates
   (NativeSML, then Compute); an explicitly selected substrate never falls
   through — inapplicability reports `Unknown`.

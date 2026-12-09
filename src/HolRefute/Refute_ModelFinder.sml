@@ -1394,8 +1394,14 @@ fun run_instance deadline started (config : Refute_Core.config)
                             (add_error
                                "Kodkodi returned an incomplete result";
                              (found, max_potential, max_genuine, donno + 1))
+                        (* Once replay refuted one of this call's models,
+                           the round goes on for a certified one: its
+                           capped models may have spent the Potential
+                           slots. *)
                         else if incremental andalso not first_time andalso
-                                max_potential <= 0 then state
+                                max_potential <= 0 andalso
+                                not (Refute_Core.Private.refuted_in_call
+                                       "kodkod") then state
                         else
                           let val remaining = remaining_problems state
                               (* The finished session holds its transcript
