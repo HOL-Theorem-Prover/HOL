@@ -31,11 +31,9 @@ val (result, output) =
     (result, String.concat (rev (!chunks)))
   end
 
-val _ = check "a call with no current theory gives Unknown with the reason"
-  (case result of
-       Refute.Unknown reasons =>
-         List.exists (String.isPrefix "no current theory") reasons
-     | _ => false)
-
-val _ = check "a call with no current theory prints the reason"
-  (String.isSubstring "Refute: no current theory" output)
+val _ = check "a call with no current theory reports and prints why"
+  ((case result of
+        Refute.Unknown reasons =>
+          List.exists (String.isPrefix "no current theory") reasons
+      | _ => false) andalso
+   String.isSubstring "Refute: no current theory" output)

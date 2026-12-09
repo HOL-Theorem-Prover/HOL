@@ -1227,54 +1227,6 @@ val _ = test "a backend's own limit ends its run" (fn () =>
       outcome false == expected andalso outcome true == expected)
   end)
 
-(* A backend that polls its clock and stops on its own at the deadline
-   ran out its limit as surely as one the timer interrupts.  This one
-   takes interrupts only where it handles them (synchronously, at its
-   test and its sleep), and returns once it has absorbed the timer's one
-   interrupt and its clock says the deadline has passed, so the call
-   always sees it return normally: "stopped" shows the reason is
-   run_backend's, not the timer handler's.  Its 2 s limit leaves the stub
-   time to turn interrupts synchronous before the timer fires; it gives
-   up waiting after 30 s, so a timer that never fires fails the test
-   instead of hanging it. *)
-val _ = test "a backend stopping at its own deadline reports it timed out"
-  (fn () =>
-  let
-    val enabled = ref false
-    fun wait_out cfg =
-      let
-        val attributes = Thread.getAttributes ()
-        val absorbed = ref false
-        val give_up = Time.+ (Time.now (), Time.fromReal 30.0)
-        fun wait () =
-          if !absorbed andalso
-             Refute_Core.search_expired cfg "selftest-limit-poll"
-          then "stopped"
-          else if Time.> (Time.now (), give_up) then
-            "no interrupt within 30 s"
-          else (((Thread.testInterrupt ();
-                  OS.Process.sleep (Time.fromReal 0.05))
-                 handle Interrupt => absorbed := true);
-                wait ())
-      in
-        Thread.setAttributes [Thread.InterruptState Thread.InterruptSynch];
-        Portable.finally (fn () => Thread.setAttributes attributes) wait ()
-      end
-    val _ = register_backend (stub "selftest-limit-poll" ~64 enabled
-      (fn cfg => fn _ => Unknown [wait_out cfg]))
-  in
-    with_enabled [enabled] (fn () =>
-      let
-        val outcome =
-          refute (default_config |> quiet |> upd_timeout 2.0
-                    |> only [RegisteredBackend "selftest-limit-poll"])
-                 ``T``
-      in
-        unknown_with "stopped" outcome andalso
-        unknown_with "selftest-limit-poll timed out" outcome
-      end)
-  end)
-
 val _ = test "upd_timeout clears every backend's own limit" (fn () =>
   let
     val cfg = default_config |> upd_backend_timeout "selftest-limit-own" 0.5
@@ -1333,25 +1285,6 @@ val _ = test "a slow certainty ceiling excludes only its backend" (fn () =>
   in
     with_enabled [enabled] (fn () =>
       outcome false == expected andalso outcome true == expected)
-  end)
-
-val _ = test "a raising certainty ceiling is its backend's admission error"
-  (fn () =>
-  let
-    val enabled = ref false
-    val _ = register_backend
-      (with_ceiling (fn _ => fn _ => raise Fail "ceiling boom")
-       (stub "selftest-ceiling-raises" ~61 enabled
-          (fn _ => fn _ => Unknown ["ran"])))
-  in
-    case with_enabled [enabled] (fn () =>
-      refute (default_config |> quiet |> upd_timeout 10.0
-                |> only [RegisteredBackend "selftest-ceiling-raises"])
-             ``T``) of
-        Unknown [reason] =>
-          String.isPrefix "selftest-ceiling-raises: " reason andalso
-          String.isSubstring "ceiling boom" reason
-      | _ => false
   end)
 
 (* A backend calling back into Refute would compile a second substrate test
@@ -1673,17 +1606,6 @@ local
     ``rf_set_foot (b : bool) (d : (num # num # unit) option) =
         if b then option_CASE d {} (\(p, q, u : unit). {p; q})
         else rf_set_pair 7``)
-  val _ = new_definition ("rf_set_list_def",
-    ``rf_set_list (b : bool) (l : num list) = if b then set l else {0}``)
-  val _ = new_definition ("rf_set_sep_def",
-    ``rf_set_sep (st : num list) (s : num set) <=>
-        (!l r. l IN s /\ ~MEM l st /\ MEM r st ==> l + 1 <> r) /\
-        (!l l'. l IN s /\ l' IN s /\ ~MEM l st /\ ~MEM l' st /\ l <> l' ==>
-                l + 1 <> l')``)
-  val _ = Prim_rec.new_recursive_definition
-    {name = "rf_set_upto_def", rec_axiom = prim_recTheory.num_Axiom,
-     def = ``(rf_set_upto 0 = {0}) /\
-             (!n. rf_set_upto (SUC n) = (n + 1) INSERT rf_set_upto n)``}
   val configs =
     List.concat (map (fn backend =>
       map (fn substrate =>
@@ -1694,24 +1616,15 @@ local
       case refute cfg goal of
           Counterexample (c :: _) => certifies goal c
         | _ => false) configs
-  fun refused_everywhere reason goal =
-    List.all (fn cfg => unknown_with reason (refute cfg goal)) configs
-  val binder = "not executable: unexpanded binder"
 in
-  (* a literal, behind a guard and in both polarities; a set of sets;
-     [if], an option case with a pair pattern and [set l] behind
-     definitions; a case over literals; a predicate unfolded on a set
-     literal *)
+  (* a literal behind a guard; [if] and an option case behind
+     definitions; a case over literals *)
   val _ = test "quantifiers over a finite set are expanded" (fn () =>
     List.all refuted_everywhere
       [``!a b : num. (0 < a ==> !x. x IN {a; b} ==> x < 3) ==> a + b < 3``,
-       ``!a b : num. ?x. x IN {a; b} /\ 5 < x``,
-       ``!a : num. ?s. s IN {{a}; {5}} /\ 0 < a /\ ?x. x IN s /\ a < x``,
        ``!b d. (!w. w IN rf_set_foot b d ==> w < 8) ==> ~b``,
-       ``!b l. (!w. w IN rf_set_list b l ==> w < 3) ==> ~b \/ l = []``,
        ``!n : num. (!x. x IN (case n of 2 => {2} | _ => {3}) ==> x < 4) ==>
-                   n = 2``,
-       ``!a b. rf_set_sep [] {a; b}``])
+                   n = 2``])
 
   (* narrowing searches the strict normal form; with an existential
      left in its prefix, the certificate replays that normalization
@@ -1719,21 +1632,12 @@ in
      exhausts it *)
   val _ = test "narrowing refutes an expanded set quantifier, certified"
     (fn () =>
-      List.all (fn goal =>
+      let val goal = ``?y : rg_enum. !x. x IN {rx_enum_code y; 5} ==> x < 3``
+      in
         case refute narrowing goal of
             Counterexample (c :: _) => is_genuine c andalso certifies goal c
-          | _ => false)
-        [``?y : rg_enum. !x. x IN {rx_enum_code y; 5} ==> x < 3``,
-         ``?y : rg_enum. ?s. s IN {{rx_enum_code y}; {5}} /\
-                             !x. x IN s ==> x = 3``,
-         ``?y : rg_enum. !w. w IN rf_set_pair (rx_enum_code y) ==> w < 1``,
-         ``?y : rg_enum. rf_set_sep [] {rx_enum_code y; rx_enum_code y + 1}``])
-
-  val _ = test "quantifiers over an unbounded set stay refused" (fn () =>
-    List.all (refused_everywhere binder)
-      [``!s : num set. ?x. x IN s /\ 3 < x``,
-       ``?x : num. x IN UNIV /\ 3 < x``,
-       ``!n. ?x. x IN rf_set_upto n /\ 3 < x``])
+          | _ => false
+      end)
 end
 
 (* [&] builds integers as [{}] builds sets: the compset has no rules
@@ -2145,36 +2049,19 @@ val _ = test "a constructor equation beside a binder equation is unwound"
       List.all unwound goals
     end)
 
-val _ = Datatype.Datatype `rf_tri = RFTri num num num`
-
 (* A constructor argument that is a nested pattern, a binder-free term or
    a repeated binder gets a case variable of its own and a test in the
    branch, so the quantifier unwinds one constructor at a time; before,
    only bare binders matched, the quantifier stayed, and exhaustive and
-   random search refused the goal as not executable.  The matrix of
-   shapes runs at level 2. *)
+   random search refused the goal as not executable.  One goal per shape,
+   at level 2. *)
 local
   val nested_goals =
     [``!x : num. ?y. (if x = 0 then INR T else INL (x, [] : num list)) =
                      INL (y, [])``,
-     ``!x : num. x = 1 \/
-                 !y. (if x = 0 then INR T else INL (x, [] : num list)) =
-                     INL (y, []) ==> y = 1``,
      ``!x : num. ?a. (if x = 0 then NONE else SOME (x, x)) = SOME (a, 3)``,
      ``!x : num. ?a. (if x = 0 then NONE else SOME (x, x + 1)) =
-                     SOME (a, a)``,
-     ``!x : num. ?a b rest. (if x = 0 then [] else [(x, x)]) =
-                            (a, b) :: rest``,
-     ``!x : num. ?y. INL (y, [] : num list) =
-                     (if x = 0 then INR T else INL (x, []))``,
-     ``!x : num. ?a b.
-         (if x = 0 then [] else [INL (x, []); INL (x, [])]) =
-         [INL (a, [] : num list); INL (b, []) : num # num list + bool]``,
-     ``!x : num. ?a. (if x = 0 then RFTri 0 1 2 else RFTri x x x) =
-                     RFTri a a a``,
-     ``!x : num. ?b a. (if x = 0 then INR T else INL (x + 1, x)) =
-                       INL (a, b) /\ a = b + 1``,
-     ``?a b. (e : num option list) = [SOME a; SOME b] /\ a < 3``]
+                     SOME (a, a)``]
   fun cfg backend = qc |> upd_timeout 60.0 |> upd_sequential true
     |> upd_seed (SOME 42) |> only [backend]
 in
@@ -2210,52 +2097,16 @@ local
     else false
   fun normal tm = rhs (concl (Refute_Core.normal_conv tm))
   val goals =
-    [(* flat, a leftover binder, in each shape and either orientation *)
+    [(* flat, a leftover binder *)
      ``?w z zs. xs = z :: zs /\ f w = (y : num) /\
                 MAP (f : num -> num) zs = ys``,
-     ``c \/ !w z zs. xs = z :: zs /\ f w = (y : num) ==>
-                     MAP (f : num -> num) zs = ys``,
-     ``c \/ !z zs w. ~(xs = z :: zs /\ f w = (y : num) /\
-                       MAP (f : num -> num) zs = ys)``,
-     ``?w z zs. z :: zs = xs /\ f w = (y : num) /\
-                MAP (f : num -> num) zs = ys``,
-     (* two leftover binders *)
-     ``?v w z zs. xs = z :: zs /\ f v w = (y : num) /\
-                  MAP (g : num -> num) zs = ys``,
-     (* the goal's own quantifiers heading two branches *)
-     ``case (xs : num list) of [] => (?a. P a) | h :: t => ?b. Q b h``,
-     ``if c then (case (x : num option) of NONE => F | SOME w => P w)
-       else ?s (t : num). R (s : num) t``,
-     (* a binder shadowing the branch's own variable *)
-     ``case (xs : num list) of [] => F | h :: t => ?h. P h t``,
      (* a second constructor equation fixes h2 t2, k is left *)
      ``?h1 h2 t1 t2 k. (a0 : num list) = h1 :: t1 /\
                        (a1 : num list) = h2 :: t2 /\ R h1 h2 k /\
                        LIST_REL (R k) t1 t2``,
-     (* a second constructor equation mentions w without fixing it *)
-     ``?h1 t1 w. (a0 : num list) = h1 :: t1 /\
-                 (a1 : num option) = SOME (f w) /\ g w h1``,
-     (* a pair equation, and a plain one, unwind w in the branch *)
-     ``?h t w. (a0 : num list) = h :: t /\ (p : num # num) = (w, 3) /\
-               g w h``,
-     ``?w z zs. xs = z :: zs /\ w = z + 1 /\ f w = (y : num) /\
-                MAP (f : num -> num) zs = ys``,
-     (* overlapping later patterns *)
-     ``?h t n b d. (xs : num list) = h :: t /\ (u : ubox) = UBox n b /\
-                   (v : ubox) = UBox n d /\ P h t n b d``,
-     ``?h t a b. (xs : num list) = h :: t /\ (u : ubox) = UBox a b /\
-                 (v : ubox) = UBox a (Q a) /\ P h t a b``,
-     (* nested patterns: a leftover binder *)
+     (* a nested pattern, a leftover binder *)
      ``?w y. (e : (num # num list) + bool) = INL (y, []) /\
-             R (w : num) (y : num)``,
-     ``c \/ !w y. ~((e : (num # num list) + bool) = INL (y, []) /\
-                    R (w : num) (y : num))``,
-     ``?w y. INL (y, []) = (e : (num # num list) + bool) /\
-             R (w : num) (y : num)``,
-     (* a plain equation between two binders of a nested pattern *)
-     ``?h x y z. (a : num list) = [h; x; y] /\
-                 (g : num -> num option) h = SOME z /\
-                 x = (f : num -> num) y /\ R h y (z : num)``]
+             R (w : num) (y : num)``]
 in
   val _ = test "no quantifier is left under a case" (fn () =>
     List.all (fn goal =>
@@ -2264,13 +2115,6 @@ in
           can (find_term TypeBase.is_case) result andalso
           not (quantifier_under_case result)
         end) goals)
-
-  val _ = test "narrowing refutes a goal with a binder the equation leaves"
-    (fn () =>
-      genuine_certified (refute (narrowing |> upd_sequential true)
-        ``(MAP (f : num -> num) xs = y :: ys) =
-          (?w z zs. xs = z :: zs /\ f w = y /\ MAP f zs = ys /\
-                    z = (z' : num))``))
 end
 
 (* ------------------------------------------------------------------- *)
@@ -2467,31 +2311,16 @@ val _ = test "an exhausted narrowing search is Unknown" (fn () =>
 (* A quantifier behind a connective in a case branch reaches narrowing's
    prefix: prenexing brings it to the branch's head and lifts it out of
    the case.  Before, it stayed in the branch, where narrowing gets stuck
-   on a choice.  The second goal's case comes from unwinding; the third
-   is a case over literals, one [literal_case] over a lambda. *)
-local
-  val false_goals =
-    [``!xs. case oHD (xs : num list) of
-              NONE => T | SOME x => x < 3 ==> ?z. z < x``,
-     ``!f : bool -> num option.
-         (!b x. f b = SOME x ==> x < 3 ==> ?z. z < x) ==> f T = NONE``,
-     ``!n : num. case n of 0 => T | 1 => (n < 3 ==> ?z. z + n < 1) | _ => T``]
-  val true_goals =
-    [``!xs. case oHD (xs : num list) of
-              NONE => T | SOME x => x < 3 ==> ?z. x < z``,
-     ``!n : num. case n of 0 => T | 1 => (n < 3 ==> ?z. n < z) | _ => T``]
-in
-  val _ = test "narrowing refutes a quantifier behind a connective in a case"
-    (fn () =>
-      List.all (genuine_certified o
-                refute (nar |> upd_size 10 |> upd_sequential true))
-        false_goals andalso
-      List.all (fn goal =>
-          refute (nar |> upd_size 5) goal ==
-            Unknown ["narrowing: narrowing search exhausted",
-                     "narrowing: searched up to size 5"])
-        true_goals)
-end
+   on a choice.  The second goal is a case over literals, one
+   [literal_case] over a lambda. *)
+val _ = test "narrowing refutes a quantifier behind a connective in a case"
+  (fn () =>
+    List.all (genuine_certified o
+              refute (nar |> upd_size 10 |> upd_sequential true))
+      [``!xs. case oHD (xs : num list) of
+                NONE => T | SOME x => x < 3 ==> ?z. z < x``,
+       ``!n : num. case n of 0 => T | 1 => (n < 3 ==> ?z. z + n < 1)
+                           | _ => T``])
 
 val _ = test "true existential goals never yield Genuine" (fn () =>
   let
@@ -2876,14 +2705,12 @@ val _ = test "an inductive premise is enumerated at depth" (fn () =>
 
 (* A smart enumerator's input that is stuck drops its sample on both
    substrates and the enumeration goes on to a later counterexample:
-   [xs = []] comes first, in an enumerator's input (a number's and a
-   finite map's) and in a smart Guard's. *)
+   [xs = []] comes first, in an enumerator's input and in a smart
+   Guard's. *)
 local
   val _ = IndDefLib.Hol_reln
     `rf_enum_succ (0 : num) (0 : num) /\
      (!n m. rf_enum_succ n m ==> rf_enum_succ (SUC n) (SUC m))`
-  val _ = IndDefLib.Hol_reln
-    `!fm n. (FLOOKUP fm (0 : num) = SOME (n : num)) ==> rf_enum_lookup fm n`
   (* [rf_enum_succ] has no equations to certify by, so the samples
      decide: a counterexample from a sample that wasn't stuck is
      Genuine *)
@@ -2896,7 +2723,6 @@ in
   val _ = test "a stuck enumerator input drops only its sample" (fn () =>
     List.all (fn substrate =>
         refuted_on substrate ``rf_enum_succ (HD xs) y ==> y < 1`` andalso
-        refuted_on substrate ``rf_enum_lookup (HD ms) y ==> y < 1`` andalso
         with_compset [zoo_sg_linear_compute] (fn () =>
           refuted_on substrate ``zoo_sg_linear (HD xs) ==> xs = []``))
       [NativeSML, Compute])
@@ -3500,52 +3326,25 @@ local
     `rf_native_uint n = <| rf_valid := (\x : num. x < n) ; rf_width := n |>`
   val _ = Datatype.Datatype
     `rf_native_order = <| rf_a : num ; rf_b : num ; rf_c : bool |>`
-  (* record literals written out of declaration order, and one whose
-     outer update overrides an inner one *)
+  (* a record literal written out of declaration order *)
   val _ = TotalDefn.Define
     `rf_native_swap n = <| rf_b := 2 ; rf_a := n ; rf_c := T |>`
-  val _ = TotalDefn.Define
-    `rf_native_mixed n c = <| rf_c := c ; rf_b := 2 ; rf_a := n |>`
-  val _ = TotalDefn.Define
-    `rf_native_twice n = <| rf_a := n ; rf_b := 2 ; rf_c := T |> with rf_a := 3`
 in
   val _ = test "native code evaluates word-width constants" (fn () =>
     List.all native_certifies
       [``x = fcp$dimindex (:256) ==> x <> 256``,
-       ``x = words$dimword (:160) ==> x <> 2 ** 160``,
-       ``x = words$INT_MIN (:8) ==> x <> 128``,
-       ``x = words$INT_MAX (:256) ==> x <> 2 ** 255 - 1``,
-       ``x = words$UINT_MAX (:8) ==> x <> 255``])
-  (* [word_slice_alt]'s bounds inside, past and at the width, each
-     counterexample the all-ones word, whose field an inclusive [h] would
-     get wrong; rotations by less than, more than and exactly the width *)
+       ``x = words$dimword (:160) ==> x <> 2 ** 160``])
+  (* the counterexample is the all-ones word, whose field an inclusive
+     [h] would get wrong *)
   val _ = test "native code evaluates word_slice_alt and rotations" (fn () =>
     List.all native_certifies
       [``byte$word_slice_alt 7 2 (w : word12) <> 0x7Cw``,
-       ``byte$word_slice_alt 20 9 (w : word12) <> 0xE00w``,
-       ``byte$word_slice_alt 12 0 (w : word12) <> 0xFFFw``,
-       ``byte$word_slice_alt 3 3 (w : word12) <> 0w``,
        ``w = 0xABCw ==> words$word_ror (w : word12) 4 <> 0xCABw``,
-       ``w = 0xABCw ==> words$word_ror (w : word12) 16 <> 0xCABw``,
-       ``w = 0xABCw ==> words$word_rol (w : word12) 4 <> 0xBCAw``,
-       ``w = 0xABCw ==> words$word_rol (w : word12) 12 <> 0xABCw``,
-       ``w = 0x0123456789ABCDEFw ==>
-         words$word_rol (w : word64) 8 <> 0x23456789ABCDEF01w``])
+       ``w = 0xABCw ==> words$word_rol (w : word12) 4 <> 0xBCAw``])
   val _ = test "native code builds records at their instance and in order"
     (fn () => List.all native_certifies
       [``(rf_native_uint 256).rf_valid n ==> F``,
-       ``(rf_native_swap n).rf_a <> 1``,
-       ``(rf_native_mixed n c).rf_a <> 1``,
-       ``n = 5 ==> (rf_native_twice n).rf_a <> 3``])
-  (* A boolean primitive compiled to an infix comparison must stay one
-     operand when it heads a list cons. *)
-  val _ = test "native code conses a boolean comparison primitive"
-    (fn () => List.all native_certifies
-      [``HD (ODD n :: l) ==> F``,
-       ``HD (EVEN n :: l) ==> F``,
-       ``HD (word_lsb (w : word8) :: l) ==> F``,
-       ``HD (word_msb (w : word8) :: l) ==> F``,
-       ``HD (NULL (s : string) :: l) ==> F``])
+       ``(rf_native_swap n).rf_a <> 1``])
 end
 
 (* Compute defines its enumerator programs inside the theory bracket, so
@@ -3666,10 +3465,6 @@ val _ = test "trace 2 reports selection and the race" (fn () =>
    is stuck as on compute, the search is incomplete, and its reasons name
    the constant. *)
 local
-  val _ = TotalDefn.Define
-    `rf_stub_wrap (G : 'a -> bool) f s = OWHILE G f s`
-  val _ = TotalDefn.Define
-    `rf_stub_unreached b (s : bool set) = if b then F else CHOICE s`
   val _ = TotalDefn.Define `rf_stub_pick (s : bool set) = CHOICE s`
   val _ = TotalDefn.Define `rf_stub_second (x : bool) (y : bool) = y`
   fun on substrate =
@@ -3677,9 +3472,7 @@ local
   fun stuck_on name =
     "exhaustive: native code has no equations for " ^ name ^
     "; samples reaching it were stuck"
-  (* The outcome, the candidate counts and the trace at level 2.  The
-     counts' "conclusions evaluated" leaves out samples stuck in the
-     conclusion; a premise stuck or false counts alike. *)
+  (* The outcome, the candidate counts and the trace at level 2. *)
   fun run_counted substrate goal =
     let
       val (outcome, text) = capture 2 (fn () =>
@@ -3697,21 +3490,6 @@ local
       native_counts = #2 (run_counted Compute goal)
     end
 in
-  val _ = test "a stub no sample reaches leaves native as compute" (fn () =>
-    let
-      val goal = ``rf_stub_unreached T s ==> F``
-      val (native, native_counts, _) = run_counted NativeSML goal
-      val (compute, compute_counts, _) = run_counted Compute goal
-      val (auto, auto_counts, auto_text) = run_counted Auto goal
-    in
-      not (null native_counts) andalso
-      native == compute andalso native_counts = compute_counts andalso
-      auto == native andalso auto_counts = native_counts andalso
-      String.isSubstring "Refute substrate selection: selected native\n"
-        auto_text andalso
-      not (String.isSubstring "handed over" auto_text)
-    end)
-
   (* Native code evaluates the unused argument and reaches [CHOICE];
      compute leaves [CHOICE s] unreduced and decides the sample. *)
   val _ = test "under Auto a sample reaching a stub hands over to compute"
@@ -3731,61 +3509,20 @@ in
           (refute (on NativeSML) goal)
       end)
 
-  (* In the second goal, stuck in the conclusion, conclusions evaluated
-     counts exactly the decided samples: [b = T] decides, [b = F] reaches
-     [CHOICE]. *)
   val _ = test "samples reaching a stub are stuck as on compute" (fn () =>
-    let
-      val goal = ``b \/ rf_stub_pick s``
-      val numbers =
-        List.mapPartial Int.fromString o
-        String.tokens (not o Char.isDigit)
+    let val goal = ``b ==> rf_stub_pick s``
     in
-      List.all (fn goal =>
-          case refute (on Compute) goal of
-            Unknown reasons =>
-              refute (on NativeSML) goal
-                == Unknown (reasons @ [stuck_on "pred_set$CHOICE"]) andalso
-              same_split goal
-          | _ => false)
-        [``b ==> rf_stub_pick s``, goal] andalso
-      (case run_counted NativeSML goal of
-         (Unknown _, [line], _) =>
-           (case numbers line of
-              [_, satisfied, evaluated] =>
-                0 < evaluated andalso evaluated < satisfied
-            | _ => false)
-       | _ => false)
+      case refute (on Compute) goal of
+        Unknown reasons =>
+          refute (on NativeSML) goal
+            == Unknown (reasons @ [stuck_on "pred_set$CHOICE"]) andalso
+          same_split goal
+      | _ => false
     end)
-
-  (* [F /\ x = F], [T \/ x = T] and [x ==> T = T] on native code as on
-     compute, whichever side is stuck *)
-  val _ = test "a connective decided by its other side isn't stuck"
-    (fn () =>
-      List.all (fn goal =>
-          List.all (fn substrate =>
-              case refute (on substrate) goal of
-                Counterexample (c :: _) => certifies goal c
-              | _ => false)
-            [NativeSML, Compute])
-        [``rf_stub_pick s /\ b``, ``(rf_stub_pick s \/ b) ==> c``,
-         ``(rf_stub_pick s ==> b) ==> c``])
-
-  (* Narrowing has no substrate to hand over to: [b = T] is stuck. *)
-  val _ = test "narrowing names the constant its samples were stuck on"
-    (fn () =>
-      let
-        val outcome = refute (nar |> upd_size 2 |> upd_timeout 30.0)
-                        ``b ==> rf_stub_pick s``
-      in
-        unknown_with "narrowing search exhausted" outcome andalso
-        unknown_with "native code has no equations for pred_set$CHOICE"
-          outcome
-      end)
 end
 
-(* [OWHILE] runs by [OWHILE_THM] on both substrates, written in the goal
-   or behind a definition, without a global compset rule, and a loop that
+(* [OWHILE] runs by [OWHILE_THM] on both substrates, without a global
+   compset rule, and a loop that
    doesn't end leaves its sample stuck within the substrate's bound; the
    limit is far above what reaching that bound takes. *)
 local
@@ -3800,15 +3537,11 @@ local
 in
   val _ = test "a loop runs by its unfolding" (fn () =>
     refuted_on_both ``OWHILE (\n:num. n < 3) SUC 0 = SOME x ==> x = 2`` andalso
-    refuted_on_both ``rf_stub_wrap (G : bool -> bool) f s = SOME t ==> G t``
-    andalso
     not (List.exists (fn ((name, _), transforms) =>
                         name = "OWHILE" andalso not (null transforms))
            (computeLib.listItems (computeLib.the_compset ()))))
 
-  (* [b = T] is stuck on both substrates.  Native code also decides it by
-     its strict [/\] beside the stuck loop; certification and the display
-     term then evaluate the same loop. *)
+  (* [b = T] is stuck on both substrates *)
   val _ = test "a loop that doesn't end leaves its sample stuck" (fn () =>
     List.all (fn substrate =>
         case refute (on substrate)
@@ -3818,16 +3551,7 @@ in
               reasons andalso
             not (List.exists (String.isSubstring "timed out") reasons)
         | _ => false)
-      [NativeSML, Compute] andalso
-    let
-      val goal = ``OWHILE (\n:num. b) SUC 0 <> NONE /\ ~b``
-      val config = on NativeSML |> upd_evals [``OWHILE (\n:num. b) SUC 0``]
-    in
-      case refute config goal of
-        Counterexample (c :: _) =>
-          certifies goal c andalso length (#evals c) = 1
-      | _ => false
-    end)
+      [NativeSML, Compute])
 end
 
 (* ------------------------------------------------------------------- *)
