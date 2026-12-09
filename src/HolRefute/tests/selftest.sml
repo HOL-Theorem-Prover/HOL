@@ -3558,6 +3558,13 @@ in
           same_split goal
       | _ => false
     end)
+
+  (* Narrowing has no substrate to hand over to: [b = T] is stuck. *)
+  val _ = test "narrowing names the constant its samples were stuck on"
+    (fn () =>
+      unknown_with "native code has no equations for pred_set$CHOICE"
+        (refute (nar |> upd_size 2 |> upd_timeout 30.0)
+           ``b ==> rf_stub_pick s``))
 end
 
 (* [OWHILE] runs by [OWHILE_THM] on both substrates, without a global
