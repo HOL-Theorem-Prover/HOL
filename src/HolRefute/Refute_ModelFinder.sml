@@ -1221,7 +1221,9 @@ fun run_instance deadline started (config : Refute_Core.config)
                        remaining unsound problems.  Upstream never promotes
                        a liberal model.  Once a genuine model has ended
                        the potential search, a liberal model that arrives
-                       later in the same session is not reconstructed. *)
+                       later in the same session is not reconstructed,
+                       unless replay refuted a model in the call and a
+                       genuine slot is open: replay may certify it. *)
                     fun deliver result =
                       let
                         val (promoted, kept) =
@@ -1313,7 +1315,10 @@ fun run_instance deadline started (config : Refute_Core.config)
                        cut-off).  Here the cap applies only in the
                        incremental case, where the second round still
                        harvests every model it returns ([finish] does not
-                       resubmit it); the 1/1 path ignores [first_time]. *)
+                       resubmit it), and not once replay refuted a model in
+                       the call, whose capped models spend potential slots
+                       while a genuine slot may be open; the 1/1 path
+                       ignores [first_time]. *)
                     reconstruct problem bounds deliver
                   end
               end

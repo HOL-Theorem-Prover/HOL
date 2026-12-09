@@ -231,9 +231,9 @@ signature Refute_Core = sig
      is interrupted. *)
   val settle_backend : string -> unit
   val await_backend : string -> unit
-  (* Replay of the named backend refuted a model of a sound problem: it
-     is counted, and that backend's models without a certificate in the
-     running call are Potential ([refutation_cap]). *)
+  (* Replay of the named backend refuted a Genuine-rated model of a sound
+     problem: it is counted, and that backend's models without a
+     certificate in the running call are Potential ([refutation_cap]). *)
   val note_refuted_model : string -> unit
   val refuted_in_call : string -> bool
   val refutation_cap : counterexample -> counterexample

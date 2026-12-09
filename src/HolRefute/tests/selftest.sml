@@ -11352,6 +11352,13 @@ fun spied log (req : KK.request) : KK.session =
      close = fn () => (note "close"; close ())}
   end
 
+(* [problem] with its formula True: any bounds-valid model satisfies it. *)
+fun with_true_formula ({comment, settings, univ_card, tuple_assigns, bounds,
+                        int_bounds, expr_assigns, ...} : KK.problem) =
+  {comment = comment, settings = settings, univ_card = univ_card,
+   tuple_assigns = tuple_assigns, bounds = bounds, int_bounds = int_bounds,
+   expr_assigns = expr_assigns, formula = KK.True}
+
 (* A real solver's session that keeps its first model event in [captured]. *)
 fun capturing captured (req : KK.request) : KK.session =
   let
@@ -11379,19 +11386,13 @@ val _ = mf_test "a timeout in replay tracing cannot revive a refuted model"
           (blocked := true;
            Synchronized.guarded_access never (fn _ => NONE))
         else ()
-      (* A bounds-valid model for a goal the kernel evaluates true. *)
-      fun allow_model ({comment, settings, univ_card, tuple_assigns, bounds,
-                        int_bounds, expr_assigns, ...} : KK.problem) =
-        {comment = comment, settings = settings, univ_card = univ_card,
-         tuple_assigns = tuple_assigns, bounds = bounds,
-         int_bounds = int_bounds, expr_assigns = expr_assigns,
-         formula = KK.True}
       fun backend ({debug, overlord, deadline, max_threads, max_file_size,
                     max_solutions, problems} : KK.request) =
         KK.kodkodi_session
           {debug = debug, overlord = overlord, deadline = deadline,
            max_threads = max_threads, max_file_size = max_file_size,
-           max_solutions = max_solutions, problems = map allow_model problems}
+           max_solutions = max_solutions,
+           problems = map with_true_formula problems}
       val (result, _) = capture_with see 2 (fn () =>
         KK.with_backend backend (fn () =>
           with_loose_clause (fn () =>
@@ -11469,11 +11470,6 @@ local
   val requests = ref 0
   (* The universe sizes of each request's problems, in order. *)
   val sent = ref ([] : int list list)
-  fun strip ({comment, settings, univ_card, tuple_assigns, bounds,
-              int_bounds, expr_assigns, ...} : KK.problem) =
-    {comment = comment, settings = settings, univ_card = univ_card,
-     tuple_assigns = tuple_assigns, bounds = bounds, int_bounds = int_bounds,
-     expr_assigns = expr_assigns, formula = KK.True}
   fun counting session (request : KK.request) =
     (requests := !requests + 1;
      sent := !sent @ [map #univ_card (#problems request)];
@@ -11486,7 +11482,8 @@ local
      max_solutions = 1, problems = rewrite problems}
   fun one_model rewrite = KK.kodkodi_session o one_model_request rewrite
   val stripping =
-    counting (one_model (fn problems => strip (hd problems) :: tl problems))
+    counting (one_model (fn problems =>
+      with_true_formula (hd problems) :: tl problems))
   val finished = KK.Ended {ending = KK.Finished, message = "", errors = []}
   fun answered events = KK.static_session (events @ [finished])
   fun recording event =
@@ -11573,18 +11570,19 @@ val _ = mf_test "a refuted model caps the backend's uncertified ones"
     end)
 
 (* The first model gets no certificate and spends one of two Genuine
-   slots; replay refutes the second.  The first is capped once the run
-   ends. *)
+   slots; replay refutes the second.  The first is reported, capped, though
+   no Potential slot is left. *)
 val _ = mf_test "a model kept before the refutation is capped"
   (fn () =>
     let
       val refuted = refuted_models ()
       val result =
         stripped (fn n => if n = 2 then Refutes else Stuck)
-          (config |> upd_max_genuine 2) ``zz_cap_probe 2 = 2``
+          (config |> upd_max_genuine 2 |> upd_max_potential 0)
+          ``zz_cap_probe 2 = 2``
     in
       refuted_models () = refuted + 1 andalso
-      not (null (kodkod_cexs result)) andalso all_capped result
+      length (kodkod_cexs result) = 1 andalso all_capped result
     end)
 
 (* After the refutation every model is uncertified and capped: each spends
@@ -11689,8 +11687,9 @@ val _ = mf_test "a liberal model after a refutation can fill a Genuine slot"
    model finder runs on a worker of its own.  The replay refutes its
    first model, of [zz_cap_probe 5], only once the next call replays its
    own, and leaves its later models uncertified, so the killed call ends.
-   The refutation caps nothing in the next call, whose model replay
-   leaves uncertified. *)
+   That replay waits for the count, which moves only once the refuting
+   backend is recorded.  The refutation caps nothing in the next call,
+   whose model replay leaves uncertified. *)
 val _ = mf_test "a refutation left by a killed call does not cap the next"
   (fn () =>
     let

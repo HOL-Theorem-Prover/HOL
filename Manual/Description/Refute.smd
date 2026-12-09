@@ -245,14 +245,14 @@ proving it false yields the `Certified:` theorem.  No oracle tag is
 ever added.
 
 A counterexample's `certainty` is independent of its certificate,
-except in a call where replay refuted a model of the model finder
-(`refuted_models`, below).  `Genuine` means the backend's conditions
-for a real counterexample hold; `QuasiGenuine` and `Potential` carry
-the reasons they do not.  For `kodkod`, as for Nitpick, certainty
-follows the encoding: exact gives `Genuine`, approximate
-`QuasiGenuine`, unsound `Potential`.  A client needing a theorem must
-check `cert`.  With `certify = false`
-nothing is replayed:
+except in a call where replay refuted a Genuine-rated model of a sound
+problem from the model finder (`refuted_models`, below).  `Genuine`
+means the backend's conditions for a real counterexample hold;
+`QuasiGenuine` and `Potential` carry the reasons they do not.  For
+`kodkod`, as for Nitpick, certainty follows the encoding: exact gives
+`Genuine`, approximate `QuasiGenuine`, unsound `Potential`.  A client
+needing a theorem must check `cert`.  With `certify = false` nothing
+is replayed:
 
 ```repl
 >>__ drop();

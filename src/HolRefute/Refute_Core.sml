@@ -3359,15 +3359,13 @@ structure Refute_Core :> Refute_Core = struct
   val refuted_key : string list Synchronized.var Universal.tag =
     Universal.tag ()
 
-  (* Deferred rather than masked, so a Ctrl-C during replay's rejection
-     is not dropped. *)
+  (* Recorded, as a settled backend is, before it is counted: once the
+     count has moved, the call's list holds the backend.  The count's lock
+     is taken with interrupts deferred rather than masked, so a Ctrl-C
+     during replay's rejection is not dropped there. *)
   fun note_refuted_model backend =
-    let val refuted = call_names refuted_key
-    in
-      ParList.uninterruptible_defer (fn _ => fn () =>
-        (Private.count_refuted_model ();
-         Synchronized.change refuted (Lib.insert backend))) ()
-    end
+    (Synchronized.change (call_names refuted_key) (Lib.insert backend);
+     ParList.uninterruptible_defer (fn _ => Private.count_refuted_model) ())
 
   fun refuted_in_call backend =
     Lib.mem backend (Synchronized.value (call_names refuted_key))
