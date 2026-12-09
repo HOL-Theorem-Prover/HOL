@@ -79,6 +79,17 @@ sig
                       ssfrag -> ssfrag
   val frag_rewrites : ssfrag -> thm list
   val frag_name : ssfrag -> string option
+  val dest_ssfrag : ssfrag ->
+    {name : string option,
+     convs : {thypart : string option, cd : convdata} list,
+     rewrs : (thname option * thm) list,
+     ac : (thm * thm) list,
+     filter : (controlled_thm -> controlled_thm list) option,
+     dprocs : Traverse.reducer list,
+     congs : thm list,
+     threaded_congs : thm list,
+     relsimps : relsimpdata list,
+     has_extensions : bool}
 
   val register_frag : ssfrag -> ssfrag
   val lookup_named_frag : string -> ssfrag option
@@ -243,6 +254,20 @@ sig
   val clear_rules : simpset -> simpset
 
   val add_weakener : weakener_data -> simpset -> simpset
+
+  type rule_exclusion =
+    {original : string, pattern : string option * string, strict : bool}
+  datatype history_entry =
+      FRAGMENT of {fragment : ssfrag, has_prepared_rules : bool}
+    | RULE_EXCLUSIONS of rule_exclusion list
+    | WEAKENER of weakener_data
+    | CONFIGURATION_CHANGE
+  (* Read-only history in installation order. Prepared or suspended
+     rules and configuration changes cannot be replayed from this view. *)
+  val dest_simpset : simpset ->
+    {history : history_entry list, limit : int option, excluded : string list}
+  val prepare_entry_name_match :
+    (string option * string) list -> string option -> string -> bool
 
   val add_relsimp  : relsimpdata -> simpset -> simpset
 

@@ -513,6 +513,22 @@ fun safe_solver_ss solver =
      loopers=[], unsafe_solvers=[], safe_solvers=[solver]}
 
 fun D (SSFRAG_CON s) = s;
+
+fun dest_ssfrag (SSFRAG_CON
+      {name,convs,rewrs,ac,filter,dprocs,congs,threaded_congs,relsimps,
+       views,loopers,unsafe_solvers,safe_solvers}) =
+  let
+    fun inspect_conv ({thypart,cd={name,key,trace,...},legacy,...}
+                      : tagged_convdata) =
+      {thypart=thypart, cd={name=name,key=key,trace=trace,conv=legacy}}
+  in
+    {name=name, convs=map inspect_conv convs, rewrs=map #item rewrs,
+     ac=map #item ac, filter=filter, dprocs=dprocs, congs=congs,
+     threaded_congs=threaded_congs, relsimps=relsimps,
+     has_extensions=not (null views andalso null loopers andalso
+                         null unsafe_solvers andalso null safe_solvers)}
+  end
+
 fun frag_rewrites ssf = map (#2 o #item) (#rewrs (D ssf))
 
 fun add_named_rwt nth ssfrag = ssf_upd_rewrs (cons (apfst SOME nth)) ssfrag
@@ -671,6 +687,28 @@ val empty_ss =
        (fn ADDFRAG (sf,_,_,_) => SOME sf | _ => NONE) (#history x)
 
 fun rewrite_source_handles (SS s) = #native_sources s
+
+datatype history_entry =
+    FRAGMENT of {fragment : ssfrag, has_prepared_rules : bool}
+  | RULE_EXCLUSIONS of rule_exclusion list
+  | WEAKENER of weakener_data
+  | CONFIGURATION_CHANGE
+
+fun dest_simpset (SS {history,limit,excluded,...}) =
+  let
+    fun entry (ADDFRAG (fragment,_,prepared,suspended)) =
+          FRAGMENT {fragment=fragment,
+                    has_prepared_rules=isSome prepared orelse
+                                       not (null suspended)}
+      | entry (DELETE_EVENT excls) = RULE_EXCLUSIONS excls
+      | entry (ADDWEAKENER data) = WEAKENER data
+      | entry (STRATEGY_EVENT _) = CONFIGURATION_CHANGE
+      | entry (SET_MK_REWRS _) = CONFIGURATION_CHANGE
+  in
+    {history=List.foldl (fn (item,acc) => entry item :: acc) [] history,
+     limit=limit,
+     excluded=Binaryset.listItems excluded}
+  end
 
 fun optprint NONE = "NONE"
   | optprint (SOME s) = "SOME "^s
