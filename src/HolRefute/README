@@ -272,9 +272,10 @@ Verdicts and trust
     a quantifier's guard reads, or built from one by a free
     constructor, `SUC`, `+` on `num` or `APPEND l`.  A quotient's
     abstraction function is not free, nor is a typedef's unless its
-    predicate holds everywhere: applied outside its carrier it is a value of the type that HOL leaves open, which may be
-    any atom, so it is unknown there, and an equation with it is not
-    taken apart into its selector.
+    predicate holds everywhere: applied outside its carrier it is a
+    value of the type that HOL leaves open, which may be any atom, so it
+    is unknown there, and an equation with it is not taken apart into
+    its selector.
   - Application and functions.  `f x` reads `f`'s relation at `x`'s atom
     and is unknown where either is.  At a value with no atom, a free
     variable that is a set is false, and so are the empty set, `set l`
