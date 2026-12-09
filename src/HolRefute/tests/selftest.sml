@@ -7666,9 +7666,13 @@ val _ = mf_test "gcd and lcm read their HOL values"
       ``3 < lcm 2 3 /\ 3 < lcm 3 2 /\ lcm 3 3 = 3`` andalso
     List.all (genuine o refute mf_num3) [``gcd 2 2 = 1``, ``lcm 1 2 = 1``])
 
-(* [norm_frac] and [Frac] are HOL's values on the integer atoms, at a
-   carrier that holds the numbers named.  The [rat_cons] rows are
-   separate coverage: they do not reach the two tables. *)
+(* [norm_frac] and [Frac], which [rat] is read through, are HOL's values
+   on the integer atoms, at a carrier that holds the numbers named.  The
+   goals reach them through [rat_cons] and the order.  A [norm_frac]
+   that skips the division makes the scaled goals Genuine, one that skips
+   the sign move the negated ones, and either takes the model of its
+   false goal; a [Frac] of every pair breaks the trichotomy, and one of
+   none leaves [rat] no value. *)
 val _ = mf_test "the fraction tables read HOL's normal forms"
   (fn () =>
     let
@@ -7677,15 +7681,19 @@ val _ = mf_test "the fraction tables read HOL's normal forms"
            |> upd_timeout 20.0
     in
       List.all (sound_and_solved_both config)
-        [``refute$norm_frac 2 4 = (1, 2)``,
-         ``refute$norm_frac 1 (-2) = (-1, 2)``,
-         ``~refute$Frac (2, 4) /\ ~((-1, -2) IN refute$Frac)``,
-         ``refute$Frac (1, 2) /\ refute$Frac (-3, 4)``,
-         ``rat$rat_cons 1 2 = rat$rat_cons 2 4``,
-         ``rat$rat_cons 1 (-2) = rat$rat_cons (-1) 2``] andalso
+        [``rat$rat_cons 1 2 = rat$rat_cons 2 4``,
+         ``!a b : int. b <> 0 ==>
+             rat$rat_cons (2 * a) (2 * b) = rat$rat_cons a b``,
+         ``rat$rat_cons 1 (-2) = rat$rat_cons (-1) 2``,
+         ``!a b : int. b <> 0 ==>
+             rat$rat_cons a (-b) = rat$rat_cons (-a) b``,
+         ``!x y : rat. rat$rat_les x y \/ x = y \/ rat$rat_les y x``]
+      andalso
       List.all (genuine o refute config)
-        [``refute$norm_frac 2 4 = (2, 4)``,
-         ``rat$rat_add x rat$rat_0 = rat$rat_0``]
+        [``!a b : int. 0 < b /\ a <> 1 ==>
+             rat$rat_cons a b <> rat$rat_cons 1 2``,
+         ``!a b : int. b < 0 ==> rat$rat_cons a b <> rat$rat_cons 1 2``,
+         ``!x : rat. x = rat$rat_0``]
     end)
 
 (* A value with no atom, an unknown or one outside the carrier, is never
