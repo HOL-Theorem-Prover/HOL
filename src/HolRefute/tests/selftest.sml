@@ -1617,11 +1617,12 @@ local
           Counterexample (c :: _) => certifies goal c
         | _ => false) configs
 in
-  (* a literal behind a guard; [if] and an option case behind
-     definitions; a case over literals *)
+  (* a literal behind a guard, universal and existential; [if] and an
+     option case behind definitions; a case over literals *)
   val _ = test "quantifiers over a finite set are expanded" (fn () =>
     List.all refuted_everywhere
       [``!a b : num. (0 < a ==> !x. x IN {a; b} ==> x < 3) ==> a + b < 3``,
+       ``!a b : num. (?x. x IN {a; b} /\ x = 3) ==> a = 3``,
        ``!b d. (!w. w IN rf_set_foot b d ==> w < 8) ==> ~b``,
        ``!n : num. (!x. x IN (case n of 2 => {2} | _ => {3}) ==> x < 4) ==>
                    n = 2``])
@@ -3465,6 +3466,8 @@ val _ = test "trace 2 reports selection and the race" (fn () =>
    is stuck as on compute, the search is incomplete, and its reasons name
    the constant. *)
 local
+  val _ = TotalDefn.Define
+    `rf_stub_unreached b (s : bool set) = if b then F else CHOICE s`
   val _ = TotalDefn.Define `rf_stub_pick (s : bool set) = CHOICE s`
   val _ = TotalDefn.Define `rf_stub_second (x : bool) (y : bool) = y`
   fun on substrate =
@@ -3490,6 +3493,19 @@ local
       native_counts = #2 (run_counted Compute goal)
     end
 in
+  val _ = test "a stub no sample reaches leaves Auto on native" (fn () =>
+    let
+      val goal = ``rf_stub_unreached T s ==> F``
+      val (native, native_counts, _) = run_counted NativeSML goal
+      val (auto, auto_counts, auto_text) = run_counted Auto goal
+    in
+      not (null native_counts) andalso
+      auto == native andalso auto_counts = native_counts andalso
+      String.isSubstring "Refute substrate selection: selected native\n"
+        auto_text andalso
+      not (String.isSubstring "handed over" auto_text)
+    end)
+
   (* Native code evaluates the unused argument and reaches [CHOICE];
      compute leaves [CHOICE s] unreduced and decides the sample. *)
   val _ = test "under Auto a sample reaching a stub hands over to compute"

@@ -1433,9 +1433,8 @@ structure Refute_Extract :> Refute_Extract = struct
                 if Option.isSome (shape_refusal constant theorem) then
                   refuse ()
                 else theorem
-            | Exn.Exn (error as NoEquations _) => raise error
-            | Exn.Exn Interrupt => raise Interrupt
-            | Exn.Exn _ => refuse ()
+            | Exn.Exn (Feedback.HOL_ERR _) => refuse ()
+            | Exn.Exn error => raise error
           end
       | NONE => without_userdef ()
     end
