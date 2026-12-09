@@ -398,7 +398,7 @@ structure Refute_ModelFinder_Names :> Refute_ModelFinder_Names = struct
      the finder does with them, not by their HOL meaning, so user input
      never names one.  The replay enumerations [rf1]..[rf10] and their
      constructors are plain enumerations no path keys on. *)
-  val tool_theories = [refute_theory, "refuteRat"]
+  val tool_theories = [refute_theory, "refuteRat", "refuteReal"]
 
   val enumerations = List.tabulate (10, fn i => "rf" ^ Int.toString (i + 1))
 

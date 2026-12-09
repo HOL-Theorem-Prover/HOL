@@ -57,6 +57,15 @@ signature Refute_ModelFinder_HOL = sig
 
   type frac_info = {tyop : type_operator, ersatz : ersatz list}
 
+  (* The stored theorem a built-in replacement row rests on, by its class
+     (README, "Replacement rows"). *)
+  datatype argument =
+      Equal of thm
+    | Spec of thm
+    | OpenValue of {admits : thm, row : thm}
+    | Guarded of thm list
+    | Structural of thm
+
   (* How often a definition was looked up in the
      tables, how often a registry was enumerated and how often the
      properties of a constant were searched for. *)
@@ -217,8 +226,6 @@ signature Refute_ModelFinder_HOL = sig
     {abs : term, absrep_thms : thm list, rep : term, ty : hol_type} -> unit
   val export_registrations : hol_type list -> unit
   val register_frac_type : frac_info -> unit
-  val rat_frac_registration : frac_info
-  val real_frac_registration : frac_info
   val is_fun_type : hol_type -> bool
   val is_pair_type : hol_type -> bool
   val is_higher_order_type : hol_type -> bool

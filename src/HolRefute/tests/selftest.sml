@@ -6427,7 +6427,7 @@ in
          ``?x y : real. x <> y``])
   (* An abstraction applied outside its carrier is some value of the
      type, HOL leaves which: unlike a free constructor's value outside the
-     scope, it may be any atom.  [abs_frac (0, 0)] is one too. *)
+     scope, it may be any atom. *)
   val _ = mf_test "an abstraction outside its carrier is no definite value"
     (fn () =>
       List.all (List.all sound_and_solved o sound_outcomes)
@@ -6436,9 +6436,7 @@ in
               zz_three_rep z = 2 ==>
               zz_three_abs 3 = x \/ zz_three_abs 3 = y \/
               zz_three_abs 3 = z``,
-         ``!z : zz_one. zz_one_abs F = z``,
-         ``!z : frac. frac$rep_frac z = (0, 1) ==>
-              frac$abs_frac (0, 0) = z``] andalso
+         ``!z : zz_one. zz_one_abs F = z``] andalso
       List.all (List.all genuine o outcomes)
         [``!x : zz_three. x <> zz_three_abs 1``])
   (* The folds size num and int as HOL has them, not as their binary
@@ -7694,6 +7692,32 @@ val _ = mf_test "the fraction tables read HOL's normal forms"
              rat$rat_cons a b <> rat$rat_cons 1 2``,
          ``!a b : int. b < 0 ==> rat$rat_cons a b <> rat$rat_cons 1 2``,
          ``!x : rat. x = rat$rat_0``]
+    end)
+
+(* Each replacement row at its edge.  [sum'] is ARB past FINITE, as
+   SUM_IMAGE is.  The rat rows reaching [abs_frac (0, 0)], outside
+   [frac]'s carrier, hold where it is [abs_frac (0, 1)]; the finder reads
+   it as neither that nor anything else, so the first goal, that
+   hypothesis, is no more refuted than the three that hold whatever it
+   is.  [inv] and [/] are total on [real]. *)
+val _ = mf_test "the replacement rows hold at their edges"
+  (fn () =>
+    let val config = mf |> upd_timeout 20.0
+    in
+      List.all (sound_and_solved_both config)
+        [``!f. SUM_IMAGE f univ(:num) = ARB``,
+         ``!z : frac. frac$rep_frac z = (0, 1) ==>
+              frac$abs_frac (0, 0) = z``,
+         ``rat$rat_minv 0 <> 0 \/ frac$frac_nmr (frac$abs_frac (0, 0)) = 0``,
+         ``!x. rat$rat_cons x 0 <> 0 \/
+              frac$frac_nmr (frac$abs_frac (0, 0)) = 0``,
+         ``rat$rat_div 1 0 <> 0 \/ frac$frac_nmr (frac$abs_frac (0, 0)) = 0``,
+         ``inv (0 : real) = 0``,
+         ``!x : real. x / 0 = 0``]
+      andalso
+      List.all (genuine o refute config)
+        [``SUM_IMAGE I {1; 2} = 4``, ``rat$rat_minv 0 = 1``,
+         ``!x : real. x / 1 = 0``]
     end)
 
 (* A value with no atom, an unknown or one outside the carrier, is never

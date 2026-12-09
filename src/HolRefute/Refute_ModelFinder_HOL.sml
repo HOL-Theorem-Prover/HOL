@@ -64,6 +64,13 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     {ty : hol_type, rty : hol_type, abs : term, rep : term,
      pred : term, univ : bool}
   type frac_info = {tyop : type_operator, ersatz : ersatz list}
+
+  datatype argument =
+      Equal of thm
+    | Spec of thm
+    | OpenValue of {admits : thm, row : thm}
+    | Guarded of thm list
+    | Structural of thm
   (* A type operator's classification.  The registry holds at most one per
      operator; [Fmap] and the built-in codatatypes are never stored. *)
   datatype type_class =
@@ -4472,51 +4479,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun register_frac_type registration =
     with_registration (fn () => register_frac_type_staged registration)
 
-  val rat_frac_registration : frac_info =
-    {tyop = {Thy = "rat", Tyop = "rat"},
-     ersatz =
-       map (fn (original, replacement) =>
-         {original = {Thy = "rat", Name = original},
-          replacement = {Thy = "refute", Name = replacement}})
-       [("rat_0", "zero_frac"),
-        ("rat_1", "one_frac"),
-        ("rat_ainv", "uminus_frac"),
-        ("rat_minv", "inverse_frac"),
-        ("rat_add", "plus_frac"),
-        ("rat_sub", "subtract_frac"),
-        ("rat_mul", "times_frac"),
-        ("rat_div", "divide_frac"),
-        ("rat_les", "less_frac"),
-        ("rat_leq", "less_eq_frac"),
-        ("rat_of_num", "of_num_frac"),
-        ("rat_cons", "frac")]}
-
-  (* real has no literal constructor like [rat_cons], so it has no
-     twelfth row.  [real_ge]/[real_gt] are excluded, symmetric with the
-     excluded [rat_geq]/[rat_gre] above.  [real_of_num] row: encoding
-     shortcut, not a correctness pin -- with it removed,
-     unfold_defs_in_term leaves realax$real_of_num opaque and the
-     equational-function axiom route constrains it by its own defining
-     equations instead.  Measured: no goal in mf_real_soundness_corpus
-     distinguishes the two encodings. *)
-  val real_frac_registration : frac_info =
-    {tyop = {Thy = "realax", Tyop = "real"},
-     ersatz =
-       map (fn (original, replacement) =>
-         {original = {Thy = "realax", Name = original},
-          replacement = {Thy = "refute", Name = replacement}})
-       [("real_0", "zero_frac"),
-        ("real_1", "one_frac"),
-        ("real_neg", "uminus_frac"),
-        ("inv", "inverse_frac"),
-        ("real_add", "plus_frac"),
-        ("real_sub", "subtract_frac"),
-        ("real_mul", "times_frac"),
-        ("/", "divide_frac"),
-        ("real_lt", "less_frac"),
-        ("real_lte", "less_eq_frac"),
-        ("real_of_num", "of_num_frac")]}
-
   fun harvest_index_entry operator =
     let
       val _ =
@@ -6128,58 +6090,54 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun is_numeral term = Option.isSome (numeral_value term)
 
   val builtin_ersatz =
-    [{original = {Thy = "pred_set", Name = "CARD"},
-      replacement = {Thy = "refute", Name = "card'"}},
-     {original = {Thy = "relation", Name = "WF"},
-      replacement = {Thy = "refute", Name = "wf'"}},
-     (* pred_set$SUM_SET (= SUM_IMAGE I) gets no row of its own: it is an
-        ordinary defined constant, so the encoder constrains it by its
-        harvested equation, whose body reaches this row instead. *)
-     {original = {Thy = "pred_set", Name = "SUM_IMAGE"},
-      replacement = {Thy = "refute", Name = "sum'"}},
-     (* wf_wfrec is a public constant of this theory, so a user goal may
-        name it directly, not just occur inside wf_wfrec'_def's own body
-        (refuteScript.sml).  Either way this row rewrites the occurrence
-        to wf_wfrec', whose guarded equation constrains it no more
-        strongly than HOL constrains WFREC. *)
-     {original = {Thy = "refute", Name = "wf_wfrec"},
-      replacement = {Thy = "refute", Name = "wf_wfrec'"}},
-     (* A goal that syntactically mentions relation$WFREC now routes to
-        wfrec' instead of unfolding the_fun/[$@].  A function stays on
-        its own clean equations, untouched by this row (see
-        mf_wf_ersatz_does_not_weaken_definitions), only while DefnBase
-        carries a live userdef presentation for it; a [notuserdef]
-        definition, or one built by hand outside TotalDefn, registers
-        none, and raw_standard_props (above) then falls through to its
-        raw WFREC-containing equation, which this row does reach. *)
-     {original = {Thy = "relation", Name = "WFREC"},
-      replacement = {Thy = "refute", Name = "wfrec'"}},
-     (* FUPDATE/FEMPTY/FAPPLY/FDOM are [nocompute] and built directly
-        from fmap_ABS/fmap_REP, which have no unfolding equation (see
-        refuteScript.sml's Part 6 comment); these rows redirect them to
-        the ersatz bodies built on FLOOKUP, registered as fmap's
-        synthetic rep (synthetic_fmap_typedef above) rather than reached
-        by a row of its own.  FCARD, FRANGE and SUBMAP reach these four,
-        or the CARD row, by ordinary unfolding (checked, not just
-        asserted -- see refuteScript.sml's Part 6 comment); further
-        finite_map constants are expected to do the same but have not
-        all been checked. *)
-     {original = {Thy = "finite_map", Name = "FUPDATE"},
-      replacement = {Thy = "refute", Name = "fupdate'"}},
-     {original = {Thy = "finite_map", Name = "FEMPTY"},
-      replacement = {Thy = "refute", Name = "fempty'"}},
-     {original = {Thy = "finite_map", Name = "FAPPLY"},
-      replacement = {Thy = "refute", Name = "fapply'"}},
-     {original = {Thy = "finite_map", Name = "FDOM"},
-      replacement = {Thy = "refute", Name = "fdom'"}},
-     (* Specifications the sound problem cannot send; the ersatz bodies
-        agree with them at every nonzero divisor (refuteScript.sml). *)
-     {original = {Thy = "integer", Name = "int_mod"},
-      replacement = {Thy = "refute", Name = "int_mod'"}},
-     {original = {Thy = "integer", Name = "int_quot"},
-      replacement = {Thy = "refute", Name = "int_quot'"}},
-     {original = {Thy = "integer", Name = "int_rem"},
-      replacement = {Thy = "refute", Name = "int_rem'"}}]
+    map (fn (thy, original, replacement, _ : argument) =>
+      {original = {Thy = thy, Name = original},
+       replacement = {Thy = "refute", Name = replacement}})
+     [("pred_set", "CARD", "card'", Spec refuteTheory.CARD_card'),
+      ("relation", "WF", "wf'", Guarded [refuteTheory.wf'_guard]),
+      (* pred_set$SUM_SET (= SUM_IMAGE I) gets no row of its own: it is an
+         ordinary defined constant, so the encoder constrains it by its
+         harvested equation, whose body reaches this row instead. *)
+      ("pred_set", "SUM_IMAGE", "sum'", Equal refuteTheory.SUM_IMAGE_sum'),
+      (* wf_wfrec is a public constant of this theory, so a user goal may
+         name it directly, not just occur inside wf_wfrec'_def's own body
+         (refuteScript.sml).  Either way this row rewrites the occurrence
+         to wf_wfrec', whose guarded equation constrains it no more
+         strongly than HOL constrains WFREC. *)
+      ("refute", "wf_wfrec", "wf_wfrec'",
+       Structural refuteTheory.wf_wfrec'_def),
+      (* A goal that syntactically mentions relation$WFREC now routes to
+         wfrec' instead of unfolding the_fun/[$@].  A function stays on
+         its own clean equations, untouched by this row (see
+         mf_wf_ersatz_does_not_weaken_definitions), only while DefnBase
+         carries a live userdef presentation for it; a [notuserdef]
+         definition, or one built by hand outside TotalDefn, registers
+         none, and raw_standard_props (above) then falls through to its
+         raw WFREC-containing equation, which this row does reach. *)
+      ("relation", "WFREC", "wfrec'",
+       Guarded [refuteTheory.wfrec'_def, relationTheory.WFREC_THM]),
+      (* FUPDATE/FEMPTY/FAPPLY/FDOM are [nocompute] and built directly
+         from fmap_ABS/fmap_REP, which have no unfolding equation (see
+         refuteScript.sml's Part 6 comment); these rows redirect them to
+         the ersatz bodies built on FLOOKUP, registered as fmap's
+         synthetic rep (synthetic_fmap_typedef above) rather than reached
+         by a row of its own.  FCARD, FRANGE and SUBMAP reach these four,
+         or the CARD row, by ordinary unfolding (checked, not just
+         asserted -- see refuteScript.sml's Part 6 comment); further
+         finite_map constants are expected to do the same but have not
+         all been checked. *)
+      ("finite_map", "FUPDATE", "fupdate'",
+       Equal refuteTheory.FUPDATE_fupdate'),
+      ("finite_map", "FEMPTY", "fempty'", Equal refuteTheory.FEMPTY_fempty'),
+      ("finite_map", "FAPPLY", "fapply'",
+       Guarded [refuteTheory.fapply'_guard]),
+      ("finite_map", "FDOM", "fdom'", Equal refuteTheory.FDOM_fdom'),
+      (* Specifications the sound problem cannot send: each replacement
+         meets its specification and is unknown at a zero divisor. *)
+      ("integer", "int_mod", "int_mod'", Spec refuteTheory.int_mod'_spec),
+      ("integer", "int_quot", "int_quot'",
+       Spec refuteTheory.int_quot'_spec),
+      ("integer", "int_rem", "int_rem'", Spec refuteTheory.int_rem'_spec)]
 
   fun register_ersatz replacement =
     with_registration (fn () =>
@@ -8056,19 +8014,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                | [] => do_term depth (eta_expand constant 1))
           else
             (* An ersatz entry names a surrogate the model finder can
-               encode, substituted for a constant it cannot.  Some rows
-               are faithful: each rat operation/Frac counterpart denotes
-               the same function outright.  CARD/card' and SUM_IMAGE/sum'
-               are liberal instead, disagreeing with their originals past
-               FINITE -- see card'_def's comment
-               (refuteScript.sml) for why that never turns a true goal
-               into a reported Genuine countermodel.  WF/wf' is liberal
-               on a different axis: wf'_def's [unknown] disjunct is a
-               real weakening marker on an infinite domain, lowered to
-               [Cst Unknown] and read by unknown_formula
-               (Refute_ModelFinder_Kodkod.sml); it is accounted for by
-               the same sound/unsound problem pair each scope generates
-               (run_batch, Refute_ModelFinder.sml). *)
+               encode, substituted for a constant it cannot.  Each row's
+               stored argument says why the surrogate's definite values
+               are the original's (builtin_ersatz, README "Replacement
+               rows"). *)
             case replacement constant of
                 SOME replacement =>
                   if depth >= unfold_max_depth then

@@ -355,8 +355,10 @@ Verdicts and trust
     outside its carrier, is not an unknown: it is known to lie outside
     the carrier ("Equality").  A selector is empty at another
     constructor's atoms, and is read only under its constructor's test
-    or on a type with one constructor.  An optional
-    relation is never converted to one that is not: that is an internal
+    or on a type with one constructor.  A constructor applied to values
+    is read through the inverse of its selectors, with no test: only
+    its own atoms have a value there.  An optional relation is never
+    converted to one that is not: that is an internal
     error.  The other conversions but one recode each value and keep an
     empty relation empty: a tuple component by component, a vector as
     the product of its entries, a function by a comprehension over its
@@ -376,10 +378,13 @@ Verdicts and trust
     argument.  Its relation is two-valued, so a missing member is false,
     not unknown, and the result holds one value at every argument.  A
     set applied to an argument tests whether the argument's relation
-    lies in the set, which an empty one always does, so at positive
-    polarity the application is guarded, unknown where the argument has
-    no value; at negative polarity the test stands, and holding there is
-    how an unknown reads at that polarity.  A formula read at one
+    lies in the set, which an empty one always does.  A function
+    argument with no value at some input converts to an empty one too:
+    an atom stands for a function only by its value at every input.  So
+    at positive polarity the application is guarded, unknown where the
+    argument has no value or is such a function; at negative polarity
+    the test stands, and holding there is how an unknown reads at that
+    polarity.  A formula read at one
     polarity becomes an atom only in a Boolean `if` on an unknown
     condition, read back at that polarity ("Booleans as values").
   - Set and relation operators.  `inv R` transposes `R`.  `$= x`, the
@@ -482,7 +487,7 @@ Verdicts and trust
     `is_unknown t` where `t` is unknown.  A goal naming one is refused.
   The other cases of the term translation are not yet argued: shared
   subterms (`share_nut`), and the preprocessing the translation
-  reads (unfolding, specialization, boxing, the ersatz rows).
+  reads (unfolding, specialization, boxing).
   (2) Some total extension gives every constant and type its real
   meaning: each atom denotes a distinct real value of its type, and
   each sent constant's definite values are its real ones, or for a
@@ -540,6 +545,39 @@ Verdicts and trust
     registered (co)induction theorem when the problem is built, and one
     not proved leaves the model Potential (`cases of p not proved ...`).
     So the real predicates satisfy what is sent.
+  A replacement row puts a constant the problem can send for one it
+  cannot before translation (`card'` for `CARD`; `plus_frac`, on the
+  fractions `rat` and `real` are built from, for `rat_add`).  The
+  extension reads the original by its real meaning when the tool
+  theories store one of:
+  - An equation of the two; for a row that changes type, through the
+    value an atom denotes: `rat_add (of_frac q) (of_frac r) =
+    of_frac (plus_frac q r)`, and for `real` through
+    `real_of_int (num q) / real_of_int (denom q)`.  So `SUM_IMAGE`
+    (`ARB` past `FINITE`, as `sum'` is), `FUPDATE`, `FEMPTY`, `FDOM`,
+    every `real` row and all `rat` rows but three.
+  - The original's specification with the replacement put in: its
+    real value is one the specification allows.  So `CARD`, `int_mod`,
+    `int_quot` and `int_rem`.
+  - An equation under a hypothesis H fixing a value HOL leaves open,
+    when a stored theorem shows that the specification leaving it open
+    admits H, every row reaching that value is stored under H, and the
+    finder never reads the value as definite.  `rat_minv`, `rat_div`
+    and `rat_cons` reach `abs_frac (0, 0)`, outside `frac`'s carrier,
+    and no other value outside it: `frac_minv` leaves the carrier only
+    at numerator 0 and `rat_cons` only at denominator 0, each with
+    `(0, 0)`, `frac_div` only through `frac_minv`, and every other
+    operation keeps a positive denominator.  Their H is
+    `abs_frac (0, 0) = abs_frac (0, 1)`, which `frac`'s specification
+    admits, and an abstraction outside its carrier is unknown
+    (Equality, above).  So the extension takes an `abs_frac` with H.
+  - A guard: the replacement is `unknown` wherever the two may differ.
+    So `WF`, `FAPPLY`, and `WFREC`: off `WF R` `wfrec'` is unknown,
+    and under it is `wf_wfrec'`, whose equation is `WFREC_THM`'s, with
+    `WFREC R Fn` its only solution.
+  - The tool's own constant: `wf_wfrec` becomes `wf_wfrec'`.
+  A row added with `register_ersatz` or `register_frac_type` stores
+  none of these, and is not argued here.
   The other sent HOL facts are theorems too and hold in the real
   interpretation.  The problem also carries constraints that are not
   HOL statements: symmetry breaks that order a datatype's atoms, and
@@ -787,13 +825,14 @@ binding one is refused.
 A predicate's quantifiers follow the rule of any nondefinition and its
 equalities stay ordinary ones.  Read as a definition, a typedef such as
 `\x. x = 0 \/ !n. n < 2` gave true goals Genuine models.
-The constants and types of the finder's own theories, `refute` and
-`refuteRat`, are read by what the finder does with them, not by their
-HOL meaning: the scope-relative markers (`is_unknown`, `definite`,
-`sound_definite`), the ersatz and boxing constants and types, `bitword`
-(binary integers read `unsigned_bit bitword` as `num`), the
-bisimulation iterator, `Quot`, `safe_The`, `abs_fmap'` and the rest.  A
-goal, needed value or evaluated term that names one, at any depth or in
+The constants and types of the finder's own theories, `refute`,
+`refuteRat` and `refuteReal`, are read by what the finder does with
+them, not by their HOL meaning: the scope-relative markers
+(`is_unknown`, `definite`, `sound_definite`), the ersatz and boxing
+constants and types, `bitword` (binary integers read `unsigned_bit
+bitword` as `num`), the bisimulation iterator, `Quot`, `safe_The`,
+`abs_fmap'` and the rest.  A goal, needed value or evaluated term that
+names one, at any depth or in
 the type of any variable or constant, is refused, and so is one that
 binds a reserved variable or names a reserved type variable
 (`refute$...`; free ones are renamed).  A problem that uses a fact

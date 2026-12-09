@@ -1,6 +1,6 @@
 (* Optional real Quickcheck, model display and arithmetic replay support. *)
 structure Refute_Real :> Refute_Real = struct
-  local open Refute in end
+  local open Refute refuteRealTheory in end
   structure MFH = Refute_ModelFinder_HOL
   structure MFN = Refute_ModelFinder_Names
   structure Util = Refute_ModelFinder_Util
@@ -119,9 +119,31 @@ structure Refute_Real :> Refute_Real = struct
     if qualifying_frac_binding binding then SOME (frac_atom_to_real value)
     else NONE
 
+  (* real has no literal constructor like [rat_cons], so it has no
+     twelfth row.  [real_ge]/[real_gt] are excluded, as [rat_geq]/
+     [rat_gre] are.  Each row is an equation through the real a fraction
+     denotes (README, "Replacement rows"). *)
+  val registration : MFH.frac_info =
+    {tyop = {Thy = "realax", Tyop = "real"},
+     ersatz =
+       map (fn (original, replacement, _ : MFH.argument) =>
+         {original = {Thy = "realax", Name = original},
+          replacement = {Thy = "refute", Name = replacement}})
+       [("real_0", "zero_frac", MFH.Equal refuteRealTheory.rof_0),
+        ("real_1", "one_frac", MFH.Equal refuteRealTheory.rof_1),
+        ("real_neg", "uminus_frac", MFH.Equal refuteRealTheory.rof_neg),
+        ("inv", "inverse_frac", MFH.Equal refuteRealTheory.rof_inv),
+        ("real_add", "plus_frac", MFH.Equal refuteRealTheory.rof_add),
+        ("real_sub", "subtract_frac", MFH.Equal refuteRealTheory.rof_sub),
+        ("real_mul", "times_frac", MFH.Equal refuteRealTheory.rof_mul),
+        ("/", "divide_frac", MFH.Equal refuteRealTheory.rof_div),
+        ("real_lt", "less_frac", MFH.Equal refuteRealTheory.rof_lt),
+        ("real_lte", "less_eq_frac", MFH.Equal refuteRealTheory.rof_le),
+        ("real_of_num", "of_num_frac", MFH.Equal refuteRealTheory.rof_of_num)]}
+
   fun register () =
     (Refute_ModelFinder_Model.register_frac_type_with_display
-       (MFH.real_frac_registration, realSyntax.real_ty, frac_atom_to_real);
+       (registration, realSyntax.real_ty, frac_atom_to_real);
      Refute_ModelFinder_Model.register_frac_replay recover_frac_binding;
      Refute_Core.register_literal_constants literal_constants;
      Refute_Cert_Model.register_real_arithmetic

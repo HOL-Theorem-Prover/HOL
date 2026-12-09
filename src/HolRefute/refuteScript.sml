@@ -37,24 +37,13 @@ val _ = new_constant ("assign", ``:'a -> 'a``)
 val _ = new_constant ("assign_compat", ``:'a -> 'a``)
 val _ = new_constant ("assign_within", ``:'a -> 'a``)
 
-(* CARD is a [new_specification] (pred_setScript.sml), pinned only at
-   EMPTY and on FINITE INSERT -- past FINITE it is unconstrained, not 0,
-   so card' <> CARD as full HOL4 functions.  Substitution is sound
-   anyway, but liberally rather than faithfully.  card' (and sum' below,
-   built the same way) reach every value through
-   [$@ xs. set xs = s /\ ALL_DISTINCT xs], the identical Hilbert-choice
-   shape unfold_defs_in_term's [min$@] branch (Refute_ModelFinder_HOL.sml)
-   guards on every occurrence: [$@ P] becomes
-   [if definite (P ($@ P)) \/ sound_definite (~?x. P x) then $@ P else
-   unknown].  Where the model's scope is large enough to contain a list
-   witnessing s's enumeration -- which the adaptive search reaches by
-   growing, always eventually for a literal, explicitly-enumerated set --
-   card' reads it and agrees with CARD.  Below that scope -- as well as
-   for an abstractly-quantified or too-large set -- the guard reports
-   [unknown] instead of an arbitrary atom, so a divergence from CARD's
-   true value can only ever weaken a verdict, the same sound/unsound
-   problem pair every [unknown] occurrence gets (run_batch,
-   Refute_ModelFinder.sml), never falsify a true goal. *)
+(* The [CARD -> card'] row (Refute_ModelFinder_HOL.sml) is argued by
+   [CARD_card']: CARD's specification holds of card'.  Past FINITE, CARD
+   is unconstrained and card' is 0.  card' and sum' read a set's
+   elements through the Hilbert choice
+   [$@ xs. set xs = s /\ ALL_DISTINCT xs], which unfold_defs_in_term
+   guards like every choice: where the scope holds no such list, the
+   value is [unknown]. *)
 Definition card'_def:
   card' (s : 'a set) =
     if FINITE s then
@@ -63,25 +52,16 @@ Definition card'_def:
       0
 End
 
-(* Port of Nitpick.thy's sum': sum' f A = if finite A then
-   sum_list (map f (SOME xs. set xs = A /\ distinct xs)) else 0, over the
-   same finite-A distinct witness list as card' above -- same liberal
-   substitution argument, see card'_def's comment.  pred_set$SUM_IMAGE is
-   fixed at codomain num (its type is ('a -> num) -> ('a -> bool) ->
-   num), so SUM below is listTheory's num-list summation, matching
-   sum_list at that codomain exactly; xs itself, not MAP f xs, is the
-   repetition-free enumeration of s, so MAP f xs lists f e once per
-   element of s and SUM (MAP f xs) is order-independent because + is
-   commutative and associative -- the same fact that makes SUM_IMAGE's
-   ITSET fold well defined (COMMUTING_ITSET_RECURSES, pred_setScript.sml).
-   SUM_IMAGE is itself ITSET-based ([FINITE s then ... else ARB]), so past
-   FINITE it too is unconstrained rather than 0. *)
+(* Port of Nitpick.thy's sum' over the same witness list as card'.
+   pred_set$SUM_IMAGE is an ITSET fold, ARB past FINITE, so sum' equals
+   it everywhere ([SUM_IMAGE_sum']); SUM (MAP f xs) does not depend on
+   the order of xs. *)
 Definition sum'_def:
   sum' (f : 'a -> num) (s : 'a set) =
     if FINITE s then
       SUM (MAP f (@xs. set xs = s /\ ALL_DISTINCT xs))
     else
-      0
+      ARB
 End
 
 (* Port of Nitpick.thy's wf': wf' r = acyclic r /\ (finite r \/ unknown),
@@ -188,24 +168,6 @@ End
 Definition int_rem'_def:
   int_rem' (i : int) j = if j = 0 then unknown else i - int_quot' i j * j
 End
-
-Theorem int_mod'_agrees:
-  j <> 0 ==> int_mod' i j = int_mod i j
-Proof
-  simp [int_mod'_def, integerTheory.int_mod]
-QED
-
-Theorem int_quot'_agrees:
-  j <> 0 ==> int_quot' i j = int_quot i j
-Proof
-  simp [int_quot'_def, integerTheory.int_quot]
-QED
-
-Theorem int_rem'_agrees:
-  j <> 0 ==> int_rem' i j = int_rem i j
-Proof
-  simp [int_rem'_def, int_quot'_agrees, integerTheory.int_rem]
-QED
 
 (* Not a [refute_psimp] clause: each Hilbert choice is guarded where it
    occurs (README, "Hilbert choice"). *)
@@ -432,6 +394,91 @@ Theorem denom_frac[compute]:
   denom (frac a b) = SND (norm_frac a b)
 Proof
   simp [denom_def, fracTheory.frac_dnm_def, rep_frac_frac]
+QED
+
+Theorem nat_gcd_gcd[local]:
+  nat_gcd x y = gcd$gcd x y
+Proof
+  qid_spec_tac `y` >> qid_spec_tac `x` >>
+  recInduct nat_gcd_ind >> rw[] >> rw[Once nat_gcd_def] >>
+  metis_tac[gcdTheory.GCD_EFFICIENTLY, gcdTheory.GCD_SYM]
+QED
+
+Theorem Num_eq_0[local]:
+  Num a = 0 <=> a = 0
+Proof
+  Cases_on `a` >> gvs[]
+QED
+
+Theorem num_cases[local]:
+  !x. x = &Num x \/ x = -&Num x
+Proof
+  Cases_on `x` >> simp[integerTheory.Num_neg]
+QED
+
+Theorem exact_div[local]:
+  c <> 0 /\ divides c (Num x) ==> x / &c * &c = x
+Proof
+  strip_tac >>
+  `?q. Num x = q * c` by metis_tac[dividesTheory.divides_def] >>
+  qspec_then `x` strip_assume_tac num_cases >> pop_assum SUBST1_TAC >>
+  asm_rewrite_tac[GSYM integerTheory.INT_MUL, integerTheory.INT_NEG_LMUL] >>
+  simp[integerTheory.INT_DIV_RMUL]
+QED
+
+Theorem norm_frac_mul:
+  b <> 0 ==> FST (norm_frac a b) * b = a * SND (norm_frac a b)
+Proof
+  rw[norm_frac_def, nat_gcd_gcd] >>
+  qabbrev_tac `c = gcd$gcd (Num a) (Num b)` >>
+  `divides c (Num a) /\ divides c (Num b)`
+    by metis_tac[gcdTheory.GCD_IS_GREATEST_COMMON_DIVISOR] >>
+  `c <> 0` by gvs[Abbr`c`, Num_eq_0] >>
+  `?q. Num b = q * c` by metis_tac[dividesTheory.divides_def] >>
+  `q <> 0` by (strip_tac >> gvs[Num_eq_0]) >>
+  `&q * &c = &Num b` by simp[integerTheory.INT_MUL] >>
+  `Num b DIV c = q`
+    by metis_tac[arithmeticTheory.MULT_DIV,
+                 arithmeticTheory.NOT_ZERO_LT_ZERO] >>
+  `SUC (PRE q) = q` by decide_tac >>
+  asm_rewrite_tac[] >>
+  irule integerTheory.INT_EQ_RMUL_IMP >> qexists_tac `&c` >> simp[]
+  >- (`&Num b = -b`
+        by metis_tac[integerTheory.Num_neg, integerTheory.INT_OF_NUM,
+        intLib.ARITH_PROVE ``b < 0 ==> 0 <= -b:int``] >>
+      `-a / &c * &c = -a` by simp[exact_div, integerTheory.Num_neg] >>
+      metis_tac[intLib.INT_RING ``!k c q a b:int.
+        k * c = -a /\ q * c = -b ==> k * b * c = a * q * c``])
+  >- (`&Num b = b` by metis_tac[integerTheory.INT_OF_NUM,
+        intLib.ARITH_PROVE ``~(b < 0) ==> 0 <= b:int``] >>
+      `a / &c * &c = a` by simp[exact_div] >>
+      metis_tac[intLib.INT_RING ``!k c q a b:int.
+        k * c = a /\ q * c = b ==> k * b * c = a * q * c``])
+QED
+
+Theorem nat_lcm_lcm[local]:
+  0 < x /\ 0 < y ==> nat_lcm (Num x) (Num y) = gcd$lcm (Num x) (Num y)
+Proof
+  rw[nat_lcm_def, gcdTheory.lcm_def, nat_gcd_gcd, Num_eq_0] >> intLib.ARITH_TAC
+QED
+
+Theorem nat_lcm_pos:
+  0 < x /\ 0 < y ==> 0 < nat_lcm (Num x) (Num y)
+Proof
+  rw[nat_lcm_lcm] >> irule gcdTheory.LCM_POS >>
+  simp[arithmeticTheory.NOT_ZERO_LT_ZERO, Num_eq_0] >> intLib.ARITH_TAC
+QED
+
+Theorem nat_lcm_div_mul:
+  0 < x /\ 0 < y ==>
+  &nat_lcm (Num x) (Num y) / x * x = &nat_lcm (Num x) (Num y) /\
+  &nat_lcm (Num x) (Num y) / y * y = &nat_lcm (Num x) (Num y)
+Proof
+  rw[nat_lcm_lcm] >>
+  `?n. x = &n` by (Cases_on `x` >> gvs[]) >>
+  `?m. y = &m` by (Cases_on `y` >> gvs[]) >>
+  rpt (pop_assum SUBST_ALL_TAC) >> REWRITE_TAC[integerTheory.NUM_OF_INT] >>
+  irule exact_div >> fs[gcdTheory.LCM_IS_LEAST_COMMON_MULTIPLE]
 QED
 
 Definition plus_frac_def:
@@ -797,6 +844,133 @@ End
 Definition fdom'_def:
   fdom' (fm : 'a |-> 'b) k = (FLOOKUP fm k <> NONE)
 End
+
+(* The arguments of the built-in replacement rows of
+   Refute_ModelFinder_HOL.sml (README, "Replacement rows"). *)
+Theorem distinct_enumeration[local]:
+  FINITE s ==> ?xs. set xs = s /\ ALL_DISTINCT xs
+Proof
+  strip_tac >> qexists_tac `SET_TO_LIST s` >>
+  simp [listTheory.SET_TO_LIST_INV, listTheory.ALL_DISTINCT_SET_TO_LIST]
+QED
+
+Theorem SUM_IMAGE_distinct_list[local]:
+  !xs. ALL_DISTINCT xs ==> SUM_IMAGE f (set xs) = SUM (MAP f xs)
+Proof
+  Induct >> rw [pred_setTheory.SUM_IMAGE_THM] >>
+  `set xs DELETE h = set xs` by
+    (simp [pred_setTheory.EXTENSION] >> metis_tac []) >>
+  simp []
+QED
+
+Theorem SUM_IMAGE_sum':
+  SUM_IMAGE f s = sum' f s
+Proof
+  Cases_on `FINITE s` >> ASM_REWRITE_TAC [sum'_def]
+  >- (SELECT_ELIM_TAC >> conj_tac
+      >- (irule distinct_enumeration >> first_assum ACCEPT_TAC) >>
+      rpt strip_tac >> rpt BasicProvers.VAR_EQ_TAC >>
+      irule SUM_IMAGE_distinct_list >> first_assum ACCEPT_TAC) >>
+  REWRITE_TAC [pred_setTheory.SUM_IMAGE_DEF] >>
+  ONCE_REWRITE_TAC [pred_setTheory.ITSET_def] >> ASM_REWRITE_TAC []
+QED
+
+Theorem card'_CARD[local]:
+  FINITE s ==> card' s = CARD s
+Proof
+  strip_tac >> ASM_REWRITE_TAC [card'_def] >> SELECT_ELIM_TAC >> conj_tac
+  >- (irule distinct_enumeration >> first_assum ACCEPT_TAC) >>
+  rpt strip_tac >> rpt BasicProvers.VAR_EQ_TAC >>
+  irule (GSYM listTheory.ALL_DISTINCT_CARD_LIST_TO_SET) >>
+  first_assum ACCEPT_TAC
+QED
+
+Theorem CARD_card':
+  card' {} = 0 /\
+  !s. FINITE s ==>
+      !x. card' (x INSERT s) = if x IN s then card' s else SUC (card' s)
+Proof
+  simp [card'_CARD, pred_setTheory.CARD_DEF]
+QED
+
+Theorem finite_acyclic_WF[local]:
+  FINITE (\p. R (FST p) (SND p)) /\ (!x. ~TC R x x) ==> WF R
+Proof
+  strip_tac >>
+  qabbrev_tac `G = \p. R (FST p) (SND p)` >>
+  `R = REL_RESTRICT R (IMAGE FST G UNION IMAGE SND G)` by
+    (simp [FUN_EQ_THM, pred_setTheory.REL_RESTRICT_DEF, Abbr `G`,
+           pairTheory.EXISTS_PROD, IN_DEF] >> metis_tac []) >>
+  `FINITE (IMAGE FST G UNION IMAGE SND G)` by simp [] >>
+  `WF (REL_RESTRICT R (IMAGE FST G UNION IMAGE SND G))`
+    suffices_by metis_tac [] >>
+  simp [pred_setTheory.FINITE_WF_noloops, relationTheory.irreflexive_def] >>
+  metis_tac []
+QED
+
+Theorem wf'_guard:
+  wf' R =
+  if (!x. ~TC R x x) /\ ~FINITE (\p. R (FST p) (SND p)) then unknown
+  else WF R
+Proof
+  Cases_on `!x. ~TC R x x`
+  >- (Cases_on `FINITE (\p. R (FST p) (SND p))` >> simp [wf'_def] >>
+      metis_tac [finite_acyclic_WF]) >>
+  fs [wf'_def] >> metis_tac [relationTheory.WF_noloops]
+QED
+
+Theorem int_mod'_spec:
+  j <> 0 ==> int_mod' i j = i - i / j * j
+Proof
+  simp [int_mod'_def]
+QED
+
+Theorem int_quot'_spec:
+  j <> 0 ==>
+  int_quot' i j =
+    if 0 < j then
+      if 0 <= i then &(Num i DIV Num j) else -&(Num (-i) DIV Num j)
+    else if 0 <= i then -&(Num i DIV Num (-j))
+    else &(Num (-i) DIV Num (-j))
+Proof
+  simp [int_quot'_def]
+QED
+
+Theorem int_rem'_spec:
+  j <> 0 ==> int_rem' i j = i - i quot j * j
+Proof
+  simp [int_rem'_def, int_quot'_def, integerTheory.int_quot]
+QED
+
+Theorem FUPDATE_fupdate':
+  FUPDATE fm kv = fupdate' fm kv
+Proof
+  Cases_on `kv` >> simp [fupdate'_def] >>
+  `(q =+ SOME r) (FLOOKUP fm) = FLOOKUP (fm |+ (q, r))` by
+    simp [FUN_EQ_THM, finite_mapTheory.FLOOKUP_UPDATE,
+          combinTheory.APPLY_UPDATE_THM] >>
+  simp [abs_fmap'_FLOOKUP]
+QED
+
+Theorem FEMPTY_fempty':
+  FEMPTY = fempty'
+Proof
+  `K NONE = FLOOKUP (FEMPTY : 'a |-> 'b)` by simp [FUN_EQ_THM] >>
+  simp [fempty'_def, abs_fmap'_FLOOKUP]
+QED
+
+Theorem FDOM_fdom':
+  FDOM fm = fdom' fm
+Proof
+  REWRITE_TAC [FUN_EQ_THM, fdom'_def, finite_mapTheory.FLOOKUP_DEF] >>
+  rw [IN_DEF]
+QED
+
+Theorem fapply'_guard:
+  fapply' fm k = if k IN FDOM fm then FAPPLY fm k else unknown
+Proof
+  rw [fapply'_def, finite_mapTheory.FLOOKUP_DEF]
+QED
 
 (* A pair equation whose binder sits inside a component, [?a. p = (a, f b)], is
    not a constructor match on [p]; Refute_Core splits it into its projections
