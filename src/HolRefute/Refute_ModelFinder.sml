@@ -1343,11 +1343,16 @@ fun run_instance deadline started (config : Refute_Core.config)
                 else ()
               end
 
+            (* Once replay refuted one of this call's models, a round goes
+               on for a certified one, from the liberal problems too: its
+               capped models may have spent the Potential slots. *)
+            fun refuted () = Refute_Core.Private.refuted_in_call "kodkod"
+
             fun remaining_problems (_, max_potential, _, _) =
               Util.filter_out_indices
                 (distinct_ints (!received @ !co_indices)) problems
               |> (fn values =>
-                if max_potential <= 0 then
+                if max_potential <= 0 andalso not (refuted ()) then
                   List.filter (not o #unsound o metadata) values
                 else values)
 
@@ -1394,14 +1399,9 @@ fun run_instance deadline started (config : Refute_Core.config)
                             (add_error
                                "Kodkodi returned an incomplete result";
                              (found, max_potential, max_genuine, donno + 1))
-                        (* Once replay refuted one of this call's models,
-                           the round goes on for a certified one: its
-                           capped models may have spent the Potential
-                           slots. *)
                         else if incremental andalso not first_time andalso
-                                max_potential <= 0 andalso
-                                not (Refute_Core.Private.refuted_in_call
-                                       "kodkod") then state
+                                max_potential <= 0 andalso not (refuted ())
+                        then state
                         else
                           let val remaining = remaining_problems state
                               (* The finished session holds its transcript

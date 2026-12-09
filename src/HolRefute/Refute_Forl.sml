@@ -1888,42 +1888,40 @@ structure Refute_Forl :> Refute_Forl = struct
         end
     end
 
-  val backend = ref kodkodi_session
+  (* The backend, with a token that tells its cached batches apart from
+     those of the backends before and after it. *)
+  val backend = ref (ref (), kodkodi_session)
 
-  val cached_session = Refute_Session.state "kodkodi_outcome"
-    (NONE : ((int * int * problem list) * event list) option)
-
-  (* The cache is the backend's: [work] starts with none, and the one
-     before it is back when it ends. *)
   fun with_backend replacement work =
     Portable.bracket
-      (fn () =>
-         (!backend, Refute_Session.read cached_session) before
-         (backend := replacement;
-          Refute_Session.publish cached_session (Lib.K NONE)))
-      (fn (previous, cached) =>
-         (backend := previous;
-          Refute_Session.publish cached_session (Lib.K cached)))
+      (fn () => !backend before backend := (ref (), replacement))
+      (fn previous => backend := previous)
       (fn _ => work ())
+
+  val cached_session = Refute_Session.state "kodkodi_outcome"
+    (NONE : ((unit ref * int * int * problem list) * event list) option)
 
   (* ListPair.allEq is already false on unequal lengths. *)
   fun problem_lists_equivalent (first, second) =
     ListPair.allEq problems_equivalent (first, second)
 
   (* A batch that ended by itself without a message is cached whole: the
-     same problems under the same limits are answered from it. *)
+     same problems under the same limits are answered from it, as long as
+     the backend that answered it is still the one in place. *)
   fun submit (request : request) : session =
     let
       val {debug, overlord, max_file_size, max_solutions, problems, ...} =
         request
-      val key = (max_solutions, max_file_size, problems)
-      fun keys_equivalent ((solutions1, limit1, problems1),
-                           (solutions2, limit2, problems2)) =
-        solutions1 = solutions2 andalso limit1 = limit2 andalso
+      val (source, start) = !backend
+      val key = (source, max_solutions, max_file_size, problems)
+      fun keys_equivalent ((source1, solutions1, limit1, problems1),
+                           (source2, solutions2, limit2, problems2)) =
+        source1 = source2 andalso solutions1 = solutions2 andalso
+        limit1 = limit2 andalso
         problem_lists_equivalent (problems1, problems2)
       fun fresh () =
         let
-          val {next, cancel, close} = !backend request
+          val {next, cancel, close} = start request
           val seen = ref ([] : event list)
           fun next' () =
             let val event = next ()
@@ -1940,7 +1938,7 @@ structure Refute_Forl :> Refute_Forl = struct
           {next = next', cancel = cancel, close = close}
         end
     in
-      if debug orelse overlord then !backend request
+      if debug orelse overlord then start request
       else
         case Refute_Session.read cached_session of
             SOME (cached_key, events) =>
