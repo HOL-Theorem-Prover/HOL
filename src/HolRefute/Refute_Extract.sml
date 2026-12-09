@@ -202,6 +202,11 @@ structure Refute_Extract :> Refute_Extract = struct
 
   fun reject message = raise NotExtractable [message]
 
+  (* Nothing supplies equations for the constant (no TypeBase entry,
+     compset rule or theory definition), as for Hilbert choice;
+     [ensure_definition] stubs it. *)
+  exception NoEquations of term
+
   type datatype_desc =
     { hol_ty : hol_type,
       ml_name : string,
@@ -217,7 +222,7 @@ structure Refute_Extract :> Refute_Extract = struct
       datatypes : datatype_desc list ref,
       types : (hol_type * ml_ty * string) list ref,
       equalities : hol_type list ref,
-      definitions : (term * string * int * Thm.thm) list ref,
+      definitions : (term * string * int * Thm.thm option) list ref,
       definition_groups : term list list ref,
       definition_clauses : (term * string) list ref,
       pending : term list ref,
@@ -302,6 +307,32 @@ structure Refute_Extract :> Refute_Extract = struct
       reject ("word type has no concrete dimindex: " ^ type_name ty)
          | Overflow =>
       reject ("word width is too large: " ^ type_name ty)
+
+  (* A word-width constant at a numeral index type, [dimindex (:256)] say,
+     is the number it denotes.  Unfolding it instead reaches [CARD univ]
+     through [fcp$dimindex_def], which has no equations. *)
+  fun width_constant term =
+    let
+      val (head, _) = Term.dest_comb term
+      val {Thy, Name, Ty} = Term.dest_thy_const head
+      (* proved, so an index type that only shares a name with [one],
+         [bit0] or [bit1] has no width *)
+      fun width () =
+        numSyntax.dest_numeral (boolSyntax.rhs (Thm.concl
+          (fcpLib.INDEX_CONV (fcpSyntax.mk_dimindex
+             (hd (#2 (Type.dest_type (#1 (Type.dom_rng Ty)))))))))
+      fun power k = Arbnum.pow (Arbnum.two, k)
+    in
+      case (Thy, Name) of
+          ("fcp", "dimindex") => SOME (width ())
+        | ("words", "dimword") => SOME (power (width ()))
+        | ("words", "UINT_MAX") => SOME (Arbnum.less1 (power (width ())))
+        | ("words", "INT_MIN") => SOME (power (Arbnum.less1 (width ())))
+        | ("words", "INT_MAX") =>
+            SOME (Arbnum.less1 (power (Arbnum.less1 (width ()))))
+        | _ => NONE
+    end
+    handle Feedback.HOL_ERR _ => NONE
 
   val is_char_list = Refute_EvalSML.is_char_list_type
 
@@ -496,6 +527,22 @@ structure Refute_Extract :> Refute_Extract = struct
 
   fun fset_elements context ty set =
     parens (fset_helper context ty "elements" ^ " " ^ parens set)
+
+  (* An fINSERT chain's elements, duplicates kept and with no element
+     equality: for an operation that only rebuilds a chain from them,
+     which is a set's value as well. *)
+  fun fset_chain context ty set =
+    let
+      val force = #force (context_operations context)
+      val empty = generated_constructor context ty ("finite_set", "fEMPTY")
+      val insert = generated_constructor context ty ("finite_set", "fINSERT")
+    in
+      "(let fun refute_walk refute_set = (case " ^ force "refute_set" ^
+      " of " ^ empty ^ " => [] | " ^ insert ^
+      " (refute_element, refute_rest) => " ^
+      "refute_element :: refute_walk refute_rest) in refute_walk " ^
+      parens set ^ " end)"
+    end
 
   fun fset_helper_declarations context ty =
     let
@@ -951,6 +998,13 @@ structure Refute_Extract :> Refute_Extract = struct
       declarations (List.map one types @ helpers)
     end
 
+  (* A native [OWHILE] stops after as many iterations as Compute takes
+     evaluation steps ([Refute_EvalCompute.evaluation_steps]) and the
+     sample is stuck:
+     whether a loop ends is undecidable, and without a bound a sample
+     whose loop doesn't end would hold the search until its deadline. *)
+  val owhile_iterations = "1000000"
+
   val prelude =
     "fun refute_num_sub a b = if a < b then 0 else a - b\n" ^
     "fun refute_nonzero who b =\n" ^
@@ -976,6 +1030,25 @@ structure Refute_Extract :> Refute_Extract = struct
     "      val normalized = IntInf.mod (value, modulus)\n" ^
     "  in if normalized < IntInf.div (modulus, 2) then normalized\n" ^
     "     else normalized - modulus end\n" ^
+    (* In Quickcheck's (strict) code, a connective with a stuck operand
+       is decided by the other operand when that one alone fixes the
+       value ([F /\ x = F], [T \/ x = T], [x ==> T = T]), as the compute
+       substrate's rewriting decides it; otherwise it is stuck.
+       Narrowing's (lazy) code keeps left-to-right connectives: it
+       refines variables as evaluation forces them, and a right operand
+       evaluated after a stuck left one would refine variables the
+       search would otherwise leave open. *)
+    "fun refute_known f =\n" ^
+    "  SOME (f ()) handle Refute_EvalSML.Stuck _ => NONE | Match => NONE\n" ^
+    "fun refute_and l r = case refute_known l of\n" ^
+    "    SOME b => b andalso r ()\n" ^
+    "  | NONE => r () andalso raise Refute_EvalSML.Stuck \"/\\\\\"\n" ^
+    "fun refute_or l r = case refute_known l of\n" ^
+    "    SOME b => b orelse r ()\n" ^
+    "  | NONE => r () orelse raise Refute_EvalSML.Stuck \"\\\\/\"\n" ^
+    "fun refute_imp l r = case refute_known l of\n" ^
+    "    SOME b => not b orelse r ()\n" ^
+    "  | NONE => r () orelse raise Refute_EvalSML.Stuck \"==>\"\n" ^
     "fun refute_hd [] = raise Refute_EvalSML.Stuck \"HD []\"\n" ^
     "  | refute_hd (x :: _) = x\n" ^
     "fun refute_tl [] = []\n" ^
@@ -996,6 +1069,12 @@ structure Refute_Extract :> Refute_Extract = struct
     "  | refute_foldl f z (x :: xs) = refute_foldl f (f z x) xs\n" ^
     "fun refute_funpow f n x =\n" ^
     "  if n <= 0 then x else refute_funpow f (n - 1) (f x)\n" ^
+    "fun refute_owhile g f x =\n" ^
+    "  let fun loop k x =\n" ^
+    "        if k >= " ^ owhile_iterations ^ " then\n" ^
+    "          raise Refute_EvalSML.Stuck \"OWHILE\"\n" ^
+    "        else if g x then loop (k + 1) (f x) else SOME x\n" ^
+    "  in loop 0 x end\n" ^
     "fun refute_count_list n =\n" ^
     "  List.tabulate (IntInf.toInt n, IntInf.fromInt)\n" ^
     "  handle Overflow => raise Refute_EvalSML.Stuck \"COUNT_LIST\"\n" ^
@@ -1050,6 +1129,24 @@ structure Refute_Extract :> Refute_Extract = struct
     "    else IntInf.mod (w, IntInf.pow (2, IntInf.toInt h + 1)) -\n" ^
     "         IntInf.mod (w, IntInf.pow (2, IntInf.toInt l))\n" ^
     "  end\n" ^
+    (* [byte$word_slice_alt]: the half-open field [l, h), [h] past the
+       width reading as the width *)
+    "fun refute_word_slice_alt width h l w =\n" ^
+    "  if IntInf.min (h, IntInf.fromInt width) <= l then 0\n" ^
+    "  else refute_word_slice width (h - 1) l w\n" ^
+    (* rotations by any amount, taken modulo the width as
+       [words$word_ror_def] does *)
+    "fun refute_word_ror width w amount =\n" ^
+    "  let val k = IntInf.toInt (IntInf.mod (amount, IntInf.fromInt width))\n" ^
+    "      val w = refute_norm width w\n" ^
+    "  in\n" ^
+    "    if k = 0 then w\n" ^
+    "    else IntInf.orb (IntInf.~>> (w, Word.fromInt k),\n" ^
+    "      refute_norm width (IntInf.<< (w, Word.fromInt (width - k))))\n" ^
+    "  end\n" ^
+    "fun refute_word_rol width w amount =\n" ^
+    "  refute_word_ror width w\n" ^
+    "    (IntInf.fromInt width - IntInf.mod (amount, IntInf.fromInt width))\n" ^
     "fun refute_last [] = raise Refute_EvalSML.Stuck \"LAST []\"\n" ^
     "  | refute_last [x] = x\n" ^
     "  | refute_last (_ :: xs) = refute_last xs\n" ^
@@ -1223,7 +1320,11 @@ structure Refute_Extract :> Refute_Extract = struct
      still carry its equations, and no foreign shadow is in scope there.
      Recovery is best effort: a recursive constant leaves only its curried
      witness in that class, and extraction refuses further down. *)
-  fun theorem_for_theory constant =
+  (* [constant]'s theory definitions that are equations about it,
+     instantiated to its type: the candidates are
+     [Refute_Core.theory_definitions], cut to [constant]'s own conjuncts,
+     without [WFREC] primitives, and read with no current theory too. *)
+  fun theory_equations constant =
     let
       fun instantiate theorem =
         let
@@ -1234,22 +1335,17 @@ structure Refute_Extract :> Refute_Extract = struct
         in
           Thm.INST_TYPE theta theorem
         end
-      fun usable theorem =
-        case Lib.total instantiate theorem of
-          NONE => NONE
-        | SOME instance =>
-            if Option.isSome (shape_refusal constant instance) then NONE
-            else SOME instance
     in
-      (* Last wins, as it does when [DefnBase] folds the same list.  The
-         candidates are [Refute_Core.theory_definitions]: cut to
-         [constant]'s own conjuncts, without [WFREC] primitives, and read
-         with no current theory too. *)
-      case List.mapPartial usable
-             (Refute_Core.theory_definitions constant) of
-        [] => NONE
-      | candidates => SOME (List.last candidates)
+      List.mapPartial (Lib.total instantiate)
+        (Refute_Core.theory_definitions constant)
     end
+
+  fun theorem_for_theory constant =
+    (* Last wins, as it does when [DefnBase] folds the same list. *)
+    case List.filter (not o Option.isSome o shape_refusal constant)
+           (theory_equations constant) of
+      [] => NONE
+    | candidates => SOME (List.last candidates)
 
   fun definition_theorem context constant =
     Refute_Core.normalize_definition (presented_definition context constant)
@@ -1268,8 +1364,13 @@ structure Refute_Extract :> Refute_Extract = struct
                  (case theorem_for_theory constant of
                     SOME theorem => theorem
                   | NONE =>
-                      reject ("no extractable equations for constant " ^
-                              kname_text (kname constant))))
+                      (* stubbed only when no equation exists, refused
+                         or not *)
+                      if null (theory_equations constant) then
+                        raise NoEquations constant
+                      else
+                        reject ("no extractable equations for constant " ^
+                                kname_text (kname constant))))
       fun usable_without_userdef () =
         case Lib.total without_userdef () of
           SOME theorem =>
@@ -1320,10 +1421,22 @@ structure Refute_Extract :> Refute_Extract = struct
       | SOME {thm = DefnBase.OTHER _, ...} =>
           (* The registration is a fact about the constant, never handed
              on; the constant is read as an unregistered one is. *)
-          (case usable_without_userdef () of
-             SOME theorem => theorem
-           | NONE => reject ("non-equational definition for " ^
-                             kname_text (kname constant)))
+          let
+            fun refuse () =
+              reject ("non-equational definition for " ^
+                      kname_text (kname constant))
+          in
+            (* A specification such as [CHOICE]'s, with no equations
+               anywhere, is stubbed. *)
+            case Exn.capture without_userdef () of
+              Exn.Res theorem =>
+                if Option.isSome (shape_refusal constant theorem) then
+                  refuse ()
+                else theorem
+            | Exn.Exn (error as NoEquations _) => raise error
+            | Exn.Exn Interrupt => raise Interrupt
+            | Exn.Exn _ => refuse ()
+          end
       | NONE => without_userdef ()
     end
 
@@ -1364,9 +1477,18 @@ structure Refute_Extract :> Refute_Extract = struct
               | NONE =>
                   let
                     val (_, base) = kname member
-                    val theorem = definition_theorem context member
-                    val item = (member, fresh_const context base,
-                                definition_arity member theorem, theorem)
+                    val name = fresh_const context base
+                    (* A constant with no equations becomes a stub,
+                       [NONE]: a sample reaching it is stuck, as on the
+                       compute substrate, instead of the whole problem
+                       being declined. *)
+                    val item =
+                      let val theorem = definition_theorem context member
+                      in
+                        (member, name, definition_arity member theorem,
+                         SOME theorem)
+                      end
+                      handle NoEquations _ => (member, name, 0, NONE)
                     val _ = #definitions context :=
                       item :: !(#definitions context)
                     val _ = #pending context :=
@@ -1561,6 +1683,10 @@ structure Refute_Extract :> Refute_Extract = struct
   fun binary operator arguments =
     arity2 with_arity arguments (fn (left, right) =>
       parens (left ^ " " ^ operator ^ " " ^ right))
+
+  fun connective name arguments =
+    arity2 with_arity arguments (fn (left, right) =>
+      parens (name ^ " (fn () => " ^ left ^ ") (fn () => " ^ right ^ ")"))
 
   fun call name arity arguments = with_arity arguments arity (fn values =>
     parens (name ^ " " ^ join " " (List.map parens values)))
@@ -1817,6 +1943,7 @@ structure Refute_Extract :> Refute_Extract = struct
                " (refute_element, refute_rest)") ^
         ") " ^ parens set ^ " " ^ parens elements
       fun elements ty set = fset_elements context ty set
+      fun chain ty set = fset_chain context ty set
     in
       case kname head of
           ("finite_set", "fEMPTY") =>
@@ -1833,7 +1960,7 @@ structure Refute_Extract :> Refute_Extract = struct
             let val ty = set_type 0
             in
               SOME (with2 (fn (left, right) =>
-                defer (onto ty (elements ty left) right)))
+                defer (onto ty (chain ty left) right)))
             end
         | ("finite_set", "fDELETE") =>
             let
@@ -1854,7 +1981,7 @@ structure Refute_Extract :> Refute_Extract = struct
                 defer (onto result_type
                   ("List.map (fn refute_element => " ^
                    apply function "refute_element" ^ ") " ^
-                   elements ty set)
+                   chain ty set)
                   (empty result_type))))
             end
         | ("finite_set", "fBIGUNION") =>
@@ -1862,10 +1989,10 @@ structure Refute_Extract :> Refute_Extract = struct
             in
               SOME (with1 (fn sets =>
                 defer ("List.foldr (fn (refute_set, refute_union) => " ^
-                  onto result_type (elements result_type "refute_set")
+                  onto result_type (chain result_type "refute_set")
                     "refute_union" ^
                   ") " ^ parens (empty result_type) ^ " " ^
-                  elements ty sets)))
+                  chain ty sets)))
             end
         | ("finite_set", "fset_ABS") =>
             let
@@ -1958,8 +2085,8 @@ structure Refute_Extract :> Refute_Extract = struct
           SOME "(raise Refute_EvalSML.Stuck \"ARB\")"
       | ("bool", "F") => SOME "false"
       | ("bool", "~") => SOME (call "not" 1 arguments)
-      | ("bool", "/\\") => SOME (binary "andalso" arguments)
-      | ("bool", "\\/") => SOME (binary "orelse" arguments)
+      | ("bool", "/\\") => SOME (connective "refute_and" arguments)
+      | ("bool", "\\/") => SOME (connective "refute_or" arguments)
       (* [IN_DEF] makes membership plain application.  Keep the intrinsic:
          [DefnBase.lookup_userdef] answers for [bool$IN] with
          [GSPECIFICATION], a rewrite about [GSPEC] rather than [IN]'s
@@ -1978,8 +2105,7 @@ structure Refute_Extract :> Refute_Extract = struct
                 " refute_element " ^ atom element ^ " orelse " ^
                 atom set ^ " refute_element")))
           end
-      | ("min", "==>") => SOME (with2 (fn (left, right) =>
-            parens ("not " ^ parens left ^ " orelse " ^ right)))
+      | ("min", "==>") => SOME (connective "refute_imp" arguments)
       | ("min", "=") =>
           let val compared = #1 (Type.dom_rng (Term.type_of head))
           in SOME (call (equality_name context compared) 2 arguments) end
@@ -2008,12 +2134,13 @@ structure Refute_Extract :> Refute_Extract = struct
       | ("arithmetic", "MAX") => SOME (with2 (fn (a, b) =>
           parens ("if " ^ a ^ " < " ^ b ^ " then " ^ b ^ " else " ^ a)))
       | ("arithmetic", "EVEN") => SOME (with1 (fn a =>
-          "IntInf.mod (" ^ a ^ ", 2) = 0"))
+          parens ("IntInf.mod (" ^ a ^ ", 2) = 0")))
       | ("arithmetic", "ODD") => SOME (with1 (fn a =>
-          "IntInf.mod (" ^ a ^ ", 2) = 1"))
+          parens ("IntInf.mod (" ^ a ^ ", 2) = 1")))
       | ("arithmetic", "DIV2") => SOME (with1 (fn a =>
           "IntInf.div (" ^ a ^ ", 2)"))
       | ("arithmetic", "FUNPOW") => SOME (call "refute_funpow" 3 arguments)
+      | ("While", "OWHILE") => SOME (call "refute_owhile" 3 arguments)
       | ("rich_list", "COUNT_LIST") =>
           SOME (call "refute_count_list" 1 arguments)
       | ("integer", "int_neg") => SOME (with1 (fn a =>
@@ -2059,7 +2186,7 @@ structure Refute_Extract :> Refute_Extract = struct
       | ("pair", "UNCURRY") => SOME (with2 (fn (f, pair) =>
           atom f ^ " " ^ parens pair))
       | ("list", "NULL") => SOME (with1 (fn a =>
-            if string_list () then "String.size " ^ parens a ^ " = 0"
+            if string_list () then parens ("String.size " ^ parens a ^ " = 0")
             else parens ("case " ^ a ^ " of [] => true | _ => false")))
       | ("list", "HD") => SOME (with1 (fn a =>
             if string_list () then parens ("if String.size " ^ parens a ^
@@ -2116,9 +2243,11 @@ structure Refute_Extract :> Refute_Extract = struct
             1 arguments)
       | ("list", "EL") => SOME (with2 (fn (n, xs) =>
             if string_argument 1 then
+              (* Only the index's failures: a handover raised while
+                 evaluating the arguments passes. *)
               "(String.sub (" ^ xs ^ ", IntInf.toInt " ^ atom n ^ ") " ^
-              "handle Interrupt => raise Interrupt " ^
-              "| _ => raise Refute_EvalSML.Stuck \"EL\")"
+              "handle Subscript => raise Refute_EvalSML.Stuck \"EL\" " ^
+              "| Overflow => raise Refute_EvalSML.Stuck \"EL\")"
             else "refute_nth " ^ atom xs ^ " " ^ atom n))
       | ("list", "LAST") =>
           SOME (call (if string_list () then
@@ -2198,12 +2327,12 @@ structure Refute_Extract :> Refute_Extract = struct
       | ("words", "word_lsr") => SOME (width_call "refute_word_lsr" 2)
       | ("words", "word_asr") => SOME (width_call "refute_word_asr" 2)
       | ("words", "word_lsb") => SOME (with1 (fn value =>
-          "IntInf.mod (" ^ value ^ ", 2) = 1"))
+          parens ("IntInf.mod (" ^ value ^ ", 2) = 1")))
       | ("words", "word_msb") =>
           let val width = word_result_width head argument_terms
           in SOME (with1 (fn value =>
-            "refute_signed " ^ Int.toString width ^ " " ^ atom value ^
-            " < 0")) end
+            parens ("refute_signed " ^ Int.toString width ^ " " ^
+              atom value ^ " < 0"))) end
       | ("words", "word_lt") => SOME (compare true "<")
       | ("words", "word_le") => SOME (compare true "<=")
       | ("words", "word_gt") => SOME (compare true ">")
@@ -2236,6 +2365,10 @@ structure Refute_Extract :> Refute_Extract = struct
          under partial application. *)
       | ("words", "word_bits") => SOME (width_call "refute_word_bits" 3)
       | ("words", "word_slice") => SOME (width_call "refute_word_slice" 3)
+      | ("byte", "word_slice_alt") =>
+          SOME (width_call "refute_word_slice_alt" 3)
+      | ("words", "word_ror") => SOME (width_call "refute_word_ror" 2)
+      | ("words", "word_rol") => SOME (width_call "refute_word_rol" 2)
       | ("words", "word_extract") =>
           let
             val output_width = word_result_width head argument_terms
@@ -2401,6 +2534,22 @@ structure Refute_Extract :> Refute_Extract = struct
               defer ("refute_funpow " ^
                 parens ("fn refute_x => " ^ apply f "refute_x") ^ " " ^
                 parens (force n) ^ " " ^ parens x)))
+        | ("While", "OWHILE") =>
+            let
+              val ty = #2 (boolSyntax.strip_fun (Term.type_of head))
+              val some_name =
+                generated_constructor context ty ("option", "SOME")
+            in
+              SOME (with3 (fn (g, f, x) =>
+                defer ("let fun refute_owhile refute_k refute_x = " ^
+                  "if refute_k >= " ^ owhile_iterations ^ " then " ^
+                  "raise Refute_EvalSML.Stuck \"OWHILE\" else if " ^
+                  force (apply g "refute_x") ^
+                  " then refute_owhile (refute_k + 1) " ^
+                  parens (apply f "refute_x") ^ " else " ^
+                  delay (some_name ^ " refute_x") ^
+                  " in refute_owhile 0 " ^ parens x ^ " end")))
+            end
         | ("rich_list", "COUNT_LIST") =>
             let
               val ty = #2 (boolSyntax.strip_fun (Term.type_of head))
@@ -2415,6 +2564,9 @@ structure Refute_Extract :> Refute_Extract = struct
                   delay "refute_from (refute_i + 1)" ^
                   ") in refute_from 0 end")))
             end
+        (* only this byte constant is a primitive; the others are
+           extracted from their definitions *)
+        | ("byte", "word_slice_alt") => SOME (flat ())
         | (thy, _) =>
             if Lib.mem thy
               ["num", "arithmetic", "prim_rec", "integer", "words",
@@ -2431,7 +2583,7 @@ structure Refute_Extract :> Refute_Extract = struct
   datatype term_form =
       FVar | FCond | FLet | FNumeral | FIntLit | FChar | FString
     | FWord | FPair | FList | FPabs | FAbs | FOne | FRecord | FCase
-    | FApp
+    | FWidth of Arbnum.num | FApp
 
   fun classify term =
     if Term.is_var term then FVar
@@ -2449,7 +2601,9 @@ structure Refute_Extract :> Refute_Extract = struct
     else if oneSyntax.is_one term then FOne
     else if Refute_TypeBase.is_record term then FRecord
     else if Refute_TypeBase.is_case term then FCase
-    else FApp
+    else case width_constant term of
+        SOME n => FWidth n
+      | NONE => FApp
 
   (* [strip_anylet] presents a binding whose value is an abstraction in
      function-definition form, [f x y = e] (pairSyntax's [dest_anylet] does
@@ -2611,6 +2765,7 @@ structure Refute_Extract :> Refute_Extract = struct
                   list_value stringSyntax.string_ty chars
                 end)
         | FWord => delay (num_literal (wordsSyntax.dest_word_literal term))
+        | FWidth n => delay (num_literal n)
         | FPair =>
             let
               val (left, right) = pairSyntax.dest_pair term
@@ -2653,10 +2808,27 @@ structure Refute_Extract :> Refute_Extract = struct
         | FRecord =>
             let
               val (record_ty, fields) = Refute_TypeBase.dest_record term
-              val constructor = hd (Refute_TypeBase.constructors_of record_ty)
+              (* instantiated at the record's type, as [FPair]'s
+                 constructor is: the generic one declares a datatype over
+                 the record's type variables *)
+              val constructor = TypeBasePure.cinst record_ty
+                (hd (Refute_TypeBase.constructors_of record_ty))
+              (* [fields] is in the order of the term's updates,
+                 outermost first; the constructor takes the declared
+                 order.  The outermost update of a field wins, and a
+                 field no update sets (a partial record over ARB) leaves
+                 the term to [FApp]. *)
+              val declared = TypeBasePure.fields_of
+                (valOf (Refute_TypeBase.fetch record_ty))
+              val values = List.map (fn (name, _) =>
+                Option.map #2
+                  (List.find (fn (field, _) => field = name) fields))
+                declared
             in
-              constructor_expression context constructor
-                (List.map (expression context o #2) fields)
+              if List.all Option.isSome values then
+                constructor_expression context constructor
+                  (List.map (expression context o valOf) values)
+              else application_expression ()
             end
         | FApp => application_expression ()
         | FLet => raise Fail "common let expression"
@@ -2945,11 +3117,17 @@ structure Refute_Extract :> Refute_Extract = struct
       lhs ^ " = " ^ row_chain context (List.map row equations)
     end
 
-  fun definition_clause context item =
-    (* The observation matcher also serves strict extraction: its strict
-       operations are identities.  In particular this avoids rendering a
-       char-list CONS expression as an SML pattern in definition clauses. *)
-    lazy_definition_clause context item
+  fun definition_clause context (constant, name, arity, theorem) =
+    case theorem of
+      (* The observation matcher also serves strict extraction: its strict
+         operations are identities.  In particular this avoids rendering a
+         char-list CONS expression as an SML pattern in definition
+         clauses. *)
+      SOME theorem =>
+        lazy_definition_clause context (constant, name, arity, theorem)
+    | NONE =>
+        name ^ " () = Refute_EvalSML.unextractable " ^
+        quote (kname_text (kname constant))
 
   (* Compiling a clause is the expensive part of extraction and its text
      is final once produced (names are fixed at registration), so the
@@ -3004,7 +3182,10 @@ structure Refute_Extract :> Refute_Extract = struct
       fun group_for constant =
         List.find (List.exists (same_term constant)) groups
       fun constants_in (_, _, _, theorem) =
-        HolKernel.find_terms Term.is_const (Thm.concl theorem)
+        case theorem of
+          SOME theorem =>
+            HolKernel.find_terms Term.is_const (Thm.concl theorem)
+        | NONE => []
       fun same_group left right =
         List.all (fn constant => List.exists (same_term constant) right)
           left andalso
@@ -4126,22 +4307,38 @@ structure Refute_Extract :> Refute_Extract = struct
           enum_name program
         end
 
+      (* A smart enumerator's inputs are evaluated before it is called.  A
+         stuck input ([Stuck] or [Match]) drops the sample through [failure]
+         and the enumeration goes on, as on compute, instead of escaping
+         [#run] and ending the search.
+         [safe_value] lets [HandOver] through.  [call] gets the names the
+         inputs are bound to. *)
+      fun with_inputs environment ins failure call =
+        let
+          val generated = map (generated_from environment) ins
+          val names = List.tabulate (length generated, fn index =>
+            "refute_input_" ^ integer index)
+        in
+          if null generated then call ""
+          else
+            safe_value (parens (join ", " generated)) failure ^
+            "let val " ^ parens (join ", " names) ^ " = refute_value\n" ^
+            "in " ^ call (join " " names ^ " ") ^ " end)"
+        end
+
       fun compile_smart_guard predicate version environment success failure =
         case cached_all_input predicate version of
             NONE => NONE
           | SOME (program, ins) =>
               let
-                val generated_inputs = map (generated_from environment) ins
                 val fuel = Int.max (0, #depth (#qc config))
-                val call = enum_name program ^ " " ^
-                  join " " (map parens generated_inputs) ^
-                  (if null generated_inputs then "" else " ") ^
-                  "(fn () => RefuteGuardSuccess) " ^ integer fuel ^
-                  " size complete"
+                fun call inputs = "case " ^ enum_name program ^ " " ^
+                  inputs ^ "(fn () => RefuteGuardSuccess) " ^
+                  integer fuel ^ " size complete of " ^
+                  "RefuteGuardSuccess => " ^ success ^ " | _ => " ^ failure
               in
-                SOME (parens ("complete := false; case " ^ call ^ " of " ^
-                  "RefuteGuardSuccess => " ^ success ^
-                  " | _ => " ^ failure))
+                SOME (parens ("complete := false; " ^
+                  with_inputs environment ins failure call))
               end
 
       fun compile_enum_program program =
@@ -4325,7 +4522,6 @@ structure Refute_Extract :> Refute_Extract = struct
             end
         | Enum {rel, mode, ins, outs, cont, ...} =>
             let
-              val generated_inputs = map (generated_from environment) ins
               val output_names = List.tabulate (length outs, fn index =>
                 "plan_smart_out_" ^ integer index)
               fun success extended =
@@ -4333,11 +4529,11 @@ structure Refute_Extract :> Refute_Extract = struct
               val callback = cps_lambda output_names
                 (match_generated outs output_names environment success bump)
               val fuel = Int.max (0, #depth (#qc config))
+              fun call inputs = enum_call_name rel mode ^ " " ^ inputs ^
+                callback ^ " " ^ integer fuel ^ " size complete"
             in
-              parens ("complete := false; " ^ enum_call_name rel mode ^ " " ^
-                join " " (map parens generated_inputs) ^
-                (if null generated_inputs then "" else " ") ^ callback ^
-                " " ^ integer fuel ^ " size complete")
+              parens ("complete := false; " ^
+                with_inputs environment ins bump call)
             end
 
       fun compile_random_plan current environment genuine state =

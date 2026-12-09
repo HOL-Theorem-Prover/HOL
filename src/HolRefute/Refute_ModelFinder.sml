@@ -778,7 +778,7 @@ fun run_instance deadline started (config : Refute_Core.config)
             let
               val {scopes, done, stopped, skipped = newly_skipped} =
                 MFS.scope_cursor_batch_with_stop cursor batch_size
-                  (fn () => Refute_Core.search_expired config)
+                  (fn () => Refute_Core.search_expired config "kodkod")
               val _ = skipped := !skipped + newly_skipped
               val _ = scopes_emitted := !scopes_emitted + length scopes
               val _ = pending_batches := Util.chunk_list batch_size scopes
@@ -1459,23 +1459,28 @@ fun kodkod_certainty_ceiling (config : Refute_Core.config) instances =
     val certification_reachable =
       #falsify mf andalso
       List.exists Refute_Core.instance_is_executable instances
+    val flags_allow_genuine =
+      none_true (#wf mf) andalso none_true (#finitize mf) andalso
+      #total_consts mf <> SOME true
     (* MFM.genuine_means_genuine also demands the two user-axiom conjuncts,
        and both are functions of the theory ancestry alone, so the ceiling
        can test them here rather than overestimating past them.  An
        overestimate only costs an early stop, but here it costs every one:
        a ceiling of Genuine that the fallback path can never reach leaves
-       Refute_Core.decisive permanently false. *)
-    val nondefs = MFH.all_nondefs_of ()
-    val (poly_nondefs, mono_nondefs) =
-      List.partition MFH.is_poly_term nondefs
-    val genuine_fallback_reachable =
-      none_true (#wf mf) andalso none_true (#finitize mf) andalso
-      #total_consts mf <> SOME true andalso
-      (#user_axioms mf = SOME true orelse null mono_nondefs) andalso
-      null poly_nondefs
+       Refute_Core.decisive permanently false.  The ancestry's axioms are
+       read only when the answer depends on them. *)
+    fun axioms_allow_genuine () =
+      let
+        val (poly_nondefs, mono_nondefs) =
+          List.partition MFH.is_poly_term (MFH.all_nondefs_of ())
+      in
+        (#user_axioms mf = SOME true orelse null mono_nondefs) andalso
+        null poly_nondefs
+      end
   in
-    if certification_reachable orelse genuine_fallback_reachable then
-      Refute_Core.Genuine
+    if certification_reachable orelse
+       (flags_allow_genuine andalso axioms_allow_genuine ())
+    then Refute_Core.Genuine
     else
       Refute_Core.QuasiGenuine
         ["model-finder configuration precludes Genuine results"]
@@ -1483,7 +1488,7 @@ fun kodkod_certainty_ceiling (config : Refute_Core.config) instances =
 
 fun run_body config instances =
   let
-    val search_context = Refute_Core.search_context_for config
+    val search_context = Refute_Core.search_context_for config "kodkod"
     val started = #started search_context
     val deadline = #deadline search_context
     val ordered = Listsort.sort (fn (left, right) =>
@@ -1587,7 +1592,8 @@ fun run_body config instances =
 fun run config instances =
   let
     val result =
-      Refute_Core.with_search_context config (run_body config) instances
+      Refute_Core.with_search_context config "kodkod" (run_body config)
+        instances
   in
     if #falsify (#mf config) then result
     else

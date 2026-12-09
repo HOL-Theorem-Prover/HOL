@@ -44,6 +44,8 @@ signature Refute_ModelFinder_Util = sig
   val apply_within_budget : Time.time -> ('a -> 'b) -> 'a -> 'b
   (* the wall backstop of [apply_within_budget], in multiples of its budget *)
   val backstop_factor : real
+  (* [Timeout.apply]: a limit on wall time, not CPU time *)
+  val apply_within_wall_time : Time.time -> ('a -> 'b) -> 'a -> 'b
 
   val flip_polarity : polarity -> polarity
 

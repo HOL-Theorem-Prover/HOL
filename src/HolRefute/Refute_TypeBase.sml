@@ -20,6 +20,7 @@ structure Refute_TypeBase :> Refute_TypeBase = struct
     TypeBasePure.constructors_of (get "constructors_of" ty)
   fun induction_of ty = TypeBasePure.induction_of (get "induction_of" ty)
   fun nchotomy_of ty = TypeBasePure.nchotomy_of (get "nchotomy_of" ty)
+  fun case_def_of ty = TypeBasePure.case_def_of (get "case_def_of" ty)
 
   fun is_constructor tm = TypeBasePure.is_constructor (theTypeBase ()) tm
   fun mk_case x = TypeBasePure.mk_case (theTypeBase ()) x
