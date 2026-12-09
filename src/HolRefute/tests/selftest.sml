@@ -1606,6 +1606,17 @@ local
     ``rf_set_foot (b : bool) (d : (num # num # unit) option) =
         if b then option_CASE d {} (\(p, q, u : unit). {p; q})
         else rf_set_pair 7``)
+  val _ = new_definition ("rf_set_list_def",
+    ``rf_set_list (b : bool) (l : num list) = if b then set l else {0}``)
+  val _ = new_definition ("rf_set_sep_def",
+    ``rf_set_sep (st : num list) (s : num set) <=>
+        (!l r. l IN s /\ ~MEM l st /\ MEM r st ==> l + 1 <> r) /\
+        (!l l'. l IN s /\ l' IN s /\ ~MEM l st /\ ~MEM l' st /\ l <> l' ==>
+                l + 1 <> l')``)
+  val _ = Prim_rec.new_recursive_definition
+    {name = "rf_set_upto_def", rec_axiom = prim_recTheory.num_Axiom,
+     def = ``(rf_set_upto 0 = {0}) /\
+             (!n. rf_set_upto (SUC n) = (n + 1) INSERT rf_set_upto n)``}
   val configs =
     List.concat (map (fn backend =>
       map (fn substrate =>
@@ -1617,15 +1628,18 @@ local
           Counterexample (c :: _) => certifies goal c
         | _ => false) configs
 in
-  (* a literal behind a guard, universal and existential; [if] and an
-     option case behind definitions; a case over literals *)
+  (* a literal behind a guard, universal and existential; [if], an
+     option case and [set l] behind definitions; a case over literals; a
+     predicate unfolded on a set literal *)
   val _ = test "quantifiers over a finite set are expanded" (fn () =>
     List.all refuted_everywhere
       [``!a b : num. (0 < a ==> !x. x IN {a; b} ==> x < 3) ==> a + b < 3``,
        ``!a b : num. (?x. x IN {a; b} /\ x = 3) ==> a = 3``,
        ``!b d. (!w. w IN rf_set_foot b d ==> w < 8) ==> ~b``,
+       ``!b l. (!w. w IN rf_set_list b l ==> w < 3) ==> ~b \/ l = []``,
        ``!n : num. (!x. x IN (case n of 2 => {2} | _ => {3}) ==> x < 4) ==>
-                   n = 2``])
+                   n = 2``,
+       ``!a b. rf_set_sep [] {a; b}``])
 
   (* narrowing searches the strict normal form; with an existential
      left in its prefix, the certificate replays that normalization
@@ -1639,6 +1653,15 @@ in
             Counterexample (c :: _) => is_genuine c andalso certifies goal c
           | _ => false
       end)
+
+  val _ = test "quantifiers over an unbounded set stay refused" (fn () =>
+    List.all (fn goal =>
+        List.all (fn cfg =>
+            unknown_with "not executable: unexpanded binder" (refute cfg goal))
+          configs)
+      [``!s : num set. ?x. x IN s /\ 3 < x``,
+       ``?x : num. x IN UNIV /\ 3 < x``,
+       ``!n. ?x. x IN rf_set_upto n /\ 3 < x``])
 end
 
 (* [&] builds integers as [{}] builds sets: the compset has no rules
