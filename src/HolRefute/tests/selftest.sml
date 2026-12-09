@@ -1227,6 +1227,54 @@ val _ = test "a backend's own limit ends its run" (fn () =>
       outcome false == expected andalso outcome true == expected)
   end)
 
+(* A backend that polls its clock and stops on its own at the deadline
+   ran out its limit as surely as one the timer interrupts.  This one
+   takes interrupts only where it handles them (synchronously, at its
+   test and its sleep), and returns once it has absorbed the timer's one
+   interrupt and its clock says the deadline has passed, so the call
+   always sees it return normally: "stopped" shows the reason is
+   run_backend's, not the timer handler's.  Its 2 s limit leaves the stub
+   time to turn interrupts synchronous before the timer fires; it gives
+   up waiting after 30 s, so a timer that never fires fails the test
+   instead of hanging it. *)
+val _ = test "a backend stopping at its own deadline reports it timed out"
+  (fn () =>
+  let
+    val enabled = ref false
+    fun wait_out cfg =
+      let
+        val attributes = Thread.getAttributes ()
+        val absorbed = ref false
+        val give_up = Time.+ (Time.now (), Time.fromReal 30.0)
+        fun wait () =
+          if !absorbed andalso
+             Refute_Core.search_expired cfg "selftest-limit-poll"
+          then "stopped"
+          else if Time.> (Time.now (), give_up) then
+            "no interrupt within 30 s"
+          else (((Thread.testInterrupt ();
+                  OS.Process.sleep (Time.fromReal 0.05))
+                 handle Interrupt => absorbed := true);
+                wait ())
+      in
+        Thread.setAttributes [Thread.InterruptState Thread.InterruptSynch];
+        Portable.finally (fn () => Thread.setAttributes attributes) wait ()
+      end
+    val _ = register_backend (stub "selftest-limit-poll" ~64 enabled
+      (fn cfg => fn _ => Unknown [wait_out cfg]))
+  in
+    with_enabled [enabled] (fn () =>
+      let
+        val outcome =
+          refute (default_config |> quiet |> upd_timeout 2.0
+                    |> only [RegisteredBackend "selftest-limit-poll"])
+                 ``T``
+      in
+        unknown_with "stopped" outcome andalso
+        unknown_with "selftest-limit-poll timed out" outcome
+      end)
+  end)
+
 val _ = test "upd_timeout clears every backend's own limit" (fn () =>
   let
     val cfg = default_config |> upd_backend_timeout "selftest-limit-own" 0.5
@@ -1285,6 +1333,25 @@ val _ = test "a slow certainty ceiling excludes only its backend" (fn () =>
   in
     with_enabled [enabled] (fn () =>
       outcome false == expected andalso outcome true == expected)
+  end)
+
+val _ = test "a raising certainty ceiling is its backend's admission error"
+  (fn () =>
+  let
+    val enabled = ref false
+    val _ = register_backend
+      (with_ceiling (fn _ => fn _ => raise Fail "ceiling boom")
+       (stub "selftest-ceiling-raises" ~61 enabled
+          (fn _ => fn _ => Unknown ["ran"])))
+  in
+    case with_enabled [enabled] (fn () =>
+      refute (default_config |> quiet |> upd_timeout 10.0
+                |> only [RegisteredBackend "selftest-ceiling-raises"])
+             ``T``) of
+        Unknown [reason] =>
+          String.isPrefix "selftest-ceiling-raises: " reason andalso
+          String.isSubstring "ceiling boom" reason
+      | _ => false
   end)
 
 (* A backend calling back into Refute would compile a second substrate test
@@ -2729,12 +2796,14 @@ val _ = test "an inductive premise is enumerated at depth" (fn () =>
 
 (* A smart enumerator's input that is stuck drops its sample on both
    substrates and the enumeration goes on to a later counterexample:
-   [xs = []] comes first, in an enumerator's input and in a smart
-   Guard's. *)
+   [xs = []] comes first, in an enumerator's input (a number's and a
+   finite map's) and in a smart Guard's. *)
 local
   val _ = IndDefLib.Hol_reln
     `rf_enum_succ (0 : num) (0 : num) /\
      (!n m. rf_enum_succ n m ==> rf_enum_succ (SUC n) (SUC m))`
+  val _ = IndDefLib.Hol_reln
+    `!fm n. (FLOOKUP fm (0 : num) = SOME (n : num)) ==> rf_enum_lookup fm n`
   (* [rf_enum_succ] has no equations to certify by, so the samples
      decide: a counterexample from a sample that wasn't stuck is
      Genuine *)
@@ -2747,6 +2816,7 @@ in
   val _ = test "a stuck enumerator input drops only its sample" (fn () =>
     List.all (fn substrate =>
         refuted_on substrate ``rf_enum_succ (HD xs) y ==> y < 1`` andalso
+        refuted_on substrate ``rf_enum_lookup (HD ms) y ==> y < 1`` andalso
         with_compset [zoo_sg_linear_compute] (fn () =>
           refuted_on substrate ``zoo_sg_linear (HD xs) ==> xs = []``))
       [NativeSML, Compute])
@@ -3369,6 +3439,10 @@ in
     (fn () => List.all native_certifies
       [``(rf_native_uint 256).rf_valid n ==> F``,
        ``(rf_native_swap n).rf_a <> 1``])
+  (* A boolean primitive compiled to an infix comparison must stay one
+     operand when it heads a list cons. *)
+  val _ = test "native code conses a boolean comparison primitive"
+    (fn () => native_certifies ``HD (ODD n :: l) ==> F``)
 end
 
 (* Compute defines its enumerator programs inside the theory bracket, so
@@ -3558,6 +3632,19 @@ in
           same_split goal
       | _ => false
     end)
+
+  (* [F /\ x = F], [T \/ x = T] and [x ==> T = T] on native code as on
+     compute, whichever side is stuck *)
+  val _ = test "a connective decided by its other side isn't stuck"
+    (fn () =>
+      List.all (fn goal =>
+          List.all (fn substrate =>
+              case refute (on substrate) goal of
+                Counterexample (c :: _) => certifies goal c
+              | _ => false)
+            [NativeSML, Compute])
+        [``rf_stub_pick s /\ b``, ``(rf_stub_pick s \/ b) ==> c``,
+         ``(rf_stub_pick s ==> b) ==> c``])
 
   (* Narrowing has no substrate to hand over to: [b = T] is stuck. *)
   val _ = test "narrowing names the constant its samples were stuck on"
