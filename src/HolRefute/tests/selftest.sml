@@ -3632,6 +3632,10 @@ in
         Unknown reasons =>
           refute (on NativeSML) goal
             == Unknown (reasons @ [stuck_on "pred_set$CHOICE"]) andalso
+          refute (on Auto) goal
+            == Unknown (reasons @
+                        ["native handed over at pred_set$CHOICE " ^
+                         "(no equations)"]) andalso
           same_split goal
       | _ => false
     end)

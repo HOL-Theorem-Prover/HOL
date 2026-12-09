@@ -1417,7 +1417,9 @@ structure Refute_Core :> Refute_Core = struct
       in
         if Term.type_of tm = Type.bool andalso Term.is_const constant andalso
            not (null arguments) andalso
-           (case Option.mapPartial (Lib.total TypeBasePure.case_const_of)
+           (case Option.mapPartial
+                   (fn tyinfo => SOME (TypeBasePure.case_const_of tyinfo)
+                      handle Feedback.HOL_ERR _ => NONE)
                    (Refute_TypeBase.fetch (Term.type_of (hd arguments))) of
               SOME case_const =>
                 Term.same_const constant case_const andalso
@@ -1604,9 +1606,9 @@ structure Refute_Core :> Refute_Core = struct
       val (head, _) = boolSyntax.strip_comb tm
       val _ = Term.is_const head orelse raise ERR "no constant to unfold"
       val definition =
-        case Lib.total (!set_definition) head of
-          SOME (SOME definition) => definition
-        | _ => raise ERR "no definition to unfold"
+        case (!set_definition head handle Feedback.HOL_ERR _ => NONE) of
+          SOME definition => definition
+        | NONE => raise ERR "no definition to unfold"
       val equations =
         map Drule.SPEC_ALL (Drule.CONJUNCTS (Drule.SPEC_ALL definition))
       val _ =
@@ -2063,7 +2065,8 @@ structure Refute_Core :> Refute_Core = struct
      to its own compset ([Refute_Cert.default_compset]), so a constant
      reached through a compset rule (a [Define]d wrapper) evaluates too. *)
   fun executable_equation_theorems () =
-    List.mapPartial (fn ({Thy, ...}, name) => Lib.total (DB.fetch Thy) name)
+    List.mapPartial (fn ({Thy, ...}, name) =>
+        SOME (DB.fetch Thy name) handle Feedback.HOL_ERR _ => NONE)
       executable_equations
 
   fun theory_definitions constant =
