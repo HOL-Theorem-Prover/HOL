@@ -16,7 +16,6 @@ signature Refute_Cert = sig
     | InstanceStuck of string
 
   val replay_error_text : exn -> string
-  val trusted : Thm.thm -> bool
   val conform_conclusion : string -> term -> Thm.thm -> Thm.thm
   val eval : term -> Thm.thm
   val eval_rebuilding : int -> term -> Thm.thm

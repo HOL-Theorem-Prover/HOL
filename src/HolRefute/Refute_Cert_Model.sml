@@ -206,7 +206,7 @@ structure Refute_Cert_Model :> Refute_Cert_Model = struct
     kind = MemoryExhausted
 
   fun theorem_acceptable expected theorem =
-    null (Thm.hyp theorem) andalso trusted theorem andalso
+    Refute_Util.trusted theorem andalso
     (case expected of
          NONE => true
        | SOME conclusion => Term.aconv (Thm.concl theorem) conclusion)

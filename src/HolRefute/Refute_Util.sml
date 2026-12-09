@@ -73,6 +73,16 @@ structure Refute_Util :> Refute_Util = struct
   fun theorem_term theorem =
     close_free (boolSyntax.list_mk_imp (Thm.hyp theorem, Thm.concl theorem))
 
+  (* Proved by the kernel: no hypothesis, and no oracle but DISK_THM, the
+     marker of a checked import that HOL4 itself accepts (it is subtracted
+     in Theory.oracle_string_of and listed in Sanity.accepted_oracles).
+     Every other oracle, and every axiom, is not a proof.  An empty tag
+     alone would reject every theorem whose proof touched a library
+     rewrite. *)
+  fun trusted theorem =
+    null (Thm.hyp theorem) andalso
+    (Tag.isEmpty (Thm.tag theorem) orelse Tag.isDisk (Thm.tag theorem))
+
   (* Spin-acquire a lock without blocking with interrupts masked:
      [Timeout.apply] cancels by raising an interrupt, which a masked block
      would never see.  Callers hold the mask of an enclosing

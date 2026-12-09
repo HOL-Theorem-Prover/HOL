@@ -593,10 +593,15 @@ Verdicts and trust
   - The tool's own constant: `wf_wfrec` becomes `wf_wfrec'`.
   A row added with `register_ersatz` or `register_frac_type` stores
   none of these, and is not argued here.
-  The other sent HOL facts are theorems too and hold in the real
-  interpretation.  The problem also carries constraints that are not
-  HOL statements: symmetry breaks that order a datatype's atoms, and
-  needed-value pins that fix which atom stands for a requested value.
+  The other sent HOL facts are theorems the kernel proved, and hold in
+  the real interpretation.  One read from a theorem with a hypothesis,
+  an axiom, or an oracle other than the disk marker (a cheat) is
+  refused where a problem uses it: that backend's models without a
+  certificate are Potential, and its `NoCounterexample` or `NoModel` is
+  `Unknown`, naming the fact.  The problem also carries constraints
+  that are not HOL statements: symmetry breaks that order a datatype's
+  atoms, and needed-value pins that fix which atom stands for a
+  requested value.
   They only restrict which models the solver may return; a returned
   model satisfies every sent HOL fact as well, and the argument here is
   about that model alone, so they can hide a model but never make one

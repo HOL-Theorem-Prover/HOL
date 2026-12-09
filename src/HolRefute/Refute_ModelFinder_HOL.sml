@@ -440,6 +440,71 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       else binders
     end
 
+  fun shorten text =
+    if size text <= 160 then text else String.substring (text, 0, 160) ^ "..."
+
+  (* What [theorem] lacks to be a proof ([Refute_Util.trusted]). *)
+  fun describe theorem =
+    let
+      val (oracles, axioms) = Tag.dest_tag (Thm.tag theorem)
+      val hypotheses = length (Thm.hyp theorem)
+      val why =
+        (if hypotheses = 0 then []
+         else if hypotheses = 1 then ["1 hypothesis"]
+         else [Int.toString hypotheses ^ " hypotheses"]) @
+        map (fn oracle => "oracle " ^ oracle)
+          (List.filter (fn oracle => oracle <> "DISK_THM") oracles) @
+        map (fn axiom => "axiom " ^ axiom) axioms
+    in
+      "refused fact (" ^ String.concatWith ", " why ^ "): " ^
+      shorten (Parse.term_to_string (Thm.concl theorem))
+    end
+
+  (* The tables read every definition, and a problem uses few, so a term
+     read from a theorem the kernel did not prove is held with its refusal
+     until a problem uses it ([use_fact]).  The call keeps what is held;
+     the innermost [kept] build running on this thread keeps it too, so a
+     table cached across calls is held again in each call that finds it. *)
+  val pending_key :
+      (term * string) list Synchronized.var Refute_Core.call_key =
+    Refute_Core.call_key ()
+
+  fun pending () =
+    Refute_Core.call_memo pending_key (fn () =>
+      Synchronized.var "Refute_ModelFinder_HOL.pending" [])
+
+  val deferring : (term * string) list ref Thread_Data.var =
+    Thread_Data.var ()
+
+  fun pending_reason term =
+    Option.map #2
+      (List.find (fn (other, _) => Term.aconv other term)
+         (Option.getOpt (Option.map ! (Thread_Data.get deferring), []) @
+          Synchronized.value (pending ())))
+
+  fun hold entry =
+    (Option.app (fn held => held := entry :: !held)
+       (Thread_Data.get deferring);
+     Synchronized.change (pending ()) (fn entries => entry :: entries))
+
+  fun defer theorem term =
+    (if Refute_Util.trusted theorem then () else hold (term, describe theorem);
+     term)
+
+  fun carry from to =
+    (Option.app (fn reason => hold (to, reason)) (pending_reason from); to)
+
+  (* [build ()] with what it held, which an enclosing [kept] holds too. *)
+  fun kept build =
+    let
+      val outer = Thread_Data.get deferring
+      val held = ref []
+      val value = Thread_Data.setmp deferring (SOME held) build ()
+    in
+      Option.app (fn outer => outer := !held @ !outer) outer;
+      (value, !held)
+    end
+
   (* [to], computed from [from] alone by a split of [spine] (the closed
      statement [from] is read from) or a rewrite, as a fact: own when
      [from] is.  A binder of [spine] that [to] drops and that names a
@@ -456,31 +521,31 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
            Option.isSome (Refute_ModelFinder_Names.tool_name binder)))
         (Refute_Util.distinct_terms (spine_binders spine))
     in
-      if not (null dropped) then boolSyntax.list_mk_forall (dropped, to)
+      if not (null dropped)
+      then carry from (boolSyntax.list_mk_forall (dropped, to))
       else
         (if is_own
          then Synchronized.change derived (fn terms => HOLset.add (terms, to))
          else ();
-         to)
+         carry from to)
     end
 
   fun derive from to = derive_with from from to
 
   (* A fact the problem uses that names a reserved name, or a refute name
      and is not one of the finder's own statements, says nothing the finder
-     can read by its HOL meaning: the problem is declined. *)
+     can read by its HOL meaning: the problem is declined.  One read from a
+     theorem the kernel did not prove is refused for the running backend
+     ([Refute_Core.refuse_fact]). *)
   fun use_fact term =
     let
       val closed = Refute_Util.close_free term
       fun refuse kind name =
-        let val text = Parse.term_to_string term
-        in
-          raise Refute_ModelFinder_Util.NOT_SUPPORTED
-            ("refused fact (" ^ kind ^ " " ^ name ^ "): " ^
-             (if size text <= 160 then text
-              else String.substring (text, 0, 160) ^ "..."))
-        end
+        raise Refute_ModelFinder_Util.NOT_SUPPORTED
+          ("refused fact (" ^ kind ^ " " ^ name ^ "): " ^
+           shorten (Parse.term_to_string term))
     in
+      Option.app Refute_Core.refuse_fact (pending_reason closed);
       Option.app (refuse "reserved name")
         (Refute_ModelFinder_Names.reserved_name closed);
       if own closed then ()
@@ -505,7 +570,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* Closed, as Isabelle's close_form closes schematic Vars, so theorem
      frees are not mistaken for freely interpreted model constants. *)
-  val theorem_term = Refute_Util.theorem_term
+  fun theorem_term theorem = defer theorem (Refute_Util.theorem_term theorem)
 
   fun use_theorem theorem = use_fact (theorem_term theorem)
 
@@ -1584,23 +1649,33 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         Portable.pointer_eq (l, r) orelse
         (Term.identical (Thm.concl l) (Thm.concl r) andalso
          ListPair.allEq (Lib.uncurry Term.identical)
-           (Thm.hyp l, Thm.hyp r))) (lefts, rights))
+           (Thm.hyp l, Thm.hyp r) andalso
+         (* a theorem's tag decides whether its clauses are refused *)
+         Tag.dest_tag (Thm.tag l) = Tag.dest_tag (Thm.tag r)))
+        (lefts, rights))
       (#sets left, #sets right)
 
   (* Concurrent calls may build the same value twice; either is right for
-     the stamp it was taken under, and the later store wins. *)
-  fun cached_over_theory
-        (cell : (theory_stamp * 'a) option Refute_Session.state)
-        (build : unit -> 'a) : 'a =
+     the stamp it was taken under, and the later store wins.  What the build
+     held ([kept]) is stored with the value and held again by each call
+     that finds it, so a cached table refuses as a fresh build would. *)
+  type 'a theory_cache =
+    (theory_stamp * ('a * (term * string) list)) option Refute_Session.state
+
+  fun cached_over_theory (cell : 'a theory_cache) (build : unit -> 'a) : 'a =
     let
       val stamp = theory_stamp ()
       fun rebuild () =
-        let val value = build ()
-        in Refute_Session.update cell (fn _ => SOME (stamp, value)); value end
+        let val (value, held) = kept build
+        in
+          Refute_Session.update cell (fn _ => SOME (stamp, (value, held)));
+          value
+        end
     in
       case Refute_Session.read cell of
-          SOME (stored, value) =>
-            if same_theory_stamp stored stamp then value else rebuild ()
+          SOME (stored, (value, held)) =>
+            if same_theory_stamp stored stamp then (List.app hold held; value)
+            else rebuild ()
         | NONE => rebuild ()
     end
 
@@ -1611,7 +1686,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      refute_psimp_props : (term list * term list) list,
      choice_spec_table : term list KNametab.table}
 
-  val tables_cache : (theory_stamp * tables) option Refute_Session.state =
+  val tables_cache : tables theory_cache =
     Refute_Session.state "tables_cache" NONE
 
   fun make_tables () = cached_over_theory tables_cache build_tables
@@ -1624,17 +1699,20 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
 
   (* Shared by every backend of one Refute call. *)
   (* kept across calls, see [make_tables] *)
-  val nondefs_cache :
-      (theory_stamp * term list) option Refute_Session.state =
+  val nondefs_cache : term list theory_cache =
     Refute_Session.state "nondefs_cache" NONE
 
+  (* Not through the call's memo, so that an enclosing cached build holds
+     what it holds. *)
+  fun nondefs_over_theory () =
+    cached_over_theory nondefs_cache (fn () =>
+      (ancestry_scans := !ancestry_scans + 1;
+       oldest_first_theories ()
+       |> List.filter (not o is_core_theory)
+       |> List.concat o map (map (theorem_term o #2) o axioms_of)))
+
   fun all_nondefs_of () =
-    Refute_Core.call_memo nondefs_key (fn () =>
-      cached_over_theory nondefs_cache (fn () =>
-        (ancestry_scans := !ancestry_scans + 1;
-         oldest_first_theories ()
-         |> List.filter (not o is_core_theory)
-         |> List.concat o map (map (theorem_term o #2) o axioms_of))))
+    Refute_Core.call_memo nondefs_key nondefs_over_theory
 
   fun is_poly_term term = not (null (Term.type_vars_in_term term))
 
@@ -8041,8 +8119,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     Refute_Core.call_key ()
 
   (* kept across calls, see [make_tables] *)
-  val context_fields_cache :
-      (theory_stamp * context_fields) option Refute_Session.state =
+  val context_fields_cache : context_fields theory_cache =
     Refute_Session.state "context_fields_cache" NONE
 
   (* The tables depend on the theory alone, not on registrations, so one
@@ -8052,7 +8129,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       cached_over_theory context_fields_cache (fn () =>
         let
           val tables = make_tables ()
-          val nondefs = all_nondefs_of ()
+          val nondefs = nondefs_over_theory ()
         in
           {tables = tables, nondefs = nondefs,
            nondef_table = const_nondef_table nondefs}

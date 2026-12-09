@@ -291,12 +291,6 @@ struct
               | _ => NONE
     end
 
-  (* An induction theorem proved by the kernel, with no hypothesis and no
-     oracle but the disk marker, is evidence; a cheated one is not. *)
-  fun proved theorem =
-    null (Thm.hyp theorem) andalso
-    (Tag.isEmpty (Thm.tag theorem) orelse Tag.isDisk (Thm.tag theorem))
-
   fun arity_of predicate = length (#1 (strip_fun (type_of predicate)))
 
   (* Constructors whose values are distinct and injective alike in HOL and
@@ -323,7 +317,7 @@ struct
   fun proved_unequal left right =
     null (free_vars left) andalso null (free_vars right) andalso
     (let val theorem = computeLib.EVAL_CONV (mk_eq (left, right))
-     in aconv (rhs (concl theorem)) F andalso proved theorem end
+     in aconv (rhs (concl theorem)) F andalso Refute_Util.trusted theorem end
      handle HOL_ERR _ => false)
 
   fun is_refuted guard =
@@ -392,7 +386,7 @@ struct
           val theorem = QCONV (REDEPTH_CONV pair_case_conv) term
           val replacement = rhs (concl theorem)
         in
-          if proved theorem andalso
+          if Refute_Util.trusted theorem andalso
              List.all (fn variable => free_in variable term)
                (free_vars replacement)
           then replacement else raise Unusable
@@ -720,7 +714,7 @@ struct
         NONE => NoEvidence
       | SOME (theorem, keys) =>
           if not (null (free_vars (concl theorem))) then Schematic
-          else if not (proved theorem) orelse
+          else if not (Refute_Util.trusted theorem) orelse
                   length keys <> length members then NoEvidence
           else
             (if follows context theorem keys members then Evidence

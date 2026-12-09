@@ -237,6 +237,11 @@ signature Refute_Core = sig
   val note_refuted_model : string -> unit
   val refuted_in_call : string -> bool
   val refutation_cap : counterexample -> counterexample
+  (* The running backend used a fact from a theorem the kernel did not
+     prove, refused with [reason]: its models without a certificate in the
+     running call are Potential, and its NoCounterexample or NoModel is
+     Unknown, with [reason] among the reasons. *)
+  val refuse_fact : string -> unit
   (* The limit of the backend [name] in [config]. *)
   val backend_timeout : config -> string -> real
   val add_reason : ''a * ''a list -> ''a list

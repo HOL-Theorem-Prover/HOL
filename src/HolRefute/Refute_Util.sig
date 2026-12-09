@@ -11,6 +11,7 @@ signature Refute_Util = sig
   val update_term : Term.term -> Term.term -> Term.term -> Term.term
   val close_free : Term.term -> Term.term
   val theorem_term : Thm.thm -> Term.term
+  val trusted : Thm.thm -> bool
   val acquire_interruptibly :
     ((unit -> unit) -> unit -> unit) -> (unit -> bool) -> unit
   val elapsed_msec : Time.time -> int

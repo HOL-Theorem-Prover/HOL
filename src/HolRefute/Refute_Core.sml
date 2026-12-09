@@ -3319,7 +3319,7 @@ structure Refute_Core :> Refute_Core = struct
   (* A list of names the running call keeps under [key], made in one
      step, so an interrupt can't leave it half made; outside a call, a
      fresh one. *)
-  fun call_names (key : string list Synchronized.var Universal.tag) =
+  fun call_names (key : 'a list Synchronized.var Universal.tag) =
     let fun make () = Synchronized.var "call names" []
     in
       case Thread_Data.get active_search_context of
@@ -3370,26 +3370,25 @@ structure Refute_Core :> Refute_Core = struct
   fun refuted_in_call backend =
     Lib.mem backend (Synchronized.value (call_names refuted_key))
 
-  fun refutation_cap (cex : counterexample) =
-    let
-      val reason = "kernel replay refuted another model " ^ #backend cex ^
-        " found for this goal, so its encoding is unsound here"
-      fun capped certainty =
-        {backend = #backend cex, substrate = #substrate cex,
-         certainty = certainty, bindings = #bindings cex,
-         evals = #evals cex, cert = #cert cex, scope = #scope cex,
-         model = #model cex, stats = #stats cex} : counterexample
-    in
-      if Option.isSome (#cert cex) orelse not (refuted_in_call (#backend cex))
-      then cex
-      else
-        case #certainty cex of
-            Genuine => capped (Potential [reason])
-          | QuasiGenuine more => capped (Potential (reason :: more))
-          | Potential more =>
-              if Lib.mem reason more then cex
-              else capped (Potential (reason :: more))
-    end
+  (* The facts each backend of the running call used from a theorem the
+     kernel did not prove ([Refute_Util.trusted]), each by its refusal.
+     A backend's answer rests on them ([without_refuted]); outside a
+     backend nothing is kept. *)
+  val refused_key : (string * string) list Synchronized.var Universal.tag =
+    Universal.tag ()
+
+  fun refuse_fact reason =
+    case Thread_Data.get active_backend_name of
+        NONE => ()
+      | SOME backend =>
+          Synchronized.change (call_names refused_key) (fn refused =>
+            if Lib.mem (backend, reason) refused then refused
+            else refused @ [(backend, reason)])
+
+  fun refused_facts backend =
+    List.mapPartial (fn (name, reason) =>
+        if name = backend then SOME reason else NONE)
+      (Synchronized.value (call_names refused_key))
 
   (* An eligible backend carries its certainty ceiling, computed in its
      admission. *)
@@ -3407,18 +3406,50 @@ structure Refute_Core :> Refute_Core = struct
 
   fun add_reasons (more, reasons) = List.foldl add_reason reasons more
 
-  (* A backend's answer, once its run has ended, with its models capped by
-     [refutation_cap]: every refutation of its own models was made
-     in that run.  [genuine_only] drops the models the cap demoted, as the
-     backends drop their own Potential ones. *)
-  fun without_refuted (cfg : config) result =
+  (* [cex], unless it has a certificate, at most Potential, with
+     [reasons] first. *)
+  fun cap_uncertified reasons (cex : counterexample) =
     let
+      fun capped more =
+        {backend = #backend cex, substrate = #substrate cex,
+         certainty = Potential (add_reasons (more, reasons)),
+         bindings = #bindings cex, evals = #evals cex, cert = #cert cex,
+         scope = #scope cex, model = #model cex,
+         stats = #stats cex} : counterexample
+    in
+      if Option.isSome (#cert cex) orelse null reasons then cex
+      else
+        case #certainty cex of
+            Genuine => capped []
+          | QuasiGenuine more => capped more
+          | Potential more =>
+              if List.all (fn reason => Lib.mem reason more) reasons then cex
+              else capped more
+    end
+
+  fun refutation_cap (cex : counterexample) =
+    if refuted_in_call (#backend cex) then
+      cap_uncertified
+        ["kernel replay refuted another model " ^ #backend cex ^
+         " found for this goal, so its encoding is unsound here"] cex
+    else cex
+
+  (* The answer of the backend [name], once its run has ended, with its
+     models capped by [refutation_cap] (every refutation of its own models
+     was made in that run) and by the facts it refused, and its claim that
+     no counterexample or no model exists resting on those facts: Unknown,
+     saying so.  [genuine_only] drops the models a cap demoted, as the
+     backends drop their own Potential ones. *)
+  fun without_refuted (cfg : config) name result =
+    let
+      val refused = refused_facts name
       fun potential_reasons (cex : counterexample) =
         case #certainty cex of Potential reasons => SOME reasons | _ => NONE
       val is_potential = Option.isSome o potential_reasons
       fun settle make found =
         let
-          val capped = map refutation_cap found
+          val capped =
+            map (cap_uncertified refused o refutation_cap) found
           fun wanted (original, cex) =
             not (#genuine_only cfg) orelse is_potential original orelse
             not (is_potential cex)
@@ -3434,7 +3465,14 @@ structure Refute_Core :> Refute_Core = struct
       case result of
           Counterexample cexs => settle Counterexample cexs
         | Model models => settle Model models
-        | _ => result
+        | NoCounterexample =>
+            if null refused then result
+            else
+              Unknown (refused @ ["no counterexample, resting on the above"])
+        | NoModel =>
+            if null refused then result
+            else Unknown (refused @ ["no model, resting on the above"])
+        | Unknown reasons => Unknown (add_reasons (reasons, refused))
     end
 
   (* Each backend's run has its own clock, started when it starts,
@@ -3489,7 +3527,7 @@ structure Refute_Core :> Refute_Core = struct
         | _ => List.app (fn reason => Private.say 2
             ("Refute backend " ^ name ^ ": " ^ reason ^ "\n"))
             ((#1 (!backend_diagnostics)) ())
-      val result = without_refuted cfg
+      val result = without_refuted cfg name
         (preserve_polymorphic_bounds backend forms instances raw_result)
       val _ = result_ref := SOME result
     in

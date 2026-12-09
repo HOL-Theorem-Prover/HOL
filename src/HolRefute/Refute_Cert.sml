@@ -32,16 +32,6 @@ structure Refute_Cert :> Refute_Cert = struct
     in if message = "" then "unknown proof failure" else message end
     handle Interrupt => raise Interrupt | _ => "unknown proof failure"
 
-  (* Disk theorems are checked kernel imports: DISK_THM is the marker HOL4
-     itself accepts, subtracting it in Theory.oracle_string_of and listing
-     it in Sanity.accepted_oracles.  Every other oracle, and every axiom
-     introduced in this session, crosses Refute's certification trust
-     boundary.  Requiring an empty tag instead would reject every
-     certificate whose evaluation touched a library rewrite, which is all
-     of them. *)
-  fun trusted theorem =
-    Tag.isEmpty (Thm.tag theorem) orelse Tag.isDisk (Thm.tag theorem)
-
   fun conform_conclusion label expected theorem =
     Thm.EQ_MP (Thm.ALPHA (Thm.concl theorem) expected) theorem
     handle Feedback.HOL_ERR _ => raise Fail
@@ -214,7 +204,7 @@ structure Refute_Cert :> Refute_Cert = struct
   fun equality_portfolio rounds step tm =
     let
       fun acceptable theorem =
-        null (Thm.hyp theorem) andalso trusted theorem andalso
+        Refute_Util.trusted theorem andalso
         let val (left, _) = boolSyntax.dest_eq (Thm.concl theorem)
         in Term.aconv left tm end
         handle Feedback.HOL_ERR _ => false
@@ -300,8 +290,8 @@ structure Refute_Cert :> Refute_Cert = struct
            fallback is not inspected at the evaluated point.  The trusted
            equality proves that the result is independent of every free
            fragment left on its input side. *)
-        if null (Term.free_vars result) andalso null (Thm.hyp theorem) andalso
-           trusted theorem then rhs_of theorem
+        if null (Term.free_vars result) andalso Refute_Util.trusted theorem
+        then rhs_of theorem
         else Term.mk_var ("?", Term.type_of tm)
       end)
      handle Interrupt => raise Interrupt
@@ -430,7 +420,7 @@ structure Refute_Cert :> Refute_Cert = struct
       val expected = boolSyntax.mk_neg closure
       val certificate = conform_conclusion label expected certificate
     in
-      if null (Thm.hyp certificate) andalso trusted certificate then
+      if Refute_Util.trusted certificate then
         let val values = map (fn tm => (tm, eval_term env tm)) evals
         in
           Certified (replace cex Refute_Core.Genuine values

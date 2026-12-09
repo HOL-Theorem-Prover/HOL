@@ -8758,6 +8758,14 @@ val _ = mf_test "a negated refute_simp clause keys on its head constant"
         (refute card2 ``zoo_simp_neg 0 \/ LHD (l : num llist) = SOME 0``)
     end)
 
+(* [f ()] with [clauses] added to the theorem set [set]. *)
+fun with_set (set : Refute_Core.theorem_set) clauses f =
+  let val saved = #getDB set ()
+  in
+    Portable.finally (fn () => #temp_setDB set saved)
+      (fn () => (#temp_setDB set (clauses @ saved); f ())) ()
+  end
+
 (* A user clause set that misses arguments leaves them unknown, also where
    the constant is reached retyped to a frac carrier, so these true goals
    have no Genuine model.  Only the clauses sent for the constant at its
@@ -8800,12 +8808,6 @@ local
      prove (``!n. ~zz_uc_g (SUC n)``, simp [zz_uc_g_def])]
   val r_spec = new_specification ("zz_uc_r_spec", ["zz_uc_r"],
     prove (``?f. !n. ~f (SUC n : num)``, qexists_tac `\n. F` >> simp []))
-  fun with_set set clauses f =
-    let val saved = #getDB set ()
-    in
-      Portable.finally (fn () => #temp_setDB set saved)
-        (fn () => (#temp_setDB set (clauses @ saved); f ())) ()
-    end
   val lhd_goal = ``LHD (l : num llist) = SOME 0``
   val card2 = mf |> upd_card [(NONE, [2])]
   fun short_of_genuine goal =
@@ -8841,6 +8843,129 @@ in
         (fn () => refute card2 lhd_goal |> genuine) andalso
       with_set Refute_Core.refute_simp [lhd_bool]
         (fn () => refute card2 lhd_goal |> genuine))
+end
+
+(* A clause read from a theorem the kernel did not prove (cheated, an axiom)
+   is refused where a problem uses it: the backend's models without a
+   certificate are Potential, and its "no counterexample" or "no model"
+   is Unknown, naming the fact.  Each source of clauses is tried: the
+   three user sets, an acyclic DefnBase presentation and a definition
+   whose termination is cheated.  A proved twin keeps its verdicts, a
+   cached table refuses as a fresh one does, and a certified model stays
+   Genuine. *)
+local
+  val witness = prove (``?f : bool -> bool. !x. ~f x = ~x``,
+                       qexists_tac `I` >> simp [])
+  (* A constant whose specification is no equation, so that the user sets
+     and DefnBase speak for it, with that specification. *)
+  fun specified name =
+    let val spec = new_specification (name ^ "_spec", [name], witness)
+    in (prim_mk_const {Thy = current_theory (), Name = name}, spec) end
+  val x = ``x : bool``
+  fun negating k = mk_forall (x, mk_eq (mk_comb (k, x), mk_neg x))
+  fun identity k = mk_forall (x, mk_eq (mk_comb (k, x), x))
+  fun is_refusal reason = String.isSubstring "refused fact (" reason
+  val refused_potential = cex_where (fn (c : counterexample) =>
+    case #certainty c of
+        Potential reasons => List.exists is_refusal reasons
+      | _ => false)
+  fun refused_unknown resting outcome =
+    unknown_with resting outcome andalso
+    List.exists is_refusal (reasons_of outcome)
+  val no_counterexample = "no counterexample, resting on the above"
+  val replays = [mf, mf |> upd_certify false]
+  (* the true goal [identity k] is Potential and the false goal
+     [negating k] Unknown, replay on and off *)
+  fun refused k =
+    List.all (fn config =>
+        let val outcome = refute config (identity k)
+        in refused_potential outcome andalso never_genuine outcome end
+        andalso
+        refused_unknown no_counterexample (refute config (negating k)))
+      replays
+  fun kept k =
+    List.all (fn config =>
+        refute config (identity k) == NoCounterexample andalso
+        genuine (refute config (negating k)))
+      replays
+  fun cheated k = prove (negating k, cheat)
+  fun proved (k, spec) = prove (identity k, metis_tac [spec])
+  fun user_set set name =
+    let val (k, spec) = specified name
+    in
+      with_set set [cheated k] (fn () => refused k) andalso
+      with_set set [proved (k, spec)] (fn () => kept k)
+    end
+in
+  val _ = mf_test "a cheated clause in a user set is refused" (fn () =>
+    user_set Refute_Core.refute_simp "zz_rf_simp" andalso
+    user_set Refute_Core.refute_psimp "zz_rf_psimp" andalso
+    user_set Refute_Core.refute_unfold "zz_rf_unfold")
+
+  val _ = mf_test "a cheated definition is refused" (fn () =>
+    let
+      val (k, _) = specified "zz_rf_defn"
+      val _ = save_thm ("zz_rf_defn_cheat", cheated k)
+      val _ = DefnBase.register_defn
+                {tag = "user", thmname = "zz_rf_defn_cheat"}
+      val _ = tDefine "zz_rf_loop" `zz_rf_loop (b : bool) = ~zz_rf_loop b`
+                cheat
+    in
+      refused k andalso
+      List.all (fn config =>
+          refused_unknown no_counterexample
+            (refute config ``!b. zz_rf_loop b /\ ~zz_rf_loop b``))
+        replays
+    end)
+
+  val _ = mf_test "an axiom used as a clause is refused" (fn () =>
+    let
+      val (k, _) = specified "zz_rf_axiom"
+      fun take_out () = Theory.delete_binding "zz_rf_axiom_ax"
+      val axiom = new_axiom ("zz_rf_axiom_ax", negating k)
+      val outcome =
+        with_set Refute_Core.refute_simp [axiom] (fn () =>
+          refute mf (negating k))
+        handle e => (take_out (); raise e)
+      val _ = take_out ()
+    in
+      refused_unknown no_counterexample outcome andalso
+      List.exists (String.isSubstring "axiom") (reasons_of outcome)
+    end)
+
+  val _ = mf_test "a cached table refuses as a fresh one does" (fn () =>
+    let
+      val (k, spec) = specified "zz_rf_cache"
+      val same_statement = prove (identity k, cheat)
+    in
+      with_set Refute_Core.refute_simp [proved (k, spec)] (fn () =>
+        refute mf (identity k) == NoCounterexample) andalso
+      with_set Refute_Core.refute_simp [same_statement] (fn () =>
+        refused_unknown no_counterexample (refute mf (identity k)))
+    end)
+
+  val _ = mf_test "a refused clause leaves no model Unknown" (fn () =>
+    let val (k, _) = specified "zz_rf_model"
+    in
+      with_set Refute_Core.refute_simp [cheated k] (fn () =>
+        List.all (fn config =>
+            refused_unknown "no model, resting on the above"
+              (refute (upd_falsify false config) (mk_comb (k, T))))
+          replays)
+    end)
+
+  val _ = mf_test "a certified model stays Genuine beside a refused clause"
+    (fn () =>
+      let
+        val zz_rf_cert_def = new_definition ("zz_rf_cert_def",
+          ``zz_rf_cert (n : num) = n``)
+        val bad = prove (``!n. zz_rf_cert n = n + 1``, cheat)
+        val goal = ``zz_rf_cert 0 = 2``
+      in
+        with_set Refute_Core.refute_simp [bad] (fn () =>
+          genuine_certified (refute mf goal) andalso
+          refused_potential (refute (upd_certify false mf) goal))
+      end)
 end
 
 (* Kodkodi writes an external SAT solver's CNF file itself and never
