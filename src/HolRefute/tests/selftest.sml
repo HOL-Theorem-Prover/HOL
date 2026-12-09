@@ -3427,7 +3427,10 @@ in
   val _ = test "native code evaluates word-width constants" (fn () =>
     List.all native_certifies
       [``x = fcp$dimindex (:256) ==> x <> 256``,
-       ``x = words$dimword (:160) ==> x <> 2 ** 160``])
+       ``x = words$dimword (:160) ==> x <> 2 ** 160``,
+       ``x = words$INT_MIN (:8) ==> x <> 128``,
+       ``x = words$INT_MAX (:256) ==> x <> 2 ** 255 - 1``,
+       ``x = words$UINT_MAX (:8) ==> x <> 255``])
   (* the counterexample is the all-ones word, whose field an inclusive
      [h] would get wrong *)
   val _ = test "native code evaluates word_slice_alt and rotations" (fn () =>
@@ -3669,7 +3672,13 @@ local
       [NativeSML, Compute]
 in
   val _ = test "a loop runs by its unfolding" (fn () =>
-    refuted_on_both ``OWHILE (\n:num. n < 3) SUC 0 = SOME x ==> x = 2`` andalso
+    let val goal = ``OWHILE (\n:num. n < 3) SUC 0 = SOME x ==> x = 2``
+    in
+      refuted_on_both goal andalso
+      (case refute (narrowing |> upd_timeout 600.0) goal of
+         Counterexample (c :: _) => certifies goal c
+       | _ => false)
+    end andalso
     not (List.exists (fn ((name, _), transforms) =>
                         name = "OWHILE" andalso not (null transforms))
            (computeLib.listItems (computeLib.the_compset ()))))

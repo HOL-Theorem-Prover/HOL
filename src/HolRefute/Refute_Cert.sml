@@ -129,7 +129,10 @@ structure Refute_Cert :> Refute_Cert = struct
      as many iterations as native code runs; past that the stopper refuses
      the rewrite and the [OWHILE] term stays unreduced.  Installed when
      this structure loads; any other thread's evaluation goes to the
-     stopper found there. *)
+     stopper found there.  A [RESTR_EVAL_CONV] running on another thread
+     puts its own stopper in place without calling this one, so while it
+     runs the unfoldings go uncounted and only the backend's limit ends a
+     loop. *)
   val owhile_unfoldings = 1000000
 
   local

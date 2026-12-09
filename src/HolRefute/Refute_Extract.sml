@@ -1336,7 +1336,8 @@ structure Refute_Extract :> Refute_Extract = struct
           Thm.INST_TYPE theta theorem
         end
     in
-      List.mapPartial (Lib.total instantiate)
+      List.mapPartial
+        (fn theorem => SOME (instantiate theorem) handle Feedback.HOL_ERR _ => NONE)
         (Refute_Core.theory_definitions constant)
     end
 
