@@ -60,7 +60,9 @@ Verdicts and trust
   never reports it for a quantified goal.
 * `certainty` (`Genuine` / `QuasiGenuine` / `Potential`) is the semantic
   strength; `cert` says whether a HOL theorem was built.  They are
-  independent: `Genuine` with `cert = NONE` is valid and expected.
+  independent: `Genuine` with `cert = NONE` is valid and expected, except
+  in a call where replay refuted a model-finder model, whose uncertified
+  models are then Potential (below).
 * Substrates are untrusted accelerators.  With `certify = true` (default)
   `Refute_Cert` replays a QC hit with computeLib: true discards it, false
   attaches a theorem, stuck leaves the substrate verdict with `cert = NONE`.

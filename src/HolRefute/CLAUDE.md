@@ -92,12 +92,15 @@ repository.
   `certify=true` (the default), `Refute_Cert` re-evaluates the instantiated
   proposition with computeLib: proving it true discards the candidate,
   proving it false attaches a theorem, and an inconclusive replay leaves the
-  substrate-derived certainty unchanged with `cert = NONE`.  With
+  substrate-derived certainty unchanged with `cert = NONE` (outside a call
+  where replay refuted a model-finder model, below).  With
   `upd_certify false`, replay is skipped.  Candidates already known to be
   stuck or incomplete during testing remain `Potential` in either mode.  No
   oracle tags.
 - `certainty` and `cert` are independent axes: semantic strength vs. "a HOL
-  theorem exists".  `Genuine` with `cert = NONE` is valid and expected.
+  theorem exists".  `Genuine` with `cert = NONE` is valid and expected,
+  except in a call where replay refuted one of the model finder's models:
+  its models without a certificate are then Potential (below).
 - Consequence for tests: a pin asserting any property a race can decide --
   `cert`, `backend`, `substrate`, binding shape -- must not race the
   backend pool.  A backend answering differently but correctly (e.g.

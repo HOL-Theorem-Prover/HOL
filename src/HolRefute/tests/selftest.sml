@@ -11702,8 +11702,10 @@ val _ = mf_test "a refutation left by a killed call does not cap the next"
            (fn _ => fn _ => Unknown []))
       val killed = config |> upd_sequential false
         |> only [ModelFinder, RegisteredBackend "selftest-killed-replay-peer"]
-      (* Whether the killed call's replay started, and may go on. *)
-      val gate = Synchronized.var "killed call's replay" (false, false)
+      (* Whether the killed call's replay started and may go on, and
+         whether that call ended. *)
+      val gate = Synchronized.var "killed call's replay"
+        {started = false, go = false, ended = false}
       fun until_refuted tries =
         if refuted_models () > refuted orelse tries = 0 then ()
         else (OS.Process.sleep (Time.fromMilliseconds 50);
@@ -11713,15 +11715,32 @@ val _ = mf_test "a refutation left by a killed call does not cap the next"
         if aconv (rand tm) ``5n`` then
           if !held then
             (held := false;
-             Synchronized.change gate (fn (_, go) => (true, go));
+             Synchronized.change gate (fn {go, ended, ...} =>
+               {started = true, go = go, ended = ended});
              Synchronized.guarded_access gate (fn state =>
-               if #2 state then SOME ((), state) else NONE);
+               if #go state then SOME ((), state) else NONE);
              Conv.REWR_CONV definition tm)
           else raise Conv.UNCHANGED
         else
-          (Synchronized.change gate (fn (started, _) => (started, true));
+          (Synchronized.change gate (fn {started, ended, ...} =>
+             {started = started, go = true, ended = ended});
            until_refuted 1200;
            raise Conv.UNCHANGED)
+      fun call () =
+        Portable.finally
+          (fn () => Synchronized.change gate (fn {started, go, ...} =>
+             {started = started, go = go, ended = true}))
+          (fn () => ignore (refute killed ``zz_cap_probe 5 = 5``)) ()
+        handle _ => ()
+      (* False if the call ended first or a minute passed. *)
+      fun replay_started () =
+        let val limit = Time.now () + Time.fromSeconds 60
+        in
+          Synchronized.timed_access gate (K (SOME limit)) (fn state =>
+            if #started state orelse #ended state
+            then SOME (#started state, state)
+            else NONE) = SOME true
+        end
     in
       with_enabled [enabled] (fn () =>
       with_eval_conversion ``zz_cap_probe`` probe (fn () =>
@@ -11730,16 +11749,17 @@ val _ = mf_test "a refutation left by a killed call does not cap the next"
             val caller = Standard_Thread.fork
               {name = "selftest killed replay caller", stack_limit = NONE,
                interrupts = false}
-              (fn () => ignore (refute killed ``zz_cap_probe 5 = 5``)
-                        handle _ => ())
-            val _ = Synchronized.guarded_access gate (fn state =>
-              if #1 state then SOME ((), state) else NONE)
-            val _ = Thread.kill caller
-            val result = refute config ``zz_cap_probe 6 = 6``
+              call
           in
-            refuted_models () = refuted + 1 andalso
-            List.exists (fn c => is_genuine c andalso uncertified c)
-              (kodkod_cexs result)
+            replay_started () andalso
+            let
+              val _ = Thread.kill caller
+              val result = refute config ``zz_cap_probe 6 = 6``
+            in
+              refuted_models () = refuted + 1 andalso
+              List.exists (fn c => is_genuine c andalso uncertified c)
+                (kodkod_cexs result)
+            end
           end)))
     end)
 end
