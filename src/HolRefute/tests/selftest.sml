@@ -7087,6 +7087,61 @@ in
         (outcomes ``?a b c d : zz_tfrw. ALL_DISTINCT [a; b; c; d]``))
 end
 
+(* The monotonicity check follows constructor fields: a type over
+   [bool list] with no type arguments escaped it, so [bool list] was
+   finitized, true goals over its wrappers came back Genuine and the false
+   [zz_flx] goal NoCounterexample.  The pair, function field and binarized
+   constructor goals guard the check's other paths. *)
+local
+  val _ = Datatype.Datatype `zz_flw = ZzFlw (bool list)`
+  val _ = Datatype.Datatype `zz_flo = ZzFlo (bool list option)`
+  val _ = Datatype.Datatype `zz_flr = <| zz_flr_f : bool list |>`
+  val _ = Datatype.Datatype `zz_fln = ZzFln zz_flw`
+  val _ = Datatype.Datatype `zz_flf = ZzFlf (bool list -> bool)`
+  val _ = Datatype.Datatype `zz_flb = ZzFlb num (bool list)`
+  val _ = Datatype.Datatype `zz_flp = ZzFlp (bool list # num)`
+  val flt_bij = define_new_type_bijections
+    {name = "zz_flt_bij", ABS = "zz_flt_abs", REP = "zz_flt_rep",
+     tyax = new_type_definition ("zz_flt",
+       prove (``?x : bool list. (\y. T) x``, simp []))}
+  val _ = register_typedef
+    {ty = ``:zz_flt``, abs = ``zz_flt_abs``, rep = ``zz_flt_rep``,
+     absrep_thms = [flt_bij]}
+  val _ = new_type ("zz_flu", 0)
+  val _ = new_type ("zz_flv", 0)
+  val _ = Datatype.Datatype `zz_flx = ZzFlx zz_flu`
+  val replay_configs = [mf_short, mf_unreplayed]
+  val encoding_configs =
+    [mf_unreplayed, mf_unreplayed |> upd_binary_ints (SOME true)]
+  fun check_goals expected configs goals =
+    List.all (fn goal =>
+      List.all (fn config => expected (refute config goal)) configs) goals
+in
+  val _ = mf_test "a type over a field type keeps the field from finitizing"
+    (fn () =>
+      List.all (sound_and_solved_both mf_short)
+        [``?a b c : zz_flw. a <> b /\ a <> c /\ b <> c``,
+         ``?a b c : zz_flo. a <> b /\ a <> c /\ b <> c``,
+         ``?a b c : zz_flr. a <> b /\ a <> c /\ b <> c``,
+         ``?a b c : zz_fln. a <> b /\ a <> c /\ b <> c``,
+         ``?a b c : zz_flt. a <> b /\ a <> c /\ b <> c``,
+         ``?a b c : zz_flp. a <> b /\ a <> c /\ b <> c``,
+         ``!a : bool list. !p : zz_flf -> bool.
+             p (ZzFlf (\x. x = a)) ==>
+             ?b. p b /\ ?x. ~(case b of ZzFlf g => g x)``] andalso
+      check_goals genuine replay_configs
+        [``!a b c : zz_flw. a = b \/ a = c \/ b = c``,
+         ``!a b c : zz_flo. a = b \/ a = c \/ b = c``] andalso
+      check_goals genuine encoding_configs
+        [``!P : zz_flf -> bool. !f. P (ZzFlf f) ==> ?x. f x``,
+         ``!P : zz_flb -> bool. !n y (Q : bool list -> bool).
+             P (ZzFlb n y) ==> ?x. Q x``])
+  val _ = mf_test "a type over a field type keeps its scopes apart"
+    (fn () =>
+      genuine (refute (mf_short |> upd_card [(NONE, [1, 2])])
+        ``(!x y : zz_flx. x = y) ==> !p q : zz_flv. p = q``))
+end
+
 (* A theorem the finder did not build is user input, as a goal is: one
    that binds a variable with the finder's reserved prefix (an atom
    variable's quantifier ranges over the atoms only), or names one of
