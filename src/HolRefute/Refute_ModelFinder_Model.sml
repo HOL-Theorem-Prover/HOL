@@ -2419,7 +2419,7 @@ fun prepare_certification
               else
                 (refuted := true;
                  if sound andalso genuine then
-                   Refute_Core.Private.note_refuted_model ()
+                   Refute_Core.note_refuted_model (#backend cex)
                  else ())
             val (replay, replay_diagnostics) =
               Refute_Cert_Model.certify_portfolio_with_rejection reject_exact

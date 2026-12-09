@@ -142,12 +142,17 @@ val _ =
     end
   else if mode = "timer_model" then
     let
-      val first = solve 256 [problem, problem]
-      (* Kodkodi would run again: the stopped batch is not cached. *)
-      val again = with_backend (fn _ =>
-                    static_session [Ended {ending = Finished, message = "",
-                                           errors = []}])
-                    (fn () => solve 256 [problem, problem])
+      (* The second solve reaches the empty session only if the stopped
+         batch was not cached. *)
+      val requests = ref 0
+      fun first_then_empty request =
+        (requests := !requests + 1;
+         if !requests = 1 then kodkodi_session request
+         else static_session [Ended {ending = Finished, message = "",
+                                     errors = []}])
+      val (first, again) = with_backend first_then_empty (fn () =>
+        let val first = solve 256 [problem, problem]
+        in (first, solve 256 [problem, problem]) end)
     in
       check "a batch its own timer stopped after a model is not cached"
         (case first of

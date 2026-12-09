@@ -196,7 +196,9 @@ signature Refute_Forl = sig
   val kodkodi_session : request -> session
 
   (* Run [work] with [replacement] as the backend [submit] starts sessions
-     on, for tests that drive the search with a scripted solver. *)
+     on, for tests that drive the search with a scripted solver.  No batch
+     cached before [work] answers it, and none it cached answers a call
+     after it. *)
   val with_backend : (request -> session) -> (unit -> 'a) -> 'a
 
   (* A session whose events are known at once, [Ended] last. *)

@@ -2566,13 +2566,10 @@ structure Refute_Core :> Refute_Core = struct
     val refuted = ref 0
     val refuted_lock = Mutex.mutex ()
 
-    (* Deferred rather than masked, so a Ctrl-C during replay's rejection
-       is not dropped. *)
-    fun note_refuted_model () =
-      ParList.uninterruptible_defer (fn _ => fn () =>
-        (Mutex.lock refuted_lock;
-         refuted := !refuted + 1;
-         Mutex.unlock refuted_lock)) ()
+    fun count_refuted_model () =
+      (Mutex.lock refuted_lock;
+       refuted := !refuted + 1;
+       Mutex.unlock refuted_lock)
 
     fun refuted_models () = !refuted
 
@@ -3319,25 +3316,26 @@ structure Refute_Core :> Refute_Core = struct
                   end
           end
 
-  (* The backends of the call that let the others waiting on them go;
-     made in one step, so an interrupt can't leave it half made for a
-     later [settle_backend] to wait on. *)
-  val settled_key : string list Synchronized.var Universal.tag =
-    Universal.tag ()
-
-  fun settled () =
-    let fun make () = Synchronized.var "settled backends" []
+  (* A list of names the running call keeps under [key], made in one
+     step, so an interrupt can't leave it half made; outside a call, a
+     fresh one. *)
+  fun call_names (key : string list Synchronized.var Universal.tag) =
+    let fun make () = Synchronized.var "call names" []
     in
       case Thread_Data.get active_search_context of
           NONE => make ()
         | SOME {memo, ...} => Synchronized.change_result memo (fn entries =>
-            case List.find (Universal.tagIs settled_key) entries of
-                SOME entry => (Universal.tagProject settled_key entry, entries)
+            case List.find (Universal.tagIs key) entries of
+                SOME entry => (Universal.tagProject key entry, entries)
               | NONE =>
                   let val names = make ()
-                  in (names, Universal.tagInject settled_key names :: entries)
-                  end)
+                  in (names, Universal.tagInject key names :: entries) end)
     end
+
+  (* The backends of the call that let the others waiting on them go. *)
+  val settled_key : string list Synchronized.var Universal.tag =
+    Universal.tag ()
+  fun settled () = call_names settled_key
 
   fun settle_backend name =
     Synchronized.change (settled ()) (fn names => name :: names)
@@ -3351,6 +3349,47 @@ structure Refute_Core :> Refute_Core = struct
         (fn names =>
            if Lib.mem name names then SOME ((), names) else NONE))
     else ()
+
+  (* The backends whose replay refuted a model of a sound problem in the
+     running call.  Their encoding is unsound for this goal, so none of
+     their models without a certificate counts as more than Potential,
+     whether it came before the refutation or after it.  Kept with the
+     call's memo, so a backend still running after its call was ended
+     records its refutations in that call alone. *)
+  val refuted_key : string list Synchronized.var Universal.tag =
+    Universal.tag ()
+
+  (* Recorded, as a settled backend is, before it is counted: once the
+     count has moved, the call's list holds the backend.  The count's lock
+     is taken with interrupts deferred rather than masked, so a Ctrl-C
+     during replay's rejection is not dropped there. *)
+  fun note_refuted_model backend =
+    (Synchronized.change (call_names refuted_key) (Lib.insert backend);
+     ParList.uninterruptible_defer (fn _ => Private.count_refuted_model) ())
+
+  fun refuted_in_call backend =
+    Lib.mem backend (Synchronized.value (call_names refuted_key))
+
+  fun refutation_cap (cex : counterexample) =
+    let
+      val reason = "kernel replay refuted another model " ^ #backend cex ^
+        " found for this goal, so its encoding is unsound here"
+      fun capped certainty =
+        {backend = #backend cex, substrate = #substrate cex,
+         certainty = certainty, bindings = #bindings cex,
+         evals = #evals cex, cert = #cert cex, scope = #scope cex,
+         model = #model cex, stats = #stats cex} : counterexample
+    in
+      if Option.isSome (#cert cex) orelse not (refuted_in_call (#backend cex))
+      then cex
+      else
+        case #certainty cex of
+            Genuine => capped (Potential [reason])
+          | QuasiGenuine more => capped (Potential (reason :: more))
+          | Potential more =>
+              if Lib.mem reason more then cex
+              else capped (Potential (reason :: more))
+    end
 
   (* An eligible backend carries its certainty ceiling, computed in its
      admission. *)
@@ -3367,6 +3406,36 @@ structure Refute_Core :> Refute_Core = struct
     if Lib.mem reason reasons then reasons else reasons @ [reason]
 
   fun add_reasons (more, reasons) = List.foldl add_reason reasons more
+
+  (* A backend's answer, once its run has ended, with its models capped by
+     [refutation_cap]: every refutation of its own models was made
+     in that run.  [genuine_only] drops the models the cap demoted, as the
+     backends drop their own Potential ones. *)
+  fun without_refuted (cfg : config) result =
+    let
+      fun potential_reasons (cex : counterexample) =
+        case #certainty cex of Potential reasons => SOME reasons | _ => NONE
+      val is_potential = Option.isSome o potential_reasons
+      fun settle make found =
+        let
+          val capped = map refutation_cap found
+          fun wanted (original, cex) =
+            not (#genuine_only cfg) orelse is_potential original orelse
+            not (is_potential cex)
+          val kept =
+            map #2 (List.filter wanted (ListPair.zip (found, capped)))
+        in
+          if null kept andalso not (null found) then
+            Unknown (add_reasons
+              (List.concat (List.mapPartial potential_reasons capped), []))
+          else make kept
+        end
+    in
+      case result of
+          Counterexample cexs => settle Counterexample cexs
+        | Model models => settle Model models
+        | _ => result
+    end
 
   (* Each backend's run has its own clock, started when it starts,
      whatever the others or the work before it took; it shares only the
@@ -3420,8 +3489,8 @@ structure Refute_Core :> Refute_Core = struct
         | _ => List.app (fn reason => Private.say 2
             ("Refute backend " ^ name ^ ": " ^ reason ^ "\n"))
             ((#1 (!backend_diagnostics)) ())
-      val result = preserve_polymorphic_bounds backend forms instances
-        raw_result
+      val result = without_refuted cfg
+        (preserve_polymorphic_bounds backend forms instances raw_result)
       val _ = result_ref := SOME result
     in
       if decisive cfg ceiling result then SOME result else NONE

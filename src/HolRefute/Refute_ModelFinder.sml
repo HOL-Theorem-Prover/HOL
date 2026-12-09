@@ -1058,10 +1058,15 @@ fun run_instance deadline started (config : Refute_Core.config)
           postprocessors displayed prepared (fn
               MFM.Drop => (discard (); finish NONE)
             | MFM.Keep cex =>
-                if #genuine_only config andalso
-                   certainty_is_potential (#certainty cex)
-                then (discard (); finish NONE)
-                else finish (SOME cex))
+                (* Once replay refuted a sound model in this call, a model
+                   without a certificate counts as Potential. *)
+                let val cex = Refute_Core.refutation_cap cex
+                in
+                  if #genuine_only config andalso
+                     certainty_is_potential (#certainty cex)
+                  then (discard (); finish NONE)
+                  else finish (SOME cex)
+                end)
       end
 
     fun reconstruct problem bounds accept =
@@ -1091,6 +1096,11 @@ fun run_instance deadline started (config : Refute_Core.config)
        result are submitted again, as upstream's loop did. *)
     fun solve_batch state first_time problems =
       let
+        (* Once replay refuted one of this call's models, the search goes
+           on for a certified one, from the liberal problems too: the
+           models capped since may have spent the Potential slots, and a
+           Genuine one kept before is capped once the run ends. *)
+        fun refuted () = Refute_Core.refuted_in_call "kodkod"
         val (found_really_genuine, raw_max_potential,
              raw_max_genuine, donno) = state
         val _ = last_donno := donno
@@ -1197,7 +1207,9 @@ fun run_instance deadline started (config : Refute_Core.config)
                        remaining unsound problems.  Upstream never promotes
                        a liberal model.  Once a genuine model has ended
                        the potential search, a liberal model that arrives
-                       later in the same session is not reconstructed. *)
+                       later in the same session is not reconstructed,
+                       unless replay refuted a model in the call and a
+                       genuine slot is open: replay may certify it. *)
                     fun deliver result =
                       let
                         val (promoted, kept) =
@@ -1222,7 +1234,8 @@ fun run_instance deadline started (config : Refute_Core.config)
                           potential genuine
                       end
                   in
-                    if found_really_genuine andalso max_potential <= 0
+                    if found_really_genuine andalso max_potential <= 0 andalso
+                       not (refuted () andalso max_genuine > 0)
                     then deliver NONE
                     else reconstruct problem bounds deliver
                   end
@@ -1241,11 +1254,13 @@ fun run_instance deadline started (config : Refute_Core.config)
                        constrain it: that constant is free, so its
                        uncertified models may be spurious and each spends
                        a [max_potential] slot, or is dropped when none is
-                       left.  Only a genuine model spends a [max_genuine]
-                       slot, so the search for one carries on past the
-                       weaker models it reported.  This diverges from
-                       upstream, whose sound branch charges a slot to every
-                       sound model it prints, quasi-genuine ones included;
+                       left; so does each uncertified model once replay
+                       refuted one of this call's models.  Only a genuine
+                       model spends a [max_genuine] slot, so the search for
+                       one carries on past the weaker models it reported.
+                       This diverges from upstream, whose sound branch
+                       charges a slot to every sound model it prints,
+                       quasi-genuine ones included;
                        its [num_genuine] belongs to the unsound branch,
                        where it is identically 0.  [reconstruct] already
                        raises [discarded_sound_model] on each of its own
@@ -1266,7 +1281,9 @@ fun run_instance deadline started (config : Refute_Core.config)
                                 if certainty_is_genuine (#certainty cex) then
                                   if max_genuine <= 0 then (0, 0)
                                   else (keep_counterexample cex; (1, 0))
-                                else if underdetermined then
+                                else if underdetermined orelse
+                                        Refute_Core.refuted_in_call
+                                          (#backend cex) then
                                   if max_potential <= 0 then (0, 0)
                                   else (keep_counterexample cex; (0, 1))
                                 else (keep_counterexample cex; (0, 0))
@@ -1284,7 +1301,10 @@ fun run_instance deadline started (config : Refute_Core.config)
                        cut-off).  Here the cap applies only in the
                        incremental case, where the second round still
                        harvests every model it returns ([finish] does not
-                       resubmit it); the 1/1 path ignores [first_time]. *)
+                       resubmit it), and not once replay refuted a model in
+                       the call, whose capped models spend potential slots
+                       while a genuine slot may be open; the 1/1 path
+                       ignores [first_time]. *)
                     reconstruct problem bounds deliver
                   end
               end
@@ -1324,7 +1344,7 @@ fun run_instance deadline started (config : Refute_Core.config)
               Util.filter_out_indices
                 (distinct_ints (!received @ !co_indices)) problems
               |> (fn values =>
-                if max_potential <= 0 then
+                if max_potential <= 0 andalso not (refuted ()) then
                   List.filter (not o #unsound o metadata) values
                 else values)
 
@@ -1372,7 +1392,8 @@ fun run_instance deadline started (config : Refute_Core.config)
                                "Kodkodi returned an incomplete result";
                              (found, max_potential, max_genuine, donno + 1))
                         else if incremental andalso not first_time andalso
-                                max_potential <= 0 then state
+                                max_potential <= 0 andalso not (refuted ())
+                        then state
                         else
                           let val remaining = remaining_problems state
                               (* The finished session holds its transcript

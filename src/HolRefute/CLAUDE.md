@@ -92,12 +92,17 @@ repository.
   `certify=true` (the default), `Refute_Cert` re-evaluates the instantiated
   proposition with computeLib: proving it true discards the candidate,
   proving it false attaches a theorem, and an inconclusive replay leaves the
-  substrate-derived certainty unchanged with `cert = NONE`.  With
+  substrate-derived certainty unchanged with `cert = NONE` (outside a call
+  where replay refuted a Genuine-rated model-finder model of a sound
+  problem, below).  With
   `upd_certify false`, replay is skipped.  Candidates already known to be
   stuck or incomplete during testing remain `Potential` in either mode.  No
   oracle tags.
 - `certainty` and `cert` are independent axes: semantic strength vs. "a HOL
-  theorem exists".  `Genuine` with `cert = NONE` is valid and expected.
+  theorem exists".  `Genuine` with `cert = NONE` is valid and expected,
+  except in a call where replay refuted a Genuine-rated model-finder model
+  of a sound problem: its models without a certificate are then Potential
+  (below).
 - Consequence for tests: a pin asserting any property a race can decide --
   `cert`, `backend`, `substrate`, binding shape -- must not race the
   backend pool.  A backend answering differently but correctly (e.g.
@@ -106,17 +111,23 @@ repository.
   actually measured.
 - SETTLED, do not revisit: Refute trusts Kodkodi exactly as Nitpick trusts
   Kodkod, and is never stricter.  Model-finder certainty comes from
-  `fallback_certainty` (encoding soundness/exactness), never from whether a
-  certificate was built.  Never require a certificate for a `Genuine` model,
-  and never "fix" a test expecting `Genuine, cert = NONE` from kodkod.  See
-  README; 3948a7bed and 2db19131b did this and were reverted, as was
-  92c24de7e, which did it as a budget.  `max_potential` bounds models whose
-  *encoding* is unsound: those of liberal problems, and those of a problem
-  where an assigned constant's recursion has no evidence that it is
-  well-founded (its assignment does not fix it) or a constant is sent with
-  no definition, specification or axiom, which are Potential unless replay
-  certifies them.  Every other model of a sound problem is charged to
-  `max_genuine` (QuasiGenuine spends neither).
+  `fallback_certainty` (encoding soundness/exactness), not from whether a
+  certificate was built, except in a call where replay refuted one of the
+  model finder's Genuine-rated models of a sound problem (below).  Outside
+  that case, never require a certificate for a `Genuine` model, and never
+  "fix" a test expecting `Genuine, cert = NONE` from kodkod.  See README;
+  3948a7bed and 2db19131b did this and were reverted, as was 92c24de7e,
+  which did it as a budget.
+  `max_potential` bounds models whose *encoding* is unsound: those of
+  liberal problems, and those of a problem where an assigned constant's
+  recursion has no evidence that it is well-founded (its assignment does
+  not fix it) or a constant is sent with no definition, specification or
+  axiom, which are Potential unless replay certifies them, and, from the
+  moment replay refuted one of a backend's Genuine-rated models in a
+  call, that backend's later uncertified models in the call (one kept as
+  Genuine before it keeps its `max_genuine` slot and is Potential in the
+  answer).  Every other model of a sound problem
+  is charged to `max_genuine` (QuasiGenuine spends neither).
 - Substrate selection: `Auto` falls through inapplicable substrates
   (NativeSML, then Compute); an explicitly selected substrate never falls
   through — inapplicability reports `Unknown`.
