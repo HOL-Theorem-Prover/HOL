@@ -36,7 +36,7 @@ fun replay_proof is_proved sva nr in_name solver vc clauseth lfn ntm proof =
              SOME post_exe => let
                val (fin,fout) = (in_name,in_name^"."^(getSolverName solver))
              in
-               ignore(SatProcess.system
+               ignore(InterruptibleProcess.system
                         (getSolverPostRun solver post_exe (fin,fout)))
              end
            | NONE => ());

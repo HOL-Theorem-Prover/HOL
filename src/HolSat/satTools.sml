@@ -52,8 +52,8 @@ fun isSuccess s = Process.isSuccess s
 *)
 
 fun sat_sysl name =
-    if name = getSolverName minisatp then SatProcess.minisat
-    else SatProcess.system
+    if name = getSolverName minisatp then MiniSatProcess.system
+    else InterruptibleProcess.system
 
 fun invokeSat sat_solver tm vc nr svm sva infile =
  let

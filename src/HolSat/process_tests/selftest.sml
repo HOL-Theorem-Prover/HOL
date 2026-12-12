@@ -20,12 +20,13 @@ fun alive pid =
        in not (Substring.isPrefix " Z" state) end
        handle IO.Io _ => false)
     else OS.Process.isSuccess
-      (OS.Process.system ("ps -o stat= -p " ^ pid ^ " | grep -qv '^ *Z'"))
+      (OS.Process.system
+        ("ps -A -o pid= -o stat= | awk -v pid=" ^ pid ^
+         " '$1 == pid && $2 !~ /^Z/ { live = 1 } END { exit !live }'"))
 
-fun interrupted_solver base =
+fun interrupted_solver base pending =
     let
       val ready = base ^ ".pid"
-      val pending = ready ^ ".tmp"
       val paths = Synchronized.var "solver paths" ([] : string list)
       val result = Synchronized.var "SAT result" (NONE : thm Exn.result option)
       val exists = fn path => OS.FileSys.access (path,[])
@@ -85,16 +86,21 @@ fun interrupted_solver base =
             scratch <> fallback andalso not (exists (OS.Path.dir scratch))
               orelse raise Fail "solver scratch directory was not removed"; ()
           end
-      fun cleanup () =
-          dimacsTools.clean_files
-            (pending :: ready :: fallback :: Synchronized.value paths)
+      fun cleanup () = dimacsTools.clean_files
+          (ready :: fallback :: Synchronized.value paths)
     in Portable.finally cleanup check () end
 
 val _ =
-    if Systeml.isUnix then
+    if Systeml.isUnix andalso OS.Process.isSuccess (OS.Process.system
+      "exec 3<>/dev/null; [ -r /dev/fd/3 ] && [ -w /dev/fd/3 ]") then
       (tprint "Interrupting HolSat stops its solver and cleans up its files";
-       (Portable.bracket OS.FileSys.tmpName
-          (fn path => dimacsTools.clean_files [path]) interrupted_solver;
+       (let
+          fun remove path = dimacsTools.clean_files [path]
+        in
+          Portable.bracket OS.FileSys.tmpName remove (fn base =>
+            Portable.bracket OS.FileSys.tmpName remove
+              (interrupted_solver base))
+        end;
         OK ())
         handle e => die (Feedback.exn_to_string e))
     else ()
