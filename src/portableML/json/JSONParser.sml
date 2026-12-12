@@ -221,11 +221,11 @@ fun parse source = let
            | (#"\"", src) => (mkString(n, cs), src)
            | (#"\\", src) => scanEscape (src, n, cs)
            | (c, src) =>
-             if (#" " <= c) andalso (c < #"\127") then
-               (* printable ASCII character *)
+             if (#" " <= c) andalso (c <= #"\127") then
+               (* unescaped ASCII character *)
                scan (src, inc n, c::cs)
              else
-               (* either non-printable ASCII or UTF-8 byte sequence *)
+               (* ASCII control character or UTF-8 byte sequence *)
                scanUTF8 (src, c, c2w c, n, cs)
         (* end case *))
     and scanEscape (src, n, cs) = let
