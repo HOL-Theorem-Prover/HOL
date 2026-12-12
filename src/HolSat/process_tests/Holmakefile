@@ -1,0 +1,11 @@
+HOLHEAP = $(HOLDIR)/bin/hol.state0
+
+ifdef HOLSELFTESTLEVEL
+holsat-process-selftest.log: selftest.exe
+	$(tee ./selftest.exe,$@)
+
+selftest.exe: selftest.uo
+	$(HOLMOSMLC) -o $@ $<
+endif
+
+EXTRA_CLEANS = selftest.exe holsat-process-selftest.log

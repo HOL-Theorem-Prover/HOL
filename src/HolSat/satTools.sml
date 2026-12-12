@@ -40,7 +40,8 @@ fun parseSat (s1,s2) ss =
  in
   List.map (valOf o Int.fromString o Substring.string) ssl
  end
- handle _ => failwith("parseSat");
+ handle Option.Option => failwith "parseSat"
+      | Overflow => failwith "parseSat";
 
 fun isSuccess s = Process.isSuccess s
 
@@ -50,7 +51,9 @@ fun isSuccess s = Process.isSuccess s
 ** as a string of integers) or NONE, if unsatisfiable
 *)
 
-fun sat_sysl s = Systeml.system_ps s
+fun sat_sysl name =
+    if name = getSolverName minisatp then SatProcess.minisat
+    else SatProcess.system
 
 fun invokeSat sat_solver tm vc nr svm sva infile =
  let
@@ -62,15 +65,15 @@ fun invokeSat sat_solver tm vc nr svm sva infile =
         getSolverEnd sat_solver)
    val outfile    = infile ^ "." ^ name
    val run_cmd    = notime_run executable (infile,outfile)
-   val code       = sat_sysl run_cmd
+   val code       = sat_sysl name run_cmd
    val _          = if isSuccess code orelse
                        (name="minisat" orelse name="minisatp")
                     then () (* minisat returns non-std exit code on success *)
                     else print("Warning:\n Process.system reports failure \
                                \signal returned by\n " ^ run_cmd ^ "\n")
-   val ins        = TextIO.openIn outfile
-   val sat_res_ss = Substring.full (TextIO.inputAll ins)
-   val _          = TextIO.closeIn ins
+   val sat_res_ss = Substring.full
+     (dimacsTools.bracket_file (fn () => TextIO.openIn outfile)
+        TextIO.closeIn TextIO.inputAll)
    val result     = substringContains failure_string sat_res_ss
  in
   if result
@@ -88,7 +91,7 @@ fun invokeSat sat_solver tm vc nr svm sva infile =
         in model3 end
     end
  end
-handle Io _ => NONE
+handle e as Io _ => if dimacsTools.is_interrupt e then raise e else NONE
 
 (*
 ** satCheck [l1,...,ln] t
