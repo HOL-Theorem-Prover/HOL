@@ -111,6 +111,8 @@ signature Refute_Config = sig
 
   type config =
     { timeout : real,
+      (* Per-backend limits, by name, in place of [timeout]. *)
+      backend_timeouts : (string * real) list,
       backends : string list option,
       sequential : bool,
       genuine_only : bool,
@@ -136,7 +138,12 @@ signature Refute_Config = sig
      call. *)
   val set_config : config -> unit
   val with_config : config -> ('a -> 'b) -> 'a -> 'b
+  (* Each backend's admission and its run have clocks of their own:
+     [upd_timeout] sets every backend's limit (clearing
+     [upd_backend_timeout]'s), [upd_backend_timeout name] one backend's.
+     Preprocessing has the longest limit of the backends a call selects. *)
   val upd_timeout : real -> config -> config
+  val upd_backend_timeout : string -> real -> config -> config
   val upd_sequential : bool -> config -> config
   val upd_genuine_only : bool -> config -> config
   val upd_abort_potential : bool -> config -> config

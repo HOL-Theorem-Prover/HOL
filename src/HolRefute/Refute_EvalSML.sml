@@ -12,6 +12,16 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
 
   fun lazy_hole position = Susp.delay (fn () => raise Hole position)
 
+  (* What generated code calls in place of a constant extraction found no
+     equations for: the sample is stuck. *)
+  fun unextractable name =
+    if Refute_Eval.hands_over () then raise Refute_Eval.HandOver name
+    else
+      (Refute_Eval.note_stuck_reason
+         ("native code has no equations for " ^ name ^
+          "; samples reaching it were stuck");
+       raise Stuck ("no equations for " ^ name))
+
   type reconstruction = unit -> term
   type generated_environment = (int * reconstruction) list
   type generated_hit =
@@ -370,7 +380,8 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
   fun run_before limit action =
     let val remaining = Time.- (limit, Time.now ())
     in
-      if positive_time remaining then Timeout.apply remaining action ()
+      if positive_time remaining then
+        Refute_ModelFinder_Util.apply_within_wall_time remaining action ()
       else raise Deadline
     end
 
@@ -411,7 +422,8 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
               fun run input =
                 let
                   val limit = #deadline
-                    (Refute_Core.search_context_for config)
+                    (Refute_Core.search_context_for config
+                      (Refute_Eval.strategy_name strategy))
                   fun invoke () = with_term_tables table (fn () =>
                     dispatch (#card input) (#genuine_only input)
                       (#size input) (#draws input) (!state))
