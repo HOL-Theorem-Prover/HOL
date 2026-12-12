@@ -19,10 +19,8 @@ fun clean_files paths =
 (* A close failure must not mask an interrupt in the body. *)
 fun bracket_file acquire close body =
     let val closed = ref (Exn.Res ())
-        val result = Portable.bracket acquire
-                       (fn f => closed := Exn.capture close f)
-                       (Exn.capture body)
-        val value = Exn.release result
+        val value = Portable.bracket acquire
+                      (fn f => closed := Exn.capture close f) body
     in Exn.release (!closed); value end
 
 

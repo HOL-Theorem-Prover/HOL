@@ -91,8 +91,7 @@ fun interrupted_solver base pending =
     in Portable.finally cleanup check () end
 
 val _ =
-    if Systeml.isUnix andalso OS.Process.isSuccess (OS.Process.system
-      "exec 3<>/dev/null; [ -r /dev/fd/3 ] && [ -w /dev/fd/3 ]") then
+    if Systeml.isUnix then
       (tprint "Interrupting HolSat stops its solver and cleans up its files";
        (let
           fun remove path = dimacsTools.clean_files [path]

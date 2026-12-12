@@ -84,16 +84,16 @@ fun cleanup_solver_files solver tmp =
     let val solver_name = getSolverName solver
         val cnf = tmp ^ ".cnf"
         val result = cnf ^ "." ^ solver_name
-        val trace = if solver_name = "zchaff" then ["resolve_trace"] else []
+        val trace = if solver_name = getSolverName zchaff
+                    then ["resolve_trace"] else []
     in clean_files (trace @ [tmp,cnf,result,result^".proof",result^".stats"])
     end
 
-(* then raise exception if countermodel was found,
-   else deduce input term from solver's result *)
 fun finalise is_cnf th =
     if is_imp (concl th) then raise SAT_cex th
-    else if is_cnf then NOT_INTRO (DISCH_ALL th)
-    else CONV_RULE NOT_NOT_CONV (NOT_INTRO (DISCH_ALL th))
+    else
+      let val result = NOT_INTRO (DISCH_ALL th)
+      in if is_cnf then result else CONV_RULE NOT_NOT_CONV result end
 
 (* convert the input term to CNF                                       *)
 (* if infile is SOME name, then assume name.cnf exists and is_cnf=true  *)
