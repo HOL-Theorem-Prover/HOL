@@ -2,6 +2,8 @@ open HolKernel Parse boolLib bossLib;
 open realSyntax realTheory RealArith RealField SOSLib;
 open testutils;
 
+val _ = new_theory "scratch"
+
 val errc = ref 0
 val _ = diemode := Remember errc
 
@@ -213,10 +215,33 @@ val _ = if csdp_available then
 else ();
 
 val _ = if csdp_available then
+  let
+    val goal = ``!x y:real. x >= &0 /\ y >= &0 /\ x + y <= &1
+                             ==> x * y <= &1 / &4``
+    val launches = ref 0
+    fun launch dir command =
+      let
+        val () = launches := !launches + 1
+        val status = OS.Process.system ("cd " ^ dir ^ "; " ^ command)
+      in
+        if OS.Process.isSuccess status then 0
+        else raise Fail "CSDP did not exit successfully"
+      end
+    val () = with_csdp_launcher launch real_sos_test
+                                ("with a custom CSDP launcher", goal)
+    val scoped_launches = !launches
+    val () = real_sos_test ("with the default CSDP launcher restored", goal)
+  in
+    tprint "CSDP launcher is called only within its scope";
+    require_msg
+      (check_result (fn count => scoped_launches > 0 andalso
+                                 count = scoped_launches))
+      Int.toString (fn () => !launches) ()
+  end
+else ();
+
+val _ = if csdp_available then
   List.app real_sos_test [
-    ("x>=0 /\\ y>=0 /\\ x+y<=1 ==> x*y<=1/4 (CSDP)",
-     ``!x y:real. x >= &0 /\ y >= &0 /\ x + y <= &1
-                  ==> x * y <= &1 / &4``),
     ("x+y=1 /\\ x>=0 /\\ y>=0 ==> x*y<=1/4 (subst, CSDP)",
      ``!x y:real. x + y = &1 /\ x >= &0 /\ y >= &0
                   ==> x * y <= &1 / &4``),
