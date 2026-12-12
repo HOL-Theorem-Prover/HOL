@@ -915,7 +915,7 @@ Proof
   \\ gvs [w2n_n2w,dimword_def]
 QED
 
-Theorem cv_rep_word_lsl[cv_rep]:
+Theorem cv_rep_word_lsl:
   from_word (word_lsl (w:'a word) n)
   =
   cv_mod (cv_mul (from_word w) (cv_exp (Num 2) (Num n)))
@@ -930,6 +930,19 @@ Proof
   \\ qsuff_tac ‘2 ** n MOD 2 ** dimindex (:'a) = 0’ \\ gvs []
   \\ ‘dimindex (:'a) <= n’ by fs []
   \\ gvs [LESS_EQ_EXISTS,EXP_ADD]
+QED
+
+Theorem cv_rep_word_lsl_bounded[cv_rep]:
+  from_word (word_lsl (w:'a word) n) =
+  cv_if (cv_lt (Num n) (Num (dimindex (:'a))))
+    (cv_mod (cv_mul (from_word w) (cv_exp (Num 2) (Num n)))
+            (Num (2 ** dimindex (:'a))))
+    (Num 0)
+Proof
+  Cases_on ‘n < dimindex (:'a)’
+  >- simp [cv_rep_word_lsl]
+  \\ ‘word_lsl w n = 0w’ by (irule LSL_LIMIT \\ simp [])
+  \\ simp [from_word_def]
 QED
 
 Theorem cv_rep_word_lsr[cv_rep]:
