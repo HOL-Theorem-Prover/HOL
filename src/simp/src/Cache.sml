@@ -75,19 +75,18 @@ fun move_to_head (st : state, n as N {prev, next, ...} : node) : state =
       with_state {store = #store st, head = SOME n, tail = tail'} st
     end
 
-(* Splice a *detached* node into the list at head (MRU).  Used only by
-   c_insert when inserting a fresh node. *)
-fun link_fresh_at_head (st : state, n as N {prev, next, ...} : node) : state =
+(* Splice a fresh node (prev = NONE) into the list at head (MRU).
+   The store already contains the new node. *)
+fun link_fresh_at_head (st : state, store, n as N {next, ...}) =
     let
       val old_head = #head st
-      val () = prev := NONE
       val () = next := old_head
       val () = case old_head of NONE   => ()
                               | SOME (N {prev = hp, ...}) => hp := SOME n
       val tail' = case #tail st of NONE => SOME n   (* list was empty *)
                                  | t    => t
     in
-      with_state {store = #store st, head = SOME n, tail = tail'} st
+      with_state {store = store, head = SOME n, tail = tail'} st
     end
 
 (* Drop the LRU tail node, returning the new state. *)
@@ -112,21 +111,25 @@ fun evict_to_fit (st : state) : state =
     if Termtab.size (#store st) <= #capacity st then st
     else evict_to_fit (evict_tail st)
 
+fun lookup_node (st : state) k =
+    case #head st of
+      head as SOME (N {key, ...}) =>
+        if fast_term_eq key k then head else Termtab.lookup (#store st) k
+    | NONE => NONE
+
 (* Read without bumping: callers that immediately follow with c_insert
    on the same key let the c_insert do the bump.  Lock-free
    (Sref.value): the snapshot is internally consistent and node.data
    is a stable ref the caller may dereference safely. *)
 fun peek (c : cache) k : data option =
-    case Termtab.lookup (#store (Sref.value c)) k of
+    case lookup_node (Sref.value c) k of
       NONE                  => NONE
     | SOME (N {data, ...})  => SOME (!data)
 
-(* Bump k to most-recently-used without changing its data.  Used at
-   terminal cache-hit sites where no insert follows.  Short-circuits if
-   k is already at head: avoids the Sref lock + store altogether when
-   no DLL movement is needed. *)
+(* Bump k to most-recently-used without changing its data. Repeated hits
+   on the same term can skip the index lookup as well as the Sref lock. *)
 fun bump (c : cache) k : unit =
-    case Termtab.lookup (#store (Sref.value c)) k of
+    case lookup_node (Sref.value c) k of
       NONE => ()
     | SOME (N {prev, ...}) =>
         (case !prev of
@@ -148,11 +151,11 @@ fun bump (c : cache) k : unit =
    dropping an evicted entry is slower but always correct. *)
 fun take_at_most n xs =
     let
-      fun loop _ acc [] = List.rev acc
-        | loop 0 acc _  = List.rev acc
-        | loop i acc (x :: rest) = loop (i - 1) (x :: acc) rest
+      fun fits _ [] = true
+        | fits 0 _ = false
+        | fits i (_ :: rest) = fits (i - 1) rest
     in
-      loop n [] xs
+      if fits n xs then xs else List.take (xs, n)
     end
 
 (* Insert/update k -> v, promote it, then evict if over capacity. *)
@@ -161,7 +164,7 @@ fun c_insert (c : cache) (k, v) : unit =
       let
         val v' = take_at_most (#per_key_cap st) v
       in
-        case Termtab.lookup (#store st) k of
+        case lookup_node st k of
           SOME (n as N {data, prev, ...}) =>
             (data := v';
              case !prev of
@@ -172,10 +175,7 @@ fun c_insert (c : cache) (k, v) : unit =
               val n = N {key  = k,         data = ref v',
                          prev = ref NONE,  next = ref NONE}
               val store' = Termtab.update (k, n) (#store st)
-              val st1 = link_fresh_at_head
-                          (with_state {store = store', head = #head st,
-                                       tail = #tail st} st,
-                           n)
+              val st1 = link_fresh_at_head (st, store', n)
             in
               evict_to_fit st1
             end
@@ -199,11 +199,13 @@ fun set_capacity (c : cache) n =
 fun set_per_key_cap (c : cache) n =
     Sref.update c (fn st =>
       let
-        val () = Termtab.fold
-                   (fn (_, N {data, ...}) => fn () =>
-                       data := take_at_most n (!data))
-                   (#store st)
-                   ()
+        val old = #per_key_cap st
+        val () =
+          if old >= 0 andalso n >= old then ()
+          else
+            Termtab.fold
+              (fn (_, N {data, ...}) => fn () => data := take_at_most n (!data))
+              (#store st) ()
       in
         {store = #store st, head = #head st, tail = #tail st,
          capacity = #capacity st, per_key_cap = n}
@@ -216,23 +218,47 @@ fun hypinfo_addth (th, {hyps, thms, bloom} : hypinfo) : hypinfo =
     let
       val newhyps = hypset th
       val c       = concl th
-      val newbits =
-          HOLset.foldl
-            (fn (h, acc) => BloomApprox.union (acc, BloomApprox.from_term h))
-            (BloomApprox.from_term c) newhyps
+      val cbits = BloomApprox.from_term c
+      fun add_bit (h, acc) =
+        if Portable.pointer_eq (h,c) then acc
+        else BloomApprox.union (acc, BloomApprox.from_term h)
+      val (union_hyps, newbits) =
+        case HOLset.numItems newhyps of
+          0 => (hyps, cbits)
+        | 1 =>
+            (* Union always inserts the new singleton into the old set
+               when the old set is nonempty. Fold the singleton once. *)
+            HOLset.foldl
+              (fn (h, _) =>
+                let val bits = add_bit (h, cbits)
+                in
+                  (if HOLset.isEmpty hyps then newhyps
+                   else HOLset.add (hyps,h),
+                   bits)
+                end)
+              (hyps, cbits) newhyps
+        | _ =>
+            let val bits = HOLset.foldl add_bit cbits newhyps
+            in (HOLset.union (hyps, newhyps), bits) end
     in
-      {hyps  = HOLset.union (hyps, newhyps),
+      {hyps  = union_hyps,
        thms  = HOLset.add (thms, c),
        bloom = BloomApprox.union (bloom, newbits)}
     end
 val all_hyps = List.foldl hypinfo_addth empty_hypinfo
 
-(* A subsetof B: Bloom-mask reject, then HOLset.isSubset. *)
+(* A singleton lookup avoids walking the larger set in key order. *)
+fun subset (a,b) =
+    case HOLset.numItems a of
+      0 => true
+    | 1 => HOLset.foldl (fn (t, _) => HOLset.member (b,t)) false a
+    | _ => HOLset.isSubset (a,b)
+
+(* A subsetof B: Bloom-mask reject, then exact set checks. *)
 infix <<;
 fun {hyps=h1, thms=ths1, bloom=b1} << {hyps=h2, thms=ths2, bloom=b2} =
     BloomApprox.maybeSubset (b1, b2) andalso
-    HOLset.isSubset (h1, h2) andalso
-    HOLset.isSubset (ths1, ths2)
+    subset (h1, h2) andalso subset (ths1, ths2)
 val _ = op<< : hypinfo * hypinfo -> bool
 fun hypinfo_list ({hyps, thms, ...} : hypinfo) =
     HOLset.foldl op:: (HOLset.listItems hyps) thms
@@ -250,33 +276,40 @@ fun CACHE (spec : {capacity:int, per_key_cap:int}) (filt,conv) = let
     val _ = if (filt tm) then ()
             else failwith "CACHE_CCONV: not applicable"
     val prevs = Option.getOpt (peek cache tm, [])
-    val curr = all_hyps thms
-    fun ok (prev,SOME thm) = prev << curr
-      | ok (prev,NONE) = curr << prev
+    fun hit res =
+      (bump cache tm;
+       case res of
+           SOME x => (trace(1,PRODUCE(tm,"cache hit!",x)); x)
+         | NONE => failwith "cache hit was failure")
+    fun lookup () =
+      let
+        val curr = all_hyps thms
+        fun ok (prev,SOME _) = prev << curr
+          | ok (prev,NONE) = curr << prev
+      in
+        hit (#2 (first ok prevs))
+        handle FIRST =>
+          let
+            val thm = conv thms tm
+              handle e as HOL_ERR _ =>
+                (trace(2,REDUCE("Inserting failed ctxt",
+                    if hypinfo_isEmpty curr then tm
+                    else mk_imp(list_mk_conj (hypinfo_list curr),tm)));
+                 c_insert cache (tm,(curr,NONE)::prevs);
+                 raise e)
+          in
+            trace(2,PRODUCE(tm,"Inserting into cache:",thm));
+            c_insert cache (tm,(curr,SOME thm)::prevs);
+            thm
+          end
+      end
   in
-    let val (_, res) = first ok prevs
-        val () = bump cache tm
-    in
-      case res of
-        SOME x => (trace(1,PRODUCE(tm,"cache hit!",x)); x)
-      | NONE => failwith "cache hit was failure"
-    end
-    handle FIRST => let
-             val thm = conv thms tm
-                 handle e as (HOL_ERR _) =>
-                        (trace(2,
-                               REDUCE("Inserting failed ctxt",
-                                      if hypinfo_isEmpty curr then tm
-                                      else
-                                        mk_imp(list_mk_conj (hypinfo_list curr),
-                                               tm))) ;
-                         c_insert cache (tm, (curr,NONE)::prevs);
-                         raise e)
-           in
-             (trace(2,PRODUCE(tm, "Inserting into cache:", thm));
-              c_insert cache (tm,(curr,SOME thm)::prevs);
-              thm)
-           end
+    (* An empty success accepts every context, but an earlier failure
+       could take precedence over a later empty success. *)
+    case prevs of
+        (prev,res as SOME _)::_ =>
+          if hypinfo_isEmpty prev then hit res else lookup ()
+      | _ => lookup ()
   end
 in
   (cache_proc, cache)
@@ -325,54 +358,18 @@ end
 
    ---------------------------------------------------------------------- *)
 
-fun ccs G vs = let
-  (* G is a Termtab from terms to term sets, with the set representing
-     the adjacent nodes in the graph.  The graph is undirected so
-     there will be two entries for each link.
-     vs is a list of all the terms in G. *)
-  fun recurse acc visited v = let
-    (* v is already in acc and visited *)
-    val neighbours = Option.getOpt (Termtab.lookup G v, empty_tmset)
-    fun visit_neighbour(n, (acc, visited)) =
-        if HOLset.member(visited, n) then (acc, visited)
-        else recurse (n::acc) (HOLset.add(visited, n)) n
-  in
-    HOLset.foldl visit_neighbour (acc, visited) neighbours
-  end
-  fun find_component visited v = (* v is not in visited *)
-    recurse [v] (HOLset.add(visited, v)) v
-  fun find_component_acc(v, (acc,visited)) =
-      if HOLset.member (visited, v) then (acc,visited)
-      else let
-          val (vcomp, visited') = find_component visited v
-        in
-          (vcomp::acc, visited')
-        end
-in
-  List.foldl find_component_acc ([], empty_tmset) vs
-end
-
 fun make_links fvs_of (t, G) = let
   val fvs = fvs_of t
-  fun mk_link1 t1 t2 G = let
-    val newset =
-        case Termtab.lookup G t1 of
-          NONE => HOLset.singleton Term.compare t2
-        | SOME s => HOLset.add(s, t2)
-  in
-    Termtab.update (t1, newset) G
-  end
+  fun mk_link1 t1 t2 =
+    Termtab.map_default (t1, empty_tmset) (fn s => HOLset.add (s, t2))
   fun mk_link t1 t2 G = mk_link1 t1 t2 (mk_link1 t2 t1 G)
   fun mk_links [] G = G
     | mk_links [_] G = G
     | mk_links (x::y::rest) G = mk_link x y (mk_links (y::rest) G)
-  fun enter_domain x G =
-      case Termtab.lookup G x of
-        NONE => Termtab.update (x, HOLset.empty Term.compare) G
-      | SOME _ => G
 in
   case fvs of
-    [x] => enter_domain x G
+    [x] =>
+      if Termtab.defined G x then G else Termtab.update (x, empty_tmset) G
   | _ => mk_links fvs G
 end
 
@@ -395,25 +392,38 @@ end
 fun build_graph fvs_of tmlist =
     List.foldl (make_links fvs_of) Termtab.empty tmlist
 
-(* given a list of list of variables; build a map where all the variables
-   in the same list point to the same updatable reference cell *)
-val build_var_to_group_map = let
-  fun foldthis (tlist, acc) = let
-    val r = Uref.new (empty_hypinfo, [] : thm list)
-  in
-    List.foldl (fn (t, acc) => Termtab.update (t, r) acc) acc tlist
-  end
-in
-  List.foldl foldthis Termtab.empty
-end
+type context = hypinfo * thm list
 
+(* The group map doubles as the visited set during graph traversal.
+   All variables in a component share its context and seen flag. *)
+fun build_var_to_group_map graph =
+  let
+    fun visit group (v, neighbours) groups =
+      HOLset.foldl
+        (fn (next, acc) =>
+          if Termtab.defined acc next then acc
+          else
+            visit group
+              (next, Option.getOpt (Termtab.lookup graph next, empty_tmset))
+              acc)
+        (Termtab.update (v, group) groups) neighbours
+    fun start (v, neighbours) groups =
+      if Termtab.defined groups v then groups
+      else
+        let
+          val group = {context = ref ((empty_hypinfo, []) : context),
+                       seen = ref false}
+        in
+          visit group (v, neighbours) groups
+        end
+  in
+    Termtab.fold_rev start graph Termtab.empty
+  end
 
 fun thmlistrefcmp(r1, r2) =
     if r1 = r2 then EQUAL
     else Term.compare (concl (hd (!r1)), concl (hd (!r2)))
 
-type context = hypinfo * thm list
-               (* terms are the union of all the theorems hypotheses *)
 datatype result = proved_it of thm
                 | possible_ctxts of context list
 fun mk_goal t = let
@@ -476,7 +486,6 @@ in
 end
 
 fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
-  open Uref
   val cache = new_cache spec
   (* The simplifier calls the decider on every candidate subterm under a
      context, passing the same list each time, and summarising it hashes
@@ -493,8 +502,7 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
           | NONE =>
             let
               val h = all_hyps ctxt
-              val old = !summaries
-              val kept = List.take (old, Int.min (length old, 7))
+              val kept = take_at_most 7 (!summaries)
             in
               summaries := (ctxt, h) :: kept;
               h
@@ -506,24 +514,28 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
     case dpfvs c of
       [] => ()
     | (v::_) => let
-        val r = valOf (Termtab.lookup mp v)
-        val (oldhyps, oldthms) = !r
+        val {context, seen = _} = valOf (Termtab.lookup mp v)
+        val (oldhyps, oldthms) = !context
       in
-        r := (hypinfo_addth(th, oldhyps), th::oldthms)
+        context := (hypinfo_addth(th, oldhyps), th::oldthms)
       end
   end
   fun decider ctxt t = let
     val _ = if check t then ()
             else raise mk_HOL_ERR "Cache" "RCACHE" "not applicable"
     val prevs = Option.getOpt (peek cache t, [])
-    val curr = summary ctxt
-    fun oksome (prev, SOME thm) = prev << curr
-      | oksome (_, NONE) = false
+    fun cached_success curr (prev, SOME thm) =
+          if prev << curr then SOME thm else NONE
+      | cached_success _ (_, NONE) = NONE
+    fun find_success [] = NONE
+      | find_success ((_, NONE)::rest) = find_success rest
+      | find_success (candidates as (prev, SOME thm)::_) =
+          if hypinfo_isEmpty prev then SOME thm
+          else Lib.get_first (cached_success (summary ctxt)) candidates
   in
-    case List.find oksome prevs of
-      SOME (_, SOME x) =>
+    case find_success prevs of
+      SOME x =>
         (trace(1,PRODUCE(t, "cache hit!", x)); bump cache t; x)
-    | SOME (_, NONE) => raise Fail "RCACHE: Invariant failure"
     | NONE => let
         (* No cached success matches the full hypothesis union; we have
            to do real work.  Begin with the connected-component
@@ -537,34 +549,29 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
             end
         val (ctxt_ts, ground_ctxt_ths) = List.foldl split ([], []) ctxt
         val G = build_graph dpfvs (t::ctxt_ts)
-        val vs = Termtab.fold (fn (k,_) => fn acc => k::acc) G []
-        val (comps, _) = ccs G vs
-        val group_map = build_var_to_group_map comps
+        val group_map = build_var_to_group_map G
         val _ = app (build_up_ctxt group_map) ctxt
 
-        (* extract the goal-relevant component, if any.  For goals with
-           no DP-variables (notably t = F), glstmtref stays as a fresh
-           empty Uref since no context theorem references it. *)
-        val (group_map', glstmtref) =
+        (* Mark the goal-relevant component so the contradiction pass
+           skips it. Goals without DP variables use an empty context. *)
+        val (glhyps, thmlist) =
           case dpfvs t of
-            [] => (group_map, Uref.new (empty_hypinfo, []))
+            [] => (empty_hypinfo, [])
           | (glvar::_) =>
-              let val r = valOf (Termtab.lookup group_map glvar)
-              in (Termtab.delete glvar group_map, r) end
+              let
+                val {context, seen} = valOf (Termtab.lookup group_map glvar)
+              in seen := true; !context end
 
         (* every non-goal component plus each ground hypothesis as its
            own singleton — the list to try for a contradiction proof *)
-        fun unique (_, v) (acc as (setlist, seen)) =
-            if mem v seen then acc
-            else (!v::setlist, v::seen)
-        val (divided_clist0, _) =
-            Termtab.fold unique group_map' ([], [glstmtref])
+        fun unique (_, {context, seen}) acc =
+            if !seen then acc
+            else (seen := true; !context :: acc)
+        val divided_clist0 = Termtab.fold unique group_map []
         val divided_clist =
             divided_clist0 @
             map (fn th => (hypinfo_addth(th, empty_hypinfo), [th]))
                 ground_ctxt_ths
-
-        val (glhyps, thmlist) = !glstmtref
 
         (* Look for any component already covered by a cached F-proof
            (return early via CCONTR) or already shown to be a subset of
@@ -605,10 +612,8 @@ fun RCACHE (spec : {capacity:int, per_key_cap:int}) (dpfvs, check, conv) = let
         fun oknone (prev, NONE) = glhyps << prev
           | oknone _            = false
       in
-        case List.find oknone prevs of
-          SOME (_, NONE) => by_contradiction ()
-        | NONE           => direct_then_contradiction ()
-        | SOME _ => raise Fail "RCACHE: invariant failure the second"
+        if List.exists oknone prevs then by_contradiction ()
+        else direct_then_contradiction ()
       end
   end
 in

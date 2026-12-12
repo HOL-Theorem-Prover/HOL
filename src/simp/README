@@ -11,15 +11,11 @@
 | DATE		: 6 August 1996						|
 + =====================================================================	+
 
-A conditional/contextual Isabelle-style simplifier, with additional
-integration of the "ARITH" decision procedure for natural numbers.
-There is some documentation in doc/simp.tex.  Some test code is included in
-src/test.sml.
+A conditional/contextual Isabelle-style simplifier, with optional
+solvers, loopers and case splitting (splitLib).
 
-Structures: Simplifier, Simpsets, arith_ss, Trace, Theorems and others
-
-Important functions:
-   Tactics:         SIMP_TAC, ASM_SIMP_TAC, FULL_SIMP_TAC
-   Making simpsets: rewrites, mk_simpset , see examples in src/Simpsets.sml
-   Tracing:         trace_level := ...
+The interface is src/simpLib.sig, documented in the help entries for
+simpLib and splitLib; src/MANIFEST says what each file does and
+src/notes.md describes the main types.  Tests are in src/selftest.sml
+and theory_tests/.
 
