@@ -190,7 +190,10 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
       val application = instantiate (raw_term index) environment
       val theorem = computeLib.EVAL_CONV application
     in
-      boolSyntax.rhs (Thm.concl theorem)
+      (* Read through the checked point
+         (Refute_Facts): a value EVAL computed from an untrusted
+         definition is refused *)
+      Refute_Facts.rhs theorem
     end
 
   (* The reconstruction and split paths differ only in where the value comes
@@ -230,12 +233,13 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
 
   (* The scrutinee is evaluated with the definitions it reaches, as native
      code ran: a constant only its theory defines stays folded under
-     [EVAL_CONV], and the constructor would not match. *)
+     [EVAL_CONV], and the constructor would not match.  The value is read
+     through the checked point, as [eval_term]'s is. *)
   fun split_term constructor_index argument_index expression_index
       environment =
     constructor_argument constructor_index argument_index
-      (boolSyntax.rhs (Thm.concl (Refute_Cert.eval
-         (instantiate (raw_term expression_index) environment))))
+      (Refute_Facts.rhs (Refute_Cert.eval
+         (instantiate (raw_term expression_index) environment)))
 
   fun pretty_string pretty =
     let
@@ -492,6 +496,7 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
      preflight = SOME preflight,
      compile = compile_problem extract}
 
+  (* The library's own: trusted (Refute_Facts) *)
   fun register_substrate dependencies =
-    Refute_Eval.register_substrate (native_substrate dependencies)
+    Refute_Eval.register_library_substrate (native_substrate dependencies)
 end
