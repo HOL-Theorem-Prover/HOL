@@ -97,3 +97,68 @@ local open aiLib in
           then fail ("files left in " ^ scratch_root) else ()
   val _ = run ("rm -rf " ^ shell_quote tmp)
 end
+
+(* An external worker inherits its boss's stderr, and a build reads the
+   boss's output through a pipe, so a worker that polls on after its boss
+   has died keeps that pipe open and turns a crashed boss into a build
+   that hangs rather than one that fails.  Orphan a worker deliberately --
+   the shell that starts it exits at once, so the worker is reparented
+   before it has even finished loading its heap -- and it should notice
+   and stop.  Requiring the "up" file as well as the exit is what stops a
+   worker that never started at all from passing this vacuously. *)
+local open aiLib in
+  val tmp = OS.FileSys.tmpName ()
+  val _ = (remove_file tmp; mkDir_err tmp)
+  (* the boss normally makes these; there is no boss here *)
+  val pdir = tmp ^ "/parallel"
+  val _ = (mkDir_err pdir; mkDir_err (pdir ^ "/0"))
+  val upfile = pdir ^ "/0/out"
+  val pidfile = tmp ^ "/boss.pid"
+  val script = tmp ^ "/orphan.sml"
+  fun fail s = raise Fail ("orphaned worker: " ^ s)
+
+  (* examplespec, but working under pdir, so that this cannot collide
+     with another directory's selftest running at the same time *)
+  val spec = String.concat
+    ["(let val e = smlParallel.examplespec in {self_dir = #self_dir e, ",
+     "self = #self e, parallel_dir = ", mlquote pdir, ", ",
+     "reflect_globals = #reflect_globals e, function = #function e, ",
+     "write_param = #write_param e, read_param = #read_param e, ",
+     "write_arg = #write_arg e, read_arg = #read_arg e, ",
+     "write_result = #write_result e, read_result = #read_result e} end)"]
+  val _ = writel script ["val _ = smlParallel.worker_start 0 " ^ spec ^ ";"]
+
+  (* the shell exits immediately, leaving the worker with no parent *)
+  val _ = run_cmd (String.concat
+    [shell_quote (HOLDIR ^ "/bin/hol"), " run smlParallel ",
+     shell_quote script, " > ", shell_quote (tmp ^ "/orphan.log"),
+     " 2>&1 & echo $! > ", shell_quote pidfile])
+
+  fun pid_of () = Option.map
+    (fn n => Posix.Process.wordToPid (SysWord.fromInt n))
+    (Int.fromString (hd (readl pidfile)))
+    handle Interrupt => raise Interrupt | _ => NONE
+  fun alive pid =
+    (Posix.Process.kill (Posix.Process.K_PROC pid,
+                         Posix.Signal.fromWord 0w0); true)
+    handle Interrupt => raise Interrupt | _ => false
+
+  (* generous: this waits out a heap load, so it is a hang detector
+     rather than a deadline the worker could race *)
+  val budget = 120
+  fun wait pid n =
+    if not (alive pid) then ()
+    else if n <= 0 then
+      ((Posix.Process.kill (Posix.Process.K_PROC pid, Posix.Signal.kill)
+        handle _ => ());
+       fail ("still running " ^ Int.toString budget ^ "s after being " ^
+             "orphaned"))
+    else (OS.Process.sleep (Time.fromReal 0.1); wait pid (n-1))
+
+  val _ = case pid_of () of
+      NONE => fail "no pid recorded for the worker"
+    | SOME pid => wait pid (budget * 10)
+  val _ = if exists_file upfile then ()
+          else fail "never reported itself up, so it was not tested"
+  val _ = run_cmd ("rm -rf " ^ shell_quote tmp)
+end

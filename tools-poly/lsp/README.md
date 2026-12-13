@@ -34,8 +34,9 @@ practical guide to trying it out; the protocol details live in
   detecting tactic errors.
 - Server capabilities advertised: `textDocumentSync`,
   `positionEncoding`, `hoverProvider`, `definitionProvider`,
-  `documentSymbolProvider`, `workspaceSymbolProvider` and
-  `completionProvider`.  Not `referencesProvider`: see
+  `documentSymbolProvider`, `workspaceSymbolProvider`,
+  `completionProvider`, `codeActionProvider` (quick fixes only) and
+  `executeCommandProvider`.  Not `referencesProvider`: see
   `Manual/Developers/lsp-server.md` for why there is no
   `textDocument/references`.  Plus LSP extensions:
   `$/setConfig` (elabOn mode, holdep behaviour, hover width),
@@ -894,6 +895,14 @@ In VS Code it is `hol4-mode.lsp.checkProofs`; under eglot it is
 for the running server.  Turn it off on a machine you would rather
 keep for yourself: the pool runs the proofs for real.
 
+How long one such replay may run is `proofTimeoutMs`
+(`hol-lsp-proof-timeout-ms`, neovim's `proof_timeout_ms`), and a proof
+that outruns it draws the `hol.proofTimeout` warning, which carries a
+quick fix that doubles it.  Note this is a *different* budget from the
+walk's, with a different mechanism behind it — `Timeout.apply` around
+a pool replay, not the walk canary — and raising one does nothing for
+the other.  Zero means no limit here, which it does not for the walk.
+
 Three of the pool's verdicts are diagnostics, keyed by theorem name
 and squiggled on the theorem's own name.  A `Failed` gains a second
 squiggle once the walk finds the step it stops at, on that step (see
@@ -1402,6 +1411,45 @@ end, and anything in the same flow above them goes out of sight.
   rather than painting a pane should raise it.  A walk that fits its
   budget reports no cost at all — the attribution is a failure report,
   not telemetry, and a healthy proof stays silent.
+
+  The excerpts are sliced out of the proof body, so they are built
+  **before** `rebaseStepCosts` moves the recorded spans to file
+  offsets.  Reading a rebased span against the body excerpts a window
+  shifted by the proof's start: text from the wrong place, cut
+  mid-token.  Only the completed costs were ever affected — `inFlight`
+  is a separate ref the rebase does not touch — which is the asymmetry
+  to look for if the "slowest completed" excerpt ever reads as
+  gibberish while the in-flight one reads correctly.
+
+  Raising the budget is also an **action on the diagnostic**, because
+  the reader who needs it is looking at the message that says they
+  need it.  A blown walk budget carries the diagnostic code
+  `hol.walkBudget`, and a proof the pool stopped waiting for carries
+  `hol.proofTimeout`; `textDocument/codeAction` offers a quick fix on
+  each that doubles the budget concerned, via the
+  `workspace/executeCommand` commands `hol.setWalkBudget` and
+  `hol.setProofTimeout` (one integer argument, milliseconds).
+
+  The action sets an explicit value rather than saying "double", so
+  the title a reader was shown — `1500ms → 3000ms` — is exactly what
+  running it does, and running the same action twice does not
+  quadruple.  Doubling is the increment because what a walk *needs*
+  cannot be read off a walk that did not finish: the server knows how
+  long it was given and how far it got, never how much was left.
+
+  Doubling is a poor way to cross a large gap, and the gaps are large.
+  CakeML's `pegSoundScript.sml` has a 923-line `peg_sound` whose walk
+  is 1236 steps and about 27s, so from the 1.5s default it is five
+  failed doublings before the sixth succeeds, each billing its full
+  budget before giving up — around 73s of waiting to put a cursor
+  somewhere.  A client with a settings box should offer the number
+  directly as well; both shipped clients do (`hol-lsp-set-walk-budget`,
+  `require('hol4').set_walk_budget`).
+
+  Neither command touches disk: a raised budget lasts as long as the
+  server process, and a restart is back to 1.5s.  That is deliberate —
+  the cost is paid per walk, and a budget raised for one awkward proof
+  should not quietly slow every cursor move in every later session.
 
   The outer budget has no step to name — nothing got far enough to
   count one — so it reports an `error` with no `failedRange`, and a

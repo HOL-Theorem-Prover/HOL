@@ -63,6 +63,9 @@ val _ = OK()
 
 
 val _ = app testeval [
+  ("EVAL size_upto",
+   ``sptree$size_upto (BN (LS 1) (LS 2)) 0``,
+   ``1:num``),
   ("EVAL fromAList",
     ``fromAList [(23746, a:num); (73246, b); (912, c); (0, d)] =
       fromAList [(0, d); (73246, b); (23746, a:num); (912, c)]``,

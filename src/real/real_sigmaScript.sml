@@ -1125,6 +1125,36 @@ Proof
  >> REWRITE_TAC [FINITE_COUNT]
 QED
 
+(* Double sums: the summand may be compared or replaced termwise, and a
+   diagonal delta collapses the inner sum *)
+Theorem SUM_SUM_LE:
+   !f g:'a->'b->real s t.
+      FINITE s /\ FINITE t /\ (!i j. i IN s /\ j IN t ==> f i j <= g i j)
+      ==> sum s (\i. sum t (f i)) <= sum s (\i. sum t (g i))
+Proof
+    rpt STRIP_TAC
+ >> MATCH_MP_TAC SUM_LE' >> rw []
+ >> MATCH_MP_TAC SUM_LE' >> rw []
+QED
+
+Theorem SUM_SUM_EQ:
+   !f g:'a->'b->real s t.
+      (!i j. i IN s /\ j IN t ==> (f i j = g i j))
+      ==> (sum s (\i. sum t (f i)) = sum s (\i. sum t (g i)))
+Proof
+    rpt STRIP_TAC
+ >> MATCH_MP_TAC SUM_EQ' >> rw []
+ >> MATCH_MP_TAC SUM_EQ' >> rw []
+QED
+
+Theorem SUM_SUM_DELTA:
+   !f:'a->real s.
+      sum s (\i. sum s (\j. if j = i then f i else &0)) = sum s f
+Proof
+    rpt GEN_TAC
+ >> MATCH_MP_TAC SUM_EQ' >> rw [SUM_DELTA]
+QED
+
 Theorem SUM_IMAGE:
    !f g s. (!x y. x IN s /\ y IN s /\ (f x = f y) ==> (x = y))
            ==> (sum (IMAGE f s) g = sum s (g o f))

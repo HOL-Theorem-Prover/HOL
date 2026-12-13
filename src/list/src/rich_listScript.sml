@@ -1731,6 +1731,16 @@ Proof
    SIMP_TAC list_ss [DROP_DROP_T]
 QED
 
+Theorem ALL_DISTINCT_MAP_DROP_LESS:
+  n <= m /\ ALL_DISTINCT (MAP (DROP m) ls) ==>
+  ALL_DISTINCT (MAP (DROP n) ls)
+Proof
+  strip_tac >>
+  `DROP (m - n) o DROP n = DROP m`
+    by simp[FUN_EQ_THM, o_DEF, DROP_DROP_T, SUB_ADD] >>
+  metis_tac[MAP_MAP_o, ALL_DISTINCT_MAP]
+QED
+
 Theorem LASTN_SEG:
     !n l. n <= LENGTH l ==> (LASTN n l = SEG n (LENGTH l - n) l)
 Proof
@@ -3521,6 +3531,17 @@ Proof
   qid_spec_tac `x` >>
   Induct_on `xs` >> rw[lcp_sing, lcp_cons2] >>
   simp[lcp2_def, lcp2_assoc]
+QED
+
+Theorem ALL_DISTINCT_DROP_LENGTH_lcp:
+  ALL_DISTINCT ls ==> ALL_DISTINCT (MAP (DROP (LENGTH (lcp ls))) ls)
+Proof
+  strip_tac >> irule ALL_DISTINCT_MAP_INJ >> simp[] >>
+  rpt strip_tac >>
+  `TAKE (LENGTH (lcp ls)) x = lcp ls /\
+   TAKE (LENGTH (lcp ls)) y = lcp ls`
+    by metis_tac[lcp_thm, IS_PREFIX_IMP_TAKE] >>
+  metis_tac[TAKE_DROP]
 QED
 
 Theorem lcp2_is_nil:
