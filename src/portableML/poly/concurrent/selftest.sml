@@ -418,9 +418,10 @@ fun no_child_left () =
 
 val _ = tprint "InterruptibleProcess: the command's status is returned";
 val _ =
-  if OS.Process.isSuccess (InterruptibleProcess.system "exit 0") andalso
-     not (OS.Process.isSuccess (InterruptibleProcess.system "exit 3"))
-  then ok () else die "wrong status";
+  case map (Posix.Process.fromStatus o InterruptibleProcess.system)
+           ["exit 0", "exit 3"] of
+      [Posix.Process.W_EXITED, Posix.Process.W_EXITSTATUS 0w3] => ok ()
+    | _ => die "wrong status";
 
 val _ = tprint "InterruptibleProcess: an interrupt stops the command's group";
 val _ =
@@ -482,14 +483,16 @@ val _ =
   let
     fun run i =
       let
+        val outcome = ref (Exn.Res ())
         val t = Thread.fork (fn () =>
-                  ignore (InterruptibleProcess.system "exec sleep 120")
-                  handle Interrupt => (), one_shot)
+                  outcome := Exn.capture (ignore o InterruptibleProcess.system)
+                                         "exec sleep 120", one_shot)
         val _ = sleep (real (i mod 10) * 0.0005)
         val _ = Thread.interrupt t
         val _ = await "the interrupt did not stop the caller"
                       (fn () => not (Thread.isActive t))
       in
+        check_interrupt "the command returned" (!outcome);
         no_child_left ()
       end
   in
