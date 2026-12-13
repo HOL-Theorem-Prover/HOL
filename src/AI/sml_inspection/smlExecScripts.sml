@@ -100,64 +100,65 @@ fun find_genscriptdep file = find_genscriptdep_in_dir (script_dir file) file
 val buildheap_options = ref ""
 fun buildheap_dir () = scratch_dir_of () ^ "/sml_inspection/buildheap"
 
-fun with_deferred_interrupts f =
+(* NONE while the child is still starting: it writes the file just before
+   it execs. *)
+fun pid_in_file file =
+  let val ins = TextIO.openIn file in
+    (case Int.fromString (TextIO.inputAll ins) of
+       SOME n =>
+         if n > 0 then SOME (Posix.Process.wordToPid (SysWord.fromInt n))
+         else NONE
+     | NONE => NONE)
+    before TextIO.closeIn ins
+  end
+  handle Interrupt => raise Interrupt | _ => NONE
+
+(* Launching the child goes through OS.Process.system because the runtime
+   is the only part of the system that knows about its own threads, so it
+   is the only part that can fork safely.  Calling Posix.Process.fork here
+   instead, and running ML in the forked child before it execs, is not
+   sound once there is more than one thread: the child keeps whatever
+   locks the other threads held at the instant of the fork.  These callers
+   are launcher threads, several at a time, each of which has just been
+   inside OS.Process.system -- which Poly/ML implements with vfork -- for
+   genscriptdep and heapname, so the overlap is the normal case rather
+   than a corner.  Linux tolerates it; macOS does not.  The forked copy
+   there dies before reaching the exec, still holding the fds it
+   inherited, so the crash is followed by a parent that never sees the
+   end of its own output.
+
+   A caller that wants to terminate the child still needs its pid, so the
+   shell records it and then execs: after that exec the recorded pid *is*
+   the HOL process.  smlParallel.cancel_worker is the reader. *)
+fun run_in_dir pidfile dir cmd =
   let
-    val attributes = Thread.getAttributes ()
-    val _ = Thread.setAttributes
-      [Thread.InterruptState Thread.InterruptDefer]
-    fun restore () = Thread.setAttributes attributes
+    val record = case pidfile of
+        NONE => ""
+      | SOME file =>
+          (remove_err file; "echo $$ > " ^ shell_quote file ^ "; ")
+    val full = String.concat
+      ["cd ", shell_quote (current_dir_if_empty dir), " || exit 127; ",
+       record, "exec ", cmd]
+    (* An interrupt escaping OS.Process.system leaves the child running;
+       the fork this replaced killed and reaped it, so do the same. *)
+    fun abandon e =
+      ((case Option.mapPartial pid_in_file pidfile of
+          NONE => ()
+        | SOME child =>
+            ((Posix.Process.kill (Posix.Process.K_GROUP child,
+                                  Posix.Signal.kill) handle _ => ());
+             (Posix.Process.kill (Posix.Process.K_PROC child,
+                                  Posix.Signal.kill) handle _ => ());
+             ignore (Posix.Process.waitpid
+               (Posix.Process.W_CHILD child,[])) handle _ => ()));
+       raise e)
+    val status = OS.Process.system full handle e => abandon e
   in
-    (let val result = f () in restore (); result end
-     handle e => (restore (); raise e))
+    if OS.Process.isSuccess status then ()
+    else raise ERR "run_in_dir" "external command failed"
   end
 
-(* Fork the command ourselves rather than using OS.Process.system so callers
-   can terminate a long-running HOL child.  A private process group includes
-   any commands the child starts while running the script; the shell then
-   immediately execs HOL. *)
-fun run_with_pid private_group started finished dir cmd =
-  case Posix.Process.fork () of
-    NONE =>
-      ((if private_group
-        then ((ignore (Posix.ProcEnv.setsid ())) handle _ => ())
-        else ());
-       (OS.FileSys.chDir (current_dir_if_empty dir);
-        Posix.Process.exec ("/bin/sh", ["sh", "-c", "exec " ^ cmd]))
-       handle _ => Posix.Process.exit 0w127)
-  | SOME pid =>
-      let
-        fun signal sigv =
-          ((if private_group
-            then Posix.Process.kill (Posix.Process.K_GROUP pid,sigv)
-                   handle _ => ()
-            else ());
-           Posix.Process.kill (Posix.Process.K_PROC pid,sigv) handle _ => ())
-        fun reap () = #2 (Posix.Process.waitpid
-          (Posix.Process.W_CHILD pid,[]))
-        fun finish () = finished pid handle _ => ()
-        fun abort e = with_deferred_interrupts (fn () =>
-          (signal Posix.Signal.kill;
-           (reap () handle _ => Posix.Process.W_SIGNALED Posix.Signal.kill);
-           finish ();
-           raise e))
-        val _ =
-          (with_deferred_interrupts (fn () =>
-             ((if private_group
-               then Posix.ProcEnv.setpgid {pid = SOME pid, pgid = SOME pid}
-                      handle _ => ()
-               else ());
-              started pid))
-           handle e => abort e)
-        val status = reap ()
-          handle e => abort e
-        val _ = finish ()
-      in
-        case status of
-          Posix.Process.W_EXITED => ()
-        | _ => raise ERR "run_with_pid" "external command failed"
-      end
-
-fun exec_scriptb_in_dir_with_pid private_group started finished b dir script =
+fun exec_scriptb_in_dir_with_pidfile pidfile b dir script =
   let
     val _ = mkDir_err (buildheap_dir ())
     val fileout = buildheap_dir () ^ "/buildheap_" ^ bare script
@@ -170,7 +171,7 @@ fun exec_scriptb_in_dir_with_pid private_group started finished b dir script =
        ["run","--holstate=" ^ shell_quote heap] @
        map shell_quote depl @
        [shell_quote (script_arg script), ">", shell_quote fileout])
-    val _ = run_with_pid private_group started finished dir cmd
+    val _ = run_in_dir pidfile dir cmd
   in
     ()
   end
@@ -179,12 +180,12 @@ fun exec_scriptb_in_dir_with_pid private_group started finished b dir script =
            ("HOL child failed while running " ^ script ^ ": " ^
             exnMessage e)
 
-fun exec_script_with_pid started finished script =
-  exec_scriptb_in_dir_with_pid true started finished false
+fun exec_script_with_pidfile pidfile script =
+  exec_scriptb_in_dir_with_pidfile (SOME pidfile) false
     (script_dir script) script
 
 fun exec_scriptb_in_dir b dir script =
-  exec_scriptb_in_dir_with_pid false (fn _ => ()) (fn _ => ()) b dir script
+  exec_scriptb_in_dir_with_pidfile NONE b dir script
 
 fun exec_script_in_dir dir script = exec_scriptb_in_dir false dir script
 
