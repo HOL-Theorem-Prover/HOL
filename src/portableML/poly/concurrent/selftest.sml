@@ -401,10 +401,16 @@ fun await what ready =
     if ready () then () else die what
   end;
 
+(* The listing must show the shell running it, or ps failed. *)
 fun running pid =
-  OS.Process.isSuccess (OS.Process.system
-    ("ps -A -o pid= -o stat= | awk -v pid=" ^ Int.toString pid ^
-     " '$1 == pid && $2 !~ /^Z/ { live = 1 } END { exit !live }'"));
+  case Posix.Process.fromStatus (OS.Process.system
+         ("ps -A -o pid= -o stat= | awk -v self=$$ -v pid=" ^
+          Int.toString pid ^ " '$1 == self { seen = 1 } " ^
+          "$1 == pid && $2 !~ /^Z/ { live = 1 } " ^
+          "END { exit seen ? !live : 2 }'")) of
+      Posix.Process.W_EXITED => true
+    | Posix.Process.W_EXITSTATUS 0w1 => false
+    | _ => die "ps did not list the processes";
 
 fun no_child_left () =
   (ignore (Posix.Process.waitpid_nh (Posix.Process.W_ANY_CHILD, [])); false)
@@ -468,15 +474,16 @@ val _ =
   end;
 
 (* Interrupts land anywhere from before the shell starts to after it
-   records its pid; none may leave the shell behind.  The timing is not
-   controlled, so a run may miss a narrow window. *)
+   records its pid; none may leave the shell behind.  The command execs in
+   place on every route, so a surviving command is a child left too.  The
+   timing is not controlled, so a run may miss a narrow window. *)
 val _ = tprint "InterruptibleProcess: an early interrupt leaves no child";
 val _ =
   let
     fun run i =
       let
         val t = Thread.fork (fn () =>
-                  ignore (InterruptibleProcess.system "sleep 120")
+                  ignore (InterruptibleProcess.system "exec sleep 120")
                   handle Interrupt => (), one_shot)
         val _ = sleep (real (i mod 10) * 0.0005)
         val _ = Thread.interrupt t
