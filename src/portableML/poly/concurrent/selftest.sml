@@ -467,7 +467,8 @@ val _ =
   end;
 
 (* Interrupts land anywhere from before the shell starts to after it
-   records its pid; none may leave the shell behind. *)
+   records its pid; none may leave the shell behind.  The timing is not
+   controlled, so a run may miss a narrow window. *)
 val _ = tprint "InterruptibleProcess: an early interrupt leaves no child";
 val _ =
   let
