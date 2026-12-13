@@ -12,6 +12,27 @@ fun write path text =
   let val output = TextIO.openOut path
   in TextIO.output (output, text); TextIO.closeOut output end
 
+(* Rendering prose to HTML shells out to pandoc, an optional tool; the
+   checks that need it are skipped where it is absent rather than
+   failing the directory.  A skipped check still prints a line. *)
+val have_pandoc =
+  let
+    val sepc = if Systeml.isUnix then #":" else #";"
+    val exe = if Systeml.isUnix then "pandoc" else "pandoc.exe"
+    fun executable dir =
+      let val path = OS.Path.concat (dir, exe) in
+        OS.FileSys.access (path, [OS.FileSys.A_EXEC]) andalso
+        not (OS.FileSys.isDir path)
+      end handle OS.SysErr _ => false
+    val dirs =
+      case OS.Process.getEnv "PATH" of
+        NONE => []
+      | SOME path => String.fields (fn c => c = sepc) path
+  in
+    List.exists executable (if Systeml.isUnix then dirs else "." :: dirs)
+  end
+fun skip label why = (tprint label; print (dim ("SKIPPED: " ^ why) ^ "\n"))
+
 (* A report must also work in a session with no current theory. *)
 val boot_output = OS.FileSys.tmpName ()
 val _ = run {
@@ -205,19 +226,31 @@ val (_, record_html) = generate (basic ["record_result"])
 val _ = check "Record selectors link to their field descriptions"
   (contains record_html "id=\"type-dossierTest-sample\"" andalso
    contains record_html "contents" andalso contains record_html "label")
+(* About prose is the one block pandoc renders here; with no pandoc the
+   dossier is generated without it, which leaves the omitted-type check
+   below its HTML to read. *)
+val about_text = "Verification\n\n```sh\nholbuild -j1 buildhol\n```"
 val _ = run_with_presentation {
-  about = "Verification\n\n```sh\nholbuild -j1 buildhol\n```",
+  about = if have_pandoc then about_text else "",
   omit_types = [{Thy = "num", Name = "num"}],
   reader_view = false, theory_sources = []
 } (basic ["record_result"])
 val compact_html = read html_path
-val about_html = Substring.string (#1 (Substring.position
-  "Recorded oracle tags" (#2 (Substring.position "Verification"
-                                  (Substring.full compact_html)))))
-val _ = check "About preserves executable fenced commands"
-  (contains about_html "<pre" andalso contains about_html "holbuild" andalso
-   contains about_html "-j1" andalso contains about_html "buildhol" andalso
-   contains (read markdown_path) "```sh\nholbuild -j1 buildhol\n```")
+val _ =
+  if have_pandoc then
+    let
+      val about_html = Substring.string (#1 (Substring.position
+        "Recorded oracle tags" (#2 (Substring.position "Verification"
+                                        (Substring.full compact_html)))))
+    in
+      check "About preserves executable fenced commands"
+        (contains about_html "<pre" andalso
+         contains about_html "holbuild" andalso
+         contains about_html "-j1" andalso
+         contains about_html "buildhol" andalso
+         contains (read markdown_path) "```sh\nholbuild -j1 buildhol\n```")
+    end
+  else skip "About preserves executable fenced commands" "no pandoc in PATH"
 val _ = check "Omitting a built-in type keeps record fields and valid links"
   (not (contains compact_html "id=\"type-num-num\"") andalso
    not (contains compact_html "href=\"#type-num-num\"") andalso

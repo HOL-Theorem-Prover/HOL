@@ -308,12 +308,14 @@ fun name_match ({thypart,ci}:net_conv_info) (* thing in simpset's net *) pats =
 
 fun filter_net_by_names nms net =
     let
+      val loaded = Portable.HOLSusp.delay (fn () => ancestry "-")
       fun munge_pat p =
           case String.fields (equal #".") p of
               [_] => (NONE, p)
             | [s1,s2] =>
                 if CharVector.all Char.isDigit s2 then (NONE, p)
-                else if mem s1 (ancestry "-") then (SOME s1, s2)
+                else if mem s1 (Portable.HOLSusp.force loaded) then
+                  (SOME s1, s2)
                 else raise ERR ("-*", "bad theory name: "^s1)
             | [s1,s2,s3] => (SOME s1, s2 ^ "." ^ s3)
             | _ => raise ERR ("-*", "User key has too many dots")

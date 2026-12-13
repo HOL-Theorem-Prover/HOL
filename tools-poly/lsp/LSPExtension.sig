@@ -598,6 +598,15 @@ val proofTimeout: Time.time ref
    Set from `$/setConfig`'s `walkBudgetMs`, or from
    `HOL_LSP_WALK_BUDGET_MS` in the environment. *)
 val walkBudgetMs: LargeInt.int ref
+(* The opening words of the walker's budget report, and the test for
+   them.  A blown budget and a halt at a failed tactic both arrive as
+   `error` on a `goal_state_response`, and the handler that turns that
+   into a diagnostic has to tell them apart: only a blown budget is
+   worth offering to raise the budget for.  The formatter in
+   `goal_state_init` and this recogniser share the constant, so there
+   is no second spelling to keep in step. *)
+val walkBudgetReportPrefix: string
+val isWalkBudgetReport: string -> bool
 (* Set by the compile driver while it retries a declaration whose tactic
    would not compile, with the proof body replaced by `cheat`.  Such a
    proof must not be enqueued: replaying `cheat` would report `Proved`

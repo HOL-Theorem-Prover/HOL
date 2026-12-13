@@ -238,6 +238,9 @@ Bugs fixed
     The cache now uses LRU eviction on the keyspace and a per-key list cap, with both bounds set at cache-creation time.
     See the `Cache.sig` header for the new `{capacity, per_key_cap}` constructor argument.
 
+-   Removing many theory-qualified rewrite rules from a simpset with `-*`
+    is now faster.
+
 -   `goalFrag.close_paren`, which `goalFrag.finish` uses to close any frames left open, closed a `REPEAT` frame by applying its body to the whole goal list until that failed.
     Over an empty list nothing fails, so finishing a state where a repeat had solved every goal looped for ever; this hung the language server's try-tactic request with the cursor inside `rpt`'s argument.
     It also stopped at the first goal the body failed on, where `REPEAT` carries on with the others.
