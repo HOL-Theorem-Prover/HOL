@@ -484,7 +484,7 @@ val _ =
       in
         no_child_left ()
       end
-    fun all i = i >= 30 orelse (run i andalso all (i + 1))
   in
-    if all 0 then ok () else die "a shell was left behind"
+    if List.all run (Portable.upto 0 29) then ok ()
+    else die "a shell was left behind"
   end;

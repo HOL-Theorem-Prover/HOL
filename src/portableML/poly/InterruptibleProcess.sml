@@ -22,12 +22,14 @@ fun kill pid =
   List.app (fn p => Posix.Process.kill (p, Posix.Signal.kill)
                     handle OS.SysErr _ => ())
            [Posix.Process.K_PROC pid, Posix.Process.K_GROUP pid]
+fun read_result NONE = NONE
+  | read_result (r as SOME status) = SOME (status, r)
 fun await result =
-  Synchronized.guarded_access result (fn r => Option.map (fn s => (s, r)) r)
+  Synchronized.guarded_access result read_result
 fun finished result =
   isSome (Synchronized.timed_access result
             (fn _ => SOME (Time.+ (Time.now (), Time.fromMilliseconds 1)))
-            (fn r => Option.map (fn _ => ((), r)) r))
+            read_result)
 (* The helper thread runs OS.Process.system with interrupts deferred, so the
    runtime always reaps the shell and the result always arrives.  An
    interrupt before the shell records its pid waits for the pid or for the
@@ -51,9 +53,9 @@ fun stop (pidfile, result) =
       if finished result then ()
       else case recorded_pid pidfile of
                NONE => signal ()
-             | SOME pid => kill pid
+             | SOME pid => (kill pid; ignore (await result))
   in
-    signal (); ignore (await result); OS.FileSys.remove pidfile
+    signal (); OS.FileSys.remove pidfile
   end
 fun one_shot atts =
   List.exists (fn a => a = Thread.InterruptState Thread.InterruptAsynchOnce)
