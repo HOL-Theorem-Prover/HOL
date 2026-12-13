@@ -1296,7 +1296,10 @@ def test_hover_shows_entry_documentation():
         assert_true(res is not None, "hover result non-null")
         md = res["contents"]["value"]
         assert_contains(md, "Splits a goal by eliminating one outermost",
-                        "hover carries the entry's prose")
+                        "hover carries the entry's prose (an index built "
+                        "by a makebase that enumerated .txt rather than "
+                        ".smd holds no Reference entries at all where the "
+                        "tree had no pandoc; `bin/build help' rebuilds it)")
         assert_true(re.search(r"Tactic\.STRIP_TAC\]\(file://\S*"
                               r"Tactic\.STRIP_TAC\.smd\)", md),
                     "hover links to the processed entry file")
