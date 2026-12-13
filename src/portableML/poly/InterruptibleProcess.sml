@@ -4,7 +4,8 @@ fun quote s =
   "'" ^ String.translate (fn #"'" => "'\\''" | c => str c) s ^ "'"
 (* setsid, or perl's setpgrp where setsid is missing (stock macOS), makes the
    command lead a process group, so that stopping the group stops everything
-   it started; with neither, only the command's own process is stopped. *)
+   it started; with neither, only the shell running the command is stopped,
+   and what that shell started may keep running. *)
 fun script pidfile command =
   let val run = "/bin/sh -c " ^ quote command
   in
