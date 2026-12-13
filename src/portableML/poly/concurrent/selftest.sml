@@ -484,9 +484,12 @@ val _ =
     fun run i =
       let
         val outcome = ref (Exn.Res ())
-        val t = Thread.fork (fn () =>
-                  outcome := Exn.capture (ignore o InterruptibleProcess.system)
-                                         "exec sleep 120", one_shot)
+        (* Forked deferred, so the interrupt waits for the capture. *)
+        fun call () =
+          (Thread.setAttributes one_shot;
+           ignore (InterruptibleProcess.system "exec sleep 120"))
+        val t = Thread.fork (fn () => outcome := Exn.capture call (),
+                             deferred)
         val _ = sleep (real (i mod 10) * 0.0005)
         val _ = Thread.interrupt t
         val _ = await "the interrupt did not stop the caller"
