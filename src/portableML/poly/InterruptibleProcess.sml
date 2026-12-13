@@ -1,9 +1,7 @@
 structure InterruptibleProcess :> InterruptibleProcess =
 struct
-
 fun quote s =
   "'" ^ String.translate (fn #"'" => "'\\''" | c => str c) s ^ "'"
-
 (* setsid makes the command lead a process group, so that stopping the group
    stops a pipeline too; without a setsid program (stock macOS) only the
    command's own process is stopped. *)
@@ -14,56 +12,63 @@ fun script pidfile command =
                    "command -v setsid >/dev/null && exec setsid ", run,
                    "; exec ", run]
   end
-
 fun recorded_pid pidfile =
+  let val ins = TextIO.openIn pidfile
+      val text = TextIO.inputAll ins before TextIO.closeIn ins
+  in if String.isSuffix "\n" text then
+       Option.map (Posix.Process.wordToPid o SysWord.fromInt) (Int.fromString text)
+     else NONE end
+fun kill pid =
+  List.app (fn p => Posix.Process.kill (p, Posix.Signal.kill)
+                    handle OS.SysErr _ => ())
+           [Posix.Process.K_PROC pid, Posix.Process.K_GROUP pid]
+fun await result =
+  Synchronized.guarded_access result (fn r => Option.map (fn s => (s, r)) r)
+fun finished result =
+  isSome (Synchronized.timed_access result
+            (fn _ => SOME (Time.+ (Time.now (), Time.fromMilliseconds 1)))
+            (fn r => Option.map (fn _ => ((), r)) r))
+(* The helper thread runs OS.Process.system with interrupts deferred, so the
+   runtime always reaps the shell and the result always arrives.  An
+   interrupt before the shell records its pid waits for the pid or for the
+   result, so it cannot let the command go. *)
+fun start command () =
   let
-    val ins = TextIO.openIn pidfile
-    val text = TextIO.inputAll ins before TextIO.closeIn ins
+    val pidfile = OS.FileSys.tmpName ()
+    val result = Synchronized.var "InterruptibleProcess" NONE
+    fun run () =
+      let val status = Exn.capture OS.Process.system (script pidfile command)
+      in Synchronized.change result (fn _ => SOME status) end
   in
-    if String.isSuffix "\n" text then
-      Option.map (Posix.Process.wordToPid o SysWord.fromInt)
-                 (Int.fromString text)
-    else NONE
+    ignore (Thread.fork (run, Thread_Attributes.convert_attributes
+                                Thread_Attributes.no_interrupts))
+    handle e => (OS.FileSys.remove pidfile; Exn.reraise e);
+    (pidfile, result)
   end
-
-(* The shell exists, and records its pid first thing: wait for it rather
-   than let a shell that has not written it yet run on. *)
-fun stop pidfile =
-  case recorded_pid pidfile of
-      NONE => (OS.Process.sleep (Time.fromMilliseconds 1); stop pidfile)
-    | SOME pid =>
-        (Posix.Process.kill (Posix.Process.K_PROC pid, Posix.Signal.kill);
-         Posix.Process.kill (Posix.Process.K_GROUP pid, Posix.Signal.kill)
-           handle OS.SysErr _ => ();
-         ignore (Posix.Process.waitpid (Posix.Process.W_CHILD pid, [])))
-
+fun stop (pidfile, result) =
+  let
+    fun signal () =
+      if finished result then ()
+      else case recorded_pid pidfile of
+               NONE => signal ()
+             | SOME pid => kill pid
+  in
+    signal (); ignore (await result); OS.FileSys.remove pidfile
+  end
 fun one_shot atts =
   List.exists (fn a => a = Thread.InterruptState Thread.InterruptAsynchOnce)
               (Thread_Attributes.convert_attributes atts)
-
 fun system command =
   let
-    open Thread_Attributes
-    val atts = get_attributes ()
-    fun run _ =
-      let
-        val pidfile = OS.FileSys.tmpName ()
-        (* A synchronous interrupt reaches OS.Process.system only while it
-           waits, after it has started the shell. *)
-        val _ = set_attributes (sync_interrupts atts)
-        val status = Exn.capture OS.Process.system (script pidfile command)
-        val _ = set_attributes (defer_interrupts atts)
-      in
-        if Exn.is_interrupt_exn status then stop pidfile else ();
-        OS.FileSys.remove pidfile;
-        status
-      end
-    val status = with_attributes (defer_interrupts atts) run
+    val atts = Thread_Attributes.get_attributes ()
+    val status = Exn.capture (MLSYSPortable.bracket (start command) stop)
+                   (Exn.release o await o #2)
   in
+    (* The wait restores the caller's attributes, so spend a one-shot
+       interrupt here as OS.Process.system would. *)
     if Exn.is_interrupt_exn status andalso one_shot atts
-    then set_attributes (sync_interrupts atts)
+    then Thread_Attributes.set_attributes (Thread_Attributes.sync_interrupts atts)
     else ();
     Exn.release status
   end
-
 end
