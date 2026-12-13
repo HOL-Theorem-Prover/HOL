@@ -234,8 +234,12 @@ fun deps_saved th =
       Dep.DEP_SAVED _ => true
     | _ => false
 
-fun thmwrite tmw th0 =
+fun thmwrite thydataty tmw th0 =
   let
+    val () = if Theory.uptodate_thm th0 then ()
+             else raise ERR "write"
+                    ("Stored theorem is out of date in theory data kind " ^
+                     Lib.quote thydataty)
     val thy = Theory.current_theory()
     val th = if deps_saved th0 then th0
              else Thm.save_dep thy th0
@@ -255,21 +259,21 @@ fun thmreader tmr =
          | NONE => Thm.disk_thm (thy, Thm.SavedAnon id) (tag, terms))
 
 fun tag s enc x = HOLsexp.tagged_encode s enc x
-fun write (wrt as {strings,terms}) s =
+fun write thydataty (wrt as {strings,terms}) s =
   case s of
       Int i => HOLsexp.Integer i
     | String s => HOLsexp.String s
     | SharedString s => tag "tag-str" (HOLsexp.Integer o strings) s
-    | List sl => HOLsexp.list_encode (write wrt) sl
+    | List sl => HOLsexp.list_encode (write thydataty wrt) sl
     | Term tm => tag "tag-tm" HOLsexp.String (terms tm)
     | Type ty => tag "tag-ty" HOLsexp.String (terms (Term.mk_var("x", ty)))
-    | Thm th => tag "tag-th" (thmwrite terms) th
+    | Thm th => tag "tag-th" (thmwrite thydataty terms) th
     | Sym s => HOLsexp.Symbol s
     | Char c => tag "tag-ch" (HOLsexp.Integer o Char.ord) c
     | Bool b => tag "tag-b" (fn b => if b then HOLsexp.Symbol "t"
                                      else HOLsexp.Symbol "f") b
     | Option NONE => tag "tag-none" (fn () => HOLsexp.Nil) ()
-    | Option (SOME s) => tag "tag-some" (write wrt) s
+    | Option (SOME s) => tag "tag-some" (write thydataty wrt) s
     | KName {Thy,Name} => tag "tag-knm"
                               (HOLsexp.pair_encode (HOLsexp.Integer o strings,
                                                     HOLsexp.Integer o strings))
@@ -312,7 +316,7 @@ fun new {thydataty, load, other_tds, merge} =
         LTD.new{thydataty = thydataty, pp = bare_toString,
                 merge = (fn (t1,t2) => merge {old = t1, new = t2}),
                 terms = #2 o sterms, strings = #1 o sterms,
-                read = reader, write = write}
+                read = reader, write = write thydataty}
     fun segment_data {thyname} =
       Option.join
         (Option.map fromdata

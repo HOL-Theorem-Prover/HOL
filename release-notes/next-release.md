@@ -172,6 +172,9 @@ New features
 Bugs fixed
 ----------
 
+-   Theory export now rejects out-of-date theorems stored in theory data
+    and reports which kind of theory data contains them.
+
 -   `hol buildheap --exe` exited with status 0 when linking the executable failed, so callers took a missing or broken executable for a built one.
     It now exits with a failure status.
 
