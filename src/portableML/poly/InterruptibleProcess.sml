@@ -2,22 +2,30 @@ structure InterruptibleProcess :> InterruptibleProcess =
 struct
 fun quote s =
   "'" ^ String.translate (fn #"'" => "'\\''" | c => str c) s ^ "'"
-(* setsid makes the command lead a process group, so that stopping the group
-   stops a pipeline too; without a setsid program (stock macOS) only the
-   command's own process is stopped. *)
+(* setsid, or perl's setpgrp where setsid is missing (stock macOS), makes the
+   command lead a process group, so that stopping the group stops everything
+   it started; with neither, only the command's own process is stopped. *)
 fun script pidfile command =
   let val run = "/bin/sh -c " ^ quote command
   in
     String.concat ["echo $$ > ", quote pidfile, " || exit 127; ",
-                   "command -v setsid >/dev/null && exec setsid ", run,
-                   "; exec ", run]
+                   "command -v setsid >/dev/null && exec setsid ", run, "; ",
+                   "command -v perl >/dev/null && ",
+                   "exec perl -e 'setpgrp; exec @ARGV' ", run, "; ",
+                   "exec ", run]
   end
 fun recorded_pid pidfile =
-  let val ins = TextIO.openIn pidfile
-      val text = TextIO.inputAll ins before TextIO.closeIn ins
-  in if String.isSuffix "\n" text then
-       Option.map (Posix.Process.wordToPid o SysWord.fromInt) (Int.fromString text)
-     else NONE end
+  let
+    val ins = TextIO.openIn pidfile
+    val text = Exn.release (Exn.capture TextIO.inputAll ins
+                            before TextIO.closeIn ins)
+  in
+    if String.isSuffix "\n" text then
+      Option.map (Posix.Process.wordToPid o SysWord.fromInt)
+                 (Int.fromString text)
+    else NONE
+  end
+  handle IO.Io _ => NONE
 fun kill pid =
   List.app (fn p => Posix.Process.kill (p, Posix.Signal.kill)
                     handle OS.SysErr _ => ())
@@ -69,7 +77,8 @@ fun system command =
     (* The wait restores the caller's attributes, so spend a one-shot
        interrupt here as OS.Process.system would. *)
     if Exn.is_interrupt_exn status andalso one_shot atts
-    then Thread_Attributes.set_attributes (Thread_Attributes.sync_interrupts atts)
+    then Thread_Attributes.set_attributes
+           (Thread_Attributes.sync_interrupts atts)
     else ();
     Exn.release status
   end

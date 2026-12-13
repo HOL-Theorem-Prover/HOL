@@ -445,8 +445,9 @@ val _ =
     val _ = Thread.interrupt worker
     val _ = await "the interrupt did not stop the caller"
                   (fn () => not (Thread.isActive worker))
-    val group = OS.Process.isSuccess
-                  (OS.Process.system "command -v setsid >/dev/null")
+    val group =
+        OS.Process.isSuccess (OS.Process.system
+          "command -v setsid >/dev/null || command -v perl >/dev/null")
     val _ = if group then await "the group survived"
                                 (fn () => not (running child))
             else Posix.Process.kill
