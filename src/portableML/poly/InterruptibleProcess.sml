@@ -12,7 +12,7 @@ fun script pidfile command =
     String.concat ["echo $$ > ", quote pidfile, " || exit 127; ",
                    "command -v setsid >/dev/null && exec setsid ", run, "; ",
                    "command -v perl >/dev/null && ",
-                   "exec perl -e 'setpgrp; exec @ARGV' ", run, "; ",
+                   "exec perl -e 'setpgrp or die $!; exec @ARGV' ", run, "; ",
                    "exec ", run]
   end
 fun recorded_pid pidfile =
