@@ -1,7 +1,8 @@
 signature InterruptibleProcess =
 sig
-  (* On Unix with Poly/ML and /dev/fd access to the launcher's pipes, stop
-     the shell command's process group and reap HOL's child on return or
-     interrupt. Otherwise run the command with Systeml.system_ps. *)
+  (* Runs a command with /bin/sh, as OS.Process.system does.  When the caller
+     is interrupted, the command and, where a setsid program exists, its
+     process group are killed and reaped before Interrupt is re-raised.  The
+     command inherits HOL's signal dispositions: Poly/ML ignores SIGPIPE. *)
   val system : string -> OS.Process.status
 end
