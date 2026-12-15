@@ -1,6 +1,6 @@
 
 open HolKernel Parse boolLib bossLib cvTheory cv_repTheory cv_primTheory;
-open cv_string_fmapTheory cv_stdTheory;
+open cv_string_fmapTheory cv_word_fmapTheory cv_stdTheory;
 open cv_typeTheory cv_typeLib cv_repLib cv_transLib;
 open arithmeticTheory integerTheory wordsTheory sptreeTheory wordsLib;
 
@@ -449,6 +449,25 @@ val thy = fetch "-" "cv_str_fmap_test_thm"
             |> dest_thy_const |> #Thy;
 
 val _ = (thy = "cv_string_fmap") orelse fail();
+
+val _ = List.app testutils.convtest
+  [("cv_eval empty word map", cv_eval,
+    “FEMPTY : word8 |-> bool”, “FEMPTY : word8 |-> bool”),
+   ("cv_eval word map update and decode", cv_eval,
+    “FEMPTY |+ (128w : word8, T) |+ (128w, F)”,
+    “FEMPTY |+ (128w : word8, F)”),
+   ("cv_eval word map lookup", cv_eval,
+    “FLOOKUP (FEMPTY |+ (128w : word8, T)) 128w”, “SOME T”),
+   ("cv_eval word map deletion", cv_eval,
+    “(FEMPTY |+ (128w : word8, T) |+ (1w, F)) \\ 128w”,
+    “FEMPTY |+ (1w : word8, F)”),
+   ("cv_eval word map union", cv_eval,
+    “FUNION (FEMPTY |+ (128w : word8, T)) (FEMPTY |+ (128w, F))”,
+    “FEMPTY |+ (128w : word8, T)”),
+   ("cv_eval word map domain restriction", cv_eval,
+    “DRESTRICT (FEMPTY |+ (128w : word8, T) |+ (1w, F))
+               (FDOM (FEMPTY |+ (128w, 7n)))”,
+    “FEMPTY |+ (128w : word8, T)”)]
 
 val _ = testutils.convtest
   ("cv_eval finite-set cardinality with duplicates", cv_eval,
