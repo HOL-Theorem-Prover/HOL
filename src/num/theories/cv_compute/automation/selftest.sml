@@ -1,6 +1,7 @@
 
 open HolKernel Parse boolLib bossLib cvTheory cv_repTheory cv_primTheory;
 open cv_string_fmapTheory cv_word_fmapTheory cv_stdTheory;
+open cv_word_fsetTheory;
 open cv_typeTheory cv_typeLib cv_repLib cv_transLib;
 open arithmeticTheory integerTheory wordsTheory sptreeTheory wordsLib;
 
@@ -478,6 +479,19 @@ val _ = testutils.convtest
   ("cv_eval finite-set cardinality with duplicates", cv_eval,
    “finite_set$fCARD (finite_set$fset_ABS [1; 2; 1; 3; 2] : num fset)”,
    “3:num”);
+
+val _ =
+  let
+    val s = “finite_set$fUNION
+               (finite_set$fINSERT 128w
+                 (finite_set$fINSERT 0w finite_set$fEMPTY))
+               (finite_set$fset_ABS [128w : word8; 1w])”
+  in
+    testutils.convtest
+      ("cv_eval word finite set", cv_eval,
+       “(^s, finite_set$fIN 128w ^s, finite_set$fCARD ^s)”,
+       “(finite_set$fset_ABS [0w : word8; 128w; 1w], T, 3n)”)
+  end;
 
 (*---------------------------------------------------------------------------*
   Conflicting cv_rep translations and cv_rep_delete
