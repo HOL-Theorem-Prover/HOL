@@ -4,6 +4,15 @@ EXTRA_CLEANS = selftest.exe simp-selftest.log
 all: $(DEFAULT_TARGETS) selftest.exe
 .PHONY: all
 
+TABLE_UID = $(dprot $(SIGOBJ)/Table.ui)
+
+# splitLib.sml instantiates the Table functor locally; mosml needs
+# Table.ui passed explicitly because its dep auto-detection misses
+# functor applications.
+splitLib.uo: splitLib.sml splitLib.ui $(TABLE_UID) SplitData.uo \
+             $(dprot $(SIGOBJ)/HolKernel.ui) $(dprot $(SIGOBJ)/boolLib.ui)
+	$(HOLMOSMLC) Overlay.ui Table.ui -c $<
+
 selftest.exe: selftest.uo boolSimps.uo Cond_rewr.uo simpLib.uo
 	$(HOLMOSMLC) -o $@ $<
 
