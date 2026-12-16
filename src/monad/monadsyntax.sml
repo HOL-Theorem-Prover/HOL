@@ -450,7 +450,10 @@ fun gen_inferior_overload_on raw (s, t) =
        val oinfo = term_grammar.overload_info G
        val ms = Overload.PrintMap.match (Overload.raw_print_map oinfo, t)
      in
-       if List.exists (fn (_, (_, s, _)) => s = Name) ms then
+       if List.exists
+            (fn (_, (orig, s, _)) => s = Name andalso Theory.uptodate_term orig)
+            ms
+       then
          raw (Name, t)
        else ()
      end
