@@ -314,6 +314,21 @@ val _ = check "TacticToe recording API type-checks"
      val _ : unit -> tttManifest.manifest option = tttManifest.read_manifest
    in true end)
 
+(* pretacl_of_sml hands each thread the tactics it parsed, even when
+   another thread parses at the same time. *)
+val _ = check "concurrent tactic parsing keeps each thread's tactics"
+  (let
+     fun subgoals stac = case tttToken.pretacl_of_sml 1.0 [stac] of
+         SOME [tttToken.NoargTac tac] =>
+         SOME (length (fst (tac ([], T) (Context.snapshot ()))))
+       | _ => NONE
+     fun parses (stac, n) k =
+       k = 0 orelse (subgoals stac = SOME n andalso parses (stac, n) (k - 1))
+   in
+     smlParallel.parmap_exact 2 (fn x => parses x 200)
+       [("ALL_TAC", 1), ("ACCEPT_TAC TRUTH", 0)] = [true, true]
+   end)
+
 exception RecorderTacticFailure
 val _ = check "recording preserves source tactic exceptions"
   (((record_tactic
@@ -677,11 +692,31 @@ val _ = check "source proof tactics replay at call granularity"
 val _ = check "recording does not execute predicted replacement tactics"
   (String.isSubstring "tactic test: 0" regression_info)
 
-(* Both root theories already have same-identity output at this point. *)
-val _ = passok "parallel forced re-record replaces same-identity data"
-  (fn () => ttt_record_opts
-    [Scope (Theories ["sat", "marker"]),
-     Parallel 2, Force true])
+(* Both root theories already have same-identity output at this point.  A
+   worker that fails only says so in its result, which ttt_record_opts
+   prints, so check that each theory has a fresh entry in the manifest.
+   The pause puts the earlier entries in an earlier second. *)
+val _ = tprint "parallel forced re-record replaces same-identity data"
+val _ =
+  let
+    val roots = ["sat", "marker"]
+    val start = (OS.Process.sleep (Time.fromSeconds 1);
+                 IntInf.toInt (Time.toSeconds (Time.now ())))
+    val _ = ttt_record_opts
+      [Scope (Theories roots), Parallel 2, Force true]
+    val prov = tttManifest.current_provenance ()
+    fun fresh m thy =
+      case tttManifest.find_entry prov (tttManifest.source_hash thy) thy m of
+        SOME e => not (#failed e) andalso #recorded_at e >= start
+      | NONE => false
+    val stale = case tttManifest.read_manifest () of
+        NONE => roots
+      | SOME m => List.filter (not o fresh m) roots
+  in
+    if null stale then OK ()
+    else die ("FAILED: not re-recorded: " ^ String.concatWith ", " stale)
+  end
+  handle e => die ("FAILED: " ^ exnMessage e)
 
 val _ = passok "parallel forced re-record leaves data up-to-date"
   (fn () => ttt_record_opts
