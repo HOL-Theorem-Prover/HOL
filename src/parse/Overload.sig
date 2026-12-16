@@ -61,6 +61,7 @@ sig
   val merge_oinfos : overload_info -> overload_info -> overload_info
 
   val known_constants : overload_info -> string list
+  val lexer_names : overload_info -> string list
 
   val remove_mapping :
     string -> {Name:string, Thy:string} -> overload_info -> overload_info

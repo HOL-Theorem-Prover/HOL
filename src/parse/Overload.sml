@@ -20,7 +20,8 @@ type overloaded_op_info = {base_type : Type.hol_type, actual_ops : term list,
 
 (* the overload info is thus a pair:
    * first component is for the "parsing direction"; it's a map from
-     identifier name to an overloaded_op_info record.
+     identifier name to an overloaded_op_info record, with the subset of
+     names needed when building the lexer.
    * second component is for the "printing direction"; it's an
      LVTermNet (PrintMap, see below) whose stored values are
      printmap_data = (term, string, int) triples (a term pattern, the
@@ -65,17 +66,37 @@ end
 
 structure PrintMap = LVTermNetFunctor(PMDataSet)
 
-type overload_info =
-     (overloaded_op_info Symtab.table * PrintMap.lvtermnet)
+type parse_map = {entries : overloaded_op_info Symtab.table,
+                  lexer_names : string HOLset.set}
+
+type overload_info = parse_map * PrintMap.lvtermnet
+
+(* Use the size change to detect single-key insertions and deletions. Keep
+   bad encodings so the lexer still reports them when it processes its names. *)
+fun update_parse_map name entries ({entries = old, lexer_names} : parse_map) =
+  let
+    val size = Symtab.size entries
+    val old_size = Symtab.size old
+    val names =
+        if size = old_size orelse
+           not (term_tokens.is_special_token name handle UTF8.BadUTF8 _ => true)
+        then lexer_names
+        else if size > old_size then HOLset.add (lexer_names, name)
+        else HOLset.delete (lexer_names, name)
+  in
+    {entries = entries, lexer_names = names}
+  end
 
 fun raw_print_map ((x,y):overload_info) = y
 
 fun nthy_rec_cmp ({Name = n1, Thy = thy1}, {Name = n2, Thy = thy2}) =
     pair_compare (String.compare, String.compare) ((thy1, n1), (thy2, n2))
 
-val null_oinfo : overload_info = (Symtab.empty, PrintMap.empty)
+val null_oinfo : overload_info =
+    ({entries = Symtab.empty, lexer_names = HOLset.empty String.compare},
+     PrintMap.empty)
 
-fun oinfo_ops (oi,_) = Symtab.dest oi
+fun oinfo_ops ((parse, _) : overload_info) = Symtab.dest (#entries parse)
 fun print_map (_, pm) = let
   fun foldthis (_,(t,nm,_),acc) =
       if Theory.uptodate_term t then
@@ -197,12 +218,13 @@ fun fupd_dict_at_key k f dict =
       | NONE => raise Option
 
 fun info_for_name (overloads:overload_info) s =
-  Symtab.lookup (#1 overloads) s
+  Symtab.lookup (#entries (#1 overloads)) s
 fun is_overloaded (overloads:overload_info) s =
   isSome (info_for_name overloads s)
 
 fun remove_overloaded_form s (oinfo:overload_info) = let
-  val (op2cnst, cnst2op) = oinfo
+  val (parse, cnst2op) = oinfo
+  val op2cnst = #entries parse
   val (okopc, badopc0) =
       case Symtab.lookup op2cnst s of
           NONE => (op2cnst, [])
@@ -218,10 +240,11 @@ fun remove_overloaded_form s (oinfo:overload_info) = let
 
   val (okcop, badcop) = PrintMap.fold foldthis (PrintMap.empty,[]) cnst2op
 in
-  ((okopc, okcop), (badopc, badcop))
+  ((update_parse_map s okopc parse, okcop), (badopc, badcop))
 end
 
-fun raw_map_insert s (new_op2cs, new_c2ops) (op2c_map, c2op_map) = let
+fun raw_map_insert s (new_op2cs, new_c2ops)
+                   ((parse, c2op_map) : overload_info) = let
   fun install_ty (r as {Name,Thy}) =
     Term.prim_mk_const r
     handle HOL_ERR _ =>
@@ -237,16 +260,17 @@ fun raw_map_insert s (new_op2cs, new_c2ops) (op2c_map, c2op_map) = let
   end
 in
   case withtypes of
-    [] => (op2c_map, new_c2op_map)
+    [] => (parse, new_c2op_map)
   | (r::rs) => let
       val au = foldl (fn (r1, t) => anti_unify (type_of r1) t) (type_of r) rs
+      val entries =
+          Symtab.update
+            (s, {base_type = au, actual_ops = withtypes,
+                 tyavoids = tmlist_tyvs (HOLset.listItems
+                                           (FVL withtypes empty_tmset))})
+            (#entries parse)
     in
-      (Symtab.update
-         (s, {base_type = au, actual_ops = withtypes,
-              tyavoids = tmlist_tyvs (HOLset.listItems
-                                        (FVL withtypes empty_tmset))})
-         op2c_map,
-       new_c2op_map)
+      (update_parse_map s entries parse, new_c2op_map)
     end
 end
 
@@ -265,7 +289,8 @@ fun add_overloading_with_inserter {inserter_opt, tstamp_opt} (opname, term) oinf
           raise OVERLOAD_ERR ("Term is out-of-date; opname = "^opname)
   val _ = isSome inserter_opt orelse isSome tstamp_opt orelse
           raise OVERLOAD_ERR "Request to overload with parsing and printing both disabled"
-  val (opc0, cop0) = oinfo
+  val (parse, cop0) = oinfo
+  val opc0 = #entries parse
   val opc =
       case (inserter_opt, info_for_name oinfo opname) of
           (NONE, _) => opc0
@@ -320,7 +345,7 @@ fun add_overloading_with_inserter {inserter_opt, tstamp_opt} (opname, term) oinf
             PrintMap.insert(cop0,(fvs,pat),(term,opname,tstamp()))
           end
 in
-  (opc, cop)
+  (update_parse_map opname opc parse, cop)
 end
 
 val add_overloading = add_overloading_with_inserter {
@@ -350,7 +375,8 @@ local
     val cnst = prim_mk_const nthy_rec
       handle HOL_ERR _ =>
         raise OVERLOAD_ERR ("No such constant: "^realthy^"$"^realname)
-    val (opc0, cop0) = oinfo
+    val (parse, cop0) = oinfo
+    val opc0 = #entries parse
     val opc =
         case info_for_name oinfo opname of
           SOME {base_type, actual_ops, tyavoids} => let
@@ -368,7 +394,7 @@ local
         | NONE => raise OVERLOAD_ERR
                     ("No overloading for Operator: "^opname)
   in
-    (opc, cop0)
+    (update_parse_map opname opc parse, cop0)
   end
 
   fun send_to_back P l = let val (m,r) = Lib.pluck P l in r @ [m] end
@@ -493,9 +519,10 @@ fun overloading_of_nametype (oinfo:overload_info) r =
 fun rev_append [] rest = rest
   | rev_append (x::xs) rest = rev_append xs (x::rest)
 
-fun merge_oinfos (O1:overload_info) (O2:overload_info) : overload_info = let
-  val O1ops_sorted = Symtab.dest (#1 O1)
-  val O2ops_sorted = Symtab.dest (#1 O2)
+fun merge_oinfos ((p1, pr1) : overload_info) ((p2, pr2) : overload_info) =
+let
+  val O1ops_sorted = Symtab.dest (#entries p1)
+  val O2ops_sorted = Symtab.dest (#entries p2)
   fun merge acc op1s op2s =
     case (op1s, op2s) of
       ([], x) => rev_append acc x
@@ -524,15 +551,20 @@ fun merge_oinfos (O1:overload_info) (O2:overload_info) : overload_info = let
     fun foldthis (k,v as (t,_,_),acc) =
         if Theory.uptodate_term t then PrintMap.insert(acc,k,v)
         else acc
-    val new_prmap = PrintMap.fold foldthis (#2 O2) (#2 O1)
+    val new_prmap = PrintMap.fold foldthis pr2 pr1
+    val entries =
+        List.foldr (fn ((k,v),dict) => Symtab.update (k,v) dict)
+                   Symtab.empty
+                   (merge [] O1ops_sorted O2ops_sorted)
+    val names = HOLset.union (#lexer_names p1, #lexer_names p2)
 in
-  (List.foldr (fn ((k,v),dict) => Symtab.update (k,v) dict)
-              Symtab.empty
-              (merge [] O1ops_sorted O2ops_sorted),
-   new_prmap)
+  ({entries = entries, lexer_names = names}, new_prmap)
 end
 
-fun known_constants (oi:overload_info) = Symtab.keys (#1 oi)
+fun known_constants ((parse, _) : overload_info) = Symtab.keys (#entries parse)
+
+fun lexer_names ((parse, _) : overload_info) =
+    HOLset.listItems (#lexer_names parse)
 
 fun remove_omapping t str opdict =
     case Symtab.lookup opdict str of
@@ -547,7 +579,7 @@ fun remove_omapping t str opdict =
           else Symtab.update (str, new_rec) dictlessk
         end
 
-fun gen_remove_mapping str t ((opc, cop) : overload_info) = let
+fun gen_remove_mapping str t ((parse, cop) : overload_info) = let
   val cop' = let
     val ds = PrintMap.peek (cop, ([], t))
     val ds' = PMDataSet.filter (fn (_, s, _) => s <> str) ds
@@ -561,8 +593,9 @@ fun gen_remove_mapping str t ((opc, cop) : overload_info) = let
                        ds'
       end
   end
+  val entries = remove_omapping t str (#entries parse)
 in
-  (remove_omapping t str opc, cop')
+  (update_parse_map str entries parse, cop')
 end
 fun remove_mapping str crec = gen_remove_mapping str (prim_mk_const crec)
 
