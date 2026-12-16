@@ -175,9 +175,12 @@ fun linkAnchors s = let
   in go (Substring.full s) [] end
 
 (* The entry's text, and the file to send a reader to for the whole of
-   it.  `file' is what the index recorded -- `help/Docfiles/<base>.txt',
-   relative to HOLDIR -- which names the entry and, where the processed
-   mirror has been cleaned away, is still readable as plain text. *)
+   it.  `file' is what the index recorded, relative to HOLDIR: the
+   pandoc rendering `help/Docfiles/<base>.txt' where the build made
+   one, and the `.smd' the entry is written in otherwise.  Either
+   names the entry, and either is what `plain' falls back to where
+   the processed mirror has been cleaned away -- the `.smd' still
+   carrying its frontmatter and `>>' directives. *)
 fun getDoc file = let
   fun read f = SOME (readToString f) handle _ => NONE
   fun plain () =

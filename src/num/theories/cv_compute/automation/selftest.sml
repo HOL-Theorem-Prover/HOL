@@ -36,6 +36,11 @@ val _ = testutils.convtest
   ("cv_trans: reuse modular exponentiation", cv_eval,
    “use_exp_mod 3 1000000000000000000000000000001 17”, “3:num”)
 
+val _ = testutils.convtest
+  ("cv_eval: bounded left shift", cv_eval,
+   “((254w : word8) << 1, (1w : word8) << 1267650600228229401496703205376)”,
+   “(252w : word8, 0w : word8)”)
+
 (*---------------------------------------------------------------------------*
   Testing only cv_type
  *---------------------------------------------------------------------------*)

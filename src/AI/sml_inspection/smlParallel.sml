@@ -237,6 +237,7 @@ fun wid_dir pd wid = pd ^ "/" ^ its wid
 fun widin_file pd wid = wid_dir pd wid ^ "/in"
 fun widarg_file pd wid = wid_dir pd wid ^ "/arg"
 fun widout_file pd wid = wid_dir pd wid ^ "/out"
+fun widpid_file pd wid = wid_dir pd wid ^ "/pid"
 fun widscript_file pd wid = wid_dir pd wid ^ "/script" ^ its wid ^ ".sml"
 fun widholmake_file pd wid = wid_dir pd wid ^ "/Holmakefile"
 
@@ -247,13 +248,32 @@ fun result_file pd wid = wid_dir pd wid ^ "/result"
    Worker
    ------------------------------------------------------------------------- *)
 
-fun worker_listen pd wid f =
+(* A worker whose boss has died must stop of its own accord.  It inherited
+   the boss's stderr, and a build captures that through a pipe, so a
+   worker left polling holds that pipe open and the harness waits on an
+   end-of-file that cannot arrive -- a boss that crashes hangs the build
+   instead of failing it, for as long as the worker lives.  Being
+   reparented is the signal, and it needs no co-operation from a boss that
+   is no longer there to co-operate.
+
+   Testing for pid 1 as well as for a change covers a boss that died
+   while the worker was still loading its heap, in which case the worker
+   never saw the real one. *)
+fun boss_alive bosspid =
+  let val ppid = Posix.Process.pidToWord (Posix.ProcEnv.getppid ()) in
+    ppid = bosspid andalso ppid <> SysWord.fromInt 1
+  end
+  handle Interrupt => raise Interrupt | _ => true
+
+fun worker_listen bosspid pd wid f =
   if exists_file (widin_file pd wid) then
     let val s = hd (readl_rm (widin_file pd wid)) in
       if s = "stop" then () else
-        (f (); worker_listen pd wid f)
+        (f (); worker_listen bosspid pd wid f)
     end
-  else (mini_sleep (); worker_listen pd wid f)
+  else if not (boss_alive bosspid) then
+    print_endline ("worker " ^ its wid ^ ": boss has gone, stopping")
+  else (mini_sleep (); worker_listen bosspid pd wid f)
 
 (* -------------------------------------------------------------------------
    Closing workers and gathering results
@@ -274,15 +294,18 @@ fun boss_stop_workers pd threadl =
     print_endline ("  " ^ its ncore ^ " workers stopped")
   end
 
-(* A failed external process leaves its launcher thread inactive.  Keep the
-   live child pids so abort can terminate the actual HOL processes; killing a
-   launcher thread blocked in waitpid would merely orphan its child. *)
-type worker_control =
-  {mutex : Mutex.mutex, cancel_signal : int option ref,
-   pid : Posix.Process.pid option ref}
+(* A failed external process leaves its launcher thread inactive.  Abort
+   still has to reach the actual HOL processes -- killing a launcher thread
+   would merely orphan its child -- so each child records its own pid in a
+   file as it starts, and abort reads it from there.  Reading the pid at
+   cancellation time rather than registering it from the launcher thread
+   leaves that thread free to sit inside OS.Process.system, which is what
+   it now does: see the comment on smlExecScripts.run_in_dir for why it
+   must no longer fork for itself. *)
+type worker_control = {mutex : Mutex.mutex, pidfile : string}
 
-fun new_worker_control () : worker_control =
-  {mutex = Mutex.mutex (), cancel_signal = ref NONE, pid = ref NONE}
+fun new_worker_control pidfile : worker_control =
+  {mutex = Mutex.mutex (), pidfile = pidfile}
 
 fun with_deferred_interrupts f =
   let
@@ -305,40 +328,42 @@ fun signal_pid pid sigv =
   ((Posix.Process.kill (Posix.Process.K_GROUP pid,sigv) handle _ => ());
    Posix.Process.kill (Posix.Process.K_PROC pid,sigv) handle _ => ())
 
-fun register_worker_pid (ctl as {cancel_signal,pid,...} : worker_control)
-    child =
+(* The file is absent until the child writes it, which it does immediately
+   before exec'ing, so a cancellation during worker startup finds nothing
+   to signal.  That is why the abort sequence below re-signals on every
+   pass rather than once: a worker must not escape by being slow. *)
+fun cancel_worker (ctl as {pidfile,...} : worker_control) sigv =
   with_control ctl (fn () =>
-    (pid := SOME child;
-     case !cancel_signal of NONE => () | SOME sigv => signal_pid child sigv))
+    case smlExecScripts.pid_in_file pidfile of
+      NONE => ()
+    | SOME child => signal_pid child sigv)
 
-fun clear_worker_pid (ctl as {pid,...} : worker_control) child =
-  with_control ctl (fn () =>
-    case !pid of
-      SOME current =>
-        if Posix.Process.pidToWord current = Posix.Process.pidToWord child
-        then pid := NONE else ()
-    | NONE => ())
-
-fun cancel_worker (ctl as {cancel_signal,pid,...} : worker_control) sigv =
-  with_control ctl (fn () =>
-    (cancel_signal := SOME sigv;
-     case !pid of NONE => () | SOME child => signal_pid child sigv))
-
+(* Every wait here is bounded.  This runs with interrupts deferred, so an
+   unbounded one cannot be broken into by the caller's deadline, and a
+   worker that never dies would hang the abort itself -- silently, since
+   the boss has nothing left to report with. *)
 fun boss_abort_workers pd threadl controll =
   with_deferred_interrupts (fn () => let
     fun send_stop wid =
       writel_atomic (widin_file pd wid) ["stop"] handle _ => ()
-    fun wait_for n =
+    (* Only signal a worker whose launcher thread is still waiting on it:
+       once that thread has returned the child has been reaped, and its
+       pid could by then belong to someone else. *)
+    val pairl = combine (threadl,controll)
+    fun signal_live sigv =
+      app (fn (th,ctl) =>
+             if Thread.isActive th then cancel_worker ctl sigv else ())
+          pairl
+    fun wait_for sigv n =
       if not (exists Thread.isActive threadl) then true
       else if n <= 0 then false
-      else (mini_sleep (); wait_for (n-1))
+      else (signal_live sigv; mini_sleep (); wait_for sigv (n-1))
   in
     app send_stop (List.tabulate (length threadl,I));
-    app (fn ctl => cancel_worker ctl Posix.Signal.int) controll;
-    if wait_for 50 then ()
-    else
-      (app (fn ctl => cancel_worker ctl Posix.Signal.kill) controll;
-       while exists Thread.isActive threadl do mini_sleep ())
+    if wait_for Posix.Signal.int 50 then ()
+    else if wait_for Posix.Signal.kill 500 then ()
+    else Feedback.HOL_WARNING "smlParallel" "boss_abort_workers"
+      "external workers did not terminate"
   end)
 
 fun boss_end pd threadl completedl =
@@ -417,42 +442,62 @@ and boss_collect pd threadl rr arglv warg (pendingl,runningl,completedl) =
    Starting threads and external calls
    ------------------------------------------------------------------------- *)
 
-fun boss_start_worker pd selfd code_of ctl wid =
+fun boss_start_worker pd selfd code_of wid =
   (
   writel (widholmake_file pd wid) ["INCLUDES = " ^ selfd];
   writel (widscript_file pd wid) (code_of wid);
-  smlExecScripts.exec_script_with_pid
-    (register_worker_pid ctl) (clear_worker_pid ctl)
+  smlExecScripts.exec_script_with_pidfile (widpid_file pd wid)
     (widscript_file pd wid)
   )
 
 val attrib = [Thread.InterruptState Thread.InterruptAsynch,
   Thread.EnableBroadcastInterrupt true]
 
+(* Starting a worker costs a HOL heap load, so this wait is legitimately
+   seconds long and must not have a deadline of its own.  It does report
+   itself, though: a worker that never comes up used to leave the boss
+   spinning here in complete silence, which says nothing about where the
+   run got stuck. *)
 fun boss_wait_upl pd threadl =
-  let fun is_up wid = hd (readl (widout_file pd wid)) = "up"
-                      handle Io _ => false
-      val widl = List.tabulate (length threadl,I)
-      fun worker_alive wid = Thread.isActive (List.nth (threadl,wid))
+  let
+    val t0 = Time.now ()
+    val widl = List.tabulate (length threadl,I)
+    fun is_up wid = hd (readl (widout_file pd wid)) = "up"
+                    handle Io _ => false
+    fun worker_alive wid = Thread.isActive (List.nth (threadl,wid))
+    fun elapsed () = Time.toReal (Time.- (Time.now (), t0))
+    fun report t =
+      print_endline ("  still waiting for " ^
+        its (length (filter (not o is_up) widl)) ^ " of " ^
+        its (length widl) ^ " workers to start (" ^
+        Real.fmt (StringCvt.FIX (SOME 0)) t ^ "s)")
+    fun loop lastreport =
+      case List.find (not o worker_alive) widl of
+        SOME wid => raise ERR "boss_wait_upl"
+          ("external worker " ^ its wid ^ " terminated during startup")
+      | NONE =>
+        if all is_up widl then app (remove_file o (widout_file pd)) widl
+        else
+          let val t = elapsed ()
+              val lastreport =
+                if t - lastreport >= 30.0 then (report t; t) else lastreport
+          in mini_sleep (); loop lastreport end
   in
-    case List.find (not o worker_alive) widl of
-      SOME wid => raise ERR "boss_wait_upl"
-        ("external worker " ^ its wid ^ " terminated during startup")
-    | NONE => if all is_up widl
-    then app (remove_file o (widout_file pd)) widl
-    else (mini_sleep (); boss_wait_upl pd threadl)
+    loop 0.0
   end
 
 fun clean_parallel_dirs pd widl =
   let fun f wid =
     (mkDir_err (wid_dir pd wid);
-     app remove_file [widin_file pd wid, widout_file pd wid])
+     app remove_file
+       [widin_file pd wid, widout_file pd wid, widpid_file pd wid])
   in
     mkDir_err pd; app f widl
   end
 
 fun worker_start wid es =
   let
+    val bosspid = Posix.Process.pidToWord (Posix.ProcEnv.getppid ())
     val pd = #parallel_dir es
     val param = #read_param es (param_file pd)
     fun f () =
@@ -465,13 +510,18 @@ fun worker_start wid es =
       end
   in
     writel_atomic (widout_file pd wid) ["up"];
-    worker_listen pd wid f
+    worker_listen bosspid pd wid f
   end
 
 fun code_of_extspec es wid =
   let val s = #self es in
     [
     "open smlParallel;",
+    (* Put the worker in a session of its own, so that aborting it takes
+       anything it started with it.  The boss cannot arrange this from
+       outside -- doing so means forking, which is not safe from its
+       launcher threads -- and from in here it is one syscall. *)
+    "val _ = (ignore (Posix.ProcEnv.setsid ()) handle _ => ());",
     "val _ = " ^ #reflect_globals es ^ ";",
     "worker_start " ^ its wid ^ " " ^ s ^ ";"
     ]
@@ -492,10 +542,10 @@ fun parmap_queue_extern ncore es param argl =
     val arglv = Vector.fromList argl
     val pendingl = List.tabulate (Vector.length arglv,I)
     val _ = print_endline ("start " ^ its ncore ^ " workers")
-    val controll = map (fn _ => new_worker_control ()) widl
-    fun fork (wid,ctl) = Thread.fork (fn () =>
-      boss_start_worker pd selfd (code_of_extspec es) ctl wid, attrib)
-    val threadl = map fork (combine (widl,controll))
+    val controll = map (new_worker_control o widpid_file pd) widl
+    fun fork wid = Thread.fork (fn () =>
+      boss_start_worker pd selfd (code_of_extspec es) wid, attrib)
+    val threadl = map fork widl
   in
     ((boss_wait_upl pd threadl;
       print_endline ("  " ^ its ncore ^ " workers started");

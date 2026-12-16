@@ -906,42 +906,24 @@ happens to have been absorbed upstream."
       ,(lambda (_n parent bol)
          (holscript-ts-mode--chain-continuation-anchor parent bol))
       0)
-     ;; SML infix chains.  Three sub-cases:
+     ;; SML infix chains.  Two sub-cases:
      ;;   • `by' / `suffices_by' / `via' broken onto their own line
      ;;     (subgoal-introducing infixes): indent +2 under the left
      ;;     argument, so ``goal‘\n  by tac' visually attaches the
      ;;     tactic to the quotation.
-     ;;   • Any other OPERATOR on its own line (`|>' below `|>'):
-     ;;     match the previous line's column so operators stack.
-     ;;   • OPERAND on its own line (`simp[...]' after a `>>' on
-     ;;     the previous line): align with the chain's start
-     ;;     column, so operands stack at the chain regardless of
-     ;;     any irregular indent between (e.g. a multi-line
-     ;;     quotation continuation).
+     ;;   • Anything else — OPERATOR (`>-' below `>-', `|>' below
+     ;;     `|>') or OPERAND (`simp[...]' after a `>>' on the
+     ;;     previous line) alike: align with the chain's start
+     ;;     column, so both stack at the chain regardless of any
+     ;;     deeper indent in between.  The previous line is not a
+     ;;     usable anchor here: it is often the tail of a bracketed
+     ;;     argument to the preceding operator (the last line of
+     ;;     `>- (tac1 >>\n     tac2)'), or a multi-line quotation
+     ;;     continuation, and the next operator belongs to the
+     ;;     chain, not to that nesting.
      ((and (parent-is "\\`infix_exp\\'")
            (node-is "\\`\\(by\\|suffices_by\\|via\\)\\'"))
       prev-line 2)
-     ((and (parent-is "\\`infix_exp\\'")
-           (node-is ,(concat
-                      "\\`"
-                      (regexp-opt
-                       '("using"
-                         "*" "/" "div" "mod" "+" "-" "^" "::" "@"
-                         "=" "<>" "<" ">" "<=" ">="
-                         ":=" "o" "-->" "$"
-                         "++" "&&" "|->"
-                         "THEN" "THEN1" "THENL" "THEN_LT" "THENC"
-                         "ORELSE" "ORELSE_LT" "ORELSEC"
-                         "THEN_TCL" "ORELSE_TCL"
-                         "?>" "|>" "|>>" "||>" "||->"
-                         ">>" ">-" ">|" "\\\\"
-                         ">>>" ">>-" "??" ">~" ">>~" ">>~-"
-                         "~~" "!~" "Un" "Isct" "--" "IN" "-*"
-                         "##" "?"))
-                      "\\'")))
-      ,(lambda (_n parent bol)
-         (holscript-ts-mode--chain-continuation-anchor parent bol))
-      0)
      ((parent-is "\\`infix_exp\\'")                 parent 0)
      ;; SML let / in / end.
      ((node-is   "\\`in\\'")                        parent-bol 0)
