@@ -474,6 +474,61 @@ QED
 "
     (should (= 5 (holscript-ts-tests--indent-after-strip "(mp_tac o")))))
 
+(ert-deftest holscript-ts-indent-bullet-after-closed-bullet-body ()
+  "A `>-' bullet whose predecessor's body ran over several
+parenthesised lines returns to the chain's column, rather than
+picking up the closing line's deeper indentation."
+  (skip-unless (holscript-ts-tests--preconds))
+  (holscript-ts-tests--with-string
+      "Theorem foo:
+  T
+Proof
+  rw[] >> simp[]
+  >- (iff_tac >> rw[] >>
+      first_x_assum irule >>
+      simp[])
+  >- metis_tac[]
+QED
+"
+    (should (= 2 (holscript-ts-tests--indent-after-strip ">- metis_tac")))))
+
+(ert-deftest holscript-ts-indent-chain-does-not-staircase ()
+  "Operators after a broken argument stay at the chain's column
+instead of inheriting the argument's — otherwise each operator
+drags the next one further right."
+  (skip-unless (holscript-ts-tests--preconds))
+  (holscript-ts-tests--with-string
+      "Theorem foo:
+  T
+Proof
+  CONV_TAC SYM_CONV
+  THEN REPEAT_TCL CHOOSE_THEN STRIP_ASSUME_TAC
+         (SPEC (“x:num”) thm1)
+  THEN ASM_REWRITE_TAC []
+  THEN PROVE_TAC []
+QED
+"
+    (should (= 2 (holscript-ts-tests--indent-after-strip
+                  "THEN ASM_REWRITE_TAC")))
+    (should (= 2 (holscript-ts-tests--indent-after-strip
+                  "THEN PROVE_TAC")))))
+
+(ert-deftest holscript-ts-indent-operator-after-quotation-continuation ()
+  "An operator following a multi-line quotation anchors at the
+chain, not at the quotation's continuation column."
+  (skip-unless (holscript-ts-tests--preconds))
+  (holscript-ts-tests--with-string
+      "Theorem foo:
+  T
+Proof
+  rw[]
+  >> qexists_tac ‘some
+                  long thing’
+  >> simp[]
+QED
+"
+    (should (= 2 (holscript-ts-tests--indent-after-strip ">> simp")))))
+
 (ert-deftest holscript-ts-indent-following-theorem-stays-at-col-0 ()
   "A well-formed `Theorem …' after a broken `Definition' stays at
 column 0 — the block-keyword-line predicate falls through to a text
