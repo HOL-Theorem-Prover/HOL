@@ -325,7 +325,7 @@ With a prefix ARG, uses `expandf' rather than `e'."
        (e-string (concat "proofManagerLib." (if arg "expandf" "e")))
        (etactic-string
         (format
-         "HOLFLags.with_bflags [(\"Parse.show_typecheck_errors\", false)] %s (%s)"
+         "HOLFlags.with_bflags [(\"Parse.show_typecheck_errors\", false)] %s (%s)"
                 e-string tactic-string2))
        (region-string (with-hol-locpragma (+ start start-offset) etactic-string))
        (sender (if hol-emit-time-elapsed-p

@@ -1858,3 +1858,24 @@ in
   if null (DB.selectDB [DB.SelNM nm]) then OK()
   else die "FAILED: a private local theorem was listed"
 end
+
+val _ = let
+  open ThyDataSexp
+  val kind = "selftest_stale_theorem"
+  val {set, ...} = new {thydataty = kind, merge = #new,
+                       load = K (), other_tds = K NONE}
+  val name = "selftest_temporary_const"
+  val () = new_constant (name, bool)
+  val tm = prim_mk_const {Thy = current_theory(), Name = name}
+  val () = set (List [Thm (REFL tm)])
+  val () = delete_const name
+in
+  shouldfail {
+    printarg = K "Theory export rejects stale theorems in theory data",
+    testfn = with_flag (Globals.interactive, false) export_theory,
+    printresult = K "theory exported",
+    checkexn = check_HOL_ERRexn
+      (fn (_, _, msg) => String.isSubstring kind msg andalso
+                         String.isSubstring "out of date" msg)
+  } ()
+end
