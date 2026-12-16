@@ -3320,6 +3320,62 @@ narrow `eldoc-doc-buffer' rather than the echo area.  The symbol
         ((eq hol-lsp-hover-width 'frame) (max 20 (1- (frame-width))))
         ((integerp hol-lsp-hover-width) (max 20 hol-lsp-hover-width))))
 
+(defun hol-lsp--hover-oneline (info)
+  "The one line of hover text INFO the echo area has room for, or nil.
+
+The echo area gets a hover's first line and nothing else: eglot hands
+eldoc the index of the first newline and eldoc cuts there.  What the
+reader came for is on the second -- a theorem hovers as `val foo:
+Thm.thm =\=' with the statement underneath, so the line that survives
+is the one that says least.  Squashing the type and the value onto one
+line puts the statement where it can be read; the full text is
+untouched, and still what `eldoc-doc-buffer\=' and a tooltip show.
+
+Stops at the blank line above any documentation entry.  An entry runs
+to tens of lines and none of them say what the identifier is.  The
+fences go too -- they are the rendered text when markdown-mode is
+absent, in which case the line eldoc shows today is literally
+\"```\"."
+  (when (and info (not (string-empty-p info)))
+    (let* ((lines (split-string info "\n"))
+           (fence (lambda (l) (string-match-p "\\`[ \t]*```+[ \t]*\\'" l)))
+           (blank (lambda (l) (string-match-p "\\`[ \t]*\\'" l)))
+           (lines (seq-remove fence lines))
+           (lines (seq-take-while
+                   (lambda (l) (not (funcall blank l)))
+                   (seq-drop-while blank lines)))
+           (one (string-trim
+                 (replace-regexp-in-string "[ \t\n]+" " "
+                                           (string-join lines " ")))))
+      (unless (string-empty-p one) one))))
+
+(defun hol-lsp--hover-eldoc (cb &rest _)
+  "Report the hover at point, with a line of it for the echo area.
+
+Defers to `eglot-hover-eldoc-function\=' for the request itself and
+rewrites one thing in what it reports: the `:echo\=', which eglot gives
+as the index of the first newline -- the cut this exists to undo.
+eldoc takes a string there as the echo-area text verbatim."
+  (when (hol-lsp--server)
+    (eglot-hover-eldoc-function
+     (lambda (info &rest plist)
+       (apply cb info
+              (plist-put (copy-sequence plist)
+                         :echo (hol-lsp--hover-oneline info)))))))
+
+(defun hol-lsp--install-hover-eldoc ()
+  "Take the hover half of eldoc over from eglot in this buffer.
+Both would answer the same request otherwise, and the echo area would
+show the answer twice."
+  (remove-hook 'eldoc-documentation-functions #'eglot-hover-eldoc-function t)
+  (add-hook 'eldoc-documentation-functions #'hol-lsp--hover-eldoc nil t))
+
+(defun hol-lsp--remove-hover-eldoc ()
+  "Undo `hol-lsp--install-hover-eldoc\=' in this buffer.
+eglot takes its own function off the hook as it leaves, so there is
+nothing to put back."
+  (remove-hook 'eldoc-documentation-functions #'hol-lsp--hover-eldoc t))
+
 (defcustom hol-lsp-check-proofs t
   "Whether the server should check the proofs in a script buffer.
 Elaboration does not run tactics -- that is what makes it fast -- so a
@@ -3456,8 +3512,11 @@ leaves every other buffer alone."
 and on the way out; `hol-lsp--server' returning nil covers the exit."
   (when (memq major-mode hol-lsp-server-modes)
     (if (hol-lsp--server)
-        (progn (hol-lsp--install-mode-line) (hol-lsp--send-config))
-      (hol-lsp--remove-mode-line))))
+        (progn (hol-lsp--install-mode-line)
+               (hol-lsp--install-hover-eldoc)
+               (hol-lsp--send-config))
+      (hol-lsp--remove-mode-line)
+      (hol-lsp--remove-hover-eldoc))))
 
 (defun hol-lsp--goals-width ()
   "Column width to ask the server to render the goal state at.

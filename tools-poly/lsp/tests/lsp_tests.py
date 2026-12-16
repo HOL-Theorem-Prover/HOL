@@ -518,6 +518,78 @@ def test_small_typerror_at_open():
         c.close()
 
 
+def test_blamed_operand_says_what_the_slot_wanted():
+    """A theorem left in tactic position is blamed on the operand, and
+    the message leads with what the combinator there takes.
+
+    Poly/ML leads with `Type error in function application.' and puts
+    the two types four lines down.  Nothing between here and the
+    editor truncates -- but Emacs's flymake shows a diagnostic's first
+    line and no more, in the echo area, in the mouse tooltip and in
+    the end-of-line summary alike, so a first line naming the category
+    of the error is the whole of what a reader there gets."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/blamed_operand.sml"
+        src = ("Theory blamed_operand\n"
+               "Ancestors arithmetic\n\n"
+               "Theorem t:\n"
+               "  !n:num. n + 0 = n\n"
+               "Proof\n"
+               "  rpt strip_tac >- (simp[]) >>\n"
+               "  ADD_COMM\n"
+               "QED\n")
+        _did_open(c, uri, src)
+        assert_true(c.wait_for_method("$/compileCompleted", 30) is not None,
+                    "compileCompleted arrived")
+        d = _diag_count(c, uri)
+        assert_ge(len(d), 1, "at least one diagnostic")
+        first = [x["message"].split("\n")[0] for x in d]
+        assert_true(any("needs a tactic on its right" in f for f in first),
+                    f"first line says what `>>` wanted (got {first})")
+        # The compiler's own account is still there, under the lead.
+        assert_true(any("Type error" in x["message"] for x in d),
+                    "Poly/ML's message is kept below the lead")
+    finally:
+        c.close()
+
+
+def test_a_type_error_leads_with_its_reason():
+    """Where the operand cannot be singled out, the first line is the
+    reason the compiler gave rather than the category of error.
+
+    `tactic' is an abbreviation, and Poly/ML expands it when it
+    reports a unification it could not make, so the word the reader is
+    looking for is folded back in -- the rest of the same message
+    already says `tactic'."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/reason_first.sml"
+        src = ("Theory reason_first\n"
+               "Ancestors arithmetic\n\n"
+               "Theorem t:\n"
+               "  !n:num. n + 0 = n\n"
+               "Proof\n"
+               "  rpt strip_tac >>\n"
+               "  ADD_COMM\n"
+               "QED\n")
+        _did_open(c, uri, src)
+        assert_true(c.wait_for_method("$/compileCompleted", 30) is not None,
+                    "compileCompleted arrived")
+        d = _diag_count(c, uri)
+        assert_ge(len(d), 1, "at least one diagnostic")
+        first = [x["message"].split("\n")[0] for x in d]
+        assert_true(any(f.startswith("Can't unify") for f in first),
+                    f"first line is the reason (got {first})")
+        assert_true(any("tactic" in f and "Context.t" not in f
+                        for f in first),
+                    f"`tactic' is not spelt out as its expansion "
+                    f"(got {first})")
+    finally:
+        c.close()
+
 def test_small_recompile_blank_line():
     c = Client("/tmp")
     try:
@@ -14535,6 +14607,10 @@ TESTS = [
     ("edit_across_multibyte",        test_edit_across_multibyte_char),
     ("small_clean_file",             test_small_clean_file),
     ("small_typerror_at_open",       test_small_typerror_at_open),
+    ("blamed_operand_says_what_the_slot_wanted",
+                          test_blamed_operand_says_what_the_slot_wanted),
+    ("a_type_error_leads_with_its_reason",
+                          test_a_type_error_leads_with_its_reason),
     ("small_recompile_blank_line",   test_small_recompile_blank_line),
     ("small_recompile_type_error",   test_small_recompile_type_error_inserted),
     ("small_recompile_bare_val",     test_small_recompile_bare_val),
