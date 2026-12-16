@@ -771,9 +771,7 @@ fun pp_thydata (info_record : struct_info_record) = let
       end
 in
   mlower ": dat" (lift HOLsexp.printer thysexp)
-end handle e as Interrupt => raise e
-         | e => raise ERR "pp_thydata"
-                      ("Caught exception: " ^ General.exnMessage e)
+end handle e => raise wrap_exn "TheoryPP" "pp_thydata" e
 
 
 
