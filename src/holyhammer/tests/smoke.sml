@@ -64,7 +64,7 @@ fun hh_pb_smoke () =
            ["arithmeticTheory.ADD1"] (Thm.dest_thm add1));
          TextIO.flushOut TextIO.stdOut)
       val printed =
-        (holyHammer.set_timeout 10;
+        (hhConfig.hh_set ("timeout", "10");
          TextIO.flushOut TextIO.stdOut;
          smlRedirect.hide_in_file output call ();
          hhConfig.hh_unset "timeout";

@@ -16,8 +16,6 @@ val ERR = mk_HOL_ERR "holyHammer"
 
 datatype prover = datatype hhConfig.prover
 
-fun set_timeout n = hhConfig.hh_set ("timeout", Int.toString n)
-
 (* The provers that have an executable; each other one is reported. *)
 fun available_provers caller provers =
   let

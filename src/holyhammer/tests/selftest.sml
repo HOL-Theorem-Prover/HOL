@@ -200,9 +200,6 @@ fun test_child root =
        not (List.exists (fn (name, _, _) => name = "max_proofs")
               (hhConfig.hh_params ())))
     val _ = hhConfig.print_params ()
-    val _ = holyHammer.set_timeout 19
-    val _ = expect "set_timeout updates the runtime option"
-      (hhConfig.hh_get "timeout" = "19")
     val _ = hhConfig.hh_unset "timeout"
     val _ = expect "hh_unset restores config precedence"
       (hhConfig.hh_get "timeout" = "21")

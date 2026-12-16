@@ -439,6 +439,7 @@ Incompatibilities
 
 -   The `holyHammer.premise_selection_flag` reference has been removed: `premise_selection_flag := false` becomes `hhConfig.hh_set ("filter", "none")`.
     The race-result reference `holyHammer.lemmas_glob` has been removed in favor of `main_hh_lemmas`.
+    `holyHammer.set_timeout` has been removed: `set_timeout n` becomes `hhConfig.hh_set ("timeout", Int.toString n)`.
     `hhReconstruct.reconstruct_flag`, which turned reconstruction off, has been removed: every ATP proof is replayed.
     Z3 is no longer in the default prover set: `z3` remains registered but has no scheduler slices, and it is found only as Z3's TPTP front end, `z3_tptp`.
     The prover scripts in `src/holyhammer/provers` have been removed, and prover binaries copied there are no longer found: install them with `tools/download-provers`, put them on `PATH`, or set `prover.<name>.executable`.
@@ -559,9 +560,6 @@ Incompatibilities
 
 Deprecations
 ------------
-
--   `holyHammer.set_timeout n` is deprecated; use
-    `hhConfig.hh_set ("timeout", Int.toString n)`.
 
 -   `Triviality` has been deprecated and may be removed in the future.
     Please update theorems of the form `Triviality foo` and `Triviality foo[..]` to

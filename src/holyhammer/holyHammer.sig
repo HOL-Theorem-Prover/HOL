@@ -4,8 +4,6 @@ sig
   include Abbrev
   datatype prover = datatype hhConfig.prover
 
-  (* set_timeout n is hhConfig.hh_set ("timeout", Int.toString n). *)
-  val set_timeout : int -> unit
   val holyhammer  : term -> thm
   val hh          : tactic
   (* hh_fork goal runs hh's proof search on goal in a new thread, which

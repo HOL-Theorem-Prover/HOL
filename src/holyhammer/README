@@ -47,8 +47,7 @@ The options are `timeout`, `provers`, `slices`, `cores`, `export_workers`,
 `filter`, `max_facts`, `format`, `type_enc`, `lam_trans`, `mono_iters`,
 `mono_instances`, `minimize`, `preplay_timeout`, `minimize_timeout`,
 `preplay_drop_one`, `cache`, `cache_dir`, `cache_max_entries`,
-`debug_dir`, and `verbose`.  `set_timeout n` is a deprecated alias for
-`hh_set ("timeout", Int.toString n)`.
+`debug_dir`, and `verbose`.
 
 By default a call prints only its outcome: the verified tactic or why it
 failed.  With `verbose` it also reports every slice as it starts and ends.
