@@ -142,6 +142,17 @@ New features
 -   `listTheory.SUM_less_EVERY_less` bounds every element of a natural-number
     list by a strict upper bound on its sum.
 
+-   Simpsets can carry solvers, loopers and case splitting, in the style
+    of Isabelle's simplifier, and settings for side conditions and
+    permutative rewrites; see `simpLib.GEN_SIMP_TAC`,
+    `simpLib.add_unsafe_solver`, `simpLib.add_looper` and
+    `simpLib.split_ss`.  A simpset without them simplifies as before.
+    Also new: `simpLib.GEN_GLOBAL_SIMP_TAC` (assumptions simplified with
+    each other to a fixpoint), `simpLib.SIMP_CONV_CHILD_FIRST`
+    (subterms first), the markers `simpLib.Split` and `simpLib.ExclX`
+    (split rules and exclusions for one call), and `splitLib` (the
+    splitter on its own, and an optional `[split]` theorem attribute).
+
 -   Under Poly/ML, `Holmake` can keep a project's standard build
     products in a separate *artifact root*.  Set `objroot` in
     `holproject.toml`, pass `--objroot`, or set `HOLOBJROOT`:
@@ -171,6 +182,9 @@ New features
 
 Bugs fixed
 ----------
+
+-   Theory export now rejects out-of-date theorems stored in theory data
+    and reports which kind of theory data contains them.
 
 -   The JSON parsers now accept literal U+007F in strings, as required by
     RFC 8259.
@@ -240,6 +254,9 @@ Bugs fixed
     In long-running sessions the cache accumulated entries — both in number of cached goals and in the per-key list of `(context, result)` pairs under each goal — and `simp` invocations slowed down approximately linearly with session length, dominated by linear scans of the per-key list under `boolSyntax.F`.
     The cache now uses LRU eviction on the keyspace and a per-key list cap, with both bounds set at cache-creation time.
     See the `Cache.sig` header for the new `{capacity, per_key_cap}` constructor argument.
+
+-   Removing many theory-qualified rewrite rules from a simpset with `-*`
+    is now faster.
 
 -   `goalFrag.close_paren`, which `goalFrag.finish` uses to close any frames left open, closed a `REPEAT` frame by applying its body to the whole goal list until that failed.
     Over an empty list nothing fails, so finishing a state where a repeat had solved every goal looped for ever; this hung the language server's try-tactic request with the cursor inside `rpt`'s argument.

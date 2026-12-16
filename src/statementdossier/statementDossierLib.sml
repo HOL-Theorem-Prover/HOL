@@ -1566,7 +1566,8 @@ fun pandoc_html md =
                             "--wrap=none", inp, "-o", out])
       in
         if ok then read_file out
-        else raise Fail "statementDossierLib: pandoc failed rendering prose"
+        else raise Fail "statementDossierLib: pandoc failed rendering \
+                        \prose; is pandoc on the PATH?"
       end
     val result = convert () handle e => (cleanup (); raise e)
   in

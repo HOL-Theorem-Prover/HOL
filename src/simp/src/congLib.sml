@@ -148,8 +148,8 @@ val cong_reducer =
           fun insert_one (thm, net) =
             (let
               val concl = rand (rator (concl thm));
-              val boundvars = free_varsl (hyp thm);
-              val boundvars_set = FVL (hyp thm) empty_varset;
+              val boundvars_set = hyp_frees thm;
+              val boundvars = HOLset.listItems boundvars_set;
             in
               Ho_Net.enter (boundvars, concl, (boundvars_set, thm)) net
             end) handle HOL_ERR _ => net
@@ -159,13 +159,13 @@ val cong_reducer =
 
       fun addcontext (context,thms) =
         let
-          val net = (raise context) handle CONVNET net => net
+          val net = case context of CONVNET net => net | _ => raise context
         in
           CONVNET (insertThms net thms)
         end
       fun apply {solver,conv,context,stack,relation} tm =
         let
-            val net = ((raise context) handle CONVNET net => net)
+            val net = case context of CONVNET net => net | _ => raise context
             val thm = cong_rewrite net relation tm
         in
           thm
@@ -176,11 +176,11 @@ val cong_reducer =
   end;
 
 
-fun reducer_addRwts (REDUCER {name,addcontext,apply,initial}) rwts =
-  REDUCER {name=name,addcontext=addcontext, apply=apply, initial=addcontext (initial,rwts)}
+fun reducer_addRwts reducer rwts = addctxt rwts reducer
 
 
-fun eq_reducer_wrapper (eq_reducer as REDUCER data)= let
+fun eq_reducer_wrapper eq_reducer = let
+  val data = dest_reducer eq_reducer
   val name = #name data
   val initial = #initial data
   val addcontext = #addcontext data
@@ -239,7 +239,7 @@ val empty_congset = CS {cong_reducer=cong_reducer,
         weakenprocs=[]};
     in
       CS {cong_reducer=cong_reducer,
-          relations=relations@relationsFrag,
+          relations=newRelations,
           dprocs=dprocs@dprocsFrag,
           travrules=travrules@[congsTravrule],
           limit = limit}
@@ -333,8 +333,7 @@ fun FULL_CONGRUENCE_SIMP_TAC cs ss l =
            MAP_EVERY ASSUME_TAC
                                  (rev (fst (split_after (l-n) asms)))
          in
-                 if (n > l) then STRUCT_ERR "congLib" ("drop", "Bad cut off number")
-           else POP_ASSUM_LIST f (asms,g)
+           POP_ASSUM_LIST f (asms,g)
          end
 
            (* differs only in that it doesn't call DISCARD_TAC *)

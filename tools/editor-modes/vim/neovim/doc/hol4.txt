@@ -110,6 +110,10 @@ walk_budget_ms ~
   off. A tactic slower than this reports an error rather than a state and a
   time. Default: the server's, 1500.
 
+  There's no need to guess a value here: leave it unset, and raise it with
+  |hol4.set_walk_budget()| or the code action on the timeout when a proof
+  actually needs it.
+
                                                    *hol4-opt-proof_timeout_ms*
 proof_timeout_ms ~
   How long, in milliseconds, proof checking lets one proof run before it
@@ -387,6 +391,20 @@ hol4.set_check_proofs({on})                          *hol4.set_check_proofs()*
 
 hol4.set_goals_follow({on})                          *hol4.set_goals_follow()*
     See |:Hol-follow|. The current state is `require('hol4.goals').follow`.
+
+hol4.set_walk_budget({ms})                          *hol4.set_walk_budget()*
+    Set |hol4-opt-walk_budget_ms| for the running server, without a restart.
+
+    Worth knowing about because a proof long enough to outrun the budget
+    can't be inspected at all: every position in it reports the same
+    timeout. When one has, |vim.lsp.buf.code_action()| on the diagnostic
+    offers to double the budget, which saves picking a number.
+
+hol4.set_proof_timeout({ms})                      *hol4.set_proof_timeout()*
+    Set |hol4-opt-proof_timeout_ms| for the running server. A separate
+    budget from the one above, and a separate mechanism: this one bounds a
+    proof being checked in the background, not the walk that follows your
+    cursor. `0` for no limit.
 
 hol4.status({buf})                                             *hol4.status()*
     See |hol4-status|. {buf} defaults to the current buffer.
