@@ -419,7 +419,7 @@ fun no_child_left () =
 val _ = tprint "InterruptibleProcess: the command's status is returned";
 val _ =
   case map (Posix.Process.fromStatus o InterruptibleProcess.system)
-           ["exit 0", "exit 3"] of
+           ["exit 0", "cat; exit 3"] of
       [Posix.Process.W_EXITED, Posix.Process.W_EXITSTATUS 0w3] => ok ()
     | _ => die "wrong status";
 
@@ -475,7 +475,7 @@ val _ =
   end;
 
 (* Interrupts land anywhere from before the shell starts to after it
-   records its pid; none may leave the shell behind.  The command execs in
+   prints its pid; none may leave the shell behind.  The command execs in
    place on every route, so a surviving command is a child left too.  The
    timing is not controlled, so a run may miss a narrow window. *)
 val _ = tprint "InterruptibleProcess: an early interrupt leaves no child";
