@@ -52,7 +52,7 @@ End
 (* theorem. This example also has a lot of auto-generated names that need to *)
 (* be normalized into ACL2-suitable (and human-readable) form.               *)
 (*---------------------------------------------------------------------------*)
-
+(*
 val tree_ty_thm =
   let val tydef = definition "tree_TY_DEF"
       val tydef_alpha = ALPHA (concl tydef)
@@ -76,12 +76,15 @@ val tree_ty_thm =
  in
    EQ_MP tydef_alpha tydef end
 
+val tree_ty_bundle    = thm_bundle "tree_ty_thm" tree_ty_thm;
+*)
+
+val tree_ind = thm_bundle "tree_induction" (fetch "-" "tree_induction");
+
 Definition occurs_def:
   occurs (Node x ts) a <=> (x = a) ∨ EXISTS (\t. occurs t a) ts
 End
 
-val tree_ind          = thm_bundle "tree_induction" (fetch "-" "tree_induction");
-val tree_ty_bundle    = thm_bundle "tree_ty_thm" tree_ty_thm;
 val occurs_def_bundle = def_bundle occurs_def;
 
 (*---------------------------------------------------------------------------*)
@@ -117,7 +120,9 @@ val bundles =
    skolem, num_ind, list_ind, tc_def, tc_ind,
    pforall_thm, pair_cases, pair_case_eq,
    qsort_def, fact_case_def, len_case_def,
-   tree_ind, tree_ty_bundle, occurs_def_bundle,
+   tree_ind,
+   (* tree_ty_bundle, *)
+   occurs_def_bundle,
    conj, disj, conj_neq_disj];
 
 val _ = print_bundles_to_file "elim_lambda.defhol" bundles;
