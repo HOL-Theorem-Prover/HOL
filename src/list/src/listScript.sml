@@ -1661,6 +1661,12 @@ Proof
   GEN_TAC \\ Induct \\ FULL_SIMP_TAC arith_ss [APPEND, list_size_thm]
 QED
 
+Theorem list_size_sum_map_length:
+  list_size f ls = SUM (MAP f ls) + LENGTH ls
+Proof
+  Induct_on `ls` \\ FULL_SIMP_TAC arith_ss [list_size_thm, SUM, MAP, LENGTH]
+QED
+
 Theorem FOLDR_CONG[defncong]:
   !l l' b b' (f:'a->'b->'b) f'.
     l=l' /\ b=b' /\ (!x a. MEM x l' ==> (f x a = f' x a))

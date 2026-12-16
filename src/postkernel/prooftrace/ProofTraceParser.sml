@@ -318,14 +318,14 @@ fun shSubs c w = case arg c w of f =>
   | _ => raise Fail "shSubs: parse error"
 
 type proof = unit
-fun shThm c w = case arg c w of f => (f 1, f 2, arg c (f 3) 0)
+fun shThm c w = case arg c w of f => (f 1, f 2, f 3)
 
 fun shRoot c w = let
   val (_, n) = obj c w
   val envelope = arg c w
-  val () = if n = 6 andalso envelope 0 = 0w3 then () else
+  val () = if n = 6 andalso envelope 0 = 0w5 then () else
     raise Fail ("ProofTraceParser: expected six-field identity-aware raw " ^
-                "trace version 1; regenerate raw traces with this producer")
+                "trace version 2; regenerate raw traces with this producer")
   val f = arg c (envelope 5)
 in
   { const_ids = envelope 1,

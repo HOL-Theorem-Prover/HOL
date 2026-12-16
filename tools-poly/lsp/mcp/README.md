@@ -40,7 +40,7 @@ talking to somebody else's HOL would be free to skew.
 | `hol_check_file` | Does this script compile, and did every proof in it go through? |
 | `hol_goal_state` | What is the goal inside *theorem* — at the end, at step *n*, or where it fails? |
 | `hol_try_tactic` | What would *tactic* do here — without editing the file? |
-| `hol_search` | Which theorems match this name, theory or term pattern? |
+| `hol_search` | Which theorems match this name, theory or term pattern, and what do I call each one *in this file*? |
 | `hol_sessions` | Which servers are running? |
 | `hol_restart` | Pick up a dependency rebuilt since the server started. |
 

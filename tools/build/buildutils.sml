@@ -314,12 +314,21 @@ datatype cline_action =
        | Normal of ircd buildcline_dtype.final_options
 exception DoClean of string
 
+(* Rewrites the file only when the kernel changes: Holmakefiles depend on
+   its timestamp to regenerate kernel-specific sources. *)
 fun write_kernelid s =
   let
-    val strm = TextIO.openOut Holmake_tools.kernelid_fname
+    val fname = Holmake_tools.kernelid_fname
+    val contents = s ^ "\n"
+    val current =
+        let val strm = TextIO.openIn fname
+        in TextIO.inputAll strm before TextIO.closeIn strm end
+        handle IO.Io _ => ""
   in
-    TextIO.output(strm, s ^ "\n");
-    TextIO.closeOut strm
+    if current = contents then ()
+    else
+      let val strm = TextIO.openOut fname
+      in TextIO.output(strm, contents); TextIO.closeOut strm end
   end handle IO.Io _ => die "Couldn't write kernelid to HOLDIR"
 
 fun read_kernelid () =
@@ -1103,6 +1112,21 @@ fun build_help {graph, no_mdbook, no_helpdocs} =
         the results up as a second source directory. *)
 
      val poly = ML_SYSNAME = "poly"
+     (* Pandoc renders the Reference entries to plain text, and -- when
+        mdbook is not driving the manual -- to per-entry HTML.  Nothing
+        else in this step needs it: the `.smd' sources, the polyscripted
+        mirror under Manual/build/Docfiles-processed and the help
+        database are all built without it.  Said here because this is
+        where the step's shape is settled; `process_docfiles' warns too,
+        but not until its own pass has run. *)
+     val () =
+         case which "pandoc" of
+             SOME _ => ()
+           | NONE =>
+             WARN "Can't find pandoc in PATH: the Reference entries' \
+                  \plain-text (.txt) renderings will not be built. \
+                  \The help database and the LSP's entry documentation \
+                  \do not depend on them."
      val mdbook_present = poly andalso
                           (case which "mdbook" of SOME _ => true
                                                 | NONE => false)

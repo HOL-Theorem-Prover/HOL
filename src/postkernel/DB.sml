@@ -568,6 +568,17 @@ fun listDB () =
       Symtab.fold_rev fold (namemap (CT())) []
     end
 
+(* `allnamemap', not `namemap': the current segment's local theorems
+   are in `localmap' and nowhere else, so a search folding `namemap'
+   alone cannot see the lemma the user proved ten lines up.  They are
+   worth seeing -- a local theorem is still a theorem of the script
+   being written, and the only name it has is the bare one.  `matchp0'
+   already searches them, so this is also what makes a name search and
+   a term-pattern search answer about the same set of theorems.
+
+   Local theorems of *other* theories do not arise: `[local]' means
+   the theorem is never exported, so it exists only in the session
+   that proved it. *)
 fun listPublicDB() =
     let
       fun subfold (_,dvs) acc =
@@ -581,7 +592,8 @@ fun listPublicDB() =
           end
       fun fold (_, m) acc = Symtab.fold_rev subfold m acc
     in
-      List.concat (Symtab.fold_rev fold (namemap (CT())) [])
+      List.concat
+        (Symtab.fold_rev fold (allnamemap (current_theory()) (CT())) [])
     end
 
 fun selectDB sels =

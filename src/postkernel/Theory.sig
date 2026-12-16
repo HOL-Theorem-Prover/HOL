@@ -55,13 +55,16 @@ sig
   val add_anonymous_thm      : thm -> int (* for ThyDataSexp only *)
   val export_theory          : unit -> unit
 
-(* Externalize a theorem's proof tree to a side .tr.gz file, then flip
-   the proof ref to Exported_prf. The in-memory proof tree becomes
-   garbage-collectable. Named form uses the given name; anonymous form
-   assigns a sequential number. Both compute the file path automatically
-   from the current theory. *)
-  val export_proof           : string * thm -> unit
-  val export_proof_anon      : thm -> unit
+(* While tracing, externalize a theorem's proof tree to a side .tr.gz file
+   and return the theorem with an Exported_prf stub as its proof. Once
+   nothing refers to the original theorem, its in-memory proof tree is
+   garbage-collectable. Without tracing (NoTrace mode, or a build without
+   tracing) nothing is written and the theorem is returned unchanged.
+   Named form uses the given name; anonymous form assigns a sequential
+   number. Both compute the file path automatically from the current
+   theory. *)
+  val export_proof           : string * thm -> thm
+  val export_proof_anon      : thm -> thm
 
 (* Make hooks available so that theory changes can be seen by
    "interested parties" *)

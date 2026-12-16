@@ -8,9 +8,11 @@ sig
   val find_genscriptdep : string -> string list
 
   val buildheap_options : string ref (* see buildheap --help *)
-  val exec_script_with_pid :
-    (Posix.Process.pid -> unit) ->
-    (Posix.Process.pid -> unit) -> string -> unit
+  (* the first argument names a file the child writes its own pid to,
+     before it execs, so that a caller can terminate it; pid_in_file
+     reads one back, and is NONE while the child is still starting *)
+  val exec_script_with_pidfile : string -> string -> unit
+  val pid_in_file : string -> Posix.Process.pid option
   val exec_script_in_dir : string -> string -> unit
   val exec_script : string -> unit
 

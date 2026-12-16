@@ -370,6 +370,45 @@ Proof
   SRW_TAC [][OWHILE_def] THEN FULL_SIMP_TAC (srw_ss()) []
 QED
 
+Theorem OWHILE_EQ_SOME:
+  OWHILE G f x = SOME y <=>
+  ?n. FUNPOW f n x = y /\ ~G y /\ !k. k < n ==> G (FUNPOW f k x)
+Proof
+  ASM_CASES_TAC ``?n. ~G (FUNPOW f n x)`` >>
+  ASM_REWRITE_TAC[OWHILE_def]
+  >- (LEAST_ELIM_TAC >> ASM_REWRITE_TAC[] >>
+      Q.X_GEN_TAC `i` >> strip_tac >>
+      simp[] >> EQ_TAC >> rpt strip_tac
+      >- (Q.EXISTS_TAC `i` >> METIS_TAC[]) >>
+      METIS_TAC[LESS_LESS_CASES]) >>
+  simp[] >> METIS_TAC[]
+QED
+
+Theorem OWHILE_RTC:
+  !x y. RTC (\x y. G x /\ f x = y) x y ==> OWHILE G f x = OWHILE G f y
+Proof
+  ho_match_mp_tac RTC_INDUCT >> SRW_TAC [][] >>
+  CONV_TAC (LHS_CONV (ONCE_REWRITE_CONV [OWHILE_THM])) >> simp[]
+QED
+
+Theorem OWHILE_trace_continuation:
+  (!k. k < n ==> G (FUNPOW f k x)) /\ m <= n ==>
+  OWHILE G f x = OWHILE G f (FUNPOW f m x)
+Proof
+  strip_tac >>
+  `!j. j <= n ==> RTC (\x y. G x /\ f x = y) x (FUNPOW f j x)`
+    suffices_by METIS_TAC[OWHILE_RTC] >>
+  Induct >- simp[] >>
+  Q.PAT_X_ASSUM `!j. j < n ==> G (FUNPOW f j x)` (ASSUME_TAC o Q.SPEC `j`) >>
+  strip_tac >> simp[FUNPOW_SUC] >>
+  `j < n` by
+    (irule LESS_LESS_EQ_TRANS >> Q.EXISTS_TAC `SUC j` >>
+     ASM_REWRITE_TAC[LESS_SUC_REFL]) >>
+  `j <= n` by METIS_TAC[LESS_IMP_LESS_OR_EQ] >>
+  irule (cj 2 RTC_RULES_RIGHT1) >>
+  Q.EXISTS_TAC `FUNPOW f j x` >> simp[]
+QED
+
 Theorem OWHILE_ENDCOND:
     (OWHILE G f (s:'a) = SOME s') ==> ~G s'
 Proof
@@ -445,6 +484,21 @@ Proof
   THEN FULL_SIMP_TAC bool_ss [] THEN REPEAT STRIP_TAC
   THEN IMP_RES_TAC prim_recTheory.LESS_MONO THEN RES_TAC
   THEN FULL_SIMP_TAC bool_ss [FUNPOW]
+QED
+
+Theorem OWHILE_simulation:
+  (!x y. R x y ==> (P x = Q y)) /\
+  (!x y. R x y /\ P x ==> R (f x) (g y)) ==>
+  !x z. OWHILE P f x = SOME z ==>
+  !y. R x y ==> ?w. OWHILE Q g y = SOME w /\ R z w
+Proof
+  strip_tac >> ho_match_mp_tac OWHILE_IND >> conj_tac
+  >- (rpt strip_tac >> Q.EXISTS_TAC `y` >>
+      simp[Once OWHILE_THM] >> METIS_TAC[]) >>
+  rpt strip_tac >>
+  `Q y /\ R (f x) (g y)` by METIS_TAC[] >>
+  first_x_assum (drule_then strip_assume_tac) >>
+  Q.EXISTS_TAC `w` >> simp[Once OWHILE_THM]
 QED
 
 Theorem WHILE_FUNPOW:

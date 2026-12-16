@@ -8,23 +8,25 @@ structure Unify :> Unify = struct
 open HolKernel Psyntax liteLib Abbrev;
 infix 5 |->;
 
-val ERR = mk_HOL_ERR "Unify";
+fun lookup x = Lib.subst_assoc (fn redex => aconv redex x);
 
-fun lookup x [] = raise ERR "lookup" "not found"
-  | lookup x ({redex,residue}::t) =
-      if aconv redex x then residue else lookup x t;
-
-fun deref_tmenv env tm =
-  if is_var tm then lookup tm env handle HOL_ERR _ => tm
-               else tm;
+fun deref_tmenv [] tm = tm
+  | deref_tmenv env tm =
+      if is_var tm then
+        Option.getOpt (lookup tm env, tm) handle HOL_ERR _ => tm
+      else tm;
 
 fun restrict_tmenv P E =
  mapfilter (fn {redex,residue} =>
               if P redex then redex |-> deref_tmenv E redex else fail()) E;
 
-fun occ env v =
+fun occ [] v = (fn t => Term.var_occurs v t handle HOL_ERR _ => false)
+  | occ env v =
     let fun f t =
-        exists (fn fv => aconv fv v orelse f (lookup fv env)
+        exists (fn fv => aconv fv v orelse
+                         (case lookup fv env of
+                            NONE => false
+                          | SOME residue => f residue)
                 handle HOL_ERR _ => false) (free_vars t)
         handle HOL_ERR _ => false
     in f
@@ -33,8 +35,18 @@ fun occ env v =
 fun bind env v t = if occ env v t then failwith "occurs" else
    let
      val new_sub = v |-> subst env t;
-     val env' = map (fn {redex,residue} => (redex |-> (subst [new_sub] residue))) env
-   in  new_sub::env' end
+   in
+     (* Substitution checks the binding's type only when updating an
+        existing environment. *)
+     case env of
+         [] => [new_sub]
+       | _ =>
+           let val apply_binding = subst [new_sub]
+           in
+             new_sub :: map (fn {redex,residue} =>
+                               redex |-> apply_binding residue) env
+           end
+   end
 
 (*---------------------------------------------------------------------------
    The following code assumes things have been renamed.
@@ -45,8 +57,7 @@ fun simp_unify_terms_in_env consts tm1 tm2 env =
      val tm2' = deref_tmenv env tm2
  in
    if is_var tm1' andalso not (op_mem aconv tm1' consts)
-   then if is_var tm2' andalso not (op_mem aconv tm2' consts)
-        then if aconv tm1' tm2' then env else bind env tm1' tm2'
+   then if is_var tm2' andalso aconv tm1' tm2' then env
         else bind env tm1' tm2'
    else
    if is_var tm2' andalso not (op_mem aconv tm2' consts)

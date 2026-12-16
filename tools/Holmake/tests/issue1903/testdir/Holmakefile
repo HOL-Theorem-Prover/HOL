@@ -1,5 +1,38 @@
 ifdef POLY
-CLINE_OPTIONS = --holstate=$(HOLDIR)/bin/hol.state0
+CLINE_OPTIONS = --poly_not_hol
 endif
 
-EXTRA_CLEANS = output slowATheory.txt slowBTheory.txt slowCTheory.txt
+# Every target is phony and writes nothing, so nothing here can go
+# stale between runs and no run needs cleaning up after.
+#
+# The default goal is `all', whose three sleepers are what the
+# collateral-kill reporting needs to have in flight when `bad' fails.
+# They sleep far longer than the whole test can take: `bad' is a fork,
+# an echo and an exit, so the only way a sleeper outlives it is if the
+# kill never arrives -- which is the bug under test, not a race with
+# it.  The -k tests name their targets explicitly and so never start a
+# sleeper; nothing is ever waited out.
+#
+# $@ in each recipe keeps the expanded command text distinct per
+# target: Holmake fuses nodes that share a command into a single job,
+# which would collapse the three sleepers into one.
+#
+# The sleep is exec'd so that the pid Holmake kills is the sleep
+# itself.  Left as an ordinary child of the recipe's shell it survives
+# that shell's death, and every run of this test strews three stray
+# sleeps across the machine for the next minute.
+
+.PHONY: all bad bad2 slow1 slow2 slow3 good1 good2
+
+all: bad slow1 slow2 slow3
+
+bad bad2:
+	@echo "deliberate failure in $@"; exit 1
+
+slow1 slow2 slow3:
+	@echo "$@ sleeping"; exec sleep 60
+
+good1 good2:
+	@echo "$@ done"
+
+EXTRA_CLEANS = output

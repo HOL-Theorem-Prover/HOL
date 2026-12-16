@@ -36,7 +36,14 @@ local own_hol = vim.fs.joinpath(holdir, 'bin', 'hol')
 ---@field goals? hol4.GoalsOpts
 --- The eval float
 ---@field eval? hol4.EvalOpts
----@field search? { limit?: integer } most results to ask for (default: 200)
+--- Theorem search: `limit` is the most results to ask for (default: 200),
+--- `width` the column width the server lays each statement out at (default:
+--- about half the editor, which is roughly what a picker's preview gets).
+--- The picker's own keys: `copy` puts the selected theorem's name in the
+--- unnamed register and the clipboard, `insert` writes it into the window
+--- the search was started from
+---@field search? { limit?: integer, width?: integer,
+---                keys?: { copy?: hol4.Keys, insert?: hol4.Keys } }
 --- Width hovers are laid out to, in columns (default: the server's, 100)
 ---@field hover_width? integer
 
@@ -95,7 +102,10 @@ local defaults = {
     enter = true,
     keys = { close = { 'q', '<Esc>' } },
   },
-  search = { limit = 200 },
+  search = {
+    limit = 200,
+    keys = { copy = '<C-y>', insert = '<C-o>' },
+  },
   hol = vim.fn.executable(own_hol) == 1 and own_hol or 'hol',
   check_proofs = false,
   goals_follow = true,
@@ -264,6 +274,47 @@ function M.set_check_proofs(on)
   end
 end
 
+-- Raise (or lower) a server budget for the running session. The server owns
+-- the value: a code action can change it from under us, so there's no local
+-- copy to keep in step.
+---@param command string
+---@param ms integer
+---@param what string
+local function set_budget(command, ms, what)
+  local clients = vim.lsp.get_clients { name = 'hol' }
+  if #clients == 0 then
+    vim.notify('hol4: no server for this buffer', vim.log.levels.WARN)
+    return
+  end
+  for _, client in ipairs(clients) do
+    client:request('workspace/executeCommand',
+      { command = command, arguments = { ms } }, function(err)
+        if err then
+          vim.notify('hol4: ' .. (err.message or 'failed'),
+            vim.log.levels.ERROR)
+        else
+          vim.notify(('hol4: %s now %dms'):format(what, ms))
+        end
+      end)
+  end
+end
+
+-- What one goal-state walk may spend. A proof long enough to outrun the
+-- default can't be inspected at all -- every position in it reports the same
+-- timeout -- so this is the way back in. When a timeout has been reported,
+-- `vim.lsp.buf.code_action()` on the diagnostic doubles it without a number.
+---@param ms integer
+function M.set_walk_budget(ms)
+  set_budget('hol.setWalkBudget', ms, 'walk budget')
+end
+
+-- What one proof replay may spend on the worker pool. Nothing to do with the
+-- walk above; 0 asks for no limit.
+---@param ms integer
+function M.set_proof_timeout(ms)
+  set_budget('hol.setProofTimeout', ms, 'proof timeout')
+end
+
 ---@param on boolean
 function M.set_goals_follow(on) goals.follow = on end
 
@@ -292,7 +343,7 @@ function M.setup(opts)
   end
   M.opts = vim.tbl_deep_extend('force', defaults, opts or {})
   -- A list of keys replaces the default's rather than merging into it
-  for _, pane in ipairs { 'goals', 'eval' } do
+  for _, pane in ipairs { 'goals', 'eval', 'search' } do
     for name, keys in pairs(opts and opts[pane] and opts[pane].keys or {}) do
       M.opts[pane].keys[name] = keys
     end

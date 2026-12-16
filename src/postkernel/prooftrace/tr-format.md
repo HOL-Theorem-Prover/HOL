@@ -29,7 +29,7 @@ theories built in that process; these records survive context restores.
 An identity can have several origin entries when its theory is re-exported
 with additional theorems. Each observed hash remains valid for that identity.
 
-The six-field version-1 envelope below is required. Earlier raw traces,
+The six-field version-2 envelope below is required. Earlier raw traces,
 including the experimental four-field envelope, must be regenerated. This
 raw envelope version is independent of the portable PFT version.
 
@@ -213,7 +213,7 @@ datatype dep
 
 type tag = dep * string list * string ref list
 
-type thm = tag * term set * term * proof ref
+type thm = tag * term set * term * proof
 
 datatype thm_id
   = SavedAnon of int
@@ -296,7 +296,7 @@ type theory_trace =
 type identity_origin = id * (string * string) (* owner theory, hash *)
 type trace_file = int * id list * id list *
                  identity_origin list * identity_origin list * theory_trace
-(* (1, live constant IDs, live type IDs, constant origins, type origins,
+(* (2, live constant IDs, live type IDs, constant origins, type origins,
     theory payload) *)
 ```
 

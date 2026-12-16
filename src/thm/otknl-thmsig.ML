@@ -56,7 +56,9 @@ sig
 
   val proof : thm -> proof
   val delete_proof : thm -> unit
-  val set_exported : thm -> string * thm_id -> unit
+  (* export_stub th (file, id): th with its proof replaced by
+     Exported_prf (file, id); th itself is unchanged. *)
+  val export_stub : thm -> string * thm_id -> thm
   val mk_proof_thm : proof -> term list * term -> thm
 
   val deductAntisym : thm -> thm -> thm

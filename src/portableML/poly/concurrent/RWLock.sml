@@ -22,43 +22,56 @@ struct
        state = ref 0,
        waiting_writers = ref 0}
 
-  fun acquire_read ({name, mutex, cond, state, waiting_writers} : t) =
+  (* The lock is taken and released with interrupts deferred (see
+     [locked]), but waiting for it stays interruptible: the wait takes
+     the caller's interrupts, synchronously, as Poly/ML asks of
+     [ConditionVar.wait]. *)
+  fun wait atts (cond, mutex) =
+      Thread_Attributes.with_attributes
+        (Thread_Attributes.sync_interrupts atts)
+        (fn _ => ConditionVar.wait (cond, mutex))
+
+  fun acquire_read atts ({name, mutex, cond, state, waiting_writers} : t) =
       Multithreading.synchronized (name ^ ".acquire_read") mutex (fn () =>
-        let fun wait () =
+        let fun loop () =
               if !state < 0 orelse !waiting_writers > 0 then
-                (ConditionVar.wait (cond, mutex); wait ())
+                (wait atts (cond, mutex); loop ())
               else
                 state := !state + 1
-        in wait () end)
+        in loop () end)
 
   fun release_read ({name, mutex, cond, state, ...} : t) =
       Multithreading.synchronized (name ^ ".release_read") mutex (fn () =>
         (state := !state - 1;
          if !state = 0 then ConditionVar.broadcast cond else ()))
 
-  fun read_locked lk body =
-      let val () = acquire_read lk
-          val r = Exn.capture body ()
-      in release_read lk; Exn.release r end
-
-  fun acquire_write ({name, mutex, cond, state, waiting_writers} : t) =
+  (* A writer interrupted while it waits stops counting as waiting, and
+     wakes the readers it was holding back. *)
+  fun acquire_write atts ({name, mutex, cond, state, waiting_writers} : t) =
       Multithreading.synchronized (name ^ ".acquire_write") mutex (fn () =>
-        (waiting_writers := !waiting_writers + 1;
-         let fun wait () =
-               if !state <> 0 then
-                 (ConditionVar.wait (cond, mutex); wait ())
-               else
-                 (waiting_writers := !waiting_writers - 1;
-                  state := ~1)
-         in wait () end))
+        let fun loop () =
+              if !state <> 0 then (wait atts (cond, mutex); loop ()) else ()
+            val () = waiting_writers := !waiting_writers + 1
+            val r = Exn.capture loop ()
+        in
+          waiting_writers := !waiting_writers - 1;
+          case r of
+              Exn.Res () => state := ~1
+            | Exn.Exn e => (ConditionVar.broadcast cond; Exn.reraise e)
+        end)
 
   fun release_write ({name, mutex, cond, state, ...} : t) =
       Multithreading.synchronized (name ^ ".release_write") mutex (fn () =>
         (state := 0; ConditionVar.broadcast cond))
 
-  fun write_locked lk body =
-      let val () = acquire_write lk
-          val r = Exn.capture body ()
-      in release_write lk; Exn.release r end
+  (* An interrupt cannot land between taking the lock and running
+     [body], nor cut the release short. *)
+  fun locked acquire release lk body =
+      let val atts = Thread_Attributes.get_attributes ()
+      in Portable.bracket (fn () => acquire atts lk) (fn () => release lk) body
+      end
+
+  fun read_locked lk = locked acquire_read release_read lk
+  fun write_locked lk = locked acquire_write release_write lk
 
 end

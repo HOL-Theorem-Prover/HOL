@@ -285,6 +285,10 @@ val dbSearch :
     ({selectors: string list, limit: int} -> search_result list) ref =
   ref (fn _ => [])
 
+val boundIn :
+    ({name: string, theories: string list} -> string list) ref =
+  ref (fn _ => [])
+
 val resetForCompile : (unit -> unit) ref = ref (fn () => ())
 val notifyCompileStart : (int option -> unit) ref = ref (fn _ => ())
 
@@ -312,6 +316,14 @@ val proofTimeout = ref (Time.fromSeconds 120)
    server starts -- `goal_state_init`, which is loaded at startup,
    applies `HOL_LSP_WALK_BUDGET_MS` to this ref. *)
 val walkBudgetMs : LargeInt.int ref = ref 1500
+(* The opening words of the walker's budget report.  `goal_state_init`
+   builds the report from this and the `$/hol/goalState` handler
+   recognises it by it, so the two cannot drift apart: a blown budget
+   and a tactic that genuinely failed arrive as the same `error` string
+   on the same response, and only the first is worth offering to raise
+   the budget for. *)
+val walkBudgetReportPrefix = "walker exceeded its "
+fun isWalkBudgetReport s = String.isPrefix walkBudgetReportPrefix s
 val cheatSubstituted = ref false
 
 local

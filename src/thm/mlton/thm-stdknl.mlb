@@ -4,4 +4,4 @@
 ../../../tools-poly/poly/Listsort.sml
 ../Compute.sig
 ../Compute.sml
-../Thm.sml
+../std-thm.ML
