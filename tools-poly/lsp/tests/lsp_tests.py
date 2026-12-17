@@ -2408,6 +2408,73 @@ def test_whole_file_recompile_keeps_ancestors_loaded():
         shutil.rmtree(d, ignore_errors=True)
 
 
+@requires("sorting")
+def test_unclosed_comment_over_the_header_is_recoverable():
+    """Deleting the closer of a comment that sits above `Ancestors`
+    turns the whole file into one comment, so the pass that follows
+    compiles no declaration at all and captures no snapshot.  Putting
+    the closer back must bring the file straight back.
+
+    What it used to do instead was kill the session.  A pass that
+    captures nothing still commits its empty `declSnapshots`, which
+    left the next pass with no base to restore and sent it to the boot
+    state -- and from there `test_whole_file_recompile_keeps_ancestors_
+    loaded` says exactly what happens: the preload re-reads theories
+    this process has already sealed, the server latches "restart the
+    language server to compile this file", and no later edit lifts it.
+    The base therefore outlives the trees it was captured with.
+
+    The ancestor has to be one `hol.state` does not already hold, or
+    nothing is loaded and the test cannot fail."""
+    d = tempfile.mkdtemp(prefix="lsp_uncomment_")
+    try:
+        _point_at_sorting(d)
+        closer = "*)\n"
+        src = ("Theory uncomment\n\n(* a note about this theory\n" + closer
+               + "\nAncestors sorting\n\n"
+               + "\n".join(f"val x{i} = {i}" for i in range(10))
+               + "\nval s = sortingTheory.SORTED_DEF\n")
+        at = src.index(closer)
+        broken = src[:at] + src[at + len(closer):]
+        uri = f"file://{d}/uncommentScript.sml"
+        c = Client(d, args=["--dbg"])
+        try:
+            _init(c, d, timeout=30)
+            _did_open(c, uri, src)
+            assert_true(c.wait_for_method("$/compileCompleted", 120),
+                        "first compileCompleted")
+            v1 = _diag_count(c, uri)
+
+            idx = c.total_msgs()
+            _did_change_incr(c, uri, src, at, at + len(closer), "", 2)
+            assert_true(c.wait_for_method("$/compileCompleted", 120, idx),
+                        "compileCompleted with the comment unclosed")
+            v2 = _diag_count(c, uri, ver=2)
+            assert_true(any("unclosed comment" in dg.get("message", "")
+                            for dg in v2),
+                        f"unclosed comment reported ({v2!r})")
+
+            idx = c.total_msgs()
+            _did_change_incr(c, uri, broken, at, at, closer, 3)
+            # The block is what used to arrive here instead of a
+            # compile, and it is latched, so this wait is the test.
+            assert_true(c.wait_for_method("$/compileCompleted", 120, idx),
+                        "compileCompleted after restoring the closer")
+            assert_true(c.wait_for_method("$/compileBlocked", 1, idx) is None,
+                        "no block after restoring the closer")
+            v3 = _diag_count(c, uri, ver=3)
+
+            bad = [l for l in c.stderr_text().splitlines()
+                   if "is sealed" in l or "not in ancestry" in l]
+            assert_eq(bad, [], "no sealed-theory / ancestry errors")
+            assert_eq(len(v3), len(v1),
+                      f"diag count parity v1={len(v1)} v3={len(v3)}")
+        finally:
+            c.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_snapshot_resume_survives_grammar_delta():
     """A script that mutates the parser grammar via `overload_on` in
     an early dec, then uses the overload in a later dec: a resume
@@ -14730,6 +14797,8 @@ TESTS = [
                                      test_snapshot_resume_full_text_replace_resets),
     ("whole_file_recompile_keeps_ancestors_loaded",
                         test_whole_file_recompile_keeps_ancestors_loaded),
+    ("unclosed_comment_over_the_header_is_recoverable",
+                        test_unclosed_comment_over_the_header_is_recoverable),
     ("snapshot_resume_whole_document_range",
                               test_snapshot_resume_whole_document_range),
     ("snapshot_resume_survives_grammar_delta",

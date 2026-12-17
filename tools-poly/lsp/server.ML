@@ -2569,6 +2569,21 @@ fun start {diag, dbg, warnings} = let
        proof below the edit, and leaves nothing else behind to say
        so. *)
     lastProofGen: int ref,
+    (* The oldest snapshot -- normally the header's -- that any pass
+       over this buffer has captured, kept outside `lastTrees' so that
+       a pass which captures none cannot take it away.  See
+       `baseSnap' in `startCompile' for what a full recompile does
+       with it, and why losing it is fatal rather than merely slow.
+
+       A pass captures none whenever the buffer holds no declaration
+       that compiles: deleting the closer of a comment above the
+       `Ancestors' block does it, since the rest of the file is then
+       comment.  That pass completes normally and commits its
+       empty `declSnapshots', and before this field existed the next
+       keystroke found nothing to resume from and went to the boot
+       state -- which is the one thing a session cannot come back
+       from. *)
+    lastBaseSnap: LSPExtension.compileSnap option ref,
     (* Set when a compile was abandoned because the file's declared
        dependencies -- the modules of `headerModules' -- could not be
        loaded; it carries that module list.  See `startCompile' for what
@@ -2627,7 +2642,7 @@ fun start {diag, dbg, warnings} = let
         proofDiags = Sref.new (Binarymap.mkDict String.compare),
         pendingFailures = Sref.new [],
         compiledText = ref "", reusableFrom = ref ~1,
-        lastProofGen = ref 0,
+        lastProofGen = ref 0, lastBaseSnap = ref NONE,
         depsBlocked = ref DepsUnchecked, closed = ref false,
         symbols = ref NONE,
         nsLayer = ref NONE, nsGen = ref 0, nsNames = ref NONE} end
@@ -3631,7 +3646,7 @@ fun start {diag, dbg, warnings} = let
                               walkerDiags, proofDiags, depsBlocked,
                               publishLock,
                               compiledText, reusableFrom, lastProofGen,
-                              nsLayer, nsGen, ...}:file_data) =
+                              lastBaseSnap, nsLayer, nsGen, ...}:file_data) =
     (* Every route to a compile comes through here -- didOpen,
        didChange's debounce, didSave, `$/hol/retryCompile', and the
        proof pool's retract -- so this is the one place the binding has
@@ -3867,10 +3882,27 @@ fun start {diag, dbg, warnings} = let
 
        `lastSnaps` is newest-first, so its last element is the oldest
        dec captured.  That is the header unless the header itself
-       drew a diagnostic, which suppresses its capture. *)
+       drew a diagnostic, which suppresses its capture.
+
+       When this pass's predecessor captured nothing at all,
+       `lastSnaps` is empty and the base comes from `lastBaseSnap`,
+       which no pass clears.  A buffer that momentarily holds no
+       compilable declaration is an ordinary thing to type -- deleting
+       the closer of a comment above an `Ancestors' block turns the
+       whole file into one comment -- and is not a reason to go back
+       to the boot
+       state, which the paragraphs above say there is no coming back
+       from.  Restoring a header snapshot from a pass or two ago is
+       sound for the same reason restoring the previous pass's is: it
+       is the ancestors and the file's own fresh theory segment, and
+       the preload still runs over whatever the header says *now*.
+
+       Genuinely empty -- a buffer no pass has ever got a declaration
+       out of -- is the first compile, where the boot state is the
+       right answer and nothing has been loaded to clash with. *)
     val baseSnap = case lastSnaps of
-        [] => NONE
-      | _ => SOME (List.last lastSnaps)
+        [] => !lastBaseSnap
+      | _ => SOME (#compileSnap (List.last lastSnaps))
     (* `restoreSnap` is run by the compile thread, not here -- whichever
        snapshot it is restoring.  Part of what a compile snapshot holds
        is the file's namespace layer -- `Theory foo` expands to
@@ -3884,9 +3916,9 @@ fun start {diag, dbg, warnings} = let
        The boot-state path is a thunk for the same reason and one
        more: `resetForCompile` ends in `LSPNameSpace.clearFileLayer`,
        and the layer is thread-local, so run here it would clear this
-       thread's and leave the compile's standing.  It is the rare
-       case, taken only when the header drew a diagnostic and so was
-       never captured. *)
+       thread's and leave the compile's standing.  It is the first
+       compile of a buffer, and only that: `lastBaseSnap` answers for
+       every later pass. *)
     val (restoreSnap, initialTrees, resumeStart, oldDiags) =
       case resumeSnap of
         NONE => (
@@ -3895,8 +3927,7 @@ fun start {diag, dbg, warnings} = let
                             inProofBody = editedProofBody ()};
           ((case baseSnap of
               NONE => (fn () => !LSPExtension.resetForCompile ())
-            | SOME s =>
-              (fn () => !LSPExtension.restoreCompileSnap (#compileSnap s))),
+            | SOME s => (fn () => !LSPExtension.restoreCompileSnap s)),
            emptyParseData 8, 0, oldDiags))
       | SOME snap => let
           val _ = !LSPExtension.notifyCompileStart editOff
@@ -4656,11 +4687,23 @@ fun start {diag, dbg, warnings} = let
          were built against.  What differs between the two ways a pass
          can complete is only how much of the tail is reusable, which
          each of them sets for itself afterwards. *)
-      fun commitCompletedPass () = (
-        commitTrees lastTrees
-          {text = text, parse = setParseDone (size (#text text)) (!trees)};
-        compiledText := #text text;
-        lastProofGen := !LSPExtension.proofGeneration)
+      (* Keep the oldest snapshot this pass captured as the buffer's
+         base, outside the trees a later pass may replace with none of
+         its own.  Written on every pass that captured one, so the base
+         tracks the header the user currently has rather than the one
+         they opened the file with. *)
+      fun rememberBase (p: parse_data) =
+          case #declSnapshots p of
+              [] => ()
+            | ss => lastBaseSnap := SOME (#compileSnap (List.last ss))
+      fun commitCompletedPass () = let
+        val parse = setParseDone (size (#text text)) (!trees)
+        in
+          commitTrees lastTrees {text = text, parse = parse};
+          rememberBase parse;
+          compiledText := #text text;
+          lastProofGen := !LSPExtension.proofGeneration
+        end
       (* How every block lands: commit what this pass parsed, hand the
          compile state back, publish, and latch the reason so the next
          keystroke does not pay to rediscover it.
