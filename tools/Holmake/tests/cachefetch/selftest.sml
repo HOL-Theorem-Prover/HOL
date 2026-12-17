@@ -248,3 +248,77 @@ val _ = List.app (fn c => rm_rf c handle _ => ())
         [cache_populates, cache_corrupt, cache_nodata, cache_partial,
          cache_empty, cache_nocache, cache_dep, cache_crossdir]
 val _ = rm_rf sibling handle _ => ()
+
+val _ = tprint "cache key follows transitive library load order"
+
+val orderRoot = fresh_cache ()
+val _ =
+    let
+      val cache = orderRoot ++ "cache"
+      val reader = orderRoot ++ "read.sml"
+      val _ = write_file reader
+          "val _ = load \"cacheLoadOrderTheory\";\n\
+          \val eq = Thm.concl cacheLoadOrderTheory.observed_def;\n\
+          \val seen = Parse.term_to_string (boolSyntax.rhs eq);\n\
+          \val _ = print (\"observed=\" ^ seen ^ \"\\n\");\n"
+      fun build name reversed expectedHit expectedValue =
+          let
+            val project = orderRoot ++ name
+            fun install dir file contents =
+                write_file (project ++ dir ++ file) contents
+            val _ = OS.FileSys.mkDir project
+            val _ = List.app (fn dir => OS.FileSys.mkDir (project ++ dir))
+                             ["a", "z", "main"]
+            val _ = install "" "holproject.toml" "name = \"cacheorder\"\n"
+            val readDir = if reversed then "z" else "a"
+            val writeDir = if reversed then "a" else "z"
+            val _ = install "main" "OrderState.sml"
+              "structure OrderState = struct val changed = ref false end\n"
+            val _ = install readDir "OrderRead.sml"
+              "structure OrderRead =\n\
+              \struct val observed = !OrderState.changed end\n"
+            val _ = install writeDir "OrderWrite.sml"
+              "structure OrderWrite =\n\
+              \struct val changed = OrderState.changed := true end\n"
+            val _ = install "main" "OrderGroup.sml"
+              "structure OrderGroup = struct\n\
+              \  val observed = OrderRead.observed\n\
+              \  val _ = OrderWrite.changed\n\
+              \end\n"
+            val _ = install "main" "cacheLoadOrderScript.sml"
+              "Theory cacheLoadOrder[bare]\n\
+              \Ancestors bool\n\
+              \Libs OrderGroup\n\
+              \val value = if OrderGroup.observed then boolSyntax.T\n\
+              \                                  else boolSyntax.F\n\
+              \val lhs = Term.mk_var (\"observed\", Term.type_of value)\n\
+              \val _ = Theory.Definition.new_definition\n\
+              \          (\"observed_def\", boolSyntax.mk_eq (lhs, value))\n"
+            val saved = HOLFileSys.getDir ()
+            val _ = HOLFileSys.chDir (project ++ "main")
+            val (status, log) = run_holmake_out
+              ["--nolmbc", "--cache-dir", cache, "cacheLoadOrderTheory.uo"]
+            val tmp = OS.FileSys.tmpName ()
+            val readStatus = Systeml.systeml_out {outfile = tmp}
+                ([Globals.HOLDIR ++ "bin" ++ "hol", "--gcthreads=1", "run"] @
+                 holstate_args @ [reader])
+            val value = read_all tmp
+            val _ = OS.FileSys.remove tmp
+            val _ = HOLFileSys.chDir saved
+          in
+            if OS.Process.isSuccess status andalso
+               String.isSubstring "CACHED" log = expectedHit andalso
+               OS.Process.isSuccess readStatus andalso
+               String.isSubstring ("observed=" ^ expectedValue ^ "\n")
+                                  value
+            then ()
+            else raise Fail (name ^ "\n" ^ log ^ "\n" ^ value)
+          end
+    in
+      build "seed" false false "F";
+      build "relocated" false true "F";
+      build "reordered" true false "T";
+      rm_rf orderRoot;
+      OK ()
+    end
+    handle Fail msg => (rm_rf orderRoot; die msg)

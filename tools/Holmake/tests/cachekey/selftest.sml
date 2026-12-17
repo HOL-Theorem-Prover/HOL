@@ -102,11 +102,12 @@ val (ok5, key5) = run_cachekey "childTheory"
 val _ = if ok5 andalso size key5 = 40 then OK()
         else die ("Expected success with 40-char hash, got: \"" ^ key5 ^ "\"")
 
-(* Test 6: modify a .ui file -> cachekey is unchanged
-   (.ui files are excluded from the hash) *)
-val _ = tprint "Checking --cachekey ignores .ui file changes"
+(* Test 6: empty lines do not change the Poly/ML load records. *)
+val _ = tprint "Checking --cachekey ignores a blank line in .ui"
 val _ = let val strm = HOLFileSys.openAppend "baseTheory.ui"
-        in TextIO.output(strm, "extra junk\n");
+            val extra = if Systeml.ML_SYSNAME = "poly" then "\n"
+                        else "extra junk\n"
+        in TextIO.output(strm, extra);
            TextIO.closeOut strm
         end
 val (ok6, key6) = run_cachekey "childTheory"

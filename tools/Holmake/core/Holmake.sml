@@ -1503,6 +1503,14 @@ fun read_foreign_depfile tgt =
 (* is run in a directory at a time *)
 type g = GraphExtra.t HM_DepGraph.t
 
+fun compute_cachekey g (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
+    case #command nI of
+        BuiltInCmd (BIC_BuildScript thy, incinfo) =>
+          pushdir (hmdir.toAbsPath (#dir nI))
+            (fn () => BuildCommand.cachekey g incinfo thy
+                         (map #2 (#dependencies nI))) ()
+      | _ => raise Fail "compute_cachekey: expected a theory script"
+
 (* ----------------------------------------------------------------------
     decide_status
 
@@ -1528,7 +1536,7 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
          A starred-dep rule can put a node with quite different
          dependencies into the same group (the EmitML pattern, where a
          rule's target is a side effect of running a theory script). *)
-      val (repnode, rep) =
+      val (_, rep) =
           case List.find (fn (_, nI) => is_theory_dat_node nI) nIs of
               SOME x => x
             | NONE => hd nIs
@@ -1571,7 +1579,7 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
           case HM_Cachekey.read_stamp (stamp_path thy) of
               NONE => (false, g)
             | SOME recorded =>
-              let val (ck, g') = HM_Cachekey.compute_for_node g repnode
+              let val (ck, g') = compute_cachekey g rep
               in
                 case ck of
                     HM_Cachekey.Key k => (k = recorded, g')
@@ -2697,7 +2705,7 @@ fun do_cachekey thyname =
               HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript _, _) => ()
             | _ => die ("--cachekey: " ^ thyname ^ " is not a theory target")
     in
-      case #1 (HM_Cachekey.compute_for_node depgraph node) of
+      case #1 (compute_cachekey depgraph nodeinfo) of
           HM_Cachekey.Key k => (print (k ^ "\n"); OS.Process.success)
         | HM_Cachekey.Missing ms =>
           let val first = hd ms
