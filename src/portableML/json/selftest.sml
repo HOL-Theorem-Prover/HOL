@@ -20,7 +20,7 @@ val cbs : string list callbacks =
      endArray = id,
      startObject = id,
      endObject = id,
-     error = print o #2}
+     error = fn _ => ()}
 
 val _ = tprint "Checking strings present in test.json"
 
@@ -55,6 +55,33 @@ in
   JSONParser.close source;
   value
 end
+
+fun checkStringChars (name, read) = let
+  fun checkControl n = let
+    val accepted = (ignore (read ("\"" ^ str (Char.chr n) ^ "\"")); true)
+                   handle Fail _ => false
+  in
+    if accepted then
+      die ("\nAccepted unescaped ASCII character " ^ Int.toString n ^ "\n")
+    else ()
+  end
+in
+  tprint (name ^ " ASCII string characters");
+  if read "\"\127\"" = ["\127"] andalso read "\"\\u007f\"" = ["\127"]
+  then ()
+  else die "\nIncorrect decoding of U+007F\n";
+  List.app checkControl (List.tabulate (32, id));
+  print "OK\n"
+end
+
+val _ = checkStringChars
+          ("JSONParser", fn s =>
+            case parseValue s of
+                JSON.STRING s => [s]
+              | _ => [])
+
+val _ = checkStringChars
+          ("JSONStreamParser", fn s => parse cbs (openString s, []))
 
 fun outputOf printer value = let
   val filename = "json-printer-selftest.out"
