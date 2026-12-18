@@ -3002,8 +3002,12 @@ fun test_runner () = with_fresh_dir (fn root =>
       (not (signal_survivor "TERM"))
     val _ = expect "spawned child does not ignore SIGPIPE"
       (not (signal_survivor "PIPE"))
+    (* The probe only has to find something to run; mk_command below
+       ignores it.  true is in /usr/bin on macOS, where /bin has no
+       copy, and in /bin on Linux. *)
     val exec_failure : hhProver.prover_config =
-      {name = "runner-exec-failure", exec_names = ["/bin/true"],
+      {name = "runner-exec-failure",
+       exec_names = ["/usr/bin/true", "/bin/true"],
        env_var = "", version_args = [], parse_version = fn _ => SOME "test",
        tested_versions = ["test"], supported_formats = ["fof"],
        mk_command = fn _ => fn _ =>
