@@ -486,6 +486,21 @@ Proof
   simp [listTheory.EXISTS_MEM]
 QED
 
+(* A quantifier over the members of [∅] is [T] or [F]: the finite-set
+   expansion in [Refute_Core] ends with these ([pred_setTheory]'s
+   [FORALL_IN_INSERT] and [EXISTS_IN_INSERT] take the [INSERT] steps). *)
+Theorem bounded_forall_in_empty:
+  (∀x. x ∈ ∅ ⇒ P x) ⇔ T
+Proof
+  simp []
+QED
+
+Theorem bounded_exists_in_empty:
+  (∃x. x ∈ ∅ ∧ P x) ⇔ F
+Proof
+  simp []
+QED
+
 (* Part 4 continued: offset intervals.  [[lo <= n /\ n < hi]] compiles to
    [[listRangeLHI]] ([[lo ..< hi]]), and [[lo <= n /\ n <= hi]] to
    [[listRangeINC]] ([[lo .. hi]]) -- its natural fit, so a non-strict

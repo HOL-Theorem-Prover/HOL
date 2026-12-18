@@ -23,14 +23,16 @@ and `current_config` build configurations from update lists.
 Backend selection is `upd_search`: `AllBackends`, `QuickcheckBackends`, or
 `Only [Exhaustive | Random | Narrowing | ModelFinder | RegisteredBackend s]`.
 
-One call owns one absolute deadline (default 10 s) consumed by
-preprocessing, admission, every backend and Kodkodi; cleanup may finish
-after it.  Backends run concurrently in a pool local to the call, each
-seeing the whole remainder, unless `upd_sequential true`, which runs them
-in turn, by weight or in the order an `Only` list gives, each with half of
-the remainder while others wait and the last with the rest.  Either
-way the search stops at `NoCounterexample` or at a counterexample reaching
-the highest certainty any selected backend declares reachable.
+A call has no deadline of its own: each backend has a limit (default
+10 s; `upd_timeout` sets every backend's, `upd_backend_timeout` one
+backend's), and its admission and its run each get the whole limit on a
+clock that starts when they do.  Preprocessing runs on the longest limit
+of the selected backends.  Cleanup may finish after a limit.  Backends
+run concurrently in a pool local to the call unless `upd_sequential
+true`, which runs them in turn, by weight or in the order an `Only` list
+gives.  Either way the search stops at `NoCounterexample` or at a
+counterexample reaching the highest certainty any selected backend
+declares reachable.
 
 QC `size` and model-finder `card` deepen iteratively from an initial window
 of 10.  `upd_size` / `upd_card` pin fixed bounds; `upd_iterative_size` /
@@ -109,6 +111,47 @@ exhaustively and in random draws.  Past the exhaustive range they add the
 boundary values (`Refute_Eval.word_boundary_values`: the ends of the
 unsigned and signed ranges and each single-bit value), and half of the
 random draws pick one, so a wrap at `2 ** w - 1` shows at any width.
+
+A constant NativeSML finds no equations for (`@`, `CHOICE`) is compiled
+as a stub.  Under `Auto`, with a substrate after NativeSML in the chain,
+the first sample reaching a stub hands the problem to that substrate,
+which searches from the start in the remaining time; nothing NativeSML
+found is reported, and an `Unknown` says it handed over and at which
+constant.  With NativeSML chosen explicitly, last in the chain, or
+narrowing, a sample reaching a stub is stuck, the search is incomplete,
+and the final `Unknown` names the constant.  Constants whose equations
+are refused for their shape still make NativeSML decline the problem.
+Native Quickcheck's `/\`, `\/` and `==>` decide when the other operand
+alone fixes the value, as Compute's rewriting does, so a stuck operand of
+these connectives doesn't leave a sample stuck that Compute decides
+(strict NativeSML code still evaluates arguments Compute leaves
+unreduced, and is stuck on them); narrowing keeps left-to-right
+connectives.
+
+`OWHILE` runs by `OWHILE_THM` (its definition reads `?` and `LEAST`,
+which nothing evaluates): the executability gate and Compute read it in
+place of the definition (`Refute_Core.executable_equations`), Compute
+adding it to its own copy of the compset only, and NativeSML has a
+primitive.  A loop that hasn't ended after Compute's evaluation-step
+budget, or as many native iterations, leaves its sample stuck;
+certification and display evaluation stop unfolding it after as many and
+leave it unreduced.
+
+A quantifier over the members of a set the goal spells out,
+`!x. x IN S ==> P x` or `?x. x IN S /\ P x`, is expanded before the
+executability gate into a conjunction or a disjunction: `S` is followed
+through `{}`, `INSERT` and `set l`, `if`, datatype cases (pair patterns
+included), cases over literals and constants with a non-recursive
+definition
+(`Refute_Core.finite_set_conv`, by kernel rewrites); a quantifier the
+expansion leaves over a set it substituted is expanded in turn.  The
+expansion runs before the goal is put in prenex form, so that nested
+and guarded quantifiers are still where the goal puts them.  A
+predicate applied to a set literal is unfolded when that makes its
+definition's quantifiers finite.  Sets are characteristic functions on
+both substrates, so a quantifier over a set variable, `UNIV`, a set
+comprehension or a recursively (or mutually recursively) defined set
+stays unexpanded and the gate refuses it.
 
 Smart generators (default on) serve exhaustive testing only; random
 testing keeps generate-and-guard plans.  They mode-compile `Hol_reln`
