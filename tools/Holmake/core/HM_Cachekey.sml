@@ -116,7 +116,8 @@ fun load_inputs {script, interface, modules, load_path, preloaded, heap_key} =
             val path = holpathdb.subst_pathvars path
             val name = OS.Path.file path
           in
-            if name = script orelse List.exists (fn m => m = name) preloaded then ()
+            if name = script orelse List.exists (fn m => m = name) preloaded
+            then ()
             else
               let
                 val ui = resolve (path ^ ".ui")

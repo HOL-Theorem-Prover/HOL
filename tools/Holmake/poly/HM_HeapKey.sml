@@ -22,7 +22,8 @@ fun digest fields =
       val len = Word8Vector.length bytes
       fun next (i, n) =
           let val k = Int.min (n, len - i)
-          in (Word8VectorSlice.vector (Word8VectorSlice.slice (bytes, i, SOME k)),
+          in (Word8VectorSlice.vector
+                  (Word8VectorSlice.slice (bytes, i, SOME k)),
               i + k)
           end
     in SHA1.sha1String next 0 end
@@ -104,7 +105,8 @@ val version = "hol-heapkey:1"
 
 fun valid_digest s =
     size s = 40 andalso
-    CharVector.all (fn c => Char.isDigit c orelse (#"a" <= c andalso c <= #"f")) s
+    CharVector.all (fn c => Char.isDigit c orelse (#"a" <= c andalso c <= #"f"))
+                   s
 
 fun terminal_fields NONE = ["no-state"]
   | terminal_fields (SOME (tag, path)) = ["standard", tag, path]
@@ -135,7 +137,8 @@ fun read path =
               val (parents, terminal) = fields rest
               val files = (path, h) :: parents
               val _ = if ver = version andalso valid_digest key andalso
-                         List.all valid_file files andalso valid_terminal terminal
+                         List.all valid_file files andalso
+                         valid_terminal terminal
                       then () else raise Invalid
             in {key = "recorded:" ^ key, files = files, terminal = terminal,
                 absolute = true}
@@ -167,7 +170,9 @@ fun opaque path =
       and finish rev_files terminal absolute =
           let
             val files = rev rev_files
-            val root = case terminal of NONE => "no-state" | SOME (tag, _) => tag
+            val root = case terminal of
+                           NONE => "no-state"
+                         | SOME (tag, _) => tag
           in {key = "opaque:" ^ digest (root :: map #2 files),
               files = files, terminal = terminal, absolute = absolute}
           end

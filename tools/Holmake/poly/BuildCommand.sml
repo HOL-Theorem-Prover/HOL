@@ -187,7 +187,8 @@ fun script_cachekey g (extra : GraphExtra.t) thy deps (compile_deps, modules) =
                preloaded = polyBootstrapModules, heap_key = HM_HeapKey.key heap}
         | NONE =>
             let val path = tgt_toString (valOf (#holheap extra))
-            in (HM_Cachekey.Missing [{name = OS.Path.file path, path = path}], g)
+            in (HM_Cachekey.Missing [{name = OS.Path.file path, path = path}],
+                g)
             end
     end
 
