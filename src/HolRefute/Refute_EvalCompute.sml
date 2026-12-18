@@ -57,7 +57,9 @@ structure Refute_EvalCompute :> Refute_EvalCompute = struct
             SOME steps => steps
           | NONE => raise Fail "compute evaluation outside a search's run"
     in
-      rhs_of (Thread_Data.setmp steps_left (SOME (ref budget)) eval instance)
+      (* The result goes through the checked point (Refute_Facts) *)
+      Refute_Facts.rhs
+        (Thread_Data.setmp steps_left (SOME (ref budget)) eval instance)
       handle OutOfSteps => instance
     end
 
@@ -866,6 +868,7 @@ structure Refute_EvalCompute :> Refute_EvalCompute = struct
       preflight = NONE,
       compile = compile }
 
+  (* The library's own: trusted (Refute_Facts) *)
   fun register_substrate () =
-    Refute_Eval.register_substrate compute_substrate
+    Refute_Eval.register_library_substrate compute_substrate
 end
