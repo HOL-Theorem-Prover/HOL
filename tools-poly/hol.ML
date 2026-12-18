@@ -316,18 +316,40 @@ fun fix s =
       | _ => s
   end
 
-fun create_heap diag qp findMod (objs, outputheap) = let
+fun heap_input (Meta.Record (name, ext)) = ["record", name, ext]
+  | heap_input (Meta.Source path) =
+      let
+        fun digest p =
+            SHA1.sha1_file {filename =
+                case HFS_NameMunge.HOLtoFS p of
+                    NONE => p
+                  | SOME {fullfile, ...} => fullfile}
+        val name = OS.Path.file path
+        val theory =
+            if String.isSuffix "Theory.sml" name
+            then [digest (OS.Path.base path ^ ".dat")]
+            else []
+      in "source" :: name :: digest path :: theory end
+
+fun create_heap diag qp findMod (objs, outputheap) finish_key = let
   open Systeml TextIO
   val p = if qp then fn _ => () else fn s => print (s ^ "\n")
   fun hload obj = (p ("Loading "^obj); load (fix obj))
                   handle e => die ("Loading "^obj^": "^General.exnMessage e)
+  val _ = app hload objs
+  val heap_key = finish_key ()
 in
-  app hload objs;
+  Meta.loadObserver := NONE;
+  HM_HeapKey.clear_file_hashes ();
+  HM_HeapKey.invalidate outputheap;
   p "Sharing common data";
   PolyML.shareCommonData PolyML.rootFunction;
   p ("Writing heap: "^outputheap);
   PolyML.SaveState.saveChild
     (outputheap, length (PolyML.SaveState.showHierarchy()));
+  (if HM_HeapKey.is_standard outputheap then ()
+   else Option.app (fn (base, key) => HM_HeapKey.publish outputheap base key)
+                   heap_key);
   p ("Exported "^outputheap^"\n");
   (case OS.Process.getEnv Systeml.build_after_reloc_envvar of
       NONE => ()
@@ -510,6 +532,10 @@ fun main() = let
   fun startupWarn msg =
     (startup_warnings := !startup_warnings @ [msg];
      warn ("[LSP-init] " ^ msg))
+  val heap_base =
+      if subcmd = BUILDHEAP andalso not (isSome exe)
+      then HM_HeapKey.identify base_state
+      else NONE
   val _ =
       case base_state of
           NONE => (diag "Not loading a base state"; heapname := NONE)
@@ -560,6 +586,25 @@ fun main() = let
   val thmsrc = case #thmsrc options of
                    SOME s => SOME s
                  | NONE => OS.Process.getEnv "HOL_THMSRC"
+  val heap_loads = ref (Option.map (fn _ => []) heap_base)
+  fun remember input =
+      case !heap_loads of
+          NONE => ()
+        | SOME loads =>
+            heap_loads := (SOME (HM_HeapKey.encode (heap_input input) :: loads)
+                           handle OS.SysErr _ => NONE | IO.Io _ => NONE
+                                | Fail _ => NONE)
+  val _ = if isSome heap_base then Meta.loadObserver := SOME remember else ()
+  fun finish_heap_key () =
+      case (heap_base, !heap_loads) of
+          (SOME base, SOME loads) =>
+            let
+              val data = case extra_data of NONE => [] | SOME s => [s]
+              val key = HM_HeapKey.digest
+                  (["buildheap:1", HM_HeapKey.key base, getOpt (thmsrc, "dat"),
+                    HM_HeapKey.encode data] @ rev loads)
+            in SOME (base, key) end
+        | _ => NONE
   val _ = case thmsrc of
               SOME "tr" => (
                 if not Systeml.haveWord64 then
@@ -616,7 +661,7 @@ in
             (* No --exe: create heap, expects .uo files.
                check_objpath validates paths are in sigobj or includes *)
             (List.app (check_objpath die (absPath "." :: allincs)) objs;
-             create_heap diag qp findmod (map #1 objs, s))
+             create_heap diag qp findmod (map #1 objs, s) finish_heap_key)
           | SOME fnname =>
             (* --exe specified: use maybe_check_load for .sml/.ML support,
                then export executable *)

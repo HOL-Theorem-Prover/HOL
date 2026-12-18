@@ -10,20 +10,6 @@ datatype compute_result =
 open Holmake_tools
 structure FileSys = HOLFileSys
 
-(* --------------------------------------------------------------------
-   Cachekey computation for a single theory-target node.
-
-   The set of files that contribute to the hash is exactly the set the
-   --cachekey CLI option uses: all direct dependencies of the target,
-   with the following normalisations:
-     - .uo/.ui of Theory files are replaced by the corresponding .dat
-       (the actual theory content);
-     - other .uo/.ui files and the holheap state are excluded.
-   Each file is SHA1-hashed, pairs (filename, hash) are canonically
-   sorted, and the concatenation of hashes is SHA1-hashed to produce
-   the final key.
-   -------------------------------------------------------------------- *)
-
 fun dep_to_hashable dep =
     let open hm_target HOLFS_dtype
     in
@@ -69,7 +55,93 @@ fun resolve_dat_path dep holpath =
           | _ => fspath
     end
 
-fun compute_for_deps g raw_deps =
+datatype load_input = Tag of string | Source of dep
+
+exception Unreadable of {name : string, path : string}
+
+(* The loader visits .ui before .uo, and may skip a module by name.
+   Keep each ordered record, including references to modules already
+   visited, so the key does not depend on which modules a heap has loaded. *)
+fun load_inputs {script, interface, modules, load_path, preloaded, heap_key} =
+    let
+      val inputs = ref []
+      fun emit s = inputs := Tag s :: !inputs
+      val seen = ref (Binarymap.mkDict (lex_compare String.compare))
+      val next = ref 0
+      val search = ref NONE
+      fun dirs () =
+          case !search of SOME ds => ds
+            | NONE => let val ds = load_path ()
+                      in search := SOME ds; ds end
+      val resolve = memoise String.compare (fn file =>
+          if OS.Path.isAbsolute file then
+            if FileSys.access (file, []) then SOME file else NONE
+          else
+            List.find (fn p => FileSys.access (p, []))
+              (map (fn d => OS.Path.mkAbsolute {path = file, relativeTo = d})
+                   (dirs ())))
+      fun source p =
+          let val dep = hm_target.filestr_to_tgt (holpathdb.subst_pathvars p)
+          in
+            (* Generated theory sources can embed a checkout path. The
+               content hash below already uses their theory data. *)
+            case hm_target.filepart dep of
+                SML (Theory _) => emit (OS.Path.file p)
+              | SIG (Theory _) => emit (OS.Path.file p)
+              | _ => inputs := Source dep :: !inputs
+          end
+      fun record NONE = emit "absent"
+        | record (SOME path) =
+          let
+            val entries =
+                let val stream = FileSys.openIn path
+                    val text = FileSys.inputAll stream
+                               handle e => (FileSys.closeIn stream; raise e)
+                    val _ = FileSys.closeIn stream
+                in String.tokens (fn c => c = #"\n") text end
+                handle IO.Io _ =>
+                  raise Unreadable {name = OS.Path.file path, path = path}
+          in
+            emit "record";
+            List.app entry entries;
+            emit "end"
+          end
+      and entry path =
+          case OS.Path.ext path of
+              SOME "sig" => source path
+            | SOME "sml" => source path
+            | _ => visit path
+      and visit path =
+          let
+            val path = holpathdb.subst_pathvars path
+            val name = OS.Path.file path
+          in
+            if name = script orelse List.exists (fn m => m = name) preloaded
+            then ()
+            else
+              let
+                val ui = resolve (path ^ ".ui")
+                val uo = resolve (path ^ ".uo")
+                val key = [name, getOpt (ui, ""), getOpt (uo, "")]
+              in
+                case Binarymap.peek (!seen, key) of
+                    SOME index => (emit "ref"; emit (Int.toString index))
+                  | NONE =>
+                    (seen := Binarymap.insert (!seen, key, !next);
+                     next := !next + 1;
+                     emit "module"; emit name;
+                     record ui; record uo)
+              end
+          end
+      val _ = emit "heap"
+      val _ = emit heap_key
+      val _ = record interface
+      val _ = List.app visit modules
+    in
+      rev (!inputs)
+    end
+
+fun compute g raw_deps heap ordered =
     let
       val deps0 =
           let
@@ -91,8 +163,12 @@ fun compute_for_deps g raw_deps =
                   | SIG (Theory _) => true
                   | DAT _ => true
                   | _ => false
+            fun is_heap d =
+                case heap of
+                    NONE => false
+                  | SOME h => hm_target.compare (h, d) = EQUAL
             fun visit d =
-                if Binaryset.member (!visited, d) then ()
+                if is_heap d orelse Binaryset.member (!visited, d) then ()
                 else
                   (visited := Binaryset.add (!visited, d);
                    (case dep_to_hashable d of
@@ -194,24 +270,47 @@ fun compute_for_deps g raw_deps =
                parent (boolTheory.dat, optionTheory.dat, etc.) gets
                hashed once across all targets that reference it
                instead of once per target. *)
-            fun hash_one ({dep, name, path}, (acc, g)) =
+            fun hash_file dep path g =
                 case HM_DepGraph.peek_file_hash g dep of
-                    SOME h => ((name, h) :: acc, g)
+                    SOME h => (h, g)
                   | NONE =>
                     let val h = SHA1.sha1_file {filename = path}
-                    in ((name, h) :: acc,
-                        HM_DepGraph.set_file_hash g dep h)
-                    end
+                    in (h, HM_DepGraph.set_file_hash g dep h) end
+            fun hash_one ({dep, name, path}, (acc, g)) =
+                let val (h, g') = hash_file dep path g
+                in ((name, h) :: acc, g') end
             val (hashed_deps_rev, g') = List.foldl hash_one ([], g) deps
             val hashed_deps = List.rev hashed_deps_rev
             val sorted_hashes =
                 Listsort.sort (pair_compare (String.compare, String.compare))
                               hashed_deps
             val dep_hashes = map #2 sorted_hashes
+            fun field s = Int.toString (size s) ^ ":" ^ s
+            fun hash_input (Tag s, (acc, g)) = (field ("t" ^ s) :: acc, g)
+              | hash_input (Source dep, (acc, g)) =
+                let
+                  val path = toFSpath (tgt_toString dep)
+                  val name = fromFile (hm_target.filepart dep)
+                  val _ = OS.FileSys.access (path, [OS.FileSys.A_READ]) orelse
+                          raise Unreadable {name = name, path = path}
+                  val (h, g') = hash_file dep path g
+                in
+                  (field ("s" ^ h ^ name) :: acc, g')
+                end
+            val (prefix, g') =
+                case ordered of
+                    NONE => ([], g')
+                  | SOME inputs =>
+                    let val (fields, g') = List.foldl hash_input ([], g') inputs
+                    in (":poly-load-order:2:"
+                        :: field (Int.toString (length fields))
+                        :: rev fields, g')
+                    end
             val tmpfile = OS.FileSys.tmpName ()
             val _ = let val out = TextIO.openOut tmpfile
                     in
-                      List.app (fn h => TextIO.output (out, h)) dep_hashes;
+                      List.app (fn h => TextIO.output (out, h))
+                               (prefix @ dep_hashes);
                       TextIO.closeOut out
                     end
             val key = SHA1.sha1_file {filename = tmpfile}
@@ -221,11 +320,11 @@ fun compute_for_deps g raw_deps =
           end
     end
 
-fun compute_for_node depgraph node =
-    case HM_DepGraph.peeknode depgraph node of
-        NONE => raise Fail "HM_Cachekey.compute_for_node: node not found"
-      | SOME nodeinfo =>
-          compute_for_deps depgraph (map #2 (#dependencies nodeinfo))
+fun compute_for_deps g deps = compute g deps NONE NONE
+
+fun compute_for_loads g deps heap loads =
+    compute g deps heap (SOME (load_inputs loads))
+    handle Unreadable missing => (Missing [missing], g)
 
 (* --------------------------------------------------------------------
    Stamp files.  For a theory-target foo, the stamp sits next to the

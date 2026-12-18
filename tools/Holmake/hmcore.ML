@@ -55,6 +55,10 @@ in
   myuse portableMLpolydir
     (if Systeml.haveWord64 then "w64-SHA1.ML" else "SHA1-byexec.ML");
   app appportable ["UTF8", "SHA1"];
+  if polyInitStatus < 2 then
+    myuse (Systeml.HOLDIR ++ "tools-poly" ++ "poly") "poly-load-names.sml"
+  else ();
+  app (myuse (hmakedir ++ "poly")) ["HM_HeapKey.sig", "HM_HeapKey.sml"];
   myuse jsondir "JSON.sml";
   app appjson ["JSONErrors"];
   myuse jsondir "JSONSource.sml";
