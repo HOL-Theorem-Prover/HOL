@@ -1,5 +1,6 @@
 (* this is an -*- sml -*- file *)
 val _ = use "poly/poly-init.ML";
+val _ = use "poly/poly-load-names.sml";
 
 val _ = use "../tools/parsing/AttributeSyntax.sig";
 val _ = use "../tools/parsing/AttributeSyntax.sml";
@@ -103,13 +104,16 @@ fun myuseWith sourceUse f =
 
 val loadPath : string list ref = ref [OS.Path.concat(HOLDIR, "sigobj")];
 
+datatype load_input = Record of string * string | Source of string
+val loadObserver : (load_input -> unit) option ref = ref NONE
+fun observe input = case !loadObserver of NONE => () | SOME f => f input
+fun observeSource path =
+    case !loadObserver of
+        NONE => ()
+      | SOME f => f (Source (holpathdb.subst_pathvars path))
+
 val loadedMods = ref (Binaryset.empty String.compare);
-val _ = loadedMods := Binaryset.addList (!loadedMods, [
-  "Real", "Int", "List", "Binaryset", "Binarymap", "Listsort",
-  "Array", "Array2", "Vector", "UniversalType", "DArray", "DString",
-  "HOLSourceAST", "HOLSourceParser", "HOLSourceExpand", "HOLSourcePrinter",
-  "HOLSource", "TacticParse", "ProofStepPlan", "TacticLeafSource",
-  "Systeml", "PrettyImpl", "LSPExtension", "SHA1"])
+val _ = loadedMods := Binaryset.addList (!loadedMods, polyBootstrapModules)
 
 fun findUo modPath [] = NONE
   | findUo modPath (search::rest) =
@@ -153,8 +157,8 @@ fun loadUo ps use modName uo =
     fun str f = ">" ^ f ^ "< -- " ^ String.concatWith " -- " ps
     fun loadOne f =
       (case OS.Path.ext f of
-         SOME "sml" => use f
-       | SOME "sig" => use f
+         SOME "sml" => (observeSource f; use f)
+       | SOME "sig" => (observeSource f; use f)
        | _ => load (uo::ps) use f)
       handle
         OS.Path.InvalidArc => die ("Invalid arc exception in loading "^str f)
@@ -171,7 +175,8 @@ and load ps use modPath =
     fun l ext =
       case findUo (modPath ^ ext) ("."::(!loadPath)) of
           NONE => die ("Cannot find file " ^ modPath ^ ext)
-        | SOME uo => loadUo ps use modName uo
+        | SOME uo =>
+            (observe (Record (modName, ext)); loadUo ps use modName uo)
   in
     if Binaryset.member (!loadedMods, modName) then
       ()
@@ -187,6 +192,8 @@ and load ps use modPath =
 in
 
   structure Meta = struct
+    datatype load_input = datatype load_input
+    val loadObserver = loadObserver
     val meta_debug = meta_debug
     val quiet_load = quiet_load
     val loadPlan = load []

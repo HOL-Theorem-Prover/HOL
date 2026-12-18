@@ -1507,7 +1507,7 @@ fun compute_cachekey g (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
     case #command nI of
         BuiltInCmd (BIC_BuildScript thy, incinfo) =>
           pushdir (hmdir.toAbsPath (#dir nI))
-            (fn () => BuildCommand.cachekey g incinfo thy
+            (fn () => BuildCommand.cachekey g incinfo (#extra nI) thy
                          (map #2 (#dependencies nI))) ()
       | _ => raise Fail "compute_cachekey: expected a theory script"
 

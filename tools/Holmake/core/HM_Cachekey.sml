@@ -62,7 +62,7 @@ exception Unreadable of {name : string, path : string}
 (* The loader visits .ui before .uo, and may skip a module by name.
    Keep each ordered record, including references to modules already
    visited, so the key does not depend on which modules a heap has loaded. *)
-fun load_inputs {script, interface, modules, load_path} =
+fun load_inputs {script, interface, modules, load_path, preloaded, heap_key} =
     let
       val inputs = ref []
       fun emit s = inputs := Tag s :: !inputs
@@ -116,7 +116,7 @@ fun load_inputs {script, interface, modules, load_path} =
             val path = holpathdb.subst_pathvars path
             val name = OS.Path.file path
           in
-            if name = script then ()
+            if name = script orelse List.exists (fn m => m = name) preloaded then ()
             else
               let
                 val ui = resolve (path ^ ".ui")
@@ -132,13 +132,15 @@ fun load_inputs {script, interface, modules, load_path} =
                      record ui; record uo)
               end
           end
+      val _ = emit "heap"
+      val _ = emit heap_key
       val _ = record interface
       val _ = List.app visit modules
     in
       rev (!inputs)
     end
 
-fun compute g raw_deps ordered =
+fun compute g raw_deps heap ordered =
     let
       val deps0 =
           let
@@ -160,8 +162,12 @@ fun compute g raw_deps ordered =
                   | SIG (Theory _) => true
                   | DAT _ => true
                   | _ => false
+            fun is_heap d =
+                case heap of
+                    NONE => false
+                  | SOME h => hm_target.compare (h, d) = EQUAL
             fun visit d =
-                if Binaryset.member (!visited, d) then ()
+                if is_heap d orelse Binaryset.member (!visited, d) then ()
                 else
                   (visited := Binaryset.add (!visited, d);
                    (case dep_to_hashable d of
@@ -295,7 +301,7 @@ fun compute g raw_deps ordered =
                     NONE => ([], g')
                   | SOME inputs =>
                     let val (fields, g') = List.foldl hash_input ([], g') inputs
-                    in (":poly-load-order:1:"
+                    in (":poly-load-order:2:"
                         :: field (Int.toString (length fields))
                         :: rev fields, g')
                     end
@@ -313,10 +319,10 @@ fun compute g raw_deps ordered =
           end
     end
 
-fun compute_for_deps g deps = compute g deps NONE
+fun compute_for_deps g deps = compute g deps NONE NONE
 
-fun compute_for_loads g deps loads =
-    compute g deps (SOME (load_inputs loads))
+fun compute_for_loads g deps heap loads =
+    compute g deps heap (SOME (load_inputs loads))
     handle Unreadable missing => (Missing [missing], g)
 
 (* --------------------------------------------------------------------

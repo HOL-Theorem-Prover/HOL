@@ -5,6 +5,11 @@ struct
     val compilerVersionNumber = 0
   end
 
+  structure SaveState = struct
+    fun showParent (_ : string) : string option =
+        raise Fail "Saved state inspection is unavailable"
+  end
+
   val pointerEq = MLton.eq
 
 end

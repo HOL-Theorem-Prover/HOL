@@ -19,9 +19,10 @@ sig
 
   (* Poly/ML load records carry ordered module and source references. *)
   val compute_for_loads :
-      'a HM_DepGraph.t -> Holmake_tools.dep list ->
+      'a HM_DepGraph.t -> Holmake_tools.dep list -> Holmake_tools.dep option ->
       {script : string, interface : string option, modules : string list,
-       load_path : unit -> string list} ->
+       load_path : unit -> string list, preloaded : string list,
+       heap_key : string} ->
       compute_result * 'a HM_DepGraph.t
 
   (* Filesystem helpers for cachekey stamp files.  Each theory-target

@@ -158,7 +158,7 @@ fun has_interface ct deps =
     let val ui = UI (HOLFileSys.map_CodeType OS.Path.file ct)
     in List.exists (fn d => hm_target.filepart d = ui) deps end
 
-fun script_cachekey g thy deps (compile_deps, modules) =
+fun script_cachekey g (extra : GraphExtra.t) thy deps (compile_deps, modules) =
     let
       val script = thy ^ "Script"
       val interface = if has_interface (Script thy) compile_deps
@@ -179,13 +179,20 @@ fun script_cachekey g thy deps (compile_deps, modules) =
                        end handle Fail _ => [])
           in cwd :: (project_dirs @ !paths) end
     in
-      HM_Cachekey.compute_for_loads g deps
-        {script = OS.Path.file script, interface = interface,
-         modules = modules, load_path = load_path}
+      case HM_HeapKey.identify (Option.map tgt_toString (#holheap extra)) of
+          SOME heap =>
+            HM_Cachekey.compute_for_loads g deps (#holheap extra)
+              {script = OS.Path.file script, interface = interface,
+               modules = modules, load_path = load_path,
+               preloaded = polyBootstrapModules, heap_key = HM_HeapKey.key heap}
+        | NONE =>
+            let val path = tgt_toString (valOf (#holheap extra))
+            in (HM_Cachekey.Missing [{name = OS.Path.file path, path = path}], g)
+            end
     end
 
-fun cachekey g {preincludes, includes} thy deps =
-    script_cachekey g thy deps
+fun cachekey g {preincludes, includes} extra thy deps =
+    script_cachekey g extra thy deps
       (compile_inputs (fn _ => ()) (SML (Script thy))
                       (preincludes @ includes) deps [])
 
@@ -485,10 +492,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                   | NONE => s ^ "Theory.dat"
             val stamp_path = HM_Cachekey.stamp_path_for_datfile datFS
             val _ = HM_Cachekey.remove_stamp stamp_path
-            (* Discard the cache-updated graph: this code runs inside
-               a forked child whose graph state isn't visible to
-               anyone after the build completes. *)
-            val ck = #1 (script_cachekey g s deps inputs)
+            val ck = #1 (script_cachekey g extra s deps inputs)
             fun write_stamp () =
                 case ck of
                     HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
