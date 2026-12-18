@@ -404,6 +404,32 @@ in
 end (* let - tests of type lexer *)
 
 val g0 = term_grammar.stdhol;
+
+val _ = let
+  open term_grammar
+  val eq = Term.prim_mk_const {Thy = "min", Name = "="}
+  fun add name = fupdate_overload_info (Overload.add_overloading (name, eq))
+  fun remove name =
+      fupdate_overload_info (#1 o Overload.remove_overloaded_form name)
+  val g1 = g0 |> add "~>" |> add "~>?" |> add "plain_name"
+  val g2 = remove "~>?" g1
+  val g3 = remove "~>" g2
+  fun check (g, expected) =
+      let
+        val a = TermParse.absyn g type_grammar.min_grammar
+                                [QUOTE "~>? plain_name"]
+        val (f, args) = Absyn.strip_app a
+      in
+        map Absyn.dest_ident (f :: args) = expected
+      end
+  val natural = ["~", ">?", "plain_name"]
+in
+  tprint "Parsing with symbolic and ordinary overload names";
+  if List.all check [(g0, natural), (g1, ["~>?", "plain_name"]),
+                     (g2, ["~>", "?", "plain_name"]), (g3, natural)]
+  then OK() else die "Unexpected parse of ~>? plain_name"
+end
+
 fun mTOK s = term_grammar_dtype.RE (HOLgrammars.TOK s)
 val mTM = term_grammar_dtype.RE HOLgrammars.TM
 
