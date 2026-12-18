@@ -789,6 +789,26 @@ fun process_exit_code st =
         | W_STOPPED sg => 128 + SysWord.toInt (Posix.Signal.toWord sg)
     end;
 
+fun csdp_shell dir command = "cd " ^ dir ^ "; " ^ command
+
+local
+  val launcher = ThreadLocal.new ()
+  fun default dir command =
+    process_exit_code (OS.Process.system (csdp_shell dir command))
+  fun current () = Option.getOpt (ThreadLocal.get launcher, default)
+in
+  fun with_csdp_launcher run f x =
+    Portable.bracket
+      (fn () => current () before ThreadLocal.set (launcher, run))
+      (fn previous => ThreadLocal.set (launcher, previous))
+      (fn _ => f x)
+
+  fun run_csdp_command dir command =
+    (if !sos_debugging then print ("CSDP: " ^ csdp_shell dir command ^ "\n")
+     else ();
+     current () dir command)
+end
+
 (* Round a vector to "nice" rationals *)
 (* Round x to nearest multiple of 1/n *)
 fun nice_rational n (x:rat) =
@@ -841,11 +861,9 @@ fun run_csdp_raw (obj:vector) (mats:matrix list) : int * vector =
       val _ = with_out_file params_file (fn os => TextIO.output(os, params))
 
       (* Run CSDP *)
-      val cmd = "cd " ^ workdir ^ "; " ^
-                csdp_bin ^ " " ^ input_file ^ " " ^ output_file ^
+      val cmd = csdp_bin ^ " " ^ input_file ^ " " ^ output_file ^
                 (if !sos_debugging then "" else " > /dev/null 2>&1")
-      val _ = if !sos_debugging then print ("CSDP: " ^ cmd ^ "\n") else ()
-      val rv = process_exit_code (OS.Process.system cmd)
+      val rv = run_csdp_command workdir cmd
 
       (* Parse output — CSDP writes dual y vector on first line *)
       val op_str = with_in_file output_file TextIO.inputAll
@@ -1521,11 +1539,9 @@ fun run_csdp_blocks_raw nblocks blocksizes (obj:vector) (mats:bmatrix list)
                    "minstepp=1.0e-8\nminstepd=1.0e-8\n" ^
                    "usexzgap=1\ntweakgap=0\naffine=0\nprintlevel=0\n"
       val _ = with_out_file params_file (fn os => TextIO.output(os, params))
-      val cmd = "cd " ^ workdir ^ "; " ^
-                csdp_bin ^ " " ^ input_file ^ " " ^ output_file ^
+      val cmd = csdp_bin ^ " " ^ input_file ^ " " ^ output_file ^
                 (if !sos_debugging then "" else " > /dev/null 2>&1")
-      val _ = if !sos_debugging then print ("CSDP: " ^ cmd ^ "\n") else ()
-      val rv = process_exit_code (OS.Process.system cmd)
+      val rv = run_csdp_command workdir cmd
       val op_str = with_in_file output_file TextIO.inputAll
                    handle IO.Io _ => ""
       val res = parse_csdp_output op_str
