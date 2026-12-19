@@ -609,6 +609,20 @@ fun topo_sort g =
       recurse (Set.empty node_compare, unmarked, [])
     end
 
+(* One command settles the whole group. Its internal edges neither block
+   it nor count as unbuilt prerequisites. *)
+fun outside_deps g ns =
+    let
+      fun inside m = List.exists (fn k => k = m) ns
+      fun deps n =
+          case peeknode g n of
+              NONE => raise NoSuchNode
+            | SOME nI => #dependencies nI
+    in
+      List.concat
+        (map (fn n => List.filter (fn (m, _) => not (inside m)) (deps n)) ns)
+    end
+
 (* ----------------------------------------------------------------------
     assign_statuses
 
@@ -659,18 +673,6 @@ fun assign_statuses decide (g0 : 'a t) =
                   if List.exists (fn m => m = n) ns then ns else n :: ns
                 end
               | _ => [n]
-          end
-      (* The dependencies of a group that lie outside it.  One inside
-         the group is settled by this very decision, so it neither
-         blocks the group nor counts against it: a starred-dep rule can
-         name a product of the script it shares its command with. *)
-      fun outside_deps g ns =
-          let fun inside m = List.exists (fn k => k = m) ns
-          in
-            List.concat
-              (map (fn n => List.filter (fn (m, _) => not (inside m))
-                                        (#dependencies (info g n)))
-                   ns)
           end
       fun settled g (m, _) = not (undecidedp g m)
       (* Undecided counts as unbuilt, which is why the straggler pass
@@ -730,9 +732,6 @@ fun successor_map g =
 fun successors_of succs n =
     case Map.peek (succs, n) of NONE => [] | SOME l => l
 
-(* `BIC_BuildScript` is built from a bare theory name at one site and
-   from an absolute path at another, so its argument goes through
-   `hmdir.extendp`, which lets an absolute extension win. *)
 fun cost_key {root} (nI : 'a nodeInfo) =
   let
     val path =

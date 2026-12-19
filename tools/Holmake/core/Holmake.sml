@@ -1693,7 +1693,7 @@ let
           val (g1, pnode) = build pdep g0
           val _ = diag (fn _ => "Extended graph with primary dependency for " ^
                                 target_s)
-          val bic = case target of
+          val bic = case toFile target_s of
                         SML (Theory s) => BIC_BuildScript s
                       | SIG (Theory s) => BIC_BuildScript s
                       | DAT s => BIC_BuildScript s

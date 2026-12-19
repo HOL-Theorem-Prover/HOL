@@ -327,7 +327,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     OS.Process.success
   end handle IO.Io _ => OS.Process.failure
 
-  fun build_command g {preincludes,includes} c arg = let
+  fun build_command initial_graph g {preincludes,includes} c arg = let
     val diag = diag "build_command"
     val _ = diag (fn _ => "build_command on "^fromFile arg)
     val include_flags = preincludes @ includes
@@ -493,9 +493,15 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                   | NONE => s ^ "Theory.dat"
             val stamp_path = HM_Cachekey.stamp_path_for_datfile datFS
             val nodes = script_nodes g s
-            (* A peer can finish the script while we wait for its lock. *)
+            (* A peer can finish the script while we wait for its lock.
+               Keep the graph's rebuild decision when a prerequisite
+               was unbuilt. The stamp may omit that prerequisite. *)
             val stamp =
                 if #rebuild (#core optv) = HM_Cachekey_dtype.Cachekey andalso
+                   List.all
+                     (fn (n, _) => HM_DepGraph.nodeStatus initial_graph n =
+                                    HM_DepGraph.Succeeded)
+                     (HM_DepGraph.outside_deps initial_graph nodes) andalso
                    List.all exists_readable expecteds andalso
                    null (HM_DepGraph.missing_outputs g nodes)
                 then HM_Cachekey.read_stamp stamp_path else NONE
@@ -671,37 +677,35 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             warn "--retry-oos has no effect with -j1; ignoring it"
           else ()
 
-  val build_graph =
+  fun build_graph initial_graph =
       if jobs = 1 then
-        (fn g =>
-            graphbuildj1 {
-              build_command = (fn g => fn ii => fn cmds => fn f =>
-                                  build_command g ii cmds f |> interpret_bres),
-              mosml_build_command = mosml_build_command,
-              recheck_mtime = recheck_mtime,
-              outs = outs,
-              keep_going = keep_going,
-              quiet = quiet_flag,
-              hmenv = hmenv,
-              strict_outputs = strict_outputs,
-              system = system } g)
+        graphbuildj1 {
+          build_command = (fn g => fn ii => fn cmds => fn f =>
+              build_command initial_graph g ii cmds f |> interpret_bres),
+          mosml_build_command = mosml_build_command,
+          recheck_mtime = recheck_mtime,
+          outs = outs,
+          keep_going = keep_going,
+          quiet = quiet_flag,
+          hmenv = hmenv,
+          strict_outputs = strict_outputs,
+          system = system } initial_graph
       else
-        (fn g =>
-            multibuild.graphbuild { build_command = build_command,
-                                    relocbuild = relocbuild,
-                                    thmsrc = thmsrc,
-                                    mosml_build_command = mosml_build_command,
-                                    recheck_mtime = recheck_mtime,
-                                    keep_going = keep_going,
-                                    diag =
-                                      (fn s => diag "multibuild" (fn _ => s)),
-                                    time_limit = time_limit,
-                                    maxheap = maxheap,
-                                    retry_oos = retry_oos,
-                                    strict_outputs = strict_outputs,
-                                    quiet = quiet_flag, hmenv = hmenv,
-                                    jobs = jobs,
-                                    outs = outs } g |> interpret_graph)
+        multibuild.graphbuild {
+          build_command = build_command initial_graph,
+          relocbuild = relocbuild,
+          thmsrc = thmsrc,
+          mosml_build_command = mosml_build_command,
+          recheck_mtime = recheck_mtime,
+          keep_going = keep_going,
+          diag = (fn s => diag "multibuild" (fn _ => s)),
+          time_limit = time_limit,
+          maxheap = maxheap,
+          retry_oos = retry_oos,
+          strict_outputs = strict_outputs,
+          quiet = quiet_flag, hmenv = hmenv,
+          jobs = jobs,
+          outs = outs } initial_graph |> interpret_graph
 in
   {extra_impl_deps = [],
    build_graph = build_graph}

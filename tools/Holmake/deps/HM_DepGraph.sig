@@ -113,6 +113,7 @@ sig
   val size : 'a t -> int
   val listNodes : 'a t -> (node * 'a nodeInfo) list
   val find_nodes_by_command : 'a t -> dir * command -> node list
+  val outside_deps : 'a t -> node list -> (node * dep) list
   val mkneeded : dep list -> 'a t -> 'a t
   val mk_dirneeded : (string -> unit) -> Holmake_tools.hmdir.t -> 'a t -> 'a t
     (* Restricts a `--no_prereqs' run to directory d: a node outside it
