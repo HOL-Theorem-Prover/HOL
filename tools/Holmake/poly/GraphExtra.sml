@@ -3,11 +3,13 @@ struct
 
 open Holmake_tools
 open hm_target
-type t = {holheap : dep option, heap_arg : string,
+type t = {holheap : dep option, configured : dep option, heap_arg : string,
           poly_args : string list, keyable : bool}
 
-fun extra_deps ({holheap = SOME d, ...} : t) = [d]
-  | extra_deps _ = []
+fun extra_deps {runs_script, target} ({holheap, configured, ...} : t) =
+    case (if runs_script then holheap else configured) of
+        SOME d => if hm_target.compare (target, d) = EQUAL then [] else [d]
+      | NONE => []
 
 fun configured_heap master_dir (master_cline : HM_Cline.t) envlist =
     case envlist "HOLHEAP" of
@@ -67,14 +69,11 @@ fun get_extra {master_dir, master_cline, envlist} =
             handle Subscript => (configured, false)
                  | Overflow => (configured, false)
     in
-      {holheap = holheap, heap_arg = heap_arg,
+      {holheap = holheap, configured = configured, heap_arg = heap_arg,
        poly_args = poly_args, keyable = keyable}
     end
 
 fun toString ({holheap = SOME d, ...} : t) = "heap="^tgt_toString d
   | toString {holheap = NONE, ...} = "heap=*"
-
-fun canIgnore d ({holheap=SOME d', ...} : t) = hm_target.compare(d,d') = EQUAL
-  | canIgnore d _ = false
 
 end

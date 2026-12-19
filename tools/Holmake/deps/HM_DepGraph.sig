@@ -92,6 +92,7 @@ sig
      dependencies during a single Holmake invocation). *)
   val peek_file_hash : 'a t -> dep -> string option
   val set_file_hash  : 'a t -> dep -> string -> 'a t
+  val clear_file_hashes : 'a t -> 'a t
 
   val theories_built : 'a t -> int
     (* Running count of dat-product nodes whose status has transitioned
@@ -103,6 +104,7 @@ sig
   val nodeStatus : 'a t -> node -> target_status
   val peeknode : 'a t -> node -> 'a nodeInfo option
   val target_node : 'a t -> dep -> node option
+  val missing_outputs : 'a t -> node list -> dep list
   val check_outputs : {outs : Holmake_tools.output_functions, strict : bool} ->
                       'a t -> node list -> bool
     (* True if the command that just succeeded for these nodes left

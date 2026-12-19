@@ -557,7 +557,24 @@ fun graphbuild optinfo g =
                           | _ => g
                     fun bresk bres g =
                       case bres of
-                          BR_OK => k true g
+                        BR_OK =>
+                        (case bic of
+                             BIC_Compile => k true g
+                           | BIC_BuildScript _ =>
+                             let
+                               val nodes =
+                                   find_nodes_by_command g
+                                     (#dir nI, #command nI)
+                               val (thys, needed) =
+                                   count_theories_needed nodes
+                               val g = pushdir dir rescan_theory_deps g
+                               val g = List.foldl
+                                   (fn (n, g) => updnode (n, Succeeded) g)
+                                   g nodes
+                               val _ = tgtcomplete (#dir nI, needed, thys,
+                                                   true, Time.zeroTime)
+                               val _ = release_target_lock nI
+                             in genjob sctx (g, true) end)
                         | BR_Failed => k false g
                         | BR_ClineK{cline, job_kont, other_nodes, cache_dir, cachekey,
                                     search_dirs, prep_for_build} =>

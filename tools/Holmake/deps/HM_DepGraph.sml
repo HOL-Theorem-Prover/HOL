@@ -123,11 +123,15 @@ fun is_theory_dat_node (nI : 'a nodeInfo) =
       | _ => false
 
 fun peek_file_hash (g : 'a t) d = Map.peek (#file_hashes g, d)
-fun set_file_hash (g : 'a t) d h : 'a t =
+fun fupd_file_hashes f (g : 'a t) : 'a t =
     {nodes = #nodes g, target_map = #target_map g,
      command_map = #command_map g,
-     file_hashes = Map.insert (#file_hashes g, d, h),
+     file_hashes = f (#file_hashes g),
      theories_built = #theories_built g}
+
+fun set_file_hash g d h = fupd_file_hashes (fn m => Map.insert (m, d, h)) g
+fun clear_file_hashes g =
+    fupd_file_hashes (fn _ => Map.mkDict hm_target.compare) g
 
 fun find_nodes_by_command (g : 'a t) dc =
   case Map.peek (#command_map g, dc) of

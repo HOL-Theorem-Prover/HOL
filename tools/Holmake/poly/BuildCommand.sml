@@ -335,21 +335,21 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     exception CompileFailed
     exception FileNotFound
     val isSuccess = OS.Process.isSuccess
-    fun compile file deps =
+    fun get_compile_inputs file deps =
       let
         val name = fromFile file
         val _ = exists_readable name orelse
                 (warn ("Wanted to compile "^name^", but it wasn't there\n");
                  raise FileNotFound)
-        val inputs = compile_inputs diag file include_flags deps []
       in
-        (poly_compile warn diag true file inputs, inputs)
+        compile_inputs diag file include_flags deps []
       end
-    fun setup_script s deps extras = let
+    val compile = poly_compile warn diag true
+    fun setup_script s inputs extras = let
       val script = s^"Script"
       val scriptuo = script^".uo"
       val scriptui = script^".ui"
-      val (status, inputs) = compile (SML (Script s)) deps
+      val status = compile (SML (Script s)) inputs
       val _ = isSuccess status orelse raise CompileFailed
       val _ = info ("Linking "^scriptuo^" to produce theory-builder executable")
       val objectfiles0 =
@@ -364,8 +364,13 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
           (SIGOBJ ++ "holmake_interactive.uo") :: objectfiles0
         else (SIGOBJ ++ "holmake_not_interactive.uo") :: objectfiles0
     in
-        ((script,[scriptuo,scriptui,script]), objectfiles, inputs)
+        ((script,[scriptuo,scriptui,script]), objectfiles)
     end
+    fun script_nodes g thy =
+        HM_DepGraph.find_nodes_by_command g
+          (hmdir.curdir(),
+           HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript thy,
+                                  empty_incinfo))
     fun run_script cache_dir ck g (extra:GraphExtra.t) (script, intermediates) objectfiles
                    expecteds on_success =
       let
@@ -436,15 +441,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
           in
             isSuccess res
           end
-        val other_nodes = let
-          open HM_DepGraph
-        in
-          diag (fn _ => "Looking for other nodes with buildscript "^script);
-          find_nodes_by_command g
-              (hmdir.curdir(),
-               BuiltInCmd (BIC_BuildScript script_part, empty_incinfo))
-              (* incinfos not consulted for comparison so empty value ok here *)
-        end
+        val other_nodes = script_nodes g script_part
         (* Directories where parent Theory.dat files might live --
            every directory that has appeared as a target or dep in the
            graph.  HM_CacheFetch uses this to find current parents
@@ -483,48 +480,62 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     in
       case (c : (dep,GraphExtra.t) buildcmds) of
           Compile (deps,_) =>
-            if isSuccess (#1 (compile arg deps)) then BR_OK else BR_Failed
+            if isSuccess (compile arg (get_compile_inputs arg deps))
+            then BR_OK else BR_Failed
         | BuildScript (s, deps, extra : GraphExtra.t) =>
           let
-            val (scriptetc,objectfiles,inputs) = setup_script s deps []
-            (* When the script run succeeds, record the cachekey of its
-               inputs to <thy>Theory.cachekey so that a subsequent
-               Holmake invocation under --rebuild=cachekey can decide
-               the target is up-to-date without re-running the script. *)
+            val inputs = get_compile_inputs (SML (Script s)) deps
+            val expecteds = map (fn ext => s ^ "Theory." ^ ext)
+                                ["sml", "sig", "dat"]
             val datFS =
                 case HFS_NameMunge.HOLtoFS (s ^ "Theory.dat") of
                     SOME {fullfile, ...} => fullfile
                   | NONE => s ^ "Theory.dat"
             val stamp_path = HM_Cachekey.stamp_path_for_datfile datFS
-            val _ = HM_Cachekey.remove_stamp stamp_path
-            val ck = #1 (script_cachekey g extra s deps inputs)
-            fun write_stamp () =
-                case ck of
-                    HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
-                  | _ => ()
-            val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
-            val cache_filenames = let
-              open HM_DepGraph
-              val nodes = find_nodes_by_command g
-                            (hmdir.curdir(),
-                             BuiltInCmd (BIC_BuildScript s, empty_incinfo))
-            in
-              List.mapPartial
-                (Option.map (fromFile o hm_target.filepart o #target) o
-                 peeknode g)
-                nodes
-            end
-            fun write_cache () =
-                case cache_dir of
-                    SOME url =>
-                      ignore (HM_CacheFetch.upload url ck
-                                cache_upload_dir
-                                cache_filenames outs)
-                  | NONE => ()
+            val nodes = script_nodes g s
+            (* A peer can finish the script while we wait for its lock. *)
+            val stamp =
+                if #rebuild (#core optv) = HM_Cachekey_dtype.Cachekey andalso
+                   List.all exists_readable expecteds andalso
+                   null (HM_DepGraph.missing_outputs g nodes)
+                then HM_Cachekey.read_stamp stamp_path else NONE
+            val rechecked =
+                Option.map (fn _ => #1 (script_cachekey
+                  (HM_DepGraph.clear_file_hashes g) extra s deps inputs)) stamp
+            val current =
+                case (stamp, rechecked) of
+                    (SOME old, SOME (HM_Cachekey.Key now)) => old = now
+                  | _ => false
           in
-            run_script cache_dir ck g extra scriptetc objectfiles
-                       [s^"Theory.sml", s^"Theory.sig", s^"Theory.dat"]
-                       (fn () => (write_stamp(); write_cache()))
+            if current then
+              (diag (fn _ => s ^ ": cachekey matches stamp after locking");
+               BR_OK)
+            else let
+              val (scriptetc, objectfiles) = setup_script s inputs []
+              val _ = HM_Cachekey.remove_stamp stamp_path
+              val ck = case rechecked of
+                           SOME ck => ck
+                         | NONE => #1 (script_cachekey g extra s deps inputs)
+              val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
+              fun on_success () =
+                  (case ck of
+                       HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
+                     | _ => ();
+                   case cache_dir of
+                       NONE => ()
+                     | SOME url =>
+                       let
+                         val names = List.mapPartial
+                           (Option.map (fromFile o hm_target.filepart o #target)
+                            o HM_DepGraph.peeknode g) nodes
+                       in
+                         ignore (HM_CacheFetch.upload url ck cache_upload_dir
+                                   names outs)
+                       end)
+            in
+              run_script cache_dir ck g extra scriptetc objectfiles
+                         expecteds on_success
+            end
           end
         | BuildArticle (s0, deps : dep list, extra) =>
           let
@@ -542,8 +553,9 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                 (Binaryset.delete(dep_set, filestr_to_tgt oldscript_str)
                                  |> Binaryset.listItems) @
                 [filestr_to_tgt fakescript_str]
-            val ((script,inters),objectfiles,_) =
-                setup_script s deps loggingextras
+            val inputs = get_compile_inputs (SML (Script s)) deps
+            val ((script,inters),objectfiles) =
+                setup_script s inputs loggingextras
           in
             run_script NONE (HM_Cachekey.Unavailable "article build") g extra
                        (script,fakescript_str :: inters) objectfiles

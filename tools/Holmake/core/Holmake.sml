@@ -1677,8 +1677,8 @@ let
         (fn () => GraphExtra.get_extra { master_dir = original_dir,
                                          master_cline = option_value,
                                          envlist = envlist hmf_diags env })
-  val extra_deps = if GraphExtra.canIgnore tgt extra then []
-                   else GraphExtra.extra_deps extra
+  fun extra_deps runs_script =
+      GraphExtra.extra_deps {runs_script = runs_script, target = tgt} extra
   val diag = fn f => diag "builddepgraph"
                           (fn _ => "|" ^ cdset_toString cdset ^ "| " ^ f ())
   val _ = diag (fn _ => "Target = " ^ pretty_tgt)
@@ -1693,10 +1693,19 @@ let
           val (g1, pnode) = build pdep g0
           val _ = diag (fn _ => "Extended graph with primary dependency for " ^
                                 target_s)
+          val bic = case target of
+                        SML (Theory s) => BIC_BuildScript s
+                      | SIG (Theory s) => BIC_BuildScript s
+                      | DAT s => BIC_BuildScript s
+                      | _ => BIC_Compile
+          val runs_script = case (bic, target) of
+                                (BIC_BuildScript _, _) => true
+                              | (_, ART (RawArticle _)) => true
+                              | _ => false
           val secondaries =
               set_addList (get_explicit_dependencies target)
                           (get_implicit_dependencies incinfo target)
-                          |> set_addList extra_deps
+                          |> set_addList (extra_deps runs_script)
           val _ = diag (fn _ => target_s ^ " -secondaries-> " ^
                                 set_concatWith tgt_toString ", " secondaries)
           fun foldthis (d, (g, secnodes)) =
@@ -1707,11 +1716,6 @@ let
               end
           val (g2, depnodes : (HM_DepGraph.node * dep) list) =
               Binaryset.foldl foldthis (g1, [addF pdep pnode]) secondaries
-          val bic = case toFile target_s of
-                        SML (Theory s) => BIC_BuildScript s
-                      | SIG (Theory s) => BIC_BuildScript s
-                      | DAT s => BIC_BuildScript s
-                      | _ => BIC_Compile
           (* The half of the rebuild decision that does not depend on
              the graph: is some dependency newer than the target?  That
              is pure mtime over file paths, so settling it here is
@@ -1803,7 +1807,8 @@ let
               val (g1, depnodes) =
                   Binaryset.foldl foldthis (g0, [])
                                   (more_deps |> set_addList dependencies
-                                             |> set_addList extra_deps)
+                                    |> set_addList
+                                         (extra_deps (isSome starred_dep)))
 
               val is_phony = isPHONY tgt
               val _ = if is_phony then diag (fn _ => target_s ^" is phony")
