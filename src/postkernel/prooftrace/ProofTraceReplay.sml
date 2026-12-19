@@ -62,12 +62,13 @@ fun thyname_from_path path =
     else raise Fail ("ProofTraceReplay.replay: unexpected filename: " ^ file)
   end
 
-fun replay path =
+fun replay_with_input observe path =
   let val thyname = thyname_from_path path in
   if Symtab.defined (!trDB) thyname
   then msg_print("skip ")
   else
 let
+  val () = observe path
   val (root_ptr, heap) = parse path
   val {const_name, type_name} = names heap root_ptr
   val {all_thms, anon_thms, constants, types, ...} = shRoot heap root_ptr;
@@ -402,6 +403,8 @@ end (* let val thyname *)
 
 fun trDB_size () = Symtab.fold (fn (_,(n,a)) => fn acc =>
   acc + Symtab.size n + length a) (!trDB) 0
+
+val replay = replay_with_input (fn _ => ())
 
 fun replay_sequence [] = ()
   | replay_sequence (thy::thys) =

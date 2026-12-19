@@ -30,6 +30,7 @@ val _ = useS "poly/HM_CacheFetch";
 val _ = useC "core/HM_Progress";
 val _ = useC "core/HM_GraphBuildJ1";
 val _ = useC "poly/HM_Cline";
+val _ = useS "poly/HolRunOptions";
 val _ = useC "poly/GraphExtra";
 val _ = useC "poly/HM_BaseEnv";
 val _ = use  "../BuildCommand.sig";

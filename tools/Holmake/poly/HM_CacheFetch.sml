@@ -123,9 +123,8 @@ fun validate_dat search_dirs dat_path =
 
 fun upload base_url cachekey dir filenames (ofns : Holmake_tools.output_functions) =
     case cachekey of
-        HM_Cachekey.Missing _ => false
-      | HM_Cachekey.Key key =>
-    if already_cached base_url key then true else
+        HM_Cachekey.Key key =>
+    (if already_cached base_url key then true else
     if not (List.all is_theory_output filenames) then false else
     let
         val {info, warn, ...} = ofns
@@ -170,12 +169,12 @@ fun upload base_url cachekey dir filenames (ofns : Holmake_tools.output_function
             val _ = TextIO.closeOut out
         in true end
         else (warn "Cache upload: not all files found; skipping"; false)
-    end handle _ => false
+    end handle _ => false)
+      | _ => false
 
 fun fetch base_url cachekey search_dirs (ofns : Holmake_tools.output_functions) =
     case cachekey of
-        HM_Cachekey.Missing _ => false
-      | HM_Cachekey.Key key =>
+        HM_Cachekey.Key key =>
     let
         val {info, warn, ...} = ofns
         val fetch_to_file = copy
@@ -242,12 +241,24 @@ fun fetch base_url cachekey search_dirs (ofns : Holmake_tools.output_functions) 
                           staged
                   in
                     if all_valid then
-                      (List.app (fn {tmp = SOME t, dest, ...} =>
-                                    ignore (commit_staged t dest)
-                                  | _ => ())
-                                staged;
-                       info "Cache hit! local theory building can be skipped.";
-                       true)
+                      let
+                        val committed =
+                            List.all (fn {tmp = SOME t, dest, ...} =>
+                                         commit_staged t dest
+                                       | _ => false) staged
+                        fun stamp {name, dest, ...} =
+                            if String.isSuffix "Theory.dat" name then
+                              HM_Cachekey.write_stamp
+                                (HM_Cachekey.stamp_path_for_datfile dest) key
+                            else ()
+                      in
+                        if committed then
+                          (List.app stamp staged;
+                           info ("Cache hit! local theory building " ^
+                                 "can be skipped.");
+                           true)
+                        else (discard_all (); false)
+                      end
                     else
                       (discard_all ();
                        warn "Cache hit ignored: parent hashes do not match \
@@ -262,5 +273,6 @@ fun fetch base_url cachekey search_dirs (ofns : Holmake_tools.output_functions) 
                 false
             end
     end
+      | _ => false
 
 end

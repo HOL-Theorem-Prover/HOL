@@ -37,7 +37,7 @@ fun 'a graphbuildj1 static_info =
   let
     val {build_command : 'a build_command,
          mosml_build_command : 'a mosml_build_command, outs, keep_going,
-         quiet, hmenv, strict_outputs, system} = static_info
+         quiet, hmenv, strict_outputs, system, recheck_mtime} = static_info
     val {warn,diag,tgtfatal,info,...} = (outs : Holmake_tools.output_functions)
     val diagK = diag "graphbuildj1" o (fn x => fn _ => x)
     fun build_graph g =
@@ -160,7 +160,7 @@ fun 'a graphbuildj1 static_info =
                       end
                     | NoCmd => k (upd1 n) true
               in
-                if not (#phony nI) andalso
+                if recheck_mtime nI andalso not (#phony nI) andalso
                    hm_target.tgtexists_readable target_d andalso
                    #seqnum nI = 0
                 then

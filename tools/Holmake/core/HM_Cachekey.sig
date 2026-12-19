@@ -7,10 +7,12 @@ sig
        Key k      : the cachekey is k.
        Missing ds : at least one dependency file does not exist or is
                     unreadable; ds lists them (each as {name, path}).
-     Callers should treat Missing as a reason to rebuild. *)
+       Unavailable msg : the build has inputs outside the key model.
+     Callers should only reuse results when they have a Key. *)
   datatype compute_result =
            Key of string
          | Missing of {name : string, path : string} list
+         | Unavailable of string
 
   (* Both functions memoise per-dependency file hashes on the returned graph. *)
   val compute_for_deps :
@@ -22,7 +24,7 @@ sig
       'a HM_DepGraph.t -> Holmake_tools.dep list -> Holmake_tools.dep option ->
       {script : string, interface : string option, modules : string list,
        load_path : unit -> string list, preloaded : string list,
-       heap_key : string} ->
+       heap_key : string, may_replay : bool} ->
       compute_result * 'a HM_DepGraph.t
 
   (* Filesystem helpers for cachekey stamp files.  Each theory-target

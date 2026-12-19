@@ -1583,7 +1583,7 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
               in
                 case ck of
                     HM_Cachekey.Key k => (k = recorded, g')
-                  | HM_Cachekey.Missing _ => (false, g')
+                  | _ => (false, g')
               end
       (* A theory's compile products are written alongside the .dat by
          the same script, so under --rebuild=cachekey they inherit its
@@ -1601,26 +1601,28 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
                    (case peeknode g n of
                         SOME {status = Succeeded, ...} => true
                       | _ => false))
-      val (uptodate, g) =
+      val native = Systeml.ML_SYSNAME = "poly"
+      val (stamp_state, g) =
           if cline_rebuild_strategy <> HM_Cachekey_dtype.Cachekey orelse
-             deps_unbuilt orelse not forced orelse not (all_exist ())
-          then (false, g)
+             deps_unbuilt orelse not (native orelse forced) orelse
+             not (all_exist ())
+          then (NONE, g)
           else
-            (case #command rep of
-                 BuiltInCmd (BIC_BuildScript _, _) =>
-                   (case thy_of_tgt of
-                        SOME thy => stamp_matches g thy
-                      | NONE => (false, g))
-               | BuiltInCmd (BIC_Compile, _) => (theory_dat_succeeded g, g)
-               | _ => (false, g))
-      val _ = if uptodate then
+            (case (#command rep, thy_of_tgt) of
+                 (BuiltInCmd (BIC_BuildScript _, _), SOME thy) =>
+                   let val (matches, g') = stamp_matches g thy
+                   in (SOME matches, g') end
+               | (BuiltInCmd (BIC_Compile, _), _) =>
+                   (if forced then SOME (theory_dat_succeeded g) else NONE, g)
+               | _ => (NONE, g))
+      val _ = if stamp_state = SOME true then
                 diag "builddepgraph"
                      (fn _ => tgt_toString tgt ^
                               ": cachekey matches stamp, up-to-date")
               else ()
     in
       (g,
-       if deps_unbuilt orelse (forced andalso not uptodate) then
+       if deps_unbuilt orelse not (getOpt (stamp_state, not forced)) then
          Pending {needed = false}
        else Succeeded)
     end
@@ -2707,12 +2709,11 @@ fun do_cachekey thyname =
     in
       case #1 (compute_cachekey depgraph nodeinfo) of
           HM_Cachekey.Key k => (print (k ^ "\n"); OS.Process.success)
-        | HM_Cachekey.Missing ms =>
-          let val first = hd ms
-          in
-            die ("--cachekey: dependency " ^ #name first ^
-                 " (" ^ #path first ^ ") does not exist")
-          end
+        | HM_Cachekey.Unavailable reason => die ("--cachekey: " ^ reason)
+        | HM_Cachekey.Missing [] => die "--cachekey: no key inputs"
+        | HM_Cachekey.Missing (first :: _) =>
+          die ("--cachekey: dependency " ^ #name first ^
+               " (" ^ #path first ^ ") does not exist")
     end
 
 in

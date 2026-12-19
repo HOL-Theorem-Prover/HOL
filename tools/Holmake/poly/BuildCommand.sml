@@ -179,17 +179,26 @@ fun script_cachekey g (extra : GraphExtra.t) thy deps (compile_deps, modules) =
                        end handle Fail _ => [])
           in cwd :: (project_dirs @ !paths) end
     in
-      case HM_HeapKey.identify (Option.map tgt_toString (#holheap extra)) of
+      if not (#keyable extra) then
+        (HM_Cachekey.Unavailable "theory startup inputs are not cacheable", g)
+      else
+        case HM_HeapKey.identify (Option.map tgt_toString (#holheap extra)) of
           SOME heap =>
             HM_Cachekey.compute_for_loads g deps (#holheap extra)
               {script = OS.Path.file script, interface = interface,
                modules = modules, load_path = load_path,
-               preloaded = polyBootstrapModules, heap_key = HM_HeapKey.key heap}
+               preloaded = polyBootstrapModules, heap_key = HM_HeapKey.key heap,
+               may_replay = HM_HeapKey.may_replay heap}
         | NONE =>
-            let val path = tgt_toString (valOf (#holheap extra))
-            in (HM_Cachekey.Missing [{name = OS.Path.file path, path = path}],
-                g)
-            end
+            (case #holheap extra of
+                 NONE =>
+                   (HM_Cachekey.Unavailable "cannot identify HOL installation",
+                    g)
+               | SOME d =>
+                   let val path = tgt_toString d
+                   in (HM_Cachekey.Missing
+                         [{name = OS.Path.file path, path = path}], g)
+                   end)
     end
 
 fun cachekey g {preincludes, includes} extra thy deps =
@@ -289,9 +298,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
   val chatty = if jobs = 1 then #chatty outs else (fn _ => ())
   val info = if jobs = 1 then #info outs else (fn _ => ())
 
-  fun extra_poly_cline() = envlist "POLY_CLINE_OPTIONS"
-
-  fun poly_link quietp extra result files =
+  fun poly_link quietp (extra : GraphExtra.t) result files =
   let
     open hm_target
     val _ = if not quietp then
@@ -310,10 +317,9 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     (* Poly/ML runtime options (--gcthreads) must come before subcommand *)
     p (protect(fullPath [HOLDIR, "bin", "hol"]) ^ " --gcthreads=1 run " ^
        String.concat (map (fn s => protect s ^ " ") layout_args) ^
-       (case #holheap extra of NONE => "--poly"
-                             | SOME d => "--holstate="^tgt_toString d) ^ " " ^
+       #heap_arg extra ^ " " ^
        (if isSome debug then "--dbg " else "") ^
-       String.concatWith " " (extra_poly_cline()) ^ " " ^
+       String.concatWith " " (#poly_args extra) ^ " " ^
        String.concatWith " " (map protect files));
     p ("exit 0");
     FileSys.closeOut out;
@@ -410,9 +416,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             (case #multithread optv of
                  NONE => []
                | SOME i => ["--mt=" ^ Int.toString i]) @
-            (case #holheap extra of NONE => "--poly"
-                                  | SOME d => "--holstate="^tgt_toString d) ::
-            extra_poly_cline() @
+            (#heap_arg extra :: #poly_args extra) @
             ((if isSome debug then ["--dbg"] else []) @ objectfiles) @
             ["-e",
              "  check that export_theory call exists, and that new_theory\n\
@@ -497,7 +501,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             fun write_stamp () =
                 case ck of
                     HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
-                  | HM_Cachekey.Missing _ => ()
+                  | _ => ()
             val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
             val cache_filenames = let
               open HM_DepGraph
@@ -541,7 +545,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             val ((script,inters),objectfiles,_) =
                 setup_script s deps loggingextras
           in
-            run_script NONE (HM_Cachekey.Missing []) g extra
+            run_script NONE (HM_Cachekey.Unavailable "article build") g extra
                        (script,fakescript_str :: inters) objectfiles
                        [s] (fn () => ())
           end
@@ -558,7 +562,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
           in
             BR_ClineK {cline = cline, job_kont = (fn _ => OS.Process.isSuccess),
                        other_nodes = [], cache_dir = NONE,
-                       cachekey = HM_Cachekey.Missing [],
+                       cachekey = HM_Cachekey.Unavailable "article processing",
                        search_dirs = [],
                        prep_for_build = fn () => ()}
           end
@@ -605,6 +609,11 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       else NONE
     end
   val jobs = #jobs (#core optv)
+  fun recheck_mtime (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
+      case #command nI of
+          HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript _, _) =>
+            #rebuild (#core optv) = HM_Cachekey_dtype.Mtime
+        | _ => true
   val strict_outputs = #strict_outputs (#core optv)
   open HM_DepGraph
   fun pr s = s
@@ -657,6 +666,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
               build_command = (fn g => fn ii => fn cmds => fn f =>
                                   build_command g ii cmds f |> interpret_bres),
               mosml_build_command = mosml_build_command,
+              recheck_mtime = recheck_mtime,
               outs = outs,
               keep_going = keep_going,
               quiet = quiet_flag,
@@ -669,6 +679,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                                     relocbuild = relocbuild,
                                     thmsrc = thmsrc,
                                     mosml_build_command = mosml_build_command,
+                                    recheck_mtime = recheck_mtime,
                                     keep_going = keep_going,
                                     diag =
                                       (fn s => diag "multibuild" (fn _ => s)),

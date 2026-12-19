@@ -249,6 +249,34 @@ val _ =
     if HOLFileSys.access (dat_path "base", [HOLFileSys.A_READ]) then OK()
     else die "baseTheory.dat was not rebuilt"
 
+val _ =
+    if Systeml.ML_SYSNAME <> "poly" then ()
+    else let
+      val hol = Globals.HOLDIR ++ "bin" ++ "hol"
+      val bare = Globals.HOLDIR ++ "bin" ++ "hol.state0"
+      fun make_heap name =
+          OS.Process.isSuccess (Systeml.systeml
+            [hol, "--gcthreads=1", "buildheap", "-b", bare,
+             "--extra=" ^ name, "-o", name])
+      fun build options =
+          OS.Process.isSuccess (run_holmake_out (options @ ["baseTheory"]))
+      fun stamp () =
+          let
+            val stream = TextIO.openIn (stamp_path "base")
+          in TextIO.inputAll stream before TextIO.closeIn stream end
+      val _ = tprint "Changing only the runner's heap invalidates its stamp"
+      val _ = if make_heap "first" andalso make_heap "second" then ()
+              else die "Could not build the two startup heaps"
+      val _ = if build ["POLY_CLINE_OPTIONS=-bfirst"] then ()
+              else die "Could not build with the first startup heap"
+      val first_stamp = stamp ()
+      val _ = if build ["POLY_CLINE_OPTIONS=--hols second"] then ()
+              else die "Could not build with the second startup heap"
+    in
+      if stamp () <> first_stamp then OK()
+      else die "The theory retained the stamp for the first startup heap"
+    end
+
 (* --- cleanup -------------------------------------------------------- *)
 
 val _ = HOLFileSys.chDir testRoot

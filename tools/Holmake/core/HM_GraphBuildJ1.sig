@@ -31,6 +31,7 @@ sig
   val graphbuildj1 : {build_command : 'a build_command,
                       mosml_build_command : 'a mosml_build_command,
                       outs : Holmake_tools.output_functions,
+                      recheck_mtime : 'a HM_DepGraph.nodeInfo -> bool,
                       keep_going : bool,
                       quiet : bool,
                       strict_outputs : bool,

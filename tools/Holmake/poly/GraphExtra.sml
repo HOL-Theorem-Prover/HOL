@@ -3,12 +3,13 @@ struct
 
 open Holmake_tools
 open hm_target
-type t = {holheap : dep option}
+type t = {holheap : dep option, heap_arg : string,
+          poly_args : string list, keyable : bool}
 
-fun extra_deps {holheap = SOME d} = [d]
-  | extra_deps {holheap = NONE} = []
+fun extra_deps ({holheap = SOME d, ...} : t) = [d]
+  | extra_deps _ = []
 
-fun get_extra0 {master_dir,master_cline : HM_Cline.t, envlist} =
+fun configured_heap master_dir (master_cline : HM_Cline.t) envlist =
     case envlist "HOLHEAP" of
         [] =>
         if #poly_not_hol master_cline then NONE
@@ -29,12 +30,51 @@ fun get_extra0 {master_dir,master_cline : HM_Cline.t, envlist} =
       | _ => die_with ("Can't interpret HOLHEAP spec. in " ^
                        HOLFileSys.getDir())
 
-fun get_extra i = {holheap = get_extra0 i}
+fun get_extra {master_dir, master_cline, envlist} =
+    let
+      val configured = configured_heap master_dir master_cline envlist
+      val heap_arg = case configured of
+                         NONE => "--poly"
+                       | SOME d => "--holstate=" ^ tgt_toString d
+      val poly_args = envlist "POLY_CLINE_OPTIONS"
+      val {jobs, thmsrc = parallel_thmsrc, ...} = #core master_cline
+      fun uses_dat NONE = true
+        | uses_dat (SOME src) = src = "dat"
+      fun env_uses_dat () =
+          uses_dat (OS.Process.getEnv "HOL_THMSRC") andalso
+          (jobs = 1 orelse uses_dat parallel_thmsrc)
+      val (holheap, keyable) =
+          if null poly_args then (configured, env_uses_dat ())
+          else
+            let
+              val invalid = ref false
+              fun no_key _ = invalid := true
+              val {options = HolRunOptions.OR {bare, base_state, thmsrc, ...},
+                   objects, keyable} =
+                  HolRunOptions.parse {warn = no_key, errFn = no_key}
+                                      (heap_arg :: poly_args)
+              val state = HolRunOptions.select_state
+                            {bare = bare, base_state = base_state}
+              val data_only = if isSome thmsrc then uses_dat thmsrc
+                              else env_uses_dat ()
+            in
+              if !invalid then (configured, false)
+              else
+                (Option.map filestr_to_tgt state,
+                 keyable andalso data_only andalso null objects andalso
+                 not (List.exists (fn arg => arg = "--") poly_args))
+            end
+            handle Subscript => (configured, false)
+                 | Overflow => (configured, false)
+    in
+      {holheap = holheap, heap_arg = heap_arg,
+       poly_args = poly_args, keyable = keyable}
+    end
 
-fun toString {holheap = SOME d} = "heap="^tgt_toString d
-  | toString {holheap = NONE} = "heap=*"
+fun toString ({holheap = SOME d, ...} : t) = "heap="^tgt_toString d
+  | toString {holheap = NONE, ...} = "heap=*"
 
-fun canIgnore d {holheap=SOME d'} = hm_target.compare(d,d') = EQUAL
+fun canIgnore d ({holheap=SOME d', ...} : t) = hm_target.compare(d,d') = EQUAL
   | canIgnore d _ = false
 
 end

@@ -67,7 +67,7 @@ fun graphbuild optinfo g =
           mosml_build_command : GraphExtra.t mosml_build_command,
           diag,
           keep_going, quiet, hmenv, jobs, time_limit, maxheap,
-          relocbuild, thmsrc, retry_oos, strict_outputs,
+          relocbuild, thmsrc, retry_oos, strict_outputs, recheck_mtime,
           outs : Holmake_tools.output_functions } = optinfo
     val {warn, info, tgtfatal, ...} = outs
     (* `info' is shadowed below by the monitor's two-column version *)
@@ -667,7 +667,7 @@ fun graphbuild optinfo g =
                                 g
                   end
           in
-            if not (#phony nI) andalso
+            if recheck_mtime nI andalso not (#phony nI) andalso
                hm_target.tgtexists_readable (#target nI) andalso
                #seqnum nI = 0
                (* necessary to avoid dropping out of a multi-command execution

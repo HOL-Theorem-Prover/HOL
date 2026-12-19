@@ -6,6 +6,7 @@ val _ = use "../tools/Holmake/hmcore.ML";
 val _ = use "../tools/util/GetOpt.sig";
 val _ = use "../tools/util/GetOpt.sml";
 val _ = use "../tools/util/FunctionalRecordUpdate.sml";
+val _ = use "../tools/Holmake/poly/HolRunOptions.sml";
 val _ = use "holrepl.ML";
 val _ = use "execompile.ML";
 
@@ -24,51 +25,6 @@ val _ = use "lsp/holide.ML";
 val _ = use "lsp/server.ML";
 
 val SIGOBJ = OS.Path.concat(Systeml.HOLDIR, "sigobj")
-local
-  open FunctionalRecordUpdate
-  fun makeUpdateT z = makeUpdate19 z
-in
-fun updateT z = let
-  fun from all_forced bare base_state check_proofs checkerr checkfors debug
-           defaultout exe
-           extra_data forced_objs help multithread objroot output quietp
-           srcroot thmsrc z_repl =
-    {all_forced = all_forced, bare = bare, base_state = base_state,
-     check_proofs = check_proofs,
-     checkerr = checkerr, checkfors = checkfors, debug = debug,
-     defaultout = defaultout, exe = exe,
-     extra_data = extra_data, forced_objs = forced_objs, help = help,
-     multithread = multithread, objroot = objroot,
-     output = output, quietp = quietp, srcroot = srcroot, thmsrc = thmsrc,
-     z_repl = z_repl}
-  fun from' z_repl thmsrc srcroot quietp output objroot multithread help
-            forced_objs extra_data exe
-            defaultout debug checkfors checkerr check_proofs base_state bare
-            all_forced =
-    {all_forced = all_forced, bare = bare, base_state = base_state,
-     check_proofs = check_proofs,
-     checkfors = checkfors, checkerr = checkerr, debug = debug,
-     defaultout = defaultout, exe = exe,
-     extra_data = extra_data, forced_objs = forced_objs, help = help,
-     multithread = multithread, objroot = objroot,
-     output = output, quietp = quietp, srcroot = srcroot, thmsrc = thmsrc,
-     z_repl = z_repl}
-  fun to f {all_forced, bare, base_state, check_proofs, checkerr, checkfors,
-            debug, defaultout,
-            exe, extra_data,
-            forced_objs, help, multithread, objroot, output, quietp, srcroot,
-            thmsrc, z_repl} =
-    f all_forced bare base_state check_proofs checkerr checkfors debug defaultout
-      exe extra_data
-      forced_objs help multithread objroot
-      output quietp srcroot thmsrc z_repl
-in
-  makeUpdateT (from, from', to)
-end z
-val U = U
-val $$ = $$
-end (* FRU local *)
-
 (* Subcommand types *)
 datatype subcommand = REPL | LSP | BUILDHEAP | RUN | HEAPNAME
 
@@ -123,30 +79,6 @@ val heapname = ref (SOME Systeml.DEFAULT_STATE)
 structure BuildHeap_CLINE =
 struct
 
-datatype option_record = OR of {
-  all_forced : bool,
-  bare : bool,
-  base_state : string option,
-  checkfors : string list,
-  (* LSP only: replay the proofs a compile pass cheated, on the worker
-     pool, instead of discarding them. *)
-  check_proofs : bool,
-  checkerr : string option,
-  debug : bool,
-  defaultout : string option,
-  exe : string option,
-  extra_data : string option,
-  forced_objs : string list,
-  help : bool,
-  multithread : int option,
-  objroot : string option,
-  output : string option,
-  quietp : bool,
-  srcroot : string option,
-  thmsrc : string option,
-  z_repl : bool
-}
-
 local
 open TextIO
 in
@@ -167,109 +99,6 @@ fun die (s:string) : 'a =
    if separate_outputs () then OS.Process.sleep (Time.fromMilliseconds 300)
    else ();
    warn s; OS.Process.exit OS.Process.failure)
-end
-
-fun mk_quiet (OR r) = OR (updateT r (U #quietp true) $$);
-
-val keepGoingFlag = "keep-going-on-parse-errors"
-
-local
-  open GetOpt
- fun mkBoolT sel = NoArg (fn () => fn (OR r) => OR (updateT r (U sel true) $$))
- fun setStringOpt argnm sel =
-   ReqArg ((fn s => fn (OR r) => OR (updateT r (U sel (SOME s)) $$)), argnm)
- val setBaseNone =
-     NoArg (fn () => fn (OR r) => OR (updateT r (U #base_state NONE) $$))
- val setBaseMin =
-     NoArg (fn () => fn (OR r) =>
-       OR (updateT r (U #base_state
-             (SOME (OS.Path.concat(Systeml.HOLDIR, "bin/hol.state.min")))) $$))
- val ConsForced =
-   ReqArg ((fn s => fn (OR r) =>
-               OR (updateT r (U #forced_objs (#forced_objs r @ [s])) $$)),
-           "file.uo")
- fun addString argnm =
-   ReqArg((fn s => fn (OR r) =>
-              OR (updateT r (U #checkfors (#checkfors r @ [s])) $$)),
-          argnm)
- fun set_threadcount sopt =
-   case sopt of
-       NONE => (fn (OR r) => OR (updateT r (U #multithread (SOME 0)) $$))
-     | SOME s =>
-       (case Int.fromString s of
-            NONE => (warn ("Ignoring malformed thread count"); fn x => x)
-          | SOME i =>
-            (fn (OR r) => OR (updateT r (U #multithread (SOME i)) $$)))
-in
-val cline_opts = [
-  {help = "use minimal (bare) heap without bossLib", long = ["bare"], short = "",
-   desc = mkBoolT #bare},
-  {help = "use min-only heap (just the kernel, no boolTheory)",
-   long = ["min"], short = "", desc = setBaseMin},
-  {help = "LSP: replay cheated proofs on the worker pool",
-   long = ["lsp-check-proofs"], short = "", desc = mkBoolT #check_proofs},
-  {help = "error if checked for file is absent", long = ["checkerr"],
-   short = "e", desc = setStringOpt "message" #checkerr},
-  {help = "check file exists afterwards (can repeat)", long = ["checkfor"],
-   short = "c", desc = addString "filename"},
-  {help = "provide debug output & preserve temp files",
-   long = ["dbg"], short = "", desc = mkBoolT #debug},
-  {help = "default outputname", long = ["defaultout"], short = "",
-   desc = setStringOpt "filename" #defaultout},
-  {help = "create executable with given main fn (buildheap only)",
-   long = ["exe"], short = "", desc = setStringOpt "fn-name" #exe},
-  {help = "pass 'extra data' to code", long = ["extra"], short = "",
-   desc = setStringOpt "data" #extra_data},
-  {help = "force all object files", long = [], short = "F",
-   desc = mkBoolT #all_forced},
-  {help = "force file (will load before others)", long = [], short = "f",
-   desc = ConsForced},
-  {help = "show this message", long = ["help"], short = "h?",
-   desc = mkBoolT #help},
-  {help = "load holstate as base", long = ["holstate"], short = "b",
-   desc = setStringOpt "filename" #base_state},
-  {help = "list every parse error rather than aborting on the first \
-          \(run only)",
-   long = [keepGoingFlag], short = "",
-   desc = NoArg (fn () => fn r => r)}, (* see RUN case *)
-  {help = "thread count", long = ["mt"], short = "",
-   desc = OptArg (set_threadcount, "c")},
-  {help = "Don't use user config file in HOL repl", long = ["noconfig"], short = "",
-   desc = NoArg (fn () => fn r => r)}, (* checked for and acted on by HOL repl *)
-  {help = "put build products under directory (see --srcroot)",
-   long = ["objroot"], short = "", desc = setStringOpt "directory" #objroot},
-  {help = "output heap/munger name", long = [], short = "o",
-   desc = setStringOpt "filename" #output},
-  {help = "use poly as base (no HOL state)", long = ["poly"], short = "",
-   desc = setBaseNone},
-  {help = "reduce verbosity", long = ["quiet"], short = "q",
-   desc = mkBoolT #quietp},
-  {help = "source tree mapped to --objroot (default: project root)",
-   long = ["srcroot"], short = "", desc = setStringOpt "directory" #srcroot},
-  {help = "theorem source (dat or tr)", long = ["thmsrc"], short = "",
-   desc = setStringOpt "src" #thmsrc},
-  {help = "use zero-terminated REPL style", long = ["zero"], short = "z",
-   desc = mkBoolT #z_repl}
-]
-val initial_cline = OR {all_forced = false,
-                        bare = false,
-                        base_state = !heapname,
-                        check_proofs = false,
-                        checkerr = NONE,
-                        checkfors = [],
-                        debug = false,
-                        defaultout = NONE,
-                        exe = NONE,
-                        extra_data = NONE,
-                        forced_objs = [],
-                        help = false,
-                        multithread = NONE,
-                        objroot = NONE,
-                        output = NONE,
-                        quietp = false,
-                        srcroot = NONE,
-                        thmsrc = NONE,
-                        z_repl = false}
 end
 
 fun member _ [] = false
@@ -317,6 +146,8 @@ fun fix s =
   end
 
 fun heap_input (Meta.Record (name, ext)) = ["record", name, ext]
+  | heap_input (Meta.Trace path) =
+      ["trace", OS.Path.file path, SHA1.sha1_file {filename = path}]
   | heap_input (Meta.Source path) =
       let
         fun digest p =
@@ -348,7 +179,9 @@ in
   PolyML.SaveState.saveChild
     (outputheap, length (PolyML.SaveState.showHierarchy()));
   (if HM_HeapKey.is_standard outputheap then ()
-   else Option.app (fn (base, key) => HM_HeapKey.publish outputheap base key)
+   else Option.app (fn (base, key) =>
+                      HM_HeapKey.publish outputheap base
+                        {key = key, may_replay = !Meta.traceReplayActive})
                    heap_key);
   p ("Exported "^outputheap^"\n");
   (case OS.Process.getEnv Systeml.build_after_reloc_envvar of
@@ -407,7 +240,7 @@ end (* BuildHeap_CLINE struct *)
 val buildheap_cline_mt = ref (NONE : int option)
 
 fun main() = let
-  open BuildHeap_CLINE
+  open BuildHeap_CLINE HolRunOptions
   val progname = CommandLine.name()
   (* Parse subcommand first *)
   val (subcmd, remaining_args) = parse_subcommand (CommandLine.arguments())
@@ -424,21 +257,15 @@ fun main() = let
     \NOTE: Poly/ML runtime options (e.g., --maxheap, --gcthreads) must appear\n\
     \      BEFORE the subcommand to take effect.\n\n\
     \Options:"
-  val usage =
-      GetOpt.usageInfo {header = usage_header,
-                        options = cline_opts} ^
-      polyprettify (PolyML.rtsArgumentHelp())
-  val (cline_upds, objs0) =
-      GetOpt.getOpt {argOrder = GetOpt.Permute, options = cline_opts,
-                     errFn = die}
-                    remaining_args
+  val usage = usage warn usage_header ^ polyprettify (PolyML.rtsArgumentHelp())
+  val {options = OR options, objects = objs0, ...} =
+      parse {warn = warn, errFn = die} remaining_args
   (* Check for unrecognized options - anything starting with - that isn't a file *)
   fun check_unknown_opt s =
     if String.isPrefix "-" s andalso not (OS.FileSys.access(s, [])) then
       die ("Unrecognized option: " ^ s ^ "\nUse --help for usage information.")
     else ()
   val _ = List.app check_unknown_opt objs0
-  val OR options = List.foldl (fn (f, opts) => f opts) initial_cline cline_upds
   val {quietp = qp, output, base_state, all_forced, forced_objs,
        bare, z_repl, help, debug, extra_data, defaultout, exe, ...} = options
   (* Configure before choosing the heap, whose Holmakefile name may use
@@ -454,20 +281,12 @@ fun main() = let
              ((if qp then () else warn ("Artifact layout ignored: " ^ msg));
               NONE)
   val _ = HFS_NameMunge.configure layout
-  (* Determine base_state:
-     - --bare: use hol.state0
-     - --poly/--poly_not_hol: use no state (NONE)
-     - --holstate=X: use X
-     - REPL/LSP mode with default: auto-detect using get_heap_name()
-     - Other modes: use specified state or default *)
+  val base_state = select_state {bare = bare, base_state = base_state}
   val base_state =
-      if bare then SOME (OS.Path.concat(Systeml.HOLDIR, "bin/hol.state0"))
-      else if (subcmd = REPL orelse subcmd = LSP)
-              andalso base_state = SOME Systeml.DEFAULT_STATE then
-        SOME (get_heap_name())
-      else
-        (* Use explicitly specified state (including NONE for --poly) *)
-        base_state
+      if (subcmd = REPL orelse subcmd = LSP)
+         andalso base_state = SOME Systeml.DEFAULT_STATE
+      then SOME (get_heap_name())
+      else base_state
   val diag = if debug then (fn s => warn ("DIAG: "^s)) else (fn _ => ())
   val _ = not help orelse (print usage; OS.Process.exit OS.Process.success)
   (* For HEAPNAME subcommand, just print and exit immediately *)
@@ -601,7 +420,8 @@ fun main() = let
             let
               val data = case extra_data of NONE => [] | SOME s => [s]
               val key = HM_HeapKey.digest
-                  (["buildheap:1", HM_HeapKey.key base, getOpt (thmsrc, "dat"),
+                  (["buildheap:2", HM_HeapKey.key base, getOpt (thmsrc, "dat"),
+                    Bool.toString (!Meta.traceReplayActive),
                     HM_HeapKey.encode data] @ rev loads)
             in SOME (base, key) end
         | _ => NONE

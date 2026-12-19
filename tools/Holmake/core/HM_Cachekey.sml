@@ -6,6 +6,7 @@ datatype rebuild_strategy = datatype HM_Cachekey_dtype.rebuild_strategy
 datatype compute_result =
          Key of string
        | Missing of {name : string, path : string} list
+       | Unavailable of string
 
 open Holmake_tools
 structure FileSys = HOLFileSys
@@ -55,14 +56,15 @@ fun resolve_dat_path dep holpath =
           | _ => fspath
     end
 
-datatype load_input = Tag of string | Source of dep
+datatype load_input = Tag of string | Source of dep | Trace of string
 
 exception Unreadable of {name : string, path : string}
 
 (* The loader visits .ui before .uo, and may skip a module by name.
    Keep each ordered record, including references to modules already
    visited, so the key does not depend on which modules a heap has loaded. *)
-fun load_inputs {script, interface, modules, load_path, preloaded, heap_key} =
+fun load_inputs {script, interface, modules, load_path, preloaded,
+                 heap_key, may_replay} =
     let
       val inputs = ref []
       fun emit s = inputs := Tag s :: !inputs
@@ -86,7 +88,15 @@ fun load_inputs {script, interface, modules, load_path, preloaded, heap_key} =
             (* Generated theory sources can embed a checkout path. The
                content hash below already uses their theory data. *)
             case hm_target.filepart dep of
-                SML (Theory _) => emit (OS.Path.file p)
+                SML (Theory _) =>
+                  (emit (OS.Path.file p);
+                   if may_replay then
+                     let
+                       val dat = toFSpath (OS.Path.base (tgt_toString dep) ^
+                                          ".dat")
+                       val trace = OS.Path.base dat ^ ".tr.gz"
+                     in inputs := Trace trace :: !inputs end
+                   else ())
               | SIG (Theory _) => emit (OS.Path.file p)
               | _ => inputs := Source dep :: !inputs
           end
@@ -287,6 +297,17 @@ fun compute g raw_deps heap ordered =
             val dep_hashes = map #2 sorted_hashes
             fun field s = Int.toString (size s) ^ ":" ^ s
             fun hash_input (Tag s, (acc, g)) = (field ("t" ^ s) :: acc, g)
+              | hash_input (Trace path, (acc, g)) =
+                let
+                  val name = OS.Path.file path
+                  val value =
+                      if not (OS.FileSys.access (path, [])) then "absent"
+                      else SHA1.sha1_file {filename = path}
+                           handle IO.Io _ =>
+                             raise Unreadable {name = name, path = path}
+                                | OS.SysErr _ =>
+                             raise Unreadable {name = name, path = path}
+                in (field ("r" ^ value ^ name) :: acc, g) end
               | hash_input (Source dep, (acc, g)) =
                 let
                   val path = toFSpath (tgt_toString dep)
@@ -302,7 +323,7 @@ fun compute g raw_deps heap ordered =
                     NONE => ([], g')
                   | SOME inputs =>
                     let val (fields, g') = List.foldl hash_input ([], g') inputs
-                    in (":poly-load-order:2:"
+                    in (":poly-load-order:3:"
                         :: field (Int.toString (length fields))
                         :: rev fields, g')
                     end

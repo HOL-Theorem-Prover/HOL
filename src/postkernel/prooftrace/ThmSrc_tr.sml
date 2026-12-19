@@ -28,7 +28,7 @@ fun load_thydata {thyname, path, hash} =
       val trfile = OS.Path.concat
                      (if fspath <> "" then fspath else ".",
                       thyname ^ "Theory.tr.gz")
-      val _ = ProofTraceReplay.replay trfile
+      val _ = ProofTraceReplay.replay_with_input Meta.observeTrace trfile
       val (named_dict, anon_list) = ProofTraceReplay.replayed_thms thyname
 
       (* Extract theorem name/info from the raw .dat exports.
@@ -105,5 +105,6 @@ val _ = ThyDataSexp.anon_thm_lookup :=
 
 (* Install ourselves as the theorem loader *)
 val _ = TheoryReader.load_thydata_fn := load_thydata
+val _ = Meta.traceReplayActive := true
 
 end
