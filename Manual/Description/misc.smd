@@ -756,28 +756,31 @@ one of the projects.
 
 #### Module load order
 
-In Poly/ML project-mode builds with a unique declared `name` for
-each participating project, the direct dependencies recorded in
-`.ui` and `.uo` files are ordered independently of absolute
-checkout paths. HOL dependencies come first. Project dependencies
-are ordered by tier (one plus the greatest tier of their declared
-external projects, with a project with no external projects at
-tier one), then by declared project name, project-relative directory
-and module name. A reference back to a project already on the tier
-calculation's recursion stack counts as tier one. The `holpath`
-key only affects the spelling of paths in the dependency lists.
+For a Poly/ML module whose project and transitively declared
+external projects all have distinct `name` keys, the direct
+dependencies recorded in `.ui` and `.uo` files are ordered
+independently of absolute checkout paths. HOL dependencies come
+first. Project dependencies are ordered by tier (one plus the
+greatest tier of their declared external projects, with a project
+with no external projects at tier one), then by declared project
+name, project-relative directory and module name. A reference back
+to a project already on the tier calculation's recursion stack
+counts as tier one. The `holpath` key only affects the spelling of
+paths in the dependency lists.
 
-If any participating project lacks a unique name, has project mode
-disabled (apart from HOL), or the build uses an unregistered
-external directory, the whole build retains the existing absolute
-path ordering. Module resolution and build scheduling are unchanged.
+This ordering requires project mode to be enabled throughout the
+module's declared project dependencies, and its includes and direct
+dependencies to belong to those projects or HOL. Otherwise that
+module retains the existing absolute path ordering. An unrelated
+project in a `--dirs` build does not affect the ordering. Module
+resolution and build scheduling are unchanged.
 
 When upgrading an existing named project build, clean and rebuild
 all participating projects to replace old dependency lists. Run
 `Holmake -r cleanAll` from each separate project root, including the
 roots of external projects. Do the same if the ordering or its
-applicability changes, e.g., when changing a project's name or adding
-an unnamed project to a `--dirs` build.
+applicability changes, e.g., when changing a project's name or
+switching project mode off.
 
 #### Cross-directory build order
 

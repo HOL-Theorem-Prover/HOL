@@ -2484,40 +2484,22 @@ fun print_dispatch_order depgraph =
       loop depgraph
     end
 
-fun manifest_order depgraph =
+fun manifest_order () =
     let
       val projects = map #cfg (all_projects ())
-      fun module_dir d acc =
-          case hm_target.filepart d of
-              DAT _ => acc
-            | Unhandled _ => acc
-            | _ => set_add (hmdir.toAbsPath (hm_target.dirpart d)) acc
-      fun collect (_, nI) acc =
-          let
-            val base = hmdir.toAbsPath (#dir nI)
-            fun abs d = OS.Path.mkAbsolute {path = d, relativeTo = base}
-            val acc = List.foldl (fn ((_, d), a) => module_dir d a)
-                                 (module_dir (#target nI) acc)
-                                 (#dependencies nI)
-          in
-            case #command nI of
-                HM_DepGraph.BuiltInCmd (_, {includes, preincludes}) =>
-                  set_addList (map abs (includes @ preincludes)) acc
-              | _ => acc
-          end
+      val owners = ref (Binarymap.mkDict String.compare)
+      (* An unregistered nested project is still a project boundary. *)
+      fun owner dir =
+          case Binarymap.peek (!owners, dir) of
+              SOME root => root
+            | NONE =>
+              let val root = HMProject.find_root {start = dir}
+              in owners := Binarymap.insert (!owners, dir, root); root end
     in
       if Systeml.ML_SYSNAME <> "poly" orelse
-         not (List.exists #holmake projects) then NONE
-      else
-        let
-          val load_dirs =
-              listItems (HM_DepGraph.fold collect depgraph empty_strset)
-        in
-          SOME (fn extra_dirs =>
-                  HM_LoadOrder.sorter
-                    {projects = projects, owning_root = owning_root,
-                     holdir = HOLDIR, load_dirs = load_dirs @ extra_dirs})
-        end
+         not (List.exists #holmake projects) then #deps
+      else HM_LoadOrder.sorter {projects = projects, owning_root = owner,
+                                holdir = HOLDIR}
     end
 
 fun dispatch_built_graph depgraph =
@@ -2529,7 +2511,7 @@ fun dispatch_built_graph depgraph =
     ) else
       (HM_Progress.init info (count_needed_theories depgraph);
        postmortem finish_logging outputfns
-         (build_graph (manifest_order depgraph) depgraph)
+         (build_graph (manifest_order ()) depgraph)
        handle e => die ("Exception: " ^ General.exnMessage e))
 
 fun dirs_work () =
@@ -2711,7 +2693,7 @@ fun work() =
           (print_dispatch_order depgraph; OS.Process.success)
         else
           (HM_Progress.init info (count_needed_theories depgraph);
-           postmortem finish_logging outputfns (build_graph NONE depgraph)
+           postmortem finish_logging outputfns (build_graph (manifest_order ()) depgraph)
            handle e => die ("Exception: "^General.exnMessage e))
       end
 

@@ -1,9 +1,11 @@
 signature HM_LoadOrder =
 sig
-  (* Choose once for the build, before writing any load lists.  The inputs
-     to the returned sorter are absolute module paths without suffixes. *)
+  (* Source, include directories and module paths are absolute; module
+     paths have no suffix. The explicit objects are checked, but only the
+     dependencies are reordered. *)
+  type order = {source : string, includes : string list,
+                objects : string list, deps : string list} -> string list
   val sorter : {projects : HMProject.config list,
                 owning_root : string -> string option,
-                holdir : string,
-                load_dirs : string list} -> string list -> string list
+                holdir : string} -> order
 end

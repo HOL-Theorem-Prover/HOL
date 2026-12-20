@@ -159,14 +159,19 @@ let
   fun mapthis (Unhandled _) = NONE
     | mapthis (DAT _) = NONE
     | mapthis f = SOME (fromFileNoSuf f)
-  val depMods = order_deps (List.mapPartial mapthis depfiles)
-  val objMods = List.map (addPath I) (List.mapPartial mapthis objfiles)
+  val objMods =
+      map (tgt_toString o addPath I) (List.mapPartial mapthis objfiles)
+  val filename = tgt_toString (filestr_to_tgt (fromFile file))
+  fun absolute dir =
+      OS.Path.mkAbsolute {path = dir, relativeTo = FileSys.getDir()}
+  val depMods = order_deps {source = filename, includes = map absolute I,
+                            objects = objMods,
+                            deps = List.mapPartial mapthis depfiles}
   fun usePathVars p = holpathdb.reverse_lookup {path = p}
-  val depMods = List.map usePathVars (depMods @ map tgt_toString objMods)
+  val depMods = List.map usePathVars (depMods @ objMods)
   val say = if quietp then (fn s => ())
             else (fn s => FileSys.output(FileSys.stdOut, s ^ "\n"))
   val _ = say ("HOLMOSMLC -c " ^ fromFile file)
-  val filename = tgt_toString (filestr_to_tgt (fromFile file))
   val _ = diag (fn _ => "Compiling " ^ HOLFS_dtype.fileToString file ^
                         "; writing target with dependencies: " ^
                         String.concatWith ", " depMods)
@@ -541,7 +546,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     end handle CompileFailed => BR_Failed
              | FileNotFound  => BR_Failed
   end
-  fun mosml_args hm_env c =
+  fun mosml_build_command order_deps hm_env extra {noecho, ignore_error, command = c} deps=
     let
       open Holmake_types
       val isHolmosmlcc =
@@ -553,22 +558,13 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       val isMosmlc =
           String.isPrefix (perform_substitution internal_functions.default_diags
                                                 hm_env [VREF "MOSMLC"]) c
-    in
-      if isHolmosmlcc orelse isHolmosmlc orelse isMosmlc then
-        SOME (process_mosml_args outs (if isHolmosmlcc then " -c " ^ c else c))
-      else NONE
-    end
-
-  fun mosml_build_command order_deps hm_env extra
-                          {noecho, ignore_error, command = c} deps =
-    let
+      val {diag,...} = outs
       val diag = diag "mosml_build"
     in
-      case mosml_args hm_env c of
-          NONE => NONE
-        | SOME args =>
-          (diag (fn _ => "Processing mosml build command: "^c);
-           case args of
+      if isHolmosmlcc orelse isHolmosmlc orelse isMosmlc then let
+        val _ = diag (fn _ => "Processing mosml build command: "^c)
+      in
+        case process_mosml_args outs (if isHolmosmlcc then " -c " ^ c else c) of
             (Mosml_compile (objs, src), I) =>
             SOME (poly_compile order_deps warn diag (noecho orelse quiet_flag)
                                (toFile src)
@@ -585,7 +581,9 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             end
           | (Mosml_error, _) =>
             (warn ("*** Couldn't interpret Moscow ML command: "^c);
-             SOME (OS.Process.failure)))
+             SOME (OS.Process.failure))
+      end
+      else NONE
     end
   val jobs = #jobs (#core optv)
   val strict_outputs = #strict_outputs (#core optv)
@@ -633,29 +631,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             warn "--retry-oos has no effect with -j1; ignoring it"
           else ()
 
-  fun build_graph order_for g =
-    let
-      fun extra_dirs (_, nI) acc =
-          case #command nI of
-              SomeCmd c =>
-                let val {command, ...} = process_hypat_options c in
-                  case mosml_args hmenv command of
-                      SOME (Mosml_compile (objs, src), incs) =>
-                        let
-                          val base = hmdir.toAbsPath (#dir nI)
-                          fun abs d =
-                              OS.Path.mkAbsolute {path = d, relativeTo = base}
-                        in
-                          map abs (incs @ map OS.Path.dir (src :: objs)) @ acc
-                        end
-                    | _ => acc
-                end
-            | _ => acc
-      val order_deps =
-          case order_for of
-              NONE => (fn xs => xs)
-            | SOME choose => choose (HM_DepGraph.fold extra_dirs g [])
-    in
+  fun build_graph order_deps g =
       if jobs = 1 then
         graphbuildj1 {
           build_command =
@@ -684,7 +660,6 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                                 quiet = quiet_flag, hmenv = hmenv,
                                 jobs = jobs,
                                 outs = outs } g |> interpret_graph
-    end
 in
   {extra_impl_deps = [],
    build_graph = build_graph}
