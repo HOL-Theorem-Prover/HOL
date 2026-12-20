@@ -1879,3 +1879,28 @@ in
                          String.isSubstring "out of date" msg)
   } ()
 end
+
+val _ = let
+  val ctxt = Context.snapshot ()
+  val old_parents = map (fn n => (n, Theory.hash n)) (Theory.parents "-")
+  val old_ancestry = Theory.ancestry "-"
+  val shared = ("graph_shared", "a")
+  val v1 = ("graph_version", "a")
+  val v2 = ("graph_version", "b")
+  val left = ("graph_left", "a")
+  val () = Theory.link_parents shared old_parents
+  val () = Theory.link_parents v1 [shared]
+  val () = Theory.link_parents left [v1]
+  val () = Theory.link_parents v2 [shared]
+  val parents = Theory.parents "-"
+  val ancestry = Theory.ancestry "-"
+  val () = Context.restore ctxt
+in
+  tprint "Theory graph: fringe and ancestry order with distinct hashes";
+  if parents = ["graph_version", "graph_left"] andalso
+     ancestry = ["graph_version", "graph_left"] @ old_ancestry @
+                ["graph_shared", "graph_version"]
+  then OK()
+  else die ("FAILED: parents = " ^ listp I parents ^
+            ", ancestry = " ^ listp I ancestry)
+end
