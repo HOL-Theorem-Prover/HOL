@@ -3,10 +3,10 @@ struct
 
 open Holmake_tools
 
-type order = {source : string, includes : string list,
+type order = {source : string, includes : string list option,
               objects : string list, deps : string list} -> string list
 
-fun sorter {projects, owning_root, holdir} =
+fun sorter {projects, owning_root, source_includes, holdir} =
     let
       fun find root = List.find (fn (p : HMProject.config) => #root p = root)
                                 projects
@@ -88,12 +88,18 @@ fun sorter {projects, owning_root, holdir} =
                             (fn (t, (n, d)) => ((t, (n, (d, file))), path))
                             (dirkey dir)
                         end
-                    val dirs = includes @ map OS.Path.dir objects
+                    val includes =
+                        case includes of
+                            SOME _ => includes
+                          | NONE => source_includes (OS.Path.dir source)
+                    val eligible_incs =
+                        Option.map (List.all (isSome o dirkey)) includes
                     val keyed = List.mapPartial key deps
                   in
                     if not (HMProject.is_path_under holdir (OS.Path.dir source)
                             andalso HMProject.is_path_under root holdir)
-                       andalso List.all (isSome o dirkey) dirs
+                       andalso eligible_incs = SOME true
+                       andalso List.all (isSome o dirkey o OS.Path.dir) objects
                        andalso length keyed = length deps then
                       map #2 (Listsort.sort (inv_img_cmp #1 cmp) keyed)
                     else deps

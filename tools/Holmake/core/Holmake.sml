@@ -708,6 +708,8 @@ end
    of that project's externals) names a dir that the Holmakefile
    explicitly INCLUDEs, die.  The check fires only when `dir' is owned
    by a project-mode project; otherwise it's a no-op. *)
+val direct_includes = ref (Binarymap.mkDict String.compare)
+
 fun getnewincs dir =
     let
       val (env, _, _, _) = get_hmf()
@@ -735,6 +737,15 @@ fun getnewincs dir =
           end
       val () = Binaryset.app check_one raw_incs
       val () = Binaryset.app check_one raw_pres
+      val () =
+          if modep_for abs_dir then
+            let val own =
+                    map hmdir.toAbsPath
+                      (listItems (set_union raw_incs raw_pres))
+            in direct_includes :=
+                 Binarymap.insert (!direct_includes, abs_dir, own)
+            end
+          else ()
     in
       {includes = raw_incs, preincludes = raw_pres}
     end
@@ -2495,10 +2506,20 @@ fun manifest_order () =
             | NONE =>
               let val root = HMProject.find_root {start = dir}
               in owners := Binarymap.insert (!owners, dir, root); root end
+      (* The graph walk accumulates other directories' includes. Use the
+         source's own inputs so its load order is independent of that walk. *)
+      val cli_includes =
+          map hmdir.toAbsPath
+            (listItems (slist_to_dset original_dir cline_additional_includes))
+      fun source_includes dir =
+          Option.map (fn own => own @ std_include_flags @ cli_includes @
+                                active_dirs_for dir)
+                     (Binarymap.peek (!direct_includes, dir))
     in
       if Systeml.ML_SYSNAME <> "poly" orelse
          not (List.exists #holmake projects) then #deps
       else HM_LoadOrder.sorter {projects = projects, owning_root = owner,
+                                source_includes = source_includes,
                                 holdir = HOLDIR}
     end
 

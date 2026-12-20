@@ -133,7 +133,8 @@ fun finish_compilation warn depMods0 filename tgt =
              Systeml.build_after_reloc_envvar ^ " environment variable");
        OS.Process.success)
 
-fun poly_compile order_deps warn diag quietp file I (deps : dep list) objs =
+fun poly_compile order_deps warn diag quietp file I order_includes
+                 (deps : dep list) objs =
 let
   open hm_target
   val _ = diag (fn _ => "poly-compiling " ^ fromFile file ^ "\n  deps = [" ^
@@ -164,7 +165,8 @@ let
   val filename = tgt_toString (filestr_to_tgt (fromFile file))
   fun absolute dir =
       OS.Path.mkAbsolute {path = dir, relativeTo = FileSys.getDir()}
-  val depMods = order_deps {source = filename, includes = map absolute I,
+  val depMods = order_deps {source = filename,
+                            includes = Option.map (map absolute) order_includes,
                             objects = objMods,
                             deps = List.mapPartial mapthis depfiles}
   fun usePathVars p = holpathdb.reverse_lookup {path = p}
@@ -454,7 +456,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                             ", but it wasn't there\n");
                      raise FileNotFound)
             val res =
-                poly_compile order_deps warn diag true arg include_flags deps []
+                poly_compile order_deps warn diag true arg include_flags NONE
+                             deps []
           in
             if OS.Process.isSuccess res then BR_OK else BR_Failed
           end
@@ -569,7 +572,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             (Mosml_compile (objs, src), I) =>
             SOME (poly_compile order_deps warn diag (noecho orelse quiet_flag)
                                (toFile src)
-                               I
+                               I (SOME I)
                                deps
                                objs)
           | (Mosml_link (result, objs), I) =>

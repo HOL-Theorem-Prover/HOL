@@ -769,8 +769,12 @@ counts as tier one. The `holpath` key only affects the spelling of
 paths in the dependency lists.
 
 This ordering requires project mode to be enabled throughout the
-module's declared project dependencies, and its includes and direct
-dependencies to belong to those projects or HOL. Otherwise that
+module's declared project dependencies, and its own include inputs
+and direct dependencies to belong to those projects or HOL. For
+ordinary compilation these inputs are the source directory's own
+`INCLUDES` and `PRE_INCLUDES`, implicit project directories and
+command-line includes. Explicit compiler commands use their own
+include flags. Otherwise that
 module retains the existing absolute path ordering. An unrelated
 project in a `--dirs` build does not affect the ordering. Module
 resolution and build scheduling are unchanged.

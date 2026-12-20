@@ -31,7 +31,8 @@ fun check swapped mode =
       val amber = if swapped then right else left
       val quartz = if swapped then left else right
       val top = mkdir (root ++ "c")
-      val consumer = mkdir (root ++ "consumer")
+      val consumerRoot = mkdir (root ++ "consumer")
+      val consumer = mkdir (consumerRoot ++ "use")
       val quartzName =
           case mode of
               Unnamed => ""
@@ -41,7 +42,7 @@ fun check swapped mode =
       val _ = project quartz quartzName "quartz" ""
       val _ = project top "name = \"aaa\"\n" "top"
                        (external "amber" amber)
-      val _ = project consumer "name = \"consumer\"\n" "consumer"
+      val _ = project consumerRoot "name = \"consumer\"\n" "consumer"
                        (external "amber" amber ^ external "quartz" quartz ^
                         external "top" top)
       val _ = write (amber ++ "AmberInit.sml")
@@ -111,7 +112,12 @@ fun check swapped mode =
            else die "unexpected signature dependency order")
       val other = root ++ "other"
       val _ = if mode = Named andalso swapped then
-          (ignore (mkdir other);
+          (let val aux = mkdir (consumerRoot ++ "aux") in
+             write (aux ++ "Holmakefile")
+                   ("INCLUDES = " ^ mkdir outside ^ "\n");
+             write (aux ++ "Aux.sml") "structure Aux = struct end\n"
+           end;
+           ignore (mkdir other);
            project other "" "other"
                    (external "amber" amber ^ external "quartz" quartz);
            write (other ++ "OtherSig.sig")
@@ -130,15 +136,19 @@ fun check swapped mode =
             fun check_other () =
                 if ui other "OtherSig" = List.rev modules then ()
                 else die "unrelated unnamed project changed order"
-            val _ = OS.Process.sleep (Time.fromMilliseconds 1100)
-            val _ = write script (read script ^ "\n(* ordinary edit *)\n")
-            val _ = OS.FileSys.remove (consumer ++ "observed")
+            fun edit () =
+                (OS.Process.sleep (Time.fromMilliseconds 1100);
+                 write script (read script ^ "\n(* ordinary edit *)\n");
+                 OS.FileSys.remove (consumer ++ "observed"))
+            val _ = edit ()
+            val _ = observe ["--dirs", consumer]
+            val _ = edit ()
             val _ = observe dirs
             val _ = check_other ()
             val _ = if OS.FileSys.modTime manifest = mtime then ()
                     else die "expected retained Observation.uo"
             val _ = List.app (fn d => run d ["-r", "cleanAll"])
-                             [consumer, amber, quartz, top, other]
+                             [consumerRoot, amber, quartz, top, other]
             val _ = OS.FileSys.remove (consumer ++ "observed")
             val _ = observe dirs
           in check_other () end
@@ -149,7 +159,7 @@ fun check swapped mode =
 
 val _ = tprint "named project load order (forward checkouts)"
 val _ = check false Named
-val _ = tprint "swapped checkouts and unrelated --dirs root"
+val _ = tprint "swapped checkouts and different --dirs traversals"
 val _ = check true Named
 val _ = tprint "unnamed project preserves path order"
 val _ = check true Unnamed
