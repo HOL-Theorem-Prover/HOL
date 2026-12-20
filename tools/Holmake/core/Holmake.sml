@@ -1604,10 +1604,9 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
                    (case peeknode g n of
                         SOME {status = Succeeded, ...} => true
                       | _ => false))
-      val native = Systeml.ML_SYSNAME = "poly"
       val (stamp_state, g) =
           if cline_rebuild_strategy <> HM_Cachekey_dtype.Cachekey orelse
-             deps_unbuilt orelse not (native orelse forced) orelse
+             deps_unbuilt orelse
              not (all_exist ())
           then (NONE, g)
           else

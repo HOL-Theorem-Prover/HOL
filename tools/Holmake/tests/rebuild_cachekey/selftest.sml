@@ -1,4 +1,4 @@
-(* Test: --rebuild=cachekey (the default) skips script invocations when
+(* Test: --rebuild=cachekey skips script invocations when
    a theory target's inputs haven't changed (as measured by the
    recursive content hash recorded in a sibling .cachekey stamp file).
    --rebuild=mtime restores the traditional timestamp-based decision.
@@ -279,8 +279,9 @@ val _ =
       else die "The theory retained the stamp for the first startup heap"
     end
 
-val _ = if Systeml.ML_SYSNAME <> "poly" then () else let
-  val _ = tprint "Theory stamps and cache entries distinguish proof modes"
+val _ = let
+  val poly = Systeml.ML_SYSNAME = "poly"
+  val _ = tprint "Theory stamps distinguish proof modes"
   val _ = write_file "modeScript.sml"
     "Theory mode[bare]\n\
     \Ancestors bool\n\
@@ -288,33 +289,45 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else let
     \  (\"result\", boolSyntax.T, Tactic.ACCEPT_TAC boolTheory.TRUTH)\n\
     \val _ = let val s = TextIO.openAppend \"mode-runs\"\n\
     \        in TextIO.output (s, \"run\\n\"); TextIO.closeOut s end\n"
-  val hol = Globals.HOLDIR ++ "bin" ++ "hol"
+  val _ = write_file "Holmakefile"
+    "readMode.exe: readMode.uo\n\t$(HOLMOSMLC) -o $@ $<\n"
+  val _ = write_file "readMode.sml"
+    "val tags = #1 (Tag.dest_tag (Thm.tag modeTheory.result))\n\
+    \val _ = print (Bool.toString\n\
+    \  (List.exists (fn t => t = \"fast_proof\") tags) ^ \"\\n\")\n"
   fun build args fast =
     let
       val _ = if OS.Process.isSuccess
                     (run_holmake_out (args @ ["modeTheory.uo"])) then ()
               else die "Could not build modeTheory"
-      val _ = write_file "read-mode.sml"
-        ("val _ = load \"modeTheory\";\n" ^
-         "val tags = #1 (Tag.dest_tag (Thm.tag modeTheory.result));\n" ^
-         "val _ = if List.exists (fn t => t = \"fast_proof\") tags = " ^
-         Bool.toString fast ^ " then ()\n" ^
-         "else raise Fail \"wrong proof mode\";\n")
-      val status = Systeml.systeml
-          [hol, "--gcthreads=1", "run", "--bare", "read-mode.sml"]
-      val _ = if OS.Process.isSuccess status then ()
+      val _ = if OS.Process.isSuccess (run_holmake_out
+                    ["--no-cache", "--rebuild=mtime", "readMode.exe"]) then ()
+              else die "Could not build mode reader"
+      val status = Systeml.systeml_out {outfile = "mode-tags"}
+                     ["./readMode.exe"]
+      val _ = if OS.Process.isSuccess status andalso
+                    read_file "mode-tags" = Bool.toString fast ^ "\n" then ()
               else die "wrong proof mode"
     in
       read_stamp "mode"
     end
-  val normal = build [] false
-  val fast = build ["--fast"] true
-  val noqof = build ["--noqof"] false
+  val local_args = if poly then [] else ["--no-cache", "--rebuild=cachekey"]
+  fun cached args = build (local_args @ args)
+  val normal = cached [] false
+  val fast = cached ["--fast"] true
+  val noqof = cached ["--noqof"] false
+  val expected_runs = Position.fromInt (if poly then 12 else 20)
   val _ =
     if normal <> fast andalso normal <> noqof andalso fast <> noqof andalso
-       build ["--noqof", "--fast"] true = fast andalso build [] false = normal
-       andalso OS.FileSys.fileSize "mode-runs" = Position.fromInt 12 then OK()
-    else die "expected one script run per proof mode"
+       cached ["--noqof", "--fast"] true = fast andalso cached [] false = normal
+       andalso cached [] false = normal andalso
+       OS.FileSys.fileSize "mode-runs" = expected_runs
+    then OK()
+    else die "unexpected script runs or proof mode stamps"
+  val _ = tprint "Mtime mode preserves a timestamp-current theory"
+  val _ = if build ["--no-cache", "--rebuild=mtime", "--fast"] false = normal
+             andalso OS.FileSys.fileSize "mode-runs" = expected_runs then OK()
+          else die "mtime strategy changed proof mode"
   val _ = tprint "Quiet cachekey queries print only the key"
   val _ = write_file "Holmakefile" "$(info message from Holmakefile)\n"
   val status = Systeml.systeml_out {outfile = "mode-key"}

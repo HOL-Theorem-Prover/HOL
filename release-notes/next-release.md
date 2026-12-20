@@ -228,6 +228,12 @@ Bugs fixed
 -   `COOPER_TAC` failed on some true goals whose normalised form has two existentials with the same bound variable name, *e.g.*, `n MOD 3 + 1 - 1 + k = n ==> n DIV 3 <= n`.
     It now proves them.
 
+-   Holmake's theory cache keys now distinguish the order in which Poly/ML
+    loads script dependencies, the effective startup heap and proof mode.
+    Changing these inputs invalidates existing cache entries and cachekey-based
+    rebuild stamps. Cachekey-based rebuilds under Moscow ML also detect proof
+    mode changes even when the theory's output files are newer than its inputs.
+
 -   `Holmake -r` now overrides `--no_prereqs`, as the documentation has always said it does.
 
 -   `BBLAST_TAC` and `BBLAST_PROVE` called from several threads at once could leave a provable goal unsolved when the threads first met the same word size.
