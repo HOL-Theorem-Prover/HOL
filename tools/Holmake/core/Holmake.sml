@@ -2505,13 +2505,19 @@ fun manifest_order depgraph =
                   set_addList (map abs (includes @ preincludes)) acc
               | _ => acc
           end
-      val load_dirs = listItems (HM_DepGraph.fold collect depgraph empty_strset)
     in
-      if null projects then NONE
-      else SOME (fn extra_dirs =>
-             HM_LoadOrder.sorter
-               {projects = projects, owning_root = owning_root,
-                holdir = HOLDIR, load_dirs = load_dirs @ extra_dirs})
+      if Systeml.ML_SYSNAME <> "poly" orelse
+         not (List.exists #holmake projects) then NONE
+      else
+        let
+          val load_dirs =
+              listItems (HM_DepGraph.fold collect depgraph empty_strset)
+        in
+          SOME (fn extra_dirs =>
+                  HM_LoadOrder.sorter
+                    {projects = projects, owning_root = owning_root,
+                     holdir = HOLDIR, load_dirs = load_dirs @ extra_dirs})
+        end
     end
 
 fun dispatch_built_graph depgraph =

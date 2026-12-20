@@ -19,7 +19,7 @@ fun project root name holpath extra =
 fun external id path =
     "[projects." ^ id ^ "]\npath = \"" ^ path ^ "\"\n"
 
-datatype mode = Named | Unnamed | Duplicate | Classical
+datatype mode = Named | Unnamed | Duplicate | Unowned | Classical
 
 fun check swapped mode =
     let
@@ -45,14 +45,18 @@ fun check swapped mode =
                        (external "amber" amber ^ external "quartz" quartz ^
                         external "top" top)
       val _ = write (amber ++ "AmberInit.sml")
-          "structure AmberInit = struct val x = Globals.linewidth := 61 end\n"
+          ("structure AmberInit = struct type t = unit\n" ^
+           "val x = Globals.linewidth := 61 end\n")
       val _ = write (quartz ++ "QuartzInit.sml")
-          "structure QuartzInit = struct val x = Globals.linewidth := 91 end\n"
+          ("structure QuartzInit = struct type t = unit\n" ^
+           "val x = Globals.linewidth := 91 end\n")
       val _ = write (top ++ "TopInit.sml")
           ("structure TopInit = struct\n" ^
            "val width = !Globals.linewidth\n" ^
            "val bitFirst = List.exists (fn n => n = \"bitLib\") (Meta.loaded())\n" ^
            "end\n")
+      val _ = write (consumer ++ "OrderedSig.sig")
+          "signature OrderedSig = sig val x : AmberInit.t * QuartzInit.t end\n"
       val _ = write (consumer ++ "probeScript.sml")
           ("Theory probe\nLibs bitLib AmberInit QuartzInit TopInit\n\n" ^
            "val out = TextIO.openOut \"observed\"\n" ^
@@ -64,9 +68,12 @@ fun check swapped mode =
             write (consumer ++ "Holmakefile")
                   ("INCLUDES = " ^ String.concatWith " " [amber, quartz, top] ^
                    "\n")
+          else if mode = Unowned then
+            write (consumer ++ "Holmakefile")
+                  ("INCLUDES = " ^ mkdir (root ++ "external") ^ "\n")
           else ()
       val args = [holmake, "--nolmbc", "--no-cache", "--qof",
-                  "-j2", "probeTheory.uo"] @
+                  "-j2", "probeTheory.uo", "OrderedSig.ui"] @
                  (if mode = Classical then ["--no-project"] else [])
       val cwd = OS.FileSys.getDir ()
       val _ = OS.FileSys.chDir consumer
@@ -79,10 +86,22 @@ fun check swapped mode =
                      Bool.toString expectedBit ^ "\n"
       val actual = if OS.Process.isSuccess status
                    then read (consumer ++ "observed") else "build failed"
+      val modules = ["AmberInit", "QuartzInit"]
+      val expectedUI = if mode = Named orelse not swapped then modules
+                       else List.rev modules
+      val actualUI =
+          if OS.Process.isSuccess status then
+            List.filter (fn m => List.exists (fn n => n = m) modules)
+              (map OS.Path.file (String.tokens Char.isSpace
+                (read (consumer ++ ".hol" ++ "objs" ++ "OrderedSig.ui"))))
+          else []
       val _ = Systeml.systeml ["rm", "-r", root]
     in
-      if actual = expected then OK ()
-      else die ("expected " ^ expected ^ ", got " ^ actual)
+      if actual <> expected then die ("expected " ^ expected ^ ", got " ^ actual)
+      else if actualUI <> expectedUI then
+        die ("unexpected signature dependency list: " ^
+             String.concatWith " " actualUI)
+      else OK ()
     end
 
 val _ = tprint "named project load order (forward checkouts)"
@@ -93,5 +112,7 @@ val _ = tprint "unnamed project preserves path order"
 val _ = check true Unnamed
 val _ = tprint "duplicate project name preserves path order"
 val _ = check true Duplicate
+val _ = tprint "unowned include preserves path order"
+val _ = check true Unowned
 val _ = tprint "non-project build preserves path order"
 val _ = check true Classical

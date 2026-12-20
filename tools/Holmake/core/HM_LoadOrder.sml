@@ -9,7 +9,8 @@ fun sorter {projects, owning_root, holdir, load_dirs} =
                                   #root p <> holdir) projects
       val names = List.mapPartial #name named
       val distinct = List.length names =
-                     Binaryset.numItems (Binaryset.addList (empty_strset, names))
+                     Binaryset.numItems
+                       (Binaryset.addList (empty_strset, names))
       fun find root = List.find (fn p => #root p = root) named
       fun eligible (p : HMProject.config) =
           #holmake p andalso isSome (#name p) andalso
@@ -37,19 +38,22 @@ fun sorter {projects, owning_root, holdir, load_dirs} =
           fun directory_key dir =
               let
                 fun relative root =
-                    OS.Path.mkRelative {path = dir, relativeTo = root}
+                    let
+                      val d = OS.Path.mkRelative {path = dir, relativeTo = root}
+                    in if d = OS.Path.currentArc then "" else d end
+                fun holkey () = SOME (0, ("", relative holdir))
+                val in_hol = HMProject.is_path_under holdir dir
               in
                 case owning_root dir of
                     SOME root =>
-                    (case List.find (fn (r, _) => r = root) project_keys of
-                         SOME (_, (t, name)) => SOME (t, (name, relative root))
-                       | NONE =>
-                         if root = holdir then SOME (0, ("", relative holdir))
-                         else NONE)
-                  | NONE =>
-                    if HMProject.is_path_under holdir dir then
-                      SOME (0, ("", relative holdir))
-                    else NONE
+                    if in_hol andalso HMProject.is_path_under root holdir then
+                      holkey ()
+                    else
+                      (case List.find (fn (r, _) => r = root) project_keys of
+                           SOME (_, (t, name)) =>
+                             SOME (t, (name, relative root))
+                         | NONE => NONE)
+                  | NONE => if in_hol then holkey () else NONE
               end
           fun key path =
               let val {dir, file} = OS.Path.splitDirFile path

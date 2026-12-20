@@ -448,7 +448,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                     (warn ("Wanted to compile "^file^
                             ", but it wasn't there\n");
                      raise FileNotFound)
-            val res = poly_compile order_deps warn diag true arg include_flags deps []
+            val res =
+                poly_compile order_deps warn diag true arg include_flags deps []
           in
             if OS.Process.isSuccess res then BR_OK else BR_Failed
           end
@@ -566,7 +567,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       case mosml_args hm_env c of
           NONE => NONE
         | SOME args =>
-          (case args of
+          (diag (fn _ => "Processing mosml build command: "^c);
+           case args of
             (Mosml_compile (objs, src), I) =>
             SOME (poly_compile order_deps warn diag (noecho orelse quiet_flag)
                                (toFile src)
@@ -655,31 +657,33 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             | SOME choose => choose (HM_DepGraph.fold extra_dirs g [])
     in
       if jobs = 1 then
-            graphbuildj1 {
-              build_command = (fn g => fn ii => fn cmds => fn f =>
-                                  build_command order_deps g ii cmds f |> interpret_bres),
-              mosml_build_command = mosml_build_command order_deps,
-              outs = outs,
-              keep_going = keep_going,
-              quiet = quiet_flag,
-              hmenv = hmenv,
-              strict_outputs = strict_outputs,
-              system = system } g
+        graphbuildj1 {
+          build_command =
+            (fn g => fn ii => fn cmds => fn f =>
+               build_command order_deps g ii cmds f |> interpret_bres),
+          mosml_build_command = mosml_build_command order_deps,
+          outs = outs,
+          keep_going = keep_going,
+          quiet = quiet_flag,
+          hmenv = hmenv,
+          strict_outputs = strict_outputs,
+          system = system } g
       else
-            multibuild.graphbuild { build_command = build_command order_deps,
-                                    relocbuild = relocbuild,
-                                    thmsrc = thmsrc,
-                                    mosml_build_command = mosml_build_command order_deps,
-                                    keep_going = keep_going,
-                                    diag =
-                                      (fn s => diag "multibuild" (fn _ => s)),
-                                    time_limit = time_limit,
-                                    maxheap = maxheap,
-                                    retry_oos = retry_oos,
-                                    strict_outputs = strict_outputs,
-                                    quiet = quiet_flag, hmenv = hmenv,
-                                    jobs = jobs,
-                                    outs = outs } g |> interpret_graph
+        multibuild.graphbuild { build_command = build_command order_deps,
+                                relocbuild = relocbuild,
+                                thmsrc = thmsrc,
+                                mosml_build_command =
+                                  mosml_build_command order_deps,
+                                keep_going = keep_going,
+                                diag =
+                                  (fn s => diag "multibuild" (fn _ => s)),
+                                time_limit = time_limit,
+                                maxheap = maxheap,
+                                retry_oos = retry_oos,
+                                strict_outputs = strict_outputs,
+                                quiet = quiet_flag, hmenv = hmenv,
+                                jobs = jobs,
+                                outs = outs } g |> interpret_graph
     end
 in
   {extra_impl_deps = [],

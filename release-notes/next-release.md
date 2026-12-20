@@ -93,6 +93,8 @@ New features
     Projects nest: a sub-directory carrying its own `holproject.toml` heads a separate project, governed by its own file rather than the enclosing one's, and `Holmake -r` and `--dirs` account for that.
     Two diagnostics guard the nesting: a project that points into an enclosing project it has not declared with `[projects.<id>]` is warned about, and any key `holproject.toml` does not recognise is reported rather than quietly discarded — a `[project.<id>]` typo for `[projects.<id>]` otherwise reads as correct and behaves as absent.
 
+    In Poly/ML project mode, when all participating projects have unique declared names, module dependencies in `.ui` and `.uo` files are ordered by HOL first, then project dependency tier, declared name, project-relative directory and module name. Builds with unnamed or duplicate project names, disabled project mode or unregistered external directories retain the existing order. On upgrade or when changing the ordering (including through `--dirs`), run `Holmake -r cleanAll` from each participating project root, including external projects, and rebuild.
+
     See the *Project files* sub-section of *Maintaining HOL Formalizations with Holmake* in the DESCRIPTION manual.
 
 -   `tools/h4pedant` now also checks `Holmakefile`s: a `Holmakefile` that declares an `all` rule must leave `all` as the directory's *default goal*, which is to say `all` must be its first explicit target.
