@@ -146,8 +146,8 @@ fun fix s =
   end
 
 fun heap_input (Meta.Record (name, ext)) = ["record", name, ext]
-  | heap_input (Meta.Trace path) =
-      ["trace", OS.Path.file path, SHA1.sha1_file {filename = path}]
+  | heap_input (Meta.Trace (path, bytes)) =
+      ["trace", OS.Path.file path, HM_HeapKey.digest_bytes bytes]
   | heap_input (Meta.Source path) =
       let
         fun digest p =
@@ -420,7 +420,7 @@ fun main() = let
             let
               val data = case extra_data of NONE => [] | SOME s => [s]
               val key = HM_HeapKey.digest
-                  (["buildheap:2", HM_HeapKey.key base, getOpt (thmsrc, "dat"),
+                  (["buildheap:3", HM_HeapKey.key base, getOpt (thmsrc, "dat"),
                     Bool.toString (!Meta.traceReplayActive),
                     HM_HeapKey.encode data] @ rev loads)
             in SOME (base, key) end

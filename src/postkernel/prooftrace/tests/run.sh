@@ -7,8 +7,11 @@ if [ "$#" -ne 3 ]; then
 fi
 pft_test=$1
 case "$pft_test" in
-  all) pft_suites='identity oracle export compute-binder term-kind mk-abs closedness' ;;
-  identity|oracle|export|compute-binder|term-kind|mk-abs|closedness)
+  all)
+    pft_suites='identity oracle export compute-binder term-kind mk-abs
+                closedness replay-input' ;;
+  identity|oracle|export|compute-binder|term-kind|mk-abs|closedness|\
+  replay-input)
     pft_suites=$pft_test ;;
   *) echo "unknown prooftrace test: $pft_test" >&2; exit 2 ;;
 esac
@@ -27,6 +30,7 @@ for HOL_PFT_TEST in $pft_suites; do
   case "$HOL_PFT_TEST" in
     identity) pft_phases='produce loader-parent loader-child raw convert separate merged' ;;
     mk-abs) pft_phases='produce replay' ;;
+    replay-input) pft_phases='sym refl replay' ;;
     export) pft_phases='vacuous shadow overlap hypotheses binder replay' ;;
     term-kind) pft_phases='produce replay' ;;
     oracle) pft_phases='produce replay merged' ;;

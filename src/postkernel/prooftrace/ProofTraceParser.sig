@@ -13,6 +13,8 @@ type ('a,'A) gparser = 'a ptr -> 'A
 type 'a parser = ('a,'a) gparser
 type root
 val parse: string -> root ptr * heap
+val parse_with_input: (string * Word8Vector.vector -> unit) ->
+  string -> root ptr * heap
 
 val heapSize: heap -> int
 

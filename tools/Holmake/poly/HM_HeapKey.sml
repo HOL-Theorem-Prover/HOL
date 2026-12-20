@@ -16,9 +16,8 @@ exception Invalid
 fun encode fields =
     String.concat (map (fn s => Int.toString (size s) ^ ":" ^ s) fields)
 
-fun digest fields =
+fun digest_bytes bytes =
     let
-      val bytes = Byte.stringToBytes (encode fields)
       val len = Word8Vector.length bytes
       fun next (i, n) =
           let val k = Int.min (n, len - i)
@@ -27,6 +26,8 @@ fun digest fields =
               i + k)
           end
     in SHA1.sha1String next 0 end
+
+val digest = digest_bytes o Byte.stringToBytes o encode
 
 fun decode text =
     let
@@ -101,7 +102,7 @@ fun hash_file path =
     end
 
 fun sidecar path = path ^ ".heapkey"
-val version = "hol-heapkey:2"
+val version = "hol-heapkey:3"
 
 fun valid_digest s =
     size s = 40 andalso

@@ -105,7 +105,7 @@ fun myuseWith sourceUse f =
 val loadPath : string list ref = ref [OS.Path.concat(HOLDIR, "sigobj")];
 
 datatype load_input = Record of string * string | Source of string
-                    | Trace of string
+                    | Trace of string * Word8Vector.vector
 val loadObserver : (load_input -> unit) option ref = ref NONE
 fun observe input = case !loadObserver of NONE => () | SOME f => f input
 fun observeSource path =
@@ -196,7 +196,7 @@ in
     datatype load_input = datatype load_input
     val loadObserver = loadObserver
     val traceReplayActive = ref false
-    fun observeTrace path = observe (Trace path)
+    fun observeTrace input = observe (Trace input)
     val meta_debug = meta_debug
     val quiet_load = quiet_load
     val loadPlan = load []

@@ -66,8 +66,9 @@ fun is_32bit_magic raw =
 (* Parse: detects the magic byte, builds a ptrs vector with the right word
    size, and returns the appropriate heap variant. Both variants share the
    same public API — sh* functions dispatch internally. *)
-fun parse filename = let
+fun parse_with_input observe filename = let
   val raw = decompressGzip filename
+  val () = observe (filename, raw)
 in
   if is_32bit_magic raw then let
     val vec = raw
@@ -93,6 +94,8 @@ in
   in (rootPtr, Heap64 (vec, DArray.vector out)) end
 
 end
+
+val parse = parse_with_input (fn _ => ())
 
 datatype flags = FBytes of int | FObj of int | FOther
 

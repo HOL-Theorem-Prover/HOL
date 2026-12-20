@@ -68,8 +68,7 @@ fun replay_with_input observe path =
   then msg_print("skip ")
   else
 let
-  val () = observe path
-  val (root_ptr, heap) = parse path
+  val (root_ptr, heap) = parse_with_input observe path
   val {const_name, type_name} = names heap root_ptr
   val {all_thms, anon_thms, constants, types, ...} = shRoot heap root_ptr;
 
