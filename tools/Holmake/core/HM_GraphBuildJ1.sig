@@ -17,7 +17,7 @@ sig
     actual_overlay : string option,
     envlist : string -> string list,
     hmenv : Holmake_types.env,
-    quit_on_failure : bool,
+    proof_startup : string option,
     outs : Holmake_tools.output_functions,
     SIGOBJ : string
   }

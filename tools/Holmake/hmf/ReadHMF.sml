@@ -641,7 +641,8 @@ fun canonicalise d1 d2 = OS.Path.mkAbsolute{path = d2, relativeTo = d1}
 fun fromList l = Binaryset.addList (Binaryset.empty String.compare, l)
 
 (* returns updated accumulator and list of new places to visit *)
-fun extend_path_with_includes0 (A as (visited,prem,postm)) dir verbosity =
+fun extend_path_with_includes0
+      (A as (visited,prem,postm)) dir (diags,verbosity) =
     if Binaryset.member(visited, dir) then (A,[])
     else
       if OS.FileSys.access (dir ++ "Holmakefile", [OS.FileSys.A_READ]) then
@@ -690,13 +691,9 @@ fun extend_path_with_includes0 (A as (visited,prem,postm)) dir verbosity =
               pushdir dir
                 (fn () =>
                     let
-                      val (env, _, _, _) = read (dir ++ "Holmakefile") base_env
-                      fun envlist id =
-                          map dequote
-                              (tokenize
-                                 (perform_substitution
-                                    internal_functions.default_diags
-                                    env [VREF id]))
+                      val (env, _, _, _) =
+                          diagread diags (dir ++ "Holmakefile") base_env
+                      val envlist = readlist diags env
                     in
                       (envlist "PRE_INCLUDES", envlist "INCLUDES")
                     end) ()
@@ -740,11 +737,12 @@ fun extend_paths A cfg worklist =
 
 val empty_strset = Binaryset.empty String.compare
 val empty_strmap = Binarymap.mkDict String.compare
-fun extend_path_with_includes (cfg as {lpref,verbosity=v}) =
+fun extend_path_with_diags diags {lpref,verbosity=v} =
     let
       val wlist = [OS.FileSys.getDir()]
+      val paths = (empty_strset, empty_strmap, empty_strmap)
       val (_, prem, postm) =
-          extend_paths (empty_strset, empty_strmap, empty_strmap) v wlist
+          extend_paths paths (diags,v) wlist
       fun m s = holpathdb.reverse_lookup {path = s}
       fun foldthis nm (dirname,incs,acc) = (
         if v > 1 then
@@ -761,5 +759,14 @@ fun extend_path_with_includes (cfg as {lpref,verbosity=v}) =
     in
       lpref := all_preincs @ !lpref @ all_incs
     end
+
+val extend_path_with_includes =
+    extend_path_with_diags internal_functions.default_diags
+
+fun extend_path_with_includes_quietly lpref =
+    extend_path_with_diags
+      {info = ignore, warn = ignore,
+       die = #die internal_functions.default_diags}
+      {lpref = lpref, verbosity = 0}
 
 end (* struct *)

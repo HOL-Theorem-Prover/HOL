@@ -34,15 +34,15 @@ fun unquote_to intp file1 file2 =
 
 val failed_script_cache = ref (Binaryset.empty String.compare)
 
-fun cachekey g _ _ _ deps = HM_Cachekey.compute_for_deps g deps
+fun cachekey proof_startup g _ _ _ deps =
+    HM_Cachekey.compute_for_deps proof_startup g deps
 
 fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
   val {optv,actual_overlay,SIGOBJ,outs,hmenv,...} = buildinfo
   val {warn,tgtfatal,info,chatty,diag,...} = outs
   val debug = #debug (#core optv)
-  val allfast = #fast (#core optv)
   val keep_going = #keep_going (#core optv)
-  val quit_on_failure = #quit_on_failure (#core optv)
+  val proof_startup = #proof_startup buildinfo
   val quiet_flag = #quiet (#core optv)
   val interactive_flag = #interactive (#core optv)
   val no_overlay = #no_overlay (#core optv)
@@ -134,9 +134,9 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
           val _ = print ("Linking "^scriptuo^
                          " to produce theory-builder executable\n")
           val objectfiles0 =
-              if allfast then ["fastbuild.uo", scriptuo]
-              else if quit_on_failure then [scriptuo]
-              else ["holmakebuild.uo", scriptuo]
+              (case proof_startup of
+                   NONE => [scriptuo]
+                 | SOME m => [m ^ ".uo", scriptuo])
           val objectfiles =
               if interactive_flag then "holmake_interactive.uo" :: objectfiles0
               else objectfiles0
@@ -175,7 +175,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                          failed_script_cache :=
                            Binaryset.add(!failed_script_cache, s)
                        else
-                         (case #1 (cachekey g ii () s deps) of
+                         (case #1 (cachekey proof_startup g ii () s deps) of
                               HM_Cachekey.Key k =>
                                 HM_Cachekey.write_stamp stamp_path k
                             | _ => ())

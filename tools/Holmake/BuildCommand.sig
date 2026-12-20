@@ -3,7 +3,8 @@ sig
 
   include HM_GraphBuildJ1
 
-  val cachekey : GraphExtra.t HM_DepGraph.t -> Holmake_tools.include_info ->
+  val cachekey : string option -> GraphExtra.t HM_DepGraph.t ->
+      Holmake_tools.include_info ->
       GraphExtra.t -> string -> dep list ->
       HM_Cachekey.compute_result * GraphExtra.t HM_DepGraph.t
 

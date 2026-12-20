@@ -111,6 +111,12 @@ fun stamp_path thy =
         val {base, ...} = OS.Path.splitBaseExt datFS
     in base ^ ".cachekey" end
 
+fun read_file path =
+    let val stream = TextIO.openIn path
+    in TextIO.inputAll stream before TextIO.closeIn stream end
+
+val read_stamp = read_file o stamp_path
+
 fun timeToString (SOME t) = Time.toString t
   | timeToString NONE = "<missing>"
 
@@ -260,22 +266,64 @@ val _ =
              "--extra=" ^ name, "-o", name])
       fun build options =
           OS.Process.isSuccess (run_holmake_out (options @ ["baseTheory"]))
-      fun stamp () =
-          let
-            val stream = TextIO.openIn (stamp_path "base")
-          in TextIO.inputAll stream before TextIO.closeIn stream end
       val _ = tprint "Changing only the runner's heap invalidates its stamp"
       val _ = if make_heap "first" andalso make_heap "second" then ()
               else die "Could not build the two startup heaps"
       val _ = if build ["POLY_CLINE_OPTIONS=-bfirst"] then ()
               else die "Could not build with the first startup heap"
-      val first_stamp = stamp ()
+      val first_stamp = read_stamp "base"
       val _ = if build ["POLY_CLINE_OPTIONS=--hols second"] then ()
               else die "Could not build with the second startup heap"
     in
-      if stamp () <> first_stamp then OK()
+      if read_stamp "base" <> first_stamp then OK()
       else die "The theory retained the stamp for the first startup heap"
     end
+
+val _ = if Systeml.ML_SYSNAME <> "poly" then () else let
+  val _ = tprint "Theory stamps and cache entries distinguish proof modes"
+  val _ = write_file "modeScript.sml"
+    "Theory mode[bare]\n\
+    \Ancestors bool\n\
+    \val result = Tactical.store_thm\n\
+    \  (\"result\", boolSyntax.T, Tactic.ACCEPT_TAC boolTheory.TRUTH)\n\
+    \val _ = let val s = TextIO.openAppend \"mode-runs\"\n\
+    \        in TextIO.output (s, \"run\\n\"); TextIO.closeOut s end\n"
+  val hol = Globals.HOLDIR ++ "bin" ++ "hol"
+  fun build args fast =
+    let
+      val _ = if OS.Process.isSuccess
+                    (run_holmake_out (args @ ["modeTheory.uo"])) then ()
+              else die "Could not build modeTheory"
+      val _ = write_file "read-mode.sml"
+        ("val _ = load \"modeTheory\";\n" ^
+         "val tags = #1 (Tag.dest_tag (Thm.tag modeTheory.result));\n" ^
+         "val _ = if List.exists (fn t => t = \"fast_proof\") tags = " ^
+         Bool.toString fast ^ " then ()\n" ^
+         "else raise Fail \"wrong proof mode\";\n")
+      val status = Systeml.systeml
+          [hol, "--gcthreads=1", "run", "--bare", "read-mode.sml"]
+      val _ = if OS.Process.isSuccess status then ()
+              else die "wrong proof mode"
+    in
+      read_stamp "mode"
+    end
+  val normal = build [] false
+  val fast = build ["--fast"] true
+  val noqof = build ["--noqof"] false
+  val _ =
+    if normal <> fast andalso normal <> noqof andalso fast <> noqof andalso
+       build ["--noqof", "--fast"] true = fast andalso build [] false = normal
+       andalso OS.FileSys.fileSize "mode-runs" = Position.fromInt 12 then OK()
+    else die "expected one script run per proof mode"
+  val _ = tprint "Quiet cachekey queries print only the key"
+  val _ = write_file "Holmakefile" "$(info message from Holmakefile)\n"
+  val status = Systeml.systeml_out {outfile = "mode-key"}
+      ([Holmake] @ holstate_args @
+       ["--fast", "-q", "--no-cache", "--cachekey", "modeTheory"])
+in
+  if OS.Process.isSuccess status andalso read_file "mode-key" = fast then OK()
+  else die "expected only the fast proof mode key"
+end
 
 (* --- cleanup -------------------------------------------------------- *)
 

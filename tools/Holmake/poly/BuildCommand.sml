@@ -158,17 +158,18 @@ fun has_interface ct deps =
     let val ui = UI (HOLFileSys.map_CodeType OS.Path.file ct)
     in List.exists (fn d => hm_target.filepart d = ui) deps end
 
-fun script_cachekey g (extra : GraphExtra.t) thy deps (compile_deps, modules) =
+fun script_cachekey proof_startup g (extra : GraphExtra.t) thy deps
+                    (compile_deps, modules) =
     let
       val script = thy ^ "Script"
       val interface = if has_interface (Script thy) compile_deps
                       then SOME (script ^ ".ui") else NONE
       val cwd = FileSys.getDir ()
+      val heap_path = Option.map tgt_toString (#holheap extra)
       fun load_path () =
           let
             val paths = ref [SIGOBJ]
-            val _ = ReadHMF.extend_path_with_includes
-                      {lpref = paths, verbosity = 0}
+            val _ = ReadHMF.extend_path_with_includes_quietly paths
             val project_dirs =
                 case HMProject.find_root {start = cwd} of
                     NONE => []
@@ -182,13 +183,25 @@ fun script_cachekey g (extra : GraphExtra.t) thy deps (compile_deps, modules) =
       if not (#keyable extra) then
         (HM_Cachekey.Unavailable "theory startup inputs are not cacheable", g)
       else
-        case HM_HeapKey.identify (Option.map tgt_toString (#holheap extra)) of
+        case HM_HeapKey.identify heap_path of
           SOME heap =>
-            HM_Cachekey.compute_for_loads g deps (#holheap extra)
-              {script = OS.Path.file script, interface = interface,
-               modules = modules, load_path = load_path,
-               preloaded = polyBootstrapModules, heap_key = HM_HeapKey.key heap,
-               may_replay = HM_HeapKey.may_replay heap}
+            (* A custom heap can restore an unknown load path for the
+               named proof startup module. *)
+            if isSome proof_startup andalso
+               Option.map HM_HeapKey.is_standard heap_path = SOME false
+            then
+              (HM_Cachekey.Unavailable
+                 ("cannot determine the proof startup load path " ^
+                  "for a custom heap"),
+               g)
+            else
+              HM_Cachekey.compute_for_loads proof_startup g deps
+                (#holheap extra)
+                {script = OS.Path.file script, interface = interface,
+                 modules = modules, load_path = load_path,
+                 preloaded = polyBootstrapModules,
+                 heap_key = HM_HeapKey.key heap,
+                 may_replay = HM_HeapKey.may_replay heap}
         | NONE =>
             (case #holheap extra of
                  NONE =>
@@ -201,8 +214,8 @@ fun script_cachekey g (extra : GraphExtra.t) thy deps (compile_deps, modules) =
                    end)
     end
 
-fun cachekey g {preincludes, includes} extra thy deps =
-    script_cachekey g extra thy deps
+fun cachekey proof_startup g {preincludes, includes} extra thy deps =
+    script_cachekey proof_startup g extra thy deps
       (compile_inputs (fn _ => ()) (SML (Script thy))
                       (preincludes @ includes) deps [])
 
@@ -266,14 +279,13 @@ type 'a build_command = 'a HM_DepGraph.t ->
                         File -> bool
 
 fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
-  val {optv,actual_overlay,envlist,quit_on_failure,outs,...} =
+  val {optv,actual_overlay,envlist,proof_startup,outs,...} =
       buildinfo
   val hmenv = #hmenv buildinfo
   val {warn,diag,tgtfatal,...} = outs
   val keep_going = #keep_going (#core optv)
   val debug = #debug (#core optv)
   val opentheory = #opentheory (#core optv)
-  val allfast = #fast (#core optv)
   val polynothol = #poly_not_hol optv
   val relocbuild = #relocbuild optv orelse
                    (case OS.Process.getEnv Systeml.build_after_reloc_envvar of
@@ -353,10 +365,9 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       val _ = isSuccess status orelse raise CompileFailed
       val _ = info ("Linking "^scriptuo^" to produce theory-builder executable")
       val objectfiles0 =
-          if allfast then ["fastbuild.uo", scriptuo]
-          else if quit_on_failure then [scriptuo]
-          else ["holmakebuild.uo", scriptuo]
-      val objectfiles0 = extras @ objectfiles0
+          extras @ (case proof_startup of
+               NONE => [scriptuo]
+             | SOME m => [m ^ ".uo", scriptuo])
       val objectfiles =
         if polynothol then
           objectfiles0
@@ -506,7 +517,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                    null (HM_DepGraph.missing_outputs g nodes)
                 then HM_Cachekey.read_stamp stamp_path else NONE
             val rechecked =
-                Option.map (fn _ => #1 (script_cachekey
+                Option.map (fn _ => #1 (script_cachekey proof_startup
                   (HM_DepGraph.clear_file_hashes g) extra s deps inputs)) stamp
             val current =
                 case (stamp, rechecked) of
@@ -521,7 +532,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
               val _ = HM_Cachekey.remove_stamp stamp_path
               val ck = case rechecked of
                            SOME ck => ck
-                         | NONE => #1 (script_cachekey g extra s deps inputs)
+                         | NONE => #1 (script_cachekey proof_startup
+                                               g extra s deps inputs)
               val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
               fun on_success () =
                   (case ck of

@@ -806,7 +806,6 @@ val show_usage = #help coption_value
 val show_json = #json coption_value
 val cline_cachekey = #cachekey coption_value
 val cline_rebuild_strategy = #rebuild coption_value
-val quit_on_failure = #quit_on_failure coption_value
 (* `-r' overrides `--no_prereqs': seeding every directory's targets and
    then demoting every out-of-cwd node would leave the two fighting.
    Announced, because a `--no_prereqs' coming from a Holmakefile's
@@ -1260,11 +1259,15 @@ fun dir_varying_envlist s =
 fun extra_cleans() = dir_varying_envlist "EXTRA_CLEANS"
 
 (*** Compilation of files *)
+val proof_startup =
+    if #fast coption_value then SOME "fastbuild"
+    else if #quit_on_failure coption_value then NONE
+    else SOME "holmakebuild"
 val binfo : HM_Cline.t BuildCommand.buildinfo_t =
     {optv = option_value,
      actual_overlay = actual_overlay, envlist = dir_varying_envlist,
      hmenv = start_hmenv,
-     quit_on_failure = quit_on_failure, outs = outputfns,
+     proof_startup = proof_startup, outs = outputfns,
      SIGOBJ = SIGOBJ}
 val {extra_impl_deps,build_graph} = BuildCommand.make_build_command binfo
 
@@ -1507,8 +1510,8 @@ fun compute_cachekey g (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
     case #command nI of
         BuiltInCmd (BIC_BuildScript thy, incinfo) =>
           pushdir (hmdir.toAbsPath (#dir nI))
-            (fn () => BuildCommand.cachekey g incinfo (#extra nI) thy
-                         (map #2 (#dependencies nI))) ()
+            (fn () => BuildCommand.cachekey proof_startup g incinfo
+                         (#extra nI) thy (map #2 (#dependencies nI))) ()
       | _ => raise Fail "compute_cachekey: expected a theory script"
 
 (* ----------------------------------------------------------------------

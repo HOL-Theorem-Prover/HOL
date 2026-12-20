@@ -63,7 +63,8 @@ exception Unreadable of {name : string, path : string}
 (* The loader visits .ui before .uo, and may skip a module by name.
    Keep each ordered record, including references to modules already
    visited, so the key does not depend on which modules a heap has loaded. *)
-fun load_inputs {script, interface, modules, load_path, preloaded,
+fun load_inputs proof_startup
+                {script, interface, modules, load_path, preloaded,
                  heap_key, may_replay} =
     let
       val inputs = ref []
@@ -145,13 +146,14 @@ fun load_inputs {script, interface, modules, load_path, preloaded,
           end
       val _ = emit "heap"
       val _ = emit heap_key
+      val _ = Option.app visit proof_startup
       val _ = record interface
       val _ = List.app visit modules
     in
       rev (!inputs)
     end
 
-fun compute g raw_deps heap ordered =
+fun compute proof_startup g raw_deps heap ordered =
     let
       val deps0 =
           let
@@ -327,11 +329,13 @@ fun compute g raw_deps heap ordered =
                         :: field (Int.toString (length fields))
                         :: rev fields, g')
                     end
+            val mode = field (getOpt (proof_startup, ""))
             val tmpfile = OS.FileSys.tmpName ()
             val _ = let val out = TextIO.openOut tmpfile
                     in
                       List.app (fn h => TextIO.output (out, h))
-                               (prefix @ dep_hashes);
+                               (":proof-startup:1:" :: mode ::
+                                prefix @ dep_hashes);
                       TextIO.closeOut out
                     end
             val key = SHA1.sha1_file {filename = tmpfile}
@@ -341,10 +345,11 @@ fun compute g raw_deps heap ordered =
           end
     end
 
-fun compute_for_deps g deps = compute g deps NONE NONE
+fun compute_for_deps proof_startup g deps =
+    compute proof_startup g deps NONE NONE
 
-fun compute_for_loads g deps heap loads =
-    compute g deps heap (SOME (load_inputs loads))
+fun compute_for_loads proof_startup g deps heap loads =
+    compute proof_startup g deps heap (SOME (load_inputs proof_startup loads))
     handle Unreadable missing => (Missing [missing], g)
 
 (* --------------------------------------------------------------------
