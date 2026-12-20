@@ -457,6 +457,8 @@ val _ =
     FileSys.chDir "../core";
     compile ["-I", "..", "-I", "../toml", "-I", "../hfs"] "HMProject.sig";
     compile ["-I", "..", "-I", "../toml", "-I", "../hfs"] "HMProject.sml";
+    compile ["-I", "../hfs"] "HM_LoadOrder.sig";
+    compile ["-I", "../hfs"] "HM_LoadOrder.sml";
     compile ["-I", "..", "-I", "../mosml", "-I", "../deps", "-I", "../../util", "-I", "../util", "-I", "../../parsing", "-I", "../hfs", "-I", "../hmf", "-I", "../toml", "-I", "../../../src/portableML", "-I", "../../../src/portableML/mosml"] "Holmake.sml";
     FileSys.chDir "../mosml";
     compile ["-I", "..", "-I", "../core"] "mosml_Holmake.sml";

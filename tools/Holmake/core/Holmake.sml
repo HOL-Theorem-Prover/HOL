@@ -2484,6 +2484,36 @@ fun print_dispatch_order depgraph =
       loop depgraph
     end
 
+fun manifest_order depgraph =
+    let
+      val projects = map #cfg (all_projects ())
+      fun module_dir d acc =
+          case hm_target.filepart d of
+              DAT _ => acc
+            | Unhandled _ => acc
+            | _ => set_add (hmdir.toAbsPath (hm_target.dirpart d)) acc
+      fun collect (_, nI) acc =
+          let
+            val base = hmdir.toAbsPath (#dir nI)
+            fun abs d = OS.Path.mkAbsolute {path = d, relativeTo = base}
+            val acc = List.foldl (fn ((_, d), a) => module_dir d a)
+                                 (module_dir (#target nI) acc)
+                                 (#dependencies nI)
+          in
+            case #command nI of
+                HM_DepGraph.BuiltInCmd (_, {includes, preincludes}) =>
+                  set_addList (map abs (includes @ preincludes)) acc
+              | _ => acc
+          end
+      val load_dirs = listItems (HM_DepGraph.fold collect depgraph empty_strset)
+    in
+      if null projects then NONE
+      else SOME (fn extra_dirs =>
+             HM_LoadOrder.sorter
+               {projects = projects, owning_root = owning_root,
+                holdir = HOLDIR, load_dirs = load_dirs @ extra_dirs})
+    end
+
 fun dispatch_built_graph depgraph =
     if cline_nobuild then
       (print_dispatch_order depgraph; OS.Process.success)
@@ -2492,7 +2522,8 @@ fun dispatch_built_graph depgraph =
       OS.Process.exit OS.Process.success
     ) else
       (HM_Progress.init info (count_needed_theories depgraph);
-       postmortem finish_logging outputfns (build_graph depgraph)
+       postmortem finish_logging outputfns
+         (build_graph (manifest_order depgraph) depgraph)
        handle e => die ("Exception: " ^ General.exnMessage e))
 
 fun dirs_work () =
@@ -2674,7 +2705,7 @@ fun work() =
           (print_dispatch_order depgraph; OS.Process.success)
         else
           (HM_Progress.init info (count_needed_theories depgraph);
-           postmortem finish_logging outputfns (build_graph depgraph)
+           postmortem finish_logging outputfns (build_graph NONE depgraph)
            handle e => die ("Exception: "^General.exnMessage e))
       end
 

@@ -198,7 +198,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                  | FileNotFound => false
   end (* fun's let *)
   fun mosml_build_command _ _ _ _ = NONE
-  val build_graph = graphbuildj1 { build_command = build_command,
+  fun build_graph _ = graphbuildj1 { build_command = build_command,
                                    mosml_build_command = mosml_build_command,
                                    outs = outs,
                                    keep_going = keep_going,

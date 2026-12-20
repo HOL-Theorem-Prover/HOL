@@ -133,7 +133,8 @@ fun finish_compilation warn depMods0 filename tgt =
              Systeml.build_after_reloc_envvar ^ " environment variable");
        OS.Process.success)
 
-fun poly_compile warn diag quietp file I (deps : dep list) objs = let
+fun poly_compile order_deps warn diag quietp file I (deps : dep list) objs =
+let
   open hm_target
   val _ = diag (fn _ => "poly-compiling " ^ fromFile file ^ "\n  deps = [" ^
                         concatWithf tgt_toString ", " deps ^ "]\n  objs = [" ^
@@ -158,7 +159,7 @@ fun poly_compile warn diag quietp file I (deps : dep list) objs = let
   fun mapthis (Unhandled _) = NONE
     | mapthis (DAT _) = NONE
     | mapthis f = SOME (fromFileNoSuf f)
-  val depMods = List.mapPartial mapthis depfiles
+  val depMods = order_deps (List.mapPartial mapthis depfiles)
   val objMods = List.map (addPath I) (List.mapPartial mapthis objfiles)
   fun usePathVars p = holpathdb.reverse_lookup {path = p}
   val depMods = List.map usePathVars (depMods @ map tgt_toString objMods)
@@ -286,7 +287,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     OS.Process.success
   end handle IO.Io _ => OS.Process.failure
 
-  fun build_command g (ii as {preincludes,includes}) c arg = let
+  fun build_command order_deps g (ii as {preincludes,includes}) c arg = let
     val diag = diag "build_command"
     val _ = diag (fn _ => "build_command on "^fromFile arg)
     val include_flags = preincludes @ includes
@@ -302,7 +303,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       val scriptui = script^".ui"
       (* first thing to do is to create the Script.uo file *)
       val b =
-          case build_command g ii (Compile depinfo) scriptsml_file of
+          case build_command order_deps g ii (Compile depinfo) scriptsml_file of
               BR_OK => true
             | BR_Failed => false
             | BR_ClineK _ => raise Fail "Compilation resulted in commandline"
@@ -447,7 +448,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                     (warn ("Wanted to compile "^file^
                             ", but it wasn't there\n");
                      raise FileNotFound)
-            val res = poly_compile warn diag true arg include_flags deps []
+            val res = poly_compile order_deps warn diag true arg include_flags deps []
           in
             if OS.Process.isSuccess res then BR_OK else BR_Failed
           end
@@ -539,7 +540,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     end handle CompileFailed => BR_Failed
              | FileNotFound  => BR_Failed
   end
-  fun mosml_build_command hm_env extra {noecho, ignore_error, command = c} deps=
+  fun mosml_args hm_env c =
     let
       open Holmake_types
       val isHolmosmlcc =
@@ -551,15 +552,23 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       val isMosmlc =
           String.isPrefix (perform_substitution internal_functions.default_diags
                                                 hm_env [VREF "MOSMLC"]) c
-      val {diag,...} = outs
+    in
+      if isHolmosmlcc orelse isHolmosmlc orelse isMosmlc then
+        SOME (process_mosml_args outs (if isHolmosmlcc then " -c " ^ c else c))
+      else NONE
+    end
+
+  fun mosml_build_command order_deps hm_env extra
+                          {noecho, ignore_error, command = c} deps =
+    let
       val diag = diag "mosml_build"
     in
-      if isHolmosmlcc orelse isHolmosmlc orelse isMosmlc then let
-        val _ = diag (fn _ => "Processing mosml build command: "^c)
-      in
-        case process_mosml_args outs (if isHolmosmlcc then " -c " ^ c else c) of
+      case mosml_args hm_env c of
+          NONE => NONE
+        | SOME args =>
+          (case args of
             (Mosml_compile (objs, src), I) =>
-            SOME (poly_compile warn diag (noecho orelse quiet_flag)
+            SOME (poly_compile order_deps warn diag (noecho orelse quiet_flag)
                                (toFile src)
                                I
                                deps
@@ -574,9 +583,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             end
           | (Mosml_error, _) =>
             (warn ("*** Couldn't interpret Moscow ML command: "^c);
-             SOME (OS.Process.failure))
-      end
-      else NONE
+             SOME (OS.Process.failure)))
     end
   val jobs = #jobs (#core optv)
   val strict_outputs = #strict_outputs (#core optv)
@@ -624,25 +631,45 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             warn "--retry-oos has no effect with -j1; ignoring it"
           else ()
 
-  val build_graph =
+  fun build_graph order_for g =
+    let
+      fun extra_dirs (_, nI) acc =
+          case #command nI of
+              SomeCmd c =>
+                let val {command, ...} = process_hypat_options c in
+                  case mosml_args hmenv command of
+                      SOME (Mosml_compile (objs, src), incs) =>
+                        let
+                          val base = hmdir.toAbsPath (#dir nI)
+                          fun abs d =
+                              OS.Path.mkAbsolute {path = d, relativeTo = base}
+                        in
+                          map abs (incs @ map OS.Path.dir (src :: objs)) @ acc
+                        end
+                    | _ => acc
+                end
+            | _ => acc
+      val order_deps =
+          case order_for of
+              NONE => (fn xs => xs)
+            | SOME choose => choose (HM_DepGraph.fold extra_dirs g [])
+    in
       if jobs = 1 then
-        (fn g =>
             graphbuildj1 {
               build_command = (fn g => fn ii => fn cmds => fn f =>
-                                  build_command g ii cmds f |> interpret_bres),
-              mosml_build_command = mosml_build_command,
+                                  build_command order_deps g ii cmds f |> interpret_bres),
+              mosml_build_command = mosml_build_command order_deps,
               outs = outs,
               keep_going = keep_going,
               quiet = quiet_flag,
               hmenv = hmenv,
               strict_outputs = strict_outputs,
-              system = system } g)
+              system = system } g
       else
-        (fn g =>
-            multibuild.graphbuild { build_command = build_command,
+            multibuild.graphbuild { build_command = build_command order_deps,
                                     relocbuild = relocbuild,
                                     thmsrc = thmsrc,
-                                    mosml_build_command = mosml_build_command,
+                                    mosml_build_command = mosml_build_command order_deps,
                                     keep_going = keep_going,
                                     diag =
                                       (fn s => diag "multibuild" (fn _ => s)),
@@ -652,7 +679,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                                     strict_outputs = strict_outputs,
                                     quiet = quiet_flag, hmenv = hmenv,
                                     jobs = jobs,
-                                    outs = outs } g |> interpret_graph)
+                                    outs = outs } g |> interpret_graph
+    end
 in
   {extra_impl_deps = [],
    build_graph = build_graph}

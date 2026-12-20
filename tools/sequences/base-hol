@@ -65,6 +65,7 @@ src/boss
 # (Maybe unwind could be omitted).
 [poly]bin/hol
 [poly]!tools/Holmake/tests/theory_modules
+[poly]!tools/Holmake/tests/projfile_load_order
 src/statementdossier
 
 # The LSP tests are not here: they are INCLUDES of
