@@ -289,8 +289,10 @@ val _ = let
     \  (\"result\", boolSyntax.T, Tactic.ACCEPT_TAC boolTheory.TRUTH)\n\
     \val _ = let val s = TextIO.openAppend \"mode-runs\"\n\
     \        in TextIO.output (s, \"run\\n\"); TextIO.closeOut s end\n"
-  val _ = write_file "Holmakefile"
-    "readMode.exe: readMode.uo\n\t$(HOLMOSMLC) -o $@ $<\n"
+  val mode_hmf = "readMode.exe: readMode.uo\n\t$(HOLMOSMLC) -o $@ $<\n" ^
+    (if poly then "" else "modeTheory.sml: modeInput.sml\n")
+  val _ = if poly then () else write_file "modeInput.sml" "val marker = 1\n"
+  val _ = write_file "Holmakefile" mode_hmf
   val _ = write_file "readMode.sml"
     "val tags = #1 (Tag.dest_tag (Thm.tag modeTheory.result))\n\
     \val _ = print (Bool.toString\n\
@@ -329,13 +331,26 @@ val _ = let
              andalso OS.FileSys.fileSize "mode-runs" = expected_runs then OK()
           else die "mtime strategy changed proof mode"
   val _ = tprint "Quiet cachekey queries print only the key"
-  val _ = write_file "Holmakefile" "$(info message from Holmakefile)\n"
+  val _ = write_file "Holmakefile"
+    (mode_hmf ^ "$(info message from Holmakefile)\n")
   val status = Systeml.systeml_out {outfile = "mode-key"}
       ([Holmake] @ holstate_args @
        ["--fast", "-q", "--no-cache", "--cachekey", "modeTheory"])
+  val _ = if OS.Process.isSuccess status andalso read_file "mode-key" = fast
+          then OK() else die "expected only the fast proof mode key"
 in
-  if OS.Process.isSuccess status andalso read_file "mode-key" = fast then OK()
-  else die "expected only the fast proof mode key"
+  if poly then () else let
+    val _ = tprint "A source prerequisite of one theory output changes the key"
+    val _ = write_file "modeInput.sml" "val marker = 2\n"
+    val changed = cached [] false
+    val status = Systeml.systeml_out {outfile = "mode-key"}
+      [Holmake, "-q", "--no-cache", "--cachekey", "modeTheory"]
+  in
+    if OS.Process.isSuccess status andalso read_file "mode-key" = changed
+       andalso changed <> normal andalso cached [] false = changed andalso
+       OS.FileSys.fileSize "mode-runs" = expected_runs + Position.fromInt 4
+    then OK() else die "unexpected stamp or script runs after prerequisite edit"
+  end
 end
 
 (* --- cleanup -------------------------------------------------------- *)
