@@ -2693,7 +2693,8 @@ fun work() =
           (print_dispatch_order depgraph; OS.Process.success)
         else
           (HM_Progress.init info (count_needed_theories depgraph);
-           postmortem finish_logging outputfns (build_graph (manifest_order ()) depgraph)
+           postmortem finish_logging outputfns
+             (build_graph (manifest_order ()) depgraph)
            handle e => die ("Exception: "^General.exnMessage e))
       end
 

@@ -546,7 +546,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     end handle CompileFailed => BR_Failed
              | FileNotFound  => BR_Failed
   end
-  fun mosml_build_command order_deps hm_env extra {noecho, ignore_error, command = c} deps=
+  fun mosml_build_command order_deps hm_env extra
+                          {noecho, ignore_error, command = c} deps =
     let
       open Holmake_types
       val isHolmosmlcc =
