@@ -6,8 +6,9 @@ open Holmake_tools
 type order = {source : string, includes : string list option,
               objects : string list, deps : string list} -> string list
 
-fun sorter {projects, owning_root, source_includes, holdir} =
+fun sorter {projects, owning_root, source_includes, holdir = holdir0} =
     let
+      val holdir = OS.Path.mkCanonical holdir0
       fun find root = List.find (fn (p : HMProject.config) => #root p = root)
                                 projects
       fun closure [] seen configs = SOME configs

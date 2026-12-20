@@ -774,17 +774,19 @@ and direct dependencies to belong to those projects or HOL. For
 ordinary compilation these inputs are the source directory's own
 `INCLUDES` and `PRE_INCLUDES`, implicit project directories and
 command-line includes. Explicit compiler commands use their own
-include flags. Otherwise that
-module retains the existing absolute path ordering. An unrelated
-project in a `--dirs` build does not affect the ordering. Module
-resolution and build scheduling are unchanged.
+include flags. A module that does not meet these conditions retains
+absolute path ordering. An unrelated project in a `--dirs` build
+does not affect the ordering. Module resolution and build scheduling
+are unchanged.
 
-When upgrading an existing named project build, clean and rebuild
-all participating projects to replace old dependency lists. Run
-`Holmake -r cleanAll` from each separate project root, including the
-roots of external projects. Do the same if the ordering or its
-applicability changes, e.g., when changing a project's name or
-switching project mode off.
+When upgrading an existing named project build, run
+`Holmake -r cleanAll` with project mode enabled from every
+participating project root, including separate external roots.
+Then rebuild with `--no-cache` to regenerate dependency lists
+and theories under the new order. Follow the same procedure when
+changing a project's name or otherwise changing which ordering
+applies. When disabling project mode, run the clean in every root
+before disabling it, then rebuild with the new settings.
 
 #### Cross-directory build order
 

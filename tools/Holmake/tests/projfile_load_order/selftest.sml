@@ -127,7 +127,10 @@ fun check swapped mode =
       val _ = observe
           (if mode = Undeclared then ["--dirs", consumer, outside]
            else ["probeTheory.uo", "OrderedSig.ui"] @
-                (if mode = Classical then ["--no-project"] else []))
+                (if mode = Classical then ["--no-project"]
+                 else if mode = Named andalso swapped then
+                   ["--holdir=" ^ Globals.HOLDIR ^ "/."]
+                 else []))
       val _ = if mode = Named andalso swapped then
           let
             val manifest = consumer ++ ".hol" ++ "objs" ++ "Observation.uo"
@@ -159,7 +162,7 @@ fun check swapped mode =
 
 val _ = tprint "named project load order (forward checkouts)"
 val _ = check false Named
-val _ = tprint "swapped checkouts and different --dirs traversals"
+val _ = tprint "swapped checkouts, dotted HOLDIR and --dirs traversals"
 val _ = check true Named
 val _ = tprint "unnamed project preserves path order"
 val _ = check true Unnamed
