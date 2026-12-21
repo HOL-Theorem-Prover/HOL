@@ -4373,14 +4373,17 @@ These closures are an example of a relation transformer, which are of type
 $b:(\alpha\to\alpha\to\konst{bool})\to\alpha\to\alpha\to\konst{bool}$. A
 transformer is monotone (`rmonotone`) if it respects `RSUBSET`. A transformer
 preserves a property `P` (`rpreserves`) if relations with property `P` continue
-to have property `P` after being transformed. Finally, a transformer `b` is the
-closure of a property `P` when it maps all relations `R` to their `P`-closures.
+to have property `P` after being transformed. A transformer is extensive
+(`rextensive`) if every relation is contained in its image. Finally, a
+transformer `b` is the closure of a property `P` when it maps all relations `R`
+to their `P`-closures.
 Theorems for these transformer properties involving the relation properties/closures
 above have been added to the simpset.
 
 ```repl
 ##thm rmonotone_def
 ##thm rpreserves_def
+##thm rextensive_def
 ##thm is_closure_op_def
 ```
 
@@ -4533,19 +4536,64 @@ in this way is actually equivalent to the original definition
     not that easy to derive the coinduction principle, which is
     very useful in practice.
 
-There are additional theorems that provide basic enhanced coinduction theorems for
-BISIM_REL. When exhibiting a candidate relation, these principles allow for stepping into a
-larger relation for free. The strong theorem `BISIM_REL_strong_thm` adds the diagonal, which
-allows assuming equal things are related. The symmetry theorem `BISIM_REL_sym_thm` reduces the
-proof to just one side of simulation, provided the relation is symemtric. The combination of both
-(`BISIM_REL_sym_strong_thm`) is provided as well. These theorems all have `_coind` variants as
-`ho_match_mp_tac` can use them to infer the relation from the structure of the goal.
+Beyond this basic principle, the theory supports bisimulation
+*up to* a relation transformer \cite{Sangiorgi2012}.  One step of
+simulation (`SIM_STEP`) and of bisimulation (`BISIM_STEP`) are themselves
+monotone relation transformers, and a relation is a bisimulation exactly when
+it is contained in its own image under `BISIM_STEP`; bisimilarity is the
+greatest such fixed point:
+
+```repl
+##thm SIM_STEP_def
+##thm BISIM_STEP_def
+##thm BISIM_STEP_thm
+##thm BISIM_STEP_BISIM_REL
+```
+
+A transformer `f` is *sound* (`BISIM_SOUND`) if it suffices to show that the
+candidate relation steps into `f R` rather than `R` itself.  Soundness is
+usually established through *compatibility* (`BISIM_COMPAT`): `f` is monotone
+and commutes with a bisimulation step.  Compatible transformers are closed
+under composition (`BISIM_COMPAT_o`), and the identity, `RC`, `SC`, `TC`,
+`EQC` and adding bisimilarity (`\R. R RUNION BISIM_REL ts`) are all
+compatible.
+
+```repl
+##thm BISIM_SOUND_def
+##thm BISIM_COMPAT_def
+##thm BISIM_COMPAT_SOUND
+##thm BISIM_REL_UPTO_COMPAT_thm
+```
+
+`BISIM_REL_UPTO_CONTAINS_COMPAT_thm` weakens the requirement further: `f` need
+only be extensive and pointwise contained in some compatible `g`.  This is how
+up to bisimilarity on both sides is justified, with `BISIM_BRACKET ts R`
+(i.e., $\sim R \sim$) contained in `EQC (R RUNION BISIM_REL ts)`.  The
+`_sym_` variants of these theorems require a symmetric candidate relation and
+only one half of the simulation step.
+
+```repl
+##thm BISIM_BRACKET_def
+```
+
+These general theorems are instantiated to give ready-to-use enhanced
+coinduction principles for `BISIM_REL`.  When exhibiting a candidate relation,
+these principles allow for stepping into a larger relation for free.  The strong
+theorem `BISIM_REL_strong_thm` adds bisimilarity, which allows assuming
+bisimilar things are related.  The symmetry theorem `BISIM_REL_sym_thm` reduces
+the proof to just one side of simulation, provided the relation is symmetric.
+The combination of both (`BISIM_REL_sym_strong_thm`) is provided as well, as
+are up to bisimilarity on either side (`BISIM_REL_bracket_thm`,
+`BISIM_REL_sym_bracket_thm`).  These theorems all have `_coind` variants as
+`ho_match_mp_tac` can use them to infer the relation from the structure of the
+goal.
 
 ```repl
 ##thm BISIM_REL_strong_thm
 ##thm BISIM_REL_sym_thm
 ##thm BISIM_REL_sym_strong_thm
 ##thm BISIM_REL_sym_strong_coind
+##thm BISIM_REL_sym_bracket_thm
 ```
 
 The bisimulation and bisimulation relation considered so far are
