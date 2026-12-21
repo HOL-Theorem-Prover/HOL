@@ -77,15 +77,8 @@ fun load_inputs {script, interface, modules, load_path, preloaded} =
                (map (fn d => OS.Path.mkAbsolute {path = file, relativeTo = d})
                     load_path)))
       fun source p =
-          let val dep = hm_target.filestr_to_tgt (holpathdb.subst_pathvars p)
-          in
-            (* Generated theory sources can embed a checkout path. The
-               content hash below already uses their theory data. *)
-            case hm_target.filepart dep of
-                SML (Theory _) => emit (OS.Path.file p)
-              | SIG (Theory _) => emit (OS.Path.file p)
-              | _ => inputs := Source dep :: !inputs
-          end
+          inputs := Source (hm_target.filestr_to_tgt
+                             (holpathdb.subst_pathvars p)) :: !inputs
       fun record path =
           let
             val entries =
@@ -288,11 +281,20 @@ fun compute g raw_deps ordered =
             fun hash_input (Tag s, (acc, g)) = (field ("t" ^ s) :: acc, g)
               | hash_input (Source dep, (acc, g)) =
                 let
-                  val path = toFSpath (tgt_toString dep)
-                  val name = fromFile (hm_target.filepart dep)
+                  val file = hm_target.filepart dep
+                  (* Bind each generated source to its own theory data. *)
+                  val content =
+                      case file of
+                          SML (Theory s) => hm_target.setFile (DAT s) dep
+                        | SIG (Theory s) => hm_target.setFile (DAT s) dep
+                        | _ => dep
+                  val path = resolve_dat_path content (tgt_toString content)
+                  val name = fromFile file
                   val _ = OS.FileSys.access (path, [OS.FileSys.A_READ]) orelse
-                          raise Unreadable {name = name, path = path}
-                  val (h, g') = hash_file dep path g
+                          raise Unreadable
+                            {name = fromFile (hm_target.filepart content),
+                             path = path}
+                  val (h, g') = hash_file content path g
                 in
                   (field ("s" ^ h ^ name) :: acc, g')
                 end
