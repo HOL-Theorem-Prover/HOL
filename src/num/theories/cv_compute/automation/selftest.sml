@@ -1,6 +1,7 @@
 
 open HolKernel Parse boolLib bossLib cvTheory cv_repTheory cv_primTheory;
-open cv_string_fmapTheory cv_stdTheory;
+open cv_string_fmapTheory cv_word_fmapTheory cv_stdTheory;
+open cv_word_fsetTheory;
 open cv_typeTheory cv_typeLib cv_repLib cv_transLib;
 open arithmeticTheory integerTheory wordsTheory sptreeTheory wordsLib;
 
@@ -35,6 +36,11 @@ val _ = cv_trans use_exp_mod_def
 val _ = testutils.convtest
   ("cv_trans: reuse modular exponentiation", cv_eval,
    “use_exp_mod 3 1000000000000000000000000000001 17”, “3:num”)
+
+val _ = testutils.convtest
+  ("cv_eval: bounded left shift", cv_eval,
+   “((254w : word8) << 1, (1w : word8) << 1267650600228229401496703205376)”,
+   “(252w : word8, 0w : word8)”)
 
 (*---------------------------------------------------------------------------*
   Testing only cv_type
@@ -450,10 +456,42 @@ val thy = fetch "-" "cv_str_fmap_test_thm"
 
 val _ = (thy = "cv_string_fmap") orelse fail();
 
+val _ = List.app testutils.convtest
+  [("cv_eval empty word map", cv_eval,
+    “FEMPTY : word8 |-> bool”, “FEMPTY : word8 |-> bool”),
+   ("cv_eval word map update and decode", cv_eval,
+    “FEMPTY |+ (128w : word8, T) |+ (128w, F)”,
+    “FEMPTY |+ (128w : word8, F)”),
+   ("cv_eval word map lookup", cv_eval,
+    “FLOOKUP (FEMPTY |+ (128w : word8, T)) 128w”, “SOME T”),
+   ("cv_eval word map deletion", cv_eval,
+    “(FEMPTY |+ (128w : word8, T) |+ (1w, F)) \\ 128w”,
+    “FEMPTY |+ (1w : word8, F)”),
+   ("cv_eval word map union", cv_eval,
+    “FUNION (FEMPTY |+ (128w : word8, T)) (FEMPTY |+ (128w, F))”,
+    “FEMPTY |+ (128w : word8, T)”),
+   ("cv_eval word map domain restriction", cv_eval,
+    “DRESTRICT (FEMPTY |+ (128w : word8, T) |+ (1w, F))
+               (FDOM (FEMPTY |+ (128w, 7n)))”,
+    “FEMPTY |+ (128w : word8, T)”)]
+
 val _ = testutils.convtest
   ("cv_eval finite-set cardinality with duplicates", cv_eval,
    “finite_set$fCARD (finite_set$fset_ABS [1; 2; 1; 3; 2] : num fset)”,
    “3:num”);
+
+val _ =
+  let
+    val s = “finite_set$fUNION
+               (finite_set$fINSERT 128w
+                 (finite_set$fINSERT 0w finite_set$fEMPTY))
+               (finite_set$fset_ABS [128w : word8; 1w])”
+  in
+    testutils.convtest
+      ("cv_eval word finite set", cv_eval,
+       “(^s, finite_set$fIN 128w ^s, finite_set$fCARD ^s)”,
+       “(finite_set$fset_ABS [0w : word8; 128w; 1w], T, 3n)”)
+  end;
 
 (*---------------------------------------------------------------------------*
   Conflicting cv_rep translations and cv_rep_delete

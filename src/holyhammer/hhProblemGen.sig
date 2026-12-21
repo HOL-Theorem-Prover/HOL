@@ -1,0 +1,82 @@
+(* The HolyHammer problem generator: a goal and its premises to a TPTP
+   problem in a slice's format, type encoding and lambda translation.  The
+   IR keeps HOL terms until first-orderization turns them into
+   hhTptpProblem.tptp_term values. *)
+signature hhProblemGen =
+sig
+
+  type term = Term.term
+  type thm = Thm.thm
+
+  (* Every intermediate fact has the caller's nickname and a HOL formula.
+     Lambda definitions introduced by pass_lambda are ordinary facts named
+     lam.<n> (and lam.<n>.combs). *)
+  type named_terms = {conjecture : term, facts : (string * term) list}
+
+  (* This deliberately has the shape of hhTptpProblem.tptp_formula, except
+     that atoms still contain HOL terms. *)
+  datatype hol_formula =
+      HQuant of bool * term list * hol_formula
+    | HConn of hhTptpProblem.conn * hol_formula list
+    | HAtom of term
+  type formula_ir = {conjecture : hol_formula,
+                     facts : (string * hol_formula) list}
+
+  (* Beta-eta contraction; with the flag set, it also unfolds each LET
+     whose unfolding copies nothing: its argument is a variable or a
+     constant, or its variable occurs at most once. *)
+  val beta_eta_contract : bool -> term -> term
+
+  (* Pass 1.  beta_eta_contract true on every formula, whatever the
+     format.  COND remains for the helper/$ite pass. *)
+  val presimp : hhTptpProblem.format -> named_terms -> named_terms
+
+  (* Pass 2.  Runs lambda translation jointly over the conjecture and facts;
+     keep_lams is downgraded to lifting outside THF. *)
+  val pass_lambda :
+    hhTptpProblem.format -> hhLamTrans.mode -> named_terms -> named_terms
+
+  (* Pass 3.  Only mono encodings invoke hhMonomorph; polymorphic native and
+     legacy encodings preserve the ranked premise list unchanged. *)
+  val pass_monomorph : hhTypeEnc.type_enc ->
+    {max_iters : int, max_new_instances : int} -> named_terms -> named_terms
+
+  (* Pass 4 turns the outer HOL logical skeleton into formula constructors.
+     Boolean equality is represented by Iff. *)
+  val formula_skeleton : named_terms -> formula_ir
+
+  (* Pass 5 changes logical constants in term position to proxies or native
+     builtins, according to the target's HO/FOOL/syntax capabilities. *)
+  val introduce_proxies : hhTptpProblem.format -> formula_ir -> formula_ir
+
+  type problem_options =
+    {format : hhTptpProblem.format, type_enc : hhTypeEnc.type_enc,
+     lam_trans : hhLamTrans.mode, mono_iters : int, mono_instances : int}
+
+  (* The whole pipeline: passes 1--5 (monomorphizing before the lambda pass
+     under combs with a monomorphic encoding), the helper facts, then passes
+     6--8 (first-orderize, run the ?? monotonicity oracle, apply the type
+     encoding).  It returns the TPTP AST and writes no file. *)
+  val generate_problem :
+    problem_options -> named_terms -> hhTptpProblem.problem
+
+  (* A memo is local to one scheduler export pass.  It deliberately has no
+     process-global backing: lambda translation is goal-dependent.
+     memo_lambda_runs counts the lambda translations it has run. *)
+  type export_memo
+  val new_export_memo : unit -> export_memo
+  val memo_lambda_runs : export_memo -> int
+
+  (* prepare_pb runs on the caller: it draws the fresh names and reads the
+     memo and theorem data.  It returns the tail: the final
+     first-orderization and the build of the AST, which draw no names and
+     use no shared state but read the live signature and type database.  A
+     tail may run on another thread, only where no context is pinned (see
+     hhSchedule).  format_pb prints the problem the tail returns and
+     touches no HOL state. *)
+  type tail = unit -> hhTptpProblem.problem
+  val prepare_pb : export_memo -> problem_options
+    -> term * (string * thm) list -> tail
+  val format_pb : problem_options -> hhTptpProblem.problem -> string
+
+end

@@ -1,6 +1,6 @@
 (* ========================================================================= *)
 (* FILE          : hhExportTf1.sml                                           *)
-(* DESCRIPTION   :                                                           *)
+(* DESCRIPTION   : Export of HOL4 theories to TPTP TF1                       *)
 (* AUTHOR        : (c) Thibault Gauthier, Czech Technical University         *)
 (* DATE          : 2018                                                      *)
 (* ========================================================================= *)
@@ -10,7 +10,6 @@ struct
 
 open HolKernel boolLib aiLib mlThmData hhTranslate hhExportLib
 
-val ERR = mk_HOL_ERR "hhExportTf1"
 type thmid = string * string
 val tffpar = "tff("
 
@@ -32,8 +31,7 @@ fun tf1_utype oc ty =
     end
 
 fun tf1_type oc (ty,a) = case strip_funty_n a ty of
-    [] => raise ERR "tf1_type" ""
-  | [imty] => tf1_utype oc imty
+    [imty] => tf1_utype oc imty
   | [uty,imty] =>
     (os oc "("; tf1_utype oc uty; os oc " > "; tf1_utype oc imty;
      os oc ")")

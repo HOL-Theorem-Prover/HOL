@@ -46,3 +46,5 @@ Theorem leq_thm:
 Proof
   rw[]
 QED
+
+val _ = new_type("implicit",1);

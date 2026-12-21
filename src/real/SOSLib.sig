@@ -32,6 +32,11 @@ sig
   val REAL_SOS_TAC     : tactic
   val REAL_SOS_ASM_TAC : tactic
 
+  (* Run with a CSDP launcher in the calling thread. The launcher
+     receives the working directory and shell command and returns the
+     command's exit code. *)
+  val with_csdp_launcher : (string -> string -> int) -> ('a -> 'b) -> 'a -> 'b
+
   (* --- Direct SOS: bypass GEN_REAL_ARITH normalization --- *)
   (* Use when REAL_SOS_ASM_TAC hangs on goals with many nonlinear hyps.
      Expects: all assumptions and goal are :real polynomial inequalities.

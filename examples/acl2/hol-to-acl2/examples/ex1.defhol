@@ -177,23 +177,23 @@ Definition:
 #|
 Definition:
 
-   ⊢ (∀f. list_size f [] = 0) ∧
-     ∀f a0 a1. list_size f (a0::a1) = 1 + (f a0 + list_size f a1)
+   ⊢ (∀f0. list_size f0 [] = 0) ∧
+     ∀f0 a0 a1. list_size f0 (a0::a1) = 1 + (f0 a0 + list_size f0 a1)
 |#
 
 (defhol
    :fns ((list_size (:arrow* (:arrow* a :num) (:list a) :num)))
-   :defs ((:forall ((f (:arrow* a :num)))
+   :defs ((:forall ((f0 (:arrow* a :num)))
       (equal
-       (hap* (list_size (typ (:arrow* (:arrow* a :num) (:list a) :num))) f
+       (hap* (list_size (typ (:arrow* (:arrow* a :num) (:list a) :num))) f0
         (hp-nil (typ a))) (hp-num 0)))
-     (:forall ((f (:arrow* a :num)) (a0 a) (a1 (:list a)))
+     (:forall ((f0 (:arrow* a :num)) (a0 a) (a1 (:list a)))
       (equal
-       (hap* (list_size (typ (:arrow* (:arrow* a :num) (:list a) :num))) f
+       (hap* (list_size (typ (:arrow* (:arrow* a :num) (:list a) :num))) f0
         (hp-cons a0 a1))
        (hp+ (hp-num 1)
-        (hp+ (hap* f a0)
-         (hap* (list_size (typ (:arrow* (:arrow* a :num) (:list a) :num))) f
+        (hp+ (hap* f0 a0)
+         (hap* (list_size (typ (:arrow* (:arrow* a :num) (:list a) :num))) f0
           a1)))))))
 
 #|

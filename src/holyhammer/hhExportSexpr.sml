@@ -1,16 +1,15 @@
-(* ===================================================================== *)
-(* FILE          : hhExportSexpr.sml                                     *)
-(* DESCRIPTION   : Export HOL4 theories in a s-expression format         *)
-(* AUTHOR        : (c) Thibault Gauthier, University of Innsbruck        *)
-(* DATE          : 2018                                                  *)
-(* ===================================================================== *)
+(* ========================================================================= *)
+(* FILE          : hhExportSexpr.sml                                         *)
+(* DESCRIPTION   : Export HOL4 theories in an s-expression format            *)
+(* AUTHOR        : (c) Thibault Gauthier, University of Innsbruck            *)
+(* DATE          : 2018                                                      *)
+(* ========================================================================= *)
 
 structure hhExportSexpr :> hhExportSexpr =
 struct
 
 open HolKernel boolLib aiLib mlThmData hhTranslate holyHammer hhExportLib
 
-val ERR = mk_HOL_ERR "hhExportSexpr"
 fun foralls (vl,t) = case vl of
     [] => t
   | a :: m => mk_forall (a, foralls (m,t))
@@ -23,9 +22,6 @@ val list_mk_forall = foralls
 fun endline_to_space x = case x of #"\n" => #" " | a => a
 
 fun rm_endline x = implode (map endline_to_space (explode x))
-
-fun type_vars_in_term tm =
-  type_varsl (map type_of (find_terms is_const tm @ all_vars tm))
 
 (* -------------------------------------------------------------------------
    Writer shortcuts
@@ -58,15 +54,6 @@ fun full_match_type t1 t2 =
     dict_sort cmp (sub1 @ sub2)
   end
 
-fun typearg_of_const tm =
-  let
-    val {Thy, Name, Ty} = dest_thy_const tm
-    val mgty = type_of (prim_mk_const {Thy = Thy, Name = Name})
-    val subst = full_match_type mgty Ty
-  in
-    map #residue subst
-  end
-
 (* -------------------------------------------------------------------------
    thf escaping : variables escaped by prep_tm
    ------------------------------------------------------------------------- *)
@@ -86,7 +73,7 @@ fun th1b_thm (thy,name) = escape ("thm" ^ "." ^ thy ^ "." ^ name)
 
 (* -------------------------------------------------------------------------
    S-expression escaping
-   Double quotes needed because lisp is not case senstive.
+   Double quotes needed because Lisp is not case sensitive.
    ------------------------------------------------------------------------- *)
 
 fun double_quote s = "\"" ^ s ^ "\""
@@ -100,7 +87,7 @@ val sexprb_tyop = double_quote o th1b_tyop
 val sexprb_thm = double_quote o th1b_thm
 
 (* -------------------------------------------------------------------------
-   S-expressions terms
+   S-expression terms
    ------------------------------------------------------------------------- *)
 
 fun sexpr_type oc ty =
@@ -131,17 +118,16 @@ fun sexpr_term oc tm =
       os oc "("; sexpr_term oc rator;
       os oc " "; oiter oc " " sexpr_term argl; os oc ")"
     end
-  else if is_abs tm then
+  else
     let val (bvar,body) = dest_abs tm in
       os oc "("; os oc "lambda"; os oc " ";
       os oc (sexpr_var bvar); os oc " ";
       sexpr_type oc (type_of bvar); os oc " ";
       sexpr_term oc body; os oc ")"
     end
-  else raise ERR "sexpr_term" ""
 
 (* -------------------------------------------------------------------------
-   S-expressions definitions
+   S-expression definitions
    ------------------------------------------------------------------------- *)
 
 fun sexpr_tydef oc thy (tyop,arity) =
@@ -196,7 +182,7 @@ fun sexpr_thmdef oc thy ((name,thm),role) =
   end
 
 (* -------------------------------------------------------------------------
-   Exporting theories using one of the format defined above.
+   Exporting theories using one of the formats defined above.
    ------------------------------------------------------------------------- *)
 
 val hh_dir = HOLDIR ^ "/src/holyhammer"
@@ -267,7 +253,7 @@ fun sexpr_export thyl =
 load "hhExportSexpr"; open hhExportSexpr;
 load "tttUnfold"; tttUnfold.load_sigobj ();
 val thyl = ancestry (current_theory ());
-sexport_export thyl;
+sexpr_export thyl;
 *)
 
 end (* struct *)

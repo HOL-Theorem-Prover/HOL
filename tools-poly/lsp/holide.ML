@@ -762,6 +762,30 @@ val tacticLeftInfixes =
   ["THEN", ">>", "\\\\", "THEN1", ">-", "ORELSE",
    "THENL", ">|", "THEN_LT", ">>>", ">>-", ">~", ">>~", ">>~-"]
 
+(* What each of those takes on its *right*, in words, for the message
+   below.  Types from `src/1/Tactical.sig' and `src/boss/bossLib.sig':
+   `THEN' and its spellings take a tactic, `THENL' a tactic list,
+   `THEN_LT' a list-tactic, the `>~' family term quotations, and
+   `>>-' a number (`tactic * int -> tactic -> tactic', which is why
+   it gives no tactic back).  A combinator missing from here simply
+   gets no message of its own. *)
+fun rightOperandOf id = case id of
+    "THEN" => SOME "a tactic"
+  | ">>" => SOME "a tactic"
+  | "\\\\" => SOME "a tactic"
+  | "THEN1" => SOME "a tactic"
+  | ">-" => SOME "a tactic"
+  | "ORELSE" => SOME "a tactic"
+  | "THENL" => SOME "a list of tactics"
+  | ">|" => SOME "a list of tactics"
+  | "THEN_LT" => SOME "a list-tactic"
+  | ">>>" => SOME "a list-tactic"
+  | ">~" => SOME "a list of term quotations"
+  | ">>~" => SOME "a list of term quotations"
+  | ">>~-" => SOME "a list of term quotations and a tactic"
+  | ">>-" => SOME "a number"
+  | _ => NONE
+
 (* Operators whose result is a tactic, whatever their operands are:
    `THENL' takes a tactic list, `>~' a `tmquote list', `by' a term
    quotation on its left.  A typechecked application of one of these
@@ -826,9 +850,21 @@ fun infixOp e = case e of
   | ExpExpansion {orig, ...} => infixOp orig
   | _ => NONE
 
+(* What becomes of Poly/ML's own wording once the blame has moved.
+   `Replace' is for a complaint about text the reader cannot see --
+   the `()' an expansion stood in with -- where Poly/ML's message is
+   about the stand-in and ours is about the source.  `Lead' keeps the
+   message and puts one line in front of it: everything Poly/ML says
+   there is worth reading, but only the first line of a diagnostic
+   reaches a reader in Emacs, where flymake cuts every one of them at
+   its first newline for the echo area, the mouse tooltip and the
+   end-of-line summary alike.  So the first line has to carry the
+   point, and `Type error in function application.' does not. *)
+datatype blame = Replace of string | Lead of string
+
 (* The declaration's tactic and the range Poly/ML blamed, in; either a
-   narrower range with a message of our own, or NONE to leave the
-   report exactly as it came. *)
+   narrower range and what to do with the message, or NONE to leave
+   the report exactly as it came. *)
 fun narrowBlame tac span =
   case smallestCovering tac span of
     SOME (Infix {left, id, right}) => let
@@ -845,12 +881,22 @@ fun narrowBlame tac span =
          doubt, so this does not need the test below. *)
       fun missing side =
         SOME (idSpan id,
-              SOME ("`" ^ #2 id ^ "` has no " ^ side ^ "-hand argument"))
+              SOME (Replace ("`" ^ #2 id ^ "` has no " ^ side ^
+                             "-hand argument")))
+      (* The operand is there and is the one at fault, so what the
+         slot wanted is worth saying -- the reader is looking at the
+         expression, not at the combinator's type. *)
+      fun wanted () =
+        SOME (expSpan right,
+              Option.map
+                (fn d => Lead ("`" ^ #2 id ^ "` needs " ^ d ^
+                               " on its right"))
+                (rightOperandOf (#2 id)))
       in
         if repairedExp right then missing "right"
         else if repairedExp left then missing "left"
         else if mem (#2 id) tacticLeftInfixes andalso gives left then
-          SOME (expSpan right, NONE)
+          wanted ()
         else NONE
       end
   | _ => NONE
@@ -865,6 +911,76 @@ fun decTactic dec = case dec of
   | HOLResume {tac, ...} => SOME tac
   | HOLDefinition {termination = SOME {tac, ...}, ...} => SOME tac
   | _ => NONE
+
+(* LEAD, then what the compiler said, laid out at the reader's width
+   as before.  A `PrettyLineBreak' is the one break the layout cannot
+   decline, which is what makes the lead a line of its own however
+   much room the client has. *)
+fun leadWith lead message =
+  PolyML.PrettyBlock (0, false, [],
+    [PolyML.PrettyString lead, PolyML.PrettyLineBreak, message])
+
+(* `(*In Basis*)' and its like say where a type was declared.  Useful
+   in a compiler's transcript, noise in a line that has to say what
+   went wrong before it runs out of echo area. *)
+fun stripComments s = let
+  fun at (i, t) =
+      i + size t <= size s andalso String.substring (s, i, size t) = t
+  fun go (i, depth, acc) =
+    if i >= size s then String.implode (rev acc)
+    else if at (i, "(*") then go (i + 2, depth + 1, acc)
+    else if at (i, "*)") andalso depth > 0 then go (i + 2, depth - 1, acc)
+    else go (i + 1, depth, if depth = 0 then String.sub (s, i) :: acc else acc)
+  in go (0, 0, []) end
+
+(* Poly/ML expands a type abbreviation when it reports a unification
+   it could not make, so `tactic' reaches the reader as the three
+   arrows it stands for and the word they are looking for is not in
+   the line at all.  Fold those two back; the rest of the same message
+   already says `tactic', because only the unification expands.
+   Definitions from `src/1/Abbrev.sig' -- one that changes there stops
+   matching here, and the reason then reads as the compiler wrote
+   it. *)
+val typeAbbrevs = [
+  ("goal list -> Context.t -> goal list * list_validation", "list_tactic"),
+  ("goal -> Context.t -> goal list * validation", "tactic")]
+
+fun foldAbbrevs s = let
+  fun replace (pat, rep) str = let
+    fun go acc ss = let
+      val (before', rest) = Substring.position pat ss
+      in
+        if Substring.isEmpty rest then
+          String.concat (rev (Substring.string before' :: acc))
+        else go (rep :: Substring.string before' :: acc)
+                (Substring.triml (size pat) rest)
+      end
+    in go [] (Substring.full str) end
+  in List.foldl (fn (ab, str) => replace ab str) s typeAbbrevs end
+
+(* Why the compiler refused, in Poly/ML's own words, or NONE where it
+   gave no reason -- `Value or constructor (foo) has not been
+   declared' says everything on its first line already.
+
+   Rendering wide is the point: Poly/ML lays a message out to the
+   width it is handed, so with room to spare `Reason:' and the reason
+   keep each other company on one line, and reading the part wanted
+   needs no assumption about the shape of the tree the compiler
+   built. *)
+fun reasonOf message = let
+  val buf = ref ([]: string list)
+  val () = PolyML.prettyPrint (fn s => buf := s :: !buf, 10000) message
+  val flat = String.concat (rev (!buf))
+  val (_, rest) = Substring.position "Reason:" (Substring.full flat)
+  in
+    if Substring.isEmpty rest then NONE
+    else let
+      val tail = Substring.takel (fn c => c <> #"\n")
+                                 (Substring.triml (size "Reason:") rest)
+      val reason = foldAbbrevs (String.concatWith " "
+        (String.tokens Char.isSpace (stripComments (Substring.string tail))))
+      in if reason = "" then NONE else SOME reason end
+  end
 
 end
 
@@ -904,27 +1020,40 @@ fun initialize {
   (* Poly/ML blames a failed application on the application node, and
      for the root of a tactic's `>>' chain that is the whole tactic.
      Name the operand instead where `narrowBlame' can tell which one it
-     is; it declines otherwise, and the report goes out as it came.
-     Only hard reports are touched -- the soft ones are the parser's
-     own and are already placed where they belong. *)
+     is; it declines otherwise, and the report keeps the range it came
+     with.  Only hard reports are touched -- the soft ones are the
+     parser's own and are already placed where they belong.
+
+     Whether or not the range moves, the message gets a first line
+     that says something: the slot's own requirement where the blamed
+     operand is one `narrowBlame' recognised, and otherwise the reason
+     the compiler gave, which it would otherwise bury three lines
+     down.  See `blame'. *)
   fun narrowed (e as {context, hard, location, message} : error) =
     if not hard then e else let
       val {file, startLine, endLine, startPosition, endPosition} = location
       val span = (FixedInt.toInt startPosition, FixedInt.toInt endPosition)
       val tac = case !decsRef of [dec] => decTactic dec | _ => NONE
       fun narrow t = narrowBlame t span
+      (* Nothing to add in front of a message that is already one
+         line, which is every message with no `Reason:' in it. *)
+      fun led () = case reasonOf message of
+          NONE => message
+        | SOME reason => leadWith reason message
       in case Option.mapPartial narrow tac of
-           NONE => e
+           NONE => {hard = hard, context = context, location = location,
+                    message = led ()}
          | SOME ((s, t), msg) =>
            {hard = hard,
-            context = (case msg of NONE => context | SOME _ => NONE),
+            context = (case msg of SOME (Replace _) => NONE | _ => context),
             location = {file = file, startLine = startLine,
                         endLine = endLine,
                         startPosition = FixedInt.fromInt s,
                         endPosition = FixedInt.fromInt t},
             message = (case msg of
-                NONE => message
-              | SOME m => PolyML.PrettyString m)}
+                NONE => led ()
+              | SOME (Lead m) => leadWith m message
+              | SOME (Replace m) => PolyML.PrettyString m)}
       end
   fun error' (e as {hard, ...} : error) =
       if !muffled then ()

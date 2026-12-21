@@ -160,6 +160,24 @@ practical guide to trying it out; the protocol details live in
   about the `()` the expansion stood in with; that one is reported on
   the combinator, with a message of our own — `` `>-` has no
   right-hand argument ``.
+- **The first line of a diagnostic is the whole of it, for some
+  readers.**  Emacs's flymake cuts every diagnostic at its first
+  newline — for the echo area, for the mouse tooltip and for the
+  end-of-line summary alike — and Poly/ML's first line is the
+  *category* of the error, `Type error in function application.`,
+  with the two types that would not unify four lines below it.  So a
+  compile error gets a line put in front of it, and keeps everything
+  the compiler said underneath: where the blame was narrowed to an
+  operand, what the combinator there takes (`` `>>` needs a tactic on
+  its right ``), and otherwise the compiler's own `Reason:`, lifted.
+  One substitution is made in that lifted line, because Poly/ML
+  expands a type abbreviation when reporting a unification it could
+  not make: `goal -> Context.t -> goal list * validation` is written
+  back as `tactic`, which is the word the rest of the same message
+  uses.  The Emacs client does the mirror of this for hovers, where
+  eldoc cuts the same way: it reports the server's markdown whole and
+  supplies the echo area a one-line form of it, so a theorem's
+  statement lands beside its name rather than under it.
 - **Hover survives a tactic that will not compile.**  A `Theorem`
   whose proof fails to compile is quietly recompiled with the body
   replaced by `cheat`, so the name still binds and the rest of the
