@@ -4,6 +4,7 @@ val _ = PolyML.print_depth 0;
 val origdir = OS.FileSys.getDir();
 OS.FileSys.chDir "../../../tools-poly";
 val _ = use "poly/poly-init.ML";
+val _ = use "poly/poly-load-names.sml";
 OS.FileSys.chDir origdir;
 
 structure BasicIO = SML90;

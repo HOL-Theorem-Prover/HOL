@@ -1,5 +1,6 @@
 (* this is an -*- sml -*- file *)
 val _ = use "poly/poly-init.ML";
+val _ = use "poly/poly-load-names.sml";
 
 val _ = use "../tools/parsing/AttributeSyntax.sig";
 val _ = use "../tools/parsing/AttributeSyntax.sml";
@@ -104,12 +105,7 @@ fun myuseWith sourceUse f =
 val loadPath : string list ref = ref [OS.Path.concat(HOLDIR, "sigobj")];
 
 val loadedMods = ref (Binaryset.empty String.compare);
-val _ = loadedMods := Binaryset.addList (!loadedMods, [
-  "Real", "Int", "List", "Binaryset", "Binarymap", "Listsort",
-  "Array", "Array2", "Vector", "UniversalType", "DArray", "DString",
-  "HOLSourceAST", "HOLSourceParser", "HOLSourceExpand", "HOLSourcePrinter",
-  "HOLSource", "TacticParse", "ProofStepPlan", "TacticLeafSource",
-  "Systeml", "PrettyImpl", "LSPExtension", "SHA1"])
+val _ = loadedMods := Binaryset.addList (!loadedMods, polyBootstrapModules)
 
 fun findUo modPath [] = NONE
   | findUo modPath (search::rest) =
