@@ -7,10 +7,12 @@ sig
        Key k      : the cachekey is k.
        Missing ds : at least one dependency file does not exist or is
                     unreadable; ds lists them (each as {name, path}).
-     Callers should treat Missing as a reason to rebuild. *)
+       Unavailable reason : the script has no single key.
+     Both failure results require building without a cache key. *)
   datatype compute_result =
            Key of string
          | Missing of {name : string, path : string} list
+         | Unavailable of string
 
   (* Both functions memoise per-dependency file hashes on the returned graph. *)
   val compute_for_deps :

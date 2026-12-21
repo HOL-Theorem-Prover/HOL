@@ -133,6 +133,10 @@ fun finish_compilation warn depMods0 filename tgt =
              Systeml.build_after_reloc_envvar ^ " environment variable");
        OS.Process.success)
 
+fun load_module (Unhandled _) = NONE
+  | load_module (DAT _) = NONE
+  | load_module f = SOME (fromFileNoSuf f)
+
 fun compile_inputs diag file I (deps : dep list) objs = let
   open hm_target
   val _ = diag (fn _ => "poly-compiling " ^ fromFile file ^ "\n  deps = [" ^
@@ -154,11 +158,8 @@ fun compile_inputs diag file I (deps : dep list) objs = let
     "Depfiles are " ^
     String.concatWith ", " (map HOLFS_dtype.fileToString depfiles))
   val objfiles = map toFile objs
-  fun mapthis (Unhandled _) = NONE
-    | mapthis (DAT _) = NONE
-    | mapthis f = SOME (fromFileNoSuf f)
-  val depMods = List.mapPartial mapthis depfiles
-  val objMods = List.map (addPath I) (List.mapPartial mapthis objfiles)
+  val depMods = List.mapPartial load_module depfiles
+  val objMods = List.map (addPath I) (List.mapPartial load_module objfiles)
 in
   (deps, depMods @ map tgt_toString objMods)
 end
@@ -167,37 +168,92 @@ fun has_interface ct deps =
     let val ui = UI (HOLFileSys.map_CodeType OS.Path.file ct)
     in List.exists (fn d => hm_target.filepart d = ui) deps end
 
-fun script_cachekey g thy deps (compile_deps, modules) =
+(* Starred rules use an absolute script name and can write the same stamp
+   as the ordinary producers. Compare their declared inputs together. *)
+fun sibling_cache_deps g thy =
     let
-      val script = thy ^ "Script"
-      val interface = if has_interface (Script thy) compile_deps
-                      then SOME (script ^ ".ui") else NONE
-      val cwd = FileSys.getDir ()
-      val load_path =
+      open HM_DepGraph
+      val dir = hmdir.curdir ()
+      val name = OS.Path.file thy
+      fun producers s = find_nodes_by_command g
+            (dir, BuiltInCmd (BIC_BuildScript s, empty_incinfo))
+      val siblings = producers name @
+                     producers (hmdir.toAbsPath dir ++ name)
+      fun node_set ds =
+          Binaryset.addList (Binaryset.empty node_compare, map #1 ds)
+      fun inputs node =
           let
-            val paths = ref [SIGOBJ]
-            val _ = ReadHMF.extend_path_with_includes
-                      {lpref = paths, verbosity = 0}
-            val project_dirs =
-                case HMProject.find_root {start = cwd} of
-                    NONE => []
-                  | SOME root =>
-                      (let val cfg = HMProject.load {root = root}
-                       in (if #holmake cfg then HMProject.discover_dirs cfg
-                           else []) @ #external_includes cfg
-                       end handle Fail _ => [])
-          in cwd :: (project_dirs @ !paths) end
+            val {dependencies, command, ...} = valOf (peeknode g node)
+            val (inside, outside) =
+                List.partition
+                  (fn (n, _) => List.exists (fn m => n = m) siblings)
+                  dependencies
+            val internal_loads =
+                List.filter (isSome o load_module o hm_target.filepart o #2)
+                            inside
+            val paths =
+                case command of
+                    BuiltInCmd (_, {preincludes, includes}) =>
+                      remove_duplicates (preincludes @ includes)
+                  | _ => raise Fail "sibling_cache_deps: expected script"
+          in
+            {external = node_set outside, internal = node_set internal_loads,
+             paths = paths, deps = map #2 outside}
+          end
+      fun same_inputs
+            ({external, internal, paths, deps = _},
+             {external = ext', internal = int', paths = paths', deps = _}) =
+          Binaryset.equal (external, ext') andalso
+          Binaryset.equal (internal, int') andalso paths = paths'
     in
-      HM_Cachekey.compute_for_loads g deps
-        {script = OS.Path.file script, interface = interface,
-         modules = modules, load_path = load_path,
-         preloaded = polyBootstrapModules}
+      case map inputs siblings of
+          [] => NONE
+        | first :: rest =>
+          if List.all (fn other => same_inputs (first, other)) rest
+          then SOME (#deps first)
+          else NONE
     end
 
+fun script_cachekey g thy inputs =
+    case sibling_cache_deps g thy of
+        NONE =>
+          (HM_Cachekey.Unavailable
+             (OS.Path.file thy ^ "Theory outputs have different build inputs"),
+           g)
+      | SOME deps =>
+          let
+            val (compile_deps, modules) = inputs ()
+            val script = thy ^ "Script"
+            val interface =
+                if has_interface (Script thy) compile_deps
+                then SOME (script ^ ".ui") else NONE
+            val cwd = FileSys.getDir ()
+            val load_path =
+                let
+                  val paths = ref [SIGOBJ]
+                  val _ = ReadHMF.extend_path_with_includes
+                            {lpref = paths, verbosity = 0}
+                  val project_dirs =
+                      case HMProject.find_root {start = cwd} of
+                          NONE => []
+                        | SOME root =>
+                            (let val cfg = HMProject.load {root = root}
+                             in (if #holmake cfg
+                                 then HMProject.discover_dirs cfg
+                                 else []) @ #external_includes cfg
+                             end handle Fail _ => [])
+                in cwd :: (project_dirs @ !paths) end
+          in
+            HM_Cachekey.compute_for_loads g deps
+              {script = OS.Path.file script, interface = interface,
+               modules = modules, load_path = load_path,
+               preloaded = polyBootstrapModules}
+          end
+
 fun cachekey g {preincludes, includes} thy deps =
-    script_cachekey g thy deps
-      (compile_inputs (fn _ => ()) (SML (Script thy))
-                      (preincludes @ includes) deps [])
+    script_cachekey g thy
+      (fn () => compile_inputs (fn _ => ()) (SML (Script thy))
+                               (preincludes @ includes) deps [])
 
 fun poly_compile warn diag quietp file (deps, modules) = let
   open hm_target
@@ -344,8 +400,11 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     fun setup_script s deps extras = let
       val script = s^"Script"
       val scriptuo = script^".uo"
-      val scriptui = script^".ui"
       val (status, inputs) = compile (SML (Script s)) deps
+      (* Keep the compiled signature for subsequent cache-key queries. *)
+      val intermediates =
+          if has_interface (Script s) (#1 inputs) then [scriptuo]
+          else [scriptuo, script ^ ".ui"]
       val _ = isSuccess status orelse raise CompileFailed
       val _ = info ("Linking "^scriptuo^" to produce theory-builder executable")
       val objectfiles0 =
@@ -360,7 +419,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
           (SIGOBJ ++ "holmake_interactive.uo") :: objectfiles0
         else (SIGOBJ ++ "holmake_not_interactive.uo") :: objectfiles0
     in
-        ((script,[scriptuo,scriptui,script]), objectfiles, inputs)
+        ((script, intermediates), objectfiles, inputs)
     end
     fun run_script cache_dir ck g (extra:GraphExtra.t) (script, intermediates) objectfiles
                    expecteds on_success =
@@ -498,11 +557,12 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             (* Discard the cache-updated graph: this code runs inside
                a forked child whose graph state isn't visible to
                anyone after the build completes. *)
-            val ck = #1 (script_cachekey g s deps inputs)
+            val ck = #1 (script_cachekey g s (fn () => inputs))
             fun write_stamp () =
                 case ck of
                     HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
                   | HM_Cachekey.Missing _ => ()
+                  | HM_Cachekey.Unavailable _ => ()
             val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
             val cache_filenames = let
               open HM_DepGraph

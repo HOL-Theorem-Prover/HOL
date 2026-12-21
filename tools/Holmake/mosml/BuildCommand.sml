@@ -178,7 +178,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                          (case #1 (cachekey g ii s deps) of
                               HM_Cachekey.Key k =>
                                 HM_Cachekey.write_stamp stamp_path k
-                            | HM_Cachekey.Missing _ => ())
+                            | HM_Cachekey.Missing _ => ()
+                            | HM_Cachekey.Unavailable _ => ())
             in
               isSuccess res2 andalso
               (exists_readable thysmlfile orelse

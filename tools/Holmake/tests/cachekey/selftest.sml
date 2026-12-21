@@ -26,20 +26,29 @@ val baseScript_v2 =
     \Theorem base_thm = TRUTH\n\
     \Theorem base_thm2 = TRUTH\n"
 
+fun run_holmake args =
+    Systeml.systeml ([Holmake] @ holstate_args @ args)
+
+val signature_file = "fooScript.sig"
 val _ = HOLFileSys.chDir "subdir"
+val _ =
+    if OS.FileSys.access (signature_file, []) then
+      (OS.FileSys.remove signature_file;
+       ignore (run_holmake ["-q", "cleanAll"]))
+    else ()
 
 (* Test 1: --cachekey produces output *)
 val _ = tprint "Checking --cachekey produces a hash"
 val tmpfile1 = OS.FileSys.tmpName ()
 val result1 =
     Systeml.systeml_out {outfile = tmpfile1}
-      ([Holmake] @ holstate_args @ ["--cachekey", "fooTheory"])
+      ([Holmake] @ holstate_args @ ["-q", "--cachekey", "fooTheory"])
 fun read_line f =
     let val strm = TextIO.openIn f
-        val result = case TextIO.inputLine strm of
-                         SOME s => (String.substring(s, 0, size s - 1)
-                                    handle Subscript => "")
-                       | NONE => ""
+        val line = TextIO.inputLine strm
+        val result = case (line, TextIO.inputLine strm) of
+                         (SOME s, NONE) => String.substring (s, 0, size s - 1)
+                       | _ => ""
     in TextIO.closeIn strm; result end
     handle IO.Io _ => ""
 
@@ -54,7 +63,7 @@ val _ = tprint "Checking --cachekey is deterministic"
 val tmpfile2 = OS.FileSys.tmpName ()
 val result2 =
     Systeml.systeml_out {outfile = tmpfile2}
-      ([Holmake] @ holstate_args @ ["--cachekey", "fooTheory"])
+      ([Holmake] @ holstate_args @ ["-q", "--cachekey", "fooTheory"])
 val line2 = if OS.Process.isSuccess result2 then read_line tmpfile2 else ""
 val _ = OS.FileSys.remove tmpfile2 handle OS.SysErr _ => ()
 val _ = if line1 = line2 then OK()
@@ -78,15 +87,12 @@ fun run_cachekey thy =
     let val tmp = OS.FileSys.tmpName ()
         val result =
             Systeml.systeml_out {outfile = tmp}
-              ([Holmake] @ holstate_args @ ["--cachekey", thy])
+              ([Holmake] @ holstate_args @ ["-q", "--cachekey", thy])
         val line = if OS.Process.isSuccess result then read_line tmp else ""
     in
       OS.FileSys.remove tmp handle OS.SysErr _ => ();
       (OS.Process.isSuccess result, line)
     end
-
-fun run_holmake args =
-    Systeml.systeml ([Holmake] @ holstate_args @ args)
 
 (* Test 4: --cachekey fails when ancestor is not built *)
 val _ = tprint "Checking --cachekey fails when ancestor not built"
@@ -150,3 +156,29 @@ val _ = HOLFileSys.chDir "../depdir"
    than restoring it; the next run writes it afresh. *)
 val _ = run_holmake ["cleanAll"]
 val _ = OS.FileSys.remove "baseScript.sml" handle OS.SysErr _ => ()
+
+(* The script's compiled signature is part of the Poly/ML load record. *)
+val _ =
+    if Systeml.ML_SYSNAME <> "poly" then ()
+    else
+      let
+        val _ = HOLFileSys.chDir "../subdir"
+        val _ = tprint "Checking --cachekey after building a script signature"
+        val _ = run_holmake ["-q", "cleanAll"]
+        val _ = write_file signature_file "signature CACHEKEY_FOO = sig end\n"
+        val status = run_holmake ["--no-cache", "fooTheory.uo"]
+        val (ok, key) = run_cachekey "fooTheory"
+        val datfile =
+            case HFS_NameMunge.HOLtoFS "fooTheory.dat" of
+                SOME {fullfile, ...} => fullfile
+              | NONE => "fooTheory.dat"
+        val stamp = read_line (OS.Path.base datfile ^ ".cachekey")
+        val kept = HOLFileSys.access ("fooScript.ui", [])
+        val _ = OS.FileSys.remove signature_file
+        val _ = run_holmake ["-q", "cleanAll"]
+      in
+        if not (OS.Process.isSuccess status) then die "Theory build failed"
+        else if kept andalso ok andalso key = stamp andalso size key = 40
+        then OK()
+        else die ("Expected query to match the producer stamp, got " ^ key)
+      end

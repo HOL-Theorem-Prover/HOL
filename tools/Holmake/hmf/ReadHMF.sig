@@ -23,11 +23,8 @@ end;
    no Holmakefile, the empty list is returned. The directory name in
    dirname must be a absolute filename.
 
-   [extend_path_with_includes {quietp, lpref}] reads the Holmakefile
-   (if any) in the current directory and updates the string list
-   pointed to by lpref to include the INCLUDES and PRE_INCLUDES
-   specified in the Holmakefile. If quietp is false, there will be an
-   informative message printed to standard out noting that this is
-   happening (when there is an INCLUDES or PRE_INCLUDES line).
+   [extend_path_with_includes {verbosity, lpref}] follows Holmakefile
+   PRE_INCLUDES and INCLUDES from the current directory and adds them
+   to lpref. At verbosity zero, discovery suppresses diagnostics.
 
 *)

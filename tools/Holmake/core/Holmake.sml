@@ -1531,11 +1531,8 @@ fun compute_cachekey g (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
 fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
                   {deps_unbuilt} =
     let
-      (* Where the group has a .dat, that node speaks for it: its
-         dependencies are the ones the cachekey stamp was computed over.
-         A starred-dep rule can put a node with quite different
-         dependencies into the same group (the EmitML pattern, where a
-         rule's target is a side effect of running a theory script). *)
+      (* Use the .dat node for the stamp query where available. The
+         toolchain decides whether this key represents the producer. *)
       val (_, rep) =
           case List.find (fn (_, nI) => is_theory_dat_node nI) nIs of
               SOME x => x
@@ -1584,6 +1581,7 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
                 case ck of
                     HM_Cachekey.Key k => (k = recorded, g')
                   | HM_Cachekey.Missing _ => (false, g')
+                  | HM_Cachekey.Unavailable _ => (false, g')
               end
       (* A theory's compile products are written alongside the .dat by
          the same script, so under --rebuild=cachekey they inherit its
@@ -2713,6 +2711,7 @@ fun do_cachekey thyname =
             die ("--cachekey: dependency " ^ #name first ^
                  " (" ^ #path first ^ ") does not exist")
           end
+        | HM_Cachekey.Unavailable reason => die ("--cachekey: " ^ reason)
     end
 
 in

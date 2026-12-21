@@ -6,6 +6,7 @@ datatype rebuild_strategy = datatype HM_Cachekey_dtype.rebuild_strategy
 datatype compute_result =
          Key of string
        | Missing of {name : string, path : string} list
+       | Unavailable of string
 
 open Holmake_tools
 structure FileSys = HOLFileSys
