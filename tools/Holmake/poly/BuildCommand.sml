@@ -564,27 +564,30 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                   | HM_Cachekey.Missing _ => ()
                   | HM_Cachekey.Unavailable _ => ()
             val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
-            val cache_filenames = let
+            val expected = [s^"Theory.sml", s^"Theory.sig", s^"Theory.dat"]
+            val cache_targets = let
               open HM_DepGraph
               val nodes = find_nodes_by_command g
                             (hmdir.curdir(),
                              BuiltInCmd (BIC_BuildScript s, empty_incinfo))
             in
-              List.mapPartial
-                (Option.map (fromFile o hm_target.filepart o #target) o
-                 peeknode g)
-                nodes
+              List.mapPartial (Option.map #target o peeknode g) nodes
             end
+            (* A shared hit can only supply the standard theory outputs. *)
+            val theory_targets = map hm_target.filestr_to_tgt expected
+            val cache_dir =
+                if null (hm_target.tgtset_diff cache_targets theory_targets)
+                then cache_dir else NONE
             fun write_cache () =
                 case cache_dir of
                     SOME url =>
                       ignore (HM_CacheFetch.upload url ck
                                 cache_upload_dir
-                                cache_filenames outs)
+                                (map (fromFile o hm_target.filepart)
+                                     cache_targets) outs)
                   | NONE => ()
           in
-            run_script cache_dir ck g extra scriptetc objectfiles
-                       [s^"Theory.sml", s^"Theory.sig", s^"Theory.dat"]
+            run_script cache_dir ck g extra scriptetc objectfiles expected
                        (fn () => (write_stamp(); write_cache()))
           end
         | BuildArticle (s0, deps : dep list, extra) =>

@@ -249,6 +249,38 @@ val _ = List.app (fn c => rm_rf c handle _ => ())
          cache_empty, cache_nocache, cache_dep, cache_crossdir]
 val _ = rm_rf sibling handle _ => ()
 
+val _ = tprint "theory cache hit still runs a starred rule with extra outputs"
+val _ =
+    let
+      val root = fresh_cache ()
+      val args = ["--cache-dir", root ++ "cache", "--nolmbc", "-j2"]
+      val saved = HOLFileSys.getDir ()
+      fun build dir rules target =
+          let
+            val project = root ++ dir
+            val _ = OS.FileSys.mkDir project
+            val _ = write_file (project ++ "Holmakefile") rules
+            val _ = write_file (project ++ "producerScript.sml")
+              "Theory producer[bare]\nAncestors bool\n\
+              \Theorem marker = TRUTH\n\
+              \val _ = TextIO.closeOut (TextIO.openOut \"side-product\")\n"
+            val _ = HOLFileSys.chDir project
+            val result = run_holmake_out (args @ [target])
+          in
+            HOLFileSys.chDir saved;
+            result
+          end
+      val (seedStatus, seedLog) = build "seed" "" "producerTheory.dat"
+      val (starStatus, starLog) = build "starred"
+          "side-product: *producerScript.sml producerTheory.dat\n" "side-product"
+      val built = HOLFileSys.access (root ++ "starred" ++ "side-product", [])
+    in
+      rm_rf root;
+      if OS.Process.isSuccess seedStatus andalso
+         OS.Process.isSuccess starStatus andalso built then OK ()
+      else die (seedLog ^ "\n" ^ starLog)
+    end
+
 val _ = tprint "cache key follows transitive library load order"
 
 val orderRoot = fresh_cache ()
