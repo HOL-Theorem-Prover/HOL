@@ -217,8 +217,9 @@ fun sibling_cache_deps g thy =
 fun script_cachekey g thy inputs =
     case sibling_cache_deps g thy of
         NONE =>
-          (HM_Cachekey.Unavailable
-             (OS.Path.file thy ^ "Theory outputs have different build inputs"),
+          ((HM_Cachekey.Unavailable
+              (OS.Path.file thy ^ "Theory outputs have different build inputs"),
+            fn _ => NONE),
            g)
       | SOME deps =>
           let
@@ -251,9 +252,14 @@ fun script_cachekey g thy inputs =
           end
 
 fun cachekey g {preincludes, includes} thy deps =
-    script_cachekey g thy
-      (fn () => compile_inputs (fn _ => ()) (SML (Script thy))
-                               (preincludes @ includes) deps [])
+    let
+      val ((key, _), g') =
+          script_cachekey g thy
+            (fn () => compile_inputs (fn _ => ()) (SML (Script thy))
+                                     (preincludes @ includes) deps [])
+    in
+      (key, g')
+    end
 
 fun poly_compile warn diag quietp file (deps, modules) = let
   open hm_target
@@ -421,8 +427,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     in
         ((script, intermediates), objectfiles, inputs)
     end
-    fun run_script cache_dir ck g (extra:GraphExtra.t) (script, intermediates) objectfiles
-                   expecteds on_success =
+    fun run_script fetch_cache g (extra:GraphExtra.t) (script, intermediates)
+                   objectfiles expecteds on_success =
       let
         fun safedelete s =
             (diag (fn _ => "cleaning up " ^ s ^ " for script " ^ script);
@@ -502,39 +508,26 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                BuiltInCmd (BIC_BuildScript script_part, empty_incinfo))
               (* incinfos not consulted for comparison so empty value ok here *)
         end
-        (* Directories where parent Theory.dat files might live --
-           every directory that has appeared as a target or dep in the
-           graph.  HM_CacheFetch uses this to find current parents
-           when validating cached .dat files; this lets downstream
-           projects (with their own theory hierarchies outside core
-           HOL's sigobj) benefit from the cache. *)
-        val search_dirs = let
-          open HM_DepGraph
-          val ns = listNodes g
-          fun add_dir (d, acc) =
-              let val s = hmdir.toAbsPath d
-              in if List.exists (fn x => x = s) acc then acc
-                 else s :: acc
-              end
-          fun add_node ((_, nI), acc) =
-              let val acc = add_dir (hm_target.dirpart (#target nI), acc)
-              in
-                List.foldl
-                  (fn ((_,d),acc) => add_dir (hm_target.dirpart d, acc))
-                  acc
-                  (#dependencies nI)
-              end
-        in
-          List.foldl add_node [] ns
-        end
       in
           BR_ClineK { cline = (useScript, cline), job_kont = cont,
-                      other_nodes = other_nodes,
-                      cache_dir = cache_dir,
-                      cachekey = ck,
-                      search_dirs = search_dirs,
+                      other_nodes = other_nodes, fetch_cache = fetch_cache,
                       prep_for_build = prep_for_build }
       end
+    (* Parents outside the load records may live in downstream projects. *)
+    fun parent_search_dirs g = let
+      open HM_DepGraph
+      fun add_dir (d, acc) =
+          let val s = hmdir.toAbsPath d
+          in if List.exists (fn x => x = s) acc then acc else s :: acc end
+      fun add_node ((_, nI), acc) =
+          let val acc = add_dir (hm_target.dirpart (#target nI), acc)
+          in
+            List.foldl (fn ((_,d),acc) => add_dir (hm_target.dirpart d, acc))
+                       acc (#dependencies nI)
+          end
+    in
+      List.foldl add_node [] (listNodes g)
+    end
   in
     let
     in
@@ -557,7 +550,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             (* Discard the cache-updated graph: this code runs inside
                a forked child whose graph state isn't visible to
                anyone after the build completes. *)
-            val ck = #1 (script_cachekey g s (fn () => inputs))
+            val ((ck, parent_path), _) =
+                script_cachekey g s (fn () => inputs)
             fun write_stamp () =
                 case ck of
                     HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
@@ -578,6 +572,16 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             val cache_dir =
                 if null (hm_target.tgtset_diff cache_targets theory_targets)
                 then cache_dir else NONE
+            val search_dirs = memoise (fn ((), ()) => EQUAL)
+                                (fn () => parent_search_dirs g)
+            fun resolve_parent thy =
+                case parent_path thy of
+                    SOME path => SOME path
+                  | NONE => HM_TheoryDat.find_parent_dat (search_dirs ()) thy
+            fun fetch_cache () =
+                case cache_dir of
+                    SOME url => HM_CacheFetch.fetch url ck resolve_parent outs
+                  | NONE => false
             fun write_cache () =
                 case cache_dir of
                     SOME url =>
@@ -587,7 +591,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                                      cache_targets) outs)
                   | NONE => ()
           in
-            run_script cache_dir ck g extra scriptetc objectfiles expected
+            run_script fetch_cache g extra scriptetc objectfiles expected
                        (fn () => (write_stamp(); write_cache()))
           end
         | BuildArticle (s0, deps : dep list, extra) =>
@@ -609,7 +613,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             val ((script,inters),objectfiles,_) =
                 setup_script s deps loggingextras
           in
-            run_script NONE (HM_Cachekey.Missing []) g extra
+            run_script (fn () => false) g extra
                        (script,fakescript_str :: inters) objectfiles
                        [s] (fn () => ())
           end
@@ -625,9 +629,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                   "opentheory info --article -o " ^ art ^ " " ^ raw_art])
           in
             BR_ClineK {cline = cline, job_kont = (fn _ => OS.Process.isSuccess),
-                       other_nodes = [], cache_dir = NONE,
-                       cachekey = HM_Cachekey.Missing [],
-                       search_dirs = [],
+                       other_nodes = [], fetch_cache = fn () => false,
                        prep_for_build = fn () => ()}
           end
     end handle CompileFailed => BR_Failed
@@ -689,15 +691,10 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
   fun interpret_bres bres =
     case bres of
         BR_OK => true
-      | BR_ClineK{cline = (_,cl), job_kont = k, cache_dir, cachekey,
-                  search_dirs, prep_for_build, ...} =>
-        let val fetched = case cache_dir of
-                              SOME url => HM_CacheFetch.fetch url cachekey
-                                            search_dirs outs
-                            | NONE => false
-        in if fetched then true
-           else (prep_for_build (); k warn (run_job cl))
-        end
+      | BR_ClineK{cline = (_,cl), job_kont = k, fetch_cache,
+                  prep_for_build, ...} =>
+        if fetch_cache () then true
+        else (prep_for_build (); k warn (run_job cl))
       | BR_Failed => false
 
 

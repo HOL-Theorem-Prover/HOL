@@ -60,6 +60,12 @@ datatype load_input = Tag of string | Source of dep
 
 exception Unreadable of {name : string, path : string}
 
+fun source_content dep =
+    case hm_target.filepart dep of
+        SML (Theory s) => hm_target.setFile (DAT s) dep
+      | SIG (Theory s) => hm_target.setFile (DAT s) dep
+      | _ => dep
+
 (* The loader visits .ui before .uo, and may skip a module by name.
    Keep each ordered record, including references to modules already
    visited. A saved heap can skip a module and its children at runtime. *)
@@ -76,29 +82,32 @@ fun load_inputs {script, interface, modules, load_path, preloaded} =
             (List.find (fn p => FileSys.access (p, []))
                (map (fn d => OS.Path.mkAbsolute {path = file, relativeTo = d})
                     load_path)))
-      fun source p =
-          inputs := Source (hm_target.filestr_to_tgt
-                             (holpathdb.subst_pathvars p)) :: !inputs
+      val read_record = memoise String.compare (fn path =>
+          let val stream = FileSys.openIn path
+              val text = FileSys.inputAll stream
+                         handle e => (FileSys.closeIn stream; raise e)
+              val _ = FileSys.closeIn stream
+          in String.tokens (fn c => c = #"\n") text end
+          handle IO.Io _ =>
+            raise Unreadable {name = OS.Path.file path, path = path})
+      fun source p = hm_target.filestr_to_tgt (holpathdb.subst_pathvars p)
+      val module_paths = memoise String.compare
+          (fn path => (resolve (path ^ ".ui"), resolve (path ^ ".uo")))
+      fun missing_module path ui =
+          let val file = path ^ (if isSome ui then ".uo" else ".ui")
+          in raise Unreadable {name = OS.Path.file file, path = file} end
+      fun read_entries use load path =
+          List.app (fn entry =>
+              case OS.Path.ext entry of
+                  SOME "sig" => use (source entry)
+                | SOME "sml" => use (source entry)
+                | _ => load entry) (read_record path)
+      fun walk record visit =
+          (Option.app record interface; List.app visit modules)
       fun record path =
-          let
-            val entries =
-                let val stream = FileSys.openIn path
-                    val text = FileSys.inputAll stream
-                               handle e => (FileSys.closeIn stream; raise e)
-                    val _ = FileSys.closeIn stream
-                in String.tokens (fn c => c = #"\n") text end
-                handle IO.Io _ =>
-                  raise Unreadable {name = OS.Path.file path, path = path}
-          in
-            emit "record";
-            List.app entry entries;
-            emit "end"
-          end
-      and entry path =
-          case OS.Path.ext path of
-              SOME "sig" => source path
-            | SOME "sml" => source path
-            | _ => visit path
+          (emit "record";
+           read_entries (fn dep => inputs := Source dep :: !inputs) visit path;
+           emit "end")
       and visit path =
           let
             val path = holpathdb.subst_pathvars path
@@ -106,7 +115,7 @@ fun load_inputs {script, interface, modules, load_path, preloaded} =
           in
             if Binaryset.member (skip, name) then ()
             else
-              case (resolve (path ^ ".ui"), resolve (path ^ ".uo")) of
+              case module_paths path of
                   (SOME ui, SOME uo) =>
                     let val key = [name, ui, uo]
                     in
@@ -124,17 +133,43 @@ fun load_inputs {script, interface, modules, load_path, preloaded} =
                        files, such as a local Table after the one in sigobj. *)
                     if Binaryset.member (!available, name) then
                       (emit "unavailable"; emit name)
-                    else
-                      let val file = path ^ (if isSome ui then ".uo" else ".ui")
-                      in
-                        raise Unreadable {name = OS.Path.file file, path = file}
-                      end
+                    else missing_module path ui
           end
-      val _ =
-          case interface of NONE => emit "absent" | SOME path => record path
-      val _ = List.app visit modules
+      val _ = if isSome interface then () else emit "absent"
+      val _ = walk record visit
+
+      (* Validation follows the first load of each module name. The key
+         also includes records that the loader skips. *)
+      val selected_parents = memoise (fn ((), ()) => EQUAL) (fn () =>
+          let
+            val loaded = ref skip
+            val parents = ref (Binarymap.mkDict String.compare)
+            fun use dep =
+                case hm_target.filepart dep of
+                    SML (Theory thy) =>
+                      if isSome (Binarymap.peek (!parents, thy)) then ()
+                      else parents := Binarymap.insert
+                             (!parents, thy, source_content dep)
+                  | _ => ()
+            fun record path = read_entries use load path
+            and load path =
+                let val path = holpathdb.subst_pathvars path
+                    val name = OS.Path.file path
+                in
+                  if Binaryset.member (!loaded, name) then ()
+                  else
+                    (loaded := Binaryset.add (!loaded, name);
+                     case module_paths path of
+                         (SOME ui, SOME uo) => (record ui; record uo)
+                       | (ui, _) => missing_module path ui)
+                end
+            val _ = walk record load
+          in !parents end)
+      fun parent_path thy =
+          Option.map (fn dep => resolve_dat_path dep (tgt_toString dep))
+                     (Binarymap.peek (selected_parents (), thy))
     in
-      rev (!inputs)
+      (rev (!inputs), parent_path)
     end
 
 fun compute g raw_deps ordered =
@@ -283,11 +318,7 @@ fun compute g raw_deps ordered =
                 let
                   val file = hm_target.filepart dep
                   (* Bind each generated source to its own theory data. *)
-                  val content =
-                      case file of
-                          SML (Theory s) => hm_target.setFile (DAT s) dep
-                        | SIG (Theory s) => hm_target.setFile (DAT s) dep
-                        | _ => dep
+                  val content = source_content dep
                   val path = resolve_dat_path content (tgt_toString content)
                   val name = fromFile file
                   val _ = OS.FileSys.access (path, [OS.FileSys.A_READ]) orelse
@@ -324,8 +355,10 @@ fun compute g raw_deps ordered =
 fun compute_for_deps g deps = compute g deps NONE
 
 fun compute_for_loads g deps loads =
-    compute g deps (SOME (load_inputs loads))
-    handle Unreadable missing => (Missing [missing], g)
+    let val (inputs, parent_path) = load_inputs loads
+        val (result, g') = compute g deps (SOME inputs)
+    in ((result, parent_path), g') end
+    handle Unreadable missing => ((Missing [missing], fn _ => NONE), g)
 
 (* --------------------------------------------------------------------
    Stamp files.  For a theory-target foo, the stamp sits next to the

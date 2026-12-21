@@ -106,15 +106,14 @@ fun is_theory_output f =
    no longer match the current on-disk parents.  Loading that .dat
    would fail link_parents.  Detect and treat as a cache miss.
 
-   DatHeader checks the parent header; HM_TheoryDat supplies the
-   Holmake-specific artifact search policy. *)
+   DatHeader checks the parent header against the supplied artifact paths. *)
 
 (* Validate before exposing staged outputs. This checks compatibility,
    not the validity of the theory body. *)
-fun validate_dat search_dirs dat_path =
+fun validate_dat parent_path dat_path =
     let
       fun resolve thy =
-          case HM_TheoryDat.find_parent_dat search_dirs thy of
+          case parent_path thy of
               NONE => DatHeader.Missing
             | SOME path => DatHeader.Artifact path
     in
@@ -173,7 +172,8 @@ fun upload base_url cachekey dir filenames (ofns : Holmake_tools.output_function
         else (warn "Cache upload: not all files found; skipping"; false)
     end handle _ => false
 
-fun fetch base_url cachekey search_dirs (ofns : Holmake_tools.output_functions) =
+fun fetch base_url cachekey parent_path
+          (ofns : Holmake_tools.output_functions) =
     case cachekey of
         HM_Cachekey.Missing _ => false
       | HM_Cachekey.Unavailable _ => false
@@ -239,7 +239,7 @@ fun fetch base_url cachekey search_dirs (ofns : Holmake_tools.output_functions) 
                         List.all
                           (fn {name, tmp = SOME t, ...} =>
                               not (String.isSuffix "Theory.dat" name)
-                              orelse validate_dat search_dirs t
+                              orelse validate_dat parent_path t
                             | _ => false)
                           staged
                   in
