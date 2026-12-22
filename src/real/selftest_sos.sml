@@ -222,10 +222,14 @@ val _ = if csdp_available then
     fun launch dir command =
       let
         val () = launches := !launches + 1
+        open Posix.Process
         val status = OS.Process.system ("cd " ^ dir ^ "; " ^ command)
       in
-        if OS.Process.isSuccess status then 0
-        else raise Fail "CSDP did not exit successfully"
+        case fromStatus status of
+          W_EXITED => 0
+        | W_EXITSTATUS code => Word8.toInt code
+        | W_SIGNALED signal => 128 + SysWord.toInt (Posix.Signal.toWord signal)
+        | W_STOPPED signal => 128 + SysWord.toInt (Posix.Signal.toWord signal)
       end
     val () = with_csdp_launcher launch real_sos_test
                                 ("with a custom CSDP launcher", goal)

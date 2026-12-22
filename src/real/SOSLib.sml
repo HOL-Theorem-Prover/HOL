@@ -751,21 +751,14 @@ fun parse_csdp_output (s:string) : vector =
     in vec_of_list vals
     end;
 
+fun with_out_file path = Portable.bracket
+    (fn () => TextIO.openOut path) TextIO.closeOut;
+
+fun with_in_file path = Portable.bracket
+    (fn () => TextIO.openIn path) TextIO.closeIn;
+
 (* Find CSDP binary.
    Checks HOL4_CSDP_EXECUTABLE env var first, then tries "csdp" in PATH. *)
-(* Safe file I/O with guaranteed resource cleanup *)
-fun with_out_file path f =
-    let val os = TextIO.openOut path
-    in (f os before TextIO.closeOut os)
-       handle e => (TextIO.closeOut os; raise e)
-    end;
-
-fun with_in_file path f =
-    let val is = TextIO.openIn path
-    in (f is before TextIO.closeIn is)
-       handle e => (TextIO.closeIn is; raise e)
-    end;
-
 fun find_csdp () =
     case OS.Process.getEnv "HOL4_CSDP_EXECUTABLE" of
         SOME p => SOME p
@@ -835,56 +828,57 @@ fun nice_rational n (x:rat) =
 fun nice_vector n ((dim, vm):vector) : vector =
     (dim, Inttab.map (fn _ => fn x => nice_rational n x) vm);
 
-(* Run CSDP on an SDP problem, returning the raw exit code and dual vector.
-   CSDP syntax: csdp <input.dat-s> <output.sol>
-   Return code: 0=success, 1/2=infeasible, 3=reduced accuracy *)
+(* CSDP reads param.csdp from its working directory and writes the dual
+   vector on the first line of the output file. *)
+fun run_csdp_problem csdp_bin make_sdpa =
+    let
+      fun acquire () =
+        let
+          val base = OS.FileSys.tmpName ()
+          val workdir = OS.Path.dir base
+          val input = base ^ ".dat-s"
+        in
+          (base, workdir, input, input ^ ".out",
+           OS.Path.concat (workdir, "param.csdp"))
+        end
+      fun remove path = OS.FileSys.remove path handle OS.SysErr _ => ()
+      fun release (base, _, input, output, params) =
+        (remove base;
+         if !sos_debugging then () else List.app remove [input, output, params])
+      fun run (_, workdir, input, output, params_file) =
+        let
+          val sdpa = make_sdpa ()
+          val _ = with_out_file input (fn os => TextIO.output (os, sdpa))
+          val params = "axtol=1.0e-8\natytol=1.0e-8\nobjtol=1.0e-8\n" ^
+                       "pinftol=1.0e8\ndinftol=1.0e8\nmaxiter=100\n" ^
+                       "minstepfrac=0.9\nmaxstepfrac=0.97\n" ^
+                       "minstepp=1.0e-8\nminstepd=1.0e-8\n" ^
+                       "usexzgap=1\ntweakgap=0\naffine=0\nprintlevel=0\n"
+          val _ = with_out_file params_file (fn os => TextIO.output (os, params))
+          val cmd = csdp_bin ^ " " ^ input ^ " " ^ output ^
+                    (if !sos_debugging then "" else " > /dev/null 2>&1")
+          val rv = run_csdp_command workdir cmd
+          val op_str = with_in_file output TextIO.inputAll handle IO.Io _ => ""
+        in
+          (rv, parse_csdp_output op_str)
+        end
+    in
+      Portable.bracket acquire release run
+    end;
+
+(* Return code: 0=success, 1/2=infeasible, 3=reduced accuracy *)
 fun run_csdp_raw (obj:vector) (mats:matrix list) : int * vector =
     case find_csdp () of
         NONE => raise ERR "run_csdp_raw" "CSDP not found"
       | SOME csdp_bin =>
-    let
-      val input_file = OS.FileSys.tmpName () ^ ".dat-s"
-      val output_file = input_file ^ ".out"
-      val workdir = OS.Path.dir input_file
-      val params_file = OS.Path.concat(workdir, "param.csdp")
-
-      (* Write SDPA-format input *)
-      val sdpa = sdpa_of_problem obj mats
-      val _ = with_out_file input_file (fn os => TextIO.output(os, sdpa))
-
-      (* Write CSDP params (printlevel=0 for quiet) *)
-      val params = "axtol=1.0e-8\natytol=1.0e-8\nobjtol=1.0e-8\n" ^
-                   "pinftol=1.0e8\ndinftol=1.0e8\nmaxiter=100\n" ^
-                   "minstepfrac=0.9\nmaxstepfrac=0.97\n" ^
-                   "minstepp=1.0e-8\nminstepd=1.0e-8\n" ^
-                   "usexzgap=1\ntweakgap=0\naffine=0\nprintlevel=0\n"
-      val _ = with_out_file params_file (fn os => TextIO.output(os, params))
-
-      (* Run CSDP *)
-      val cmd = csdp_bin ^ " " ^ input_file ^ " " ^ output_file ^
-                (if !sos_debugging then "" else " > /dev/null 2>&1")
-      val rv = run_csdp_command workdir cmd
-
-      (* Parse output — CSDP writes dual y vector on first line *)
-      val op_str = with_in_file output_file TextIO.inputAll
-                   handle IO.Io _ => ""
-      val res = parse_csdp_output op_str
-
-      (* Debug: show raw result *)
-      val _ = if !sos_debugging then
-                let val d = vec_dim res in
-                  print ("CSDP: got " ^ Int.toString d ^ " dual values\n")
-                end
-              else ()
-
-      (* Cleanup temp files *)
-      val _ = if !sos_debugging then ()
-              else ((OS.FileSys.remove input_file;
-                     OS.FileSys.remove output_file;
-                     OS.FileSys.remove params_file) handle OS.SysErr _ => ())
-    in
-      (rv, res)
-    end;
+        let
+          val result as (_, res) =
+            run_csdp_problem csdp_bin (fn () => sdpa_of_problem obj mats)
+          val _ = if !sos_debugging then
+                    print ("CSDP: got " ^ Int.toString (vec_dim res) ^
+                           " dual values\n")
+                  else ()
+        in result end;
 
 fun run_csdp (obj:vector) (mats:matrix list) : vector =
     let
@@ -1520,38 +1514,13 @@ fun blocks (blocksizes:int list) (bm:bmatrix) : matrix list =
        indexed
     end;
 
-(* Run CSDP on a block-diagonal SDP problem, returning raw exit code. *)
 fun run_csdp_blocks_raw nblocks blocksizes (obj:vector) (mats:bmatrix list)
     : int * vector =
     case find_csdp () of
         NONE => raise ERR "run_csdp_blocks_raw" "CSDP not found"
       | SOME csdp_bin =>
-    let
-      val input_file = OS.FileSys.tmpName () ^ ".dat-s"
-      val output_file = input_file ^ ".out"
-      val workdir = OS.Path.dir input_file
-      val params_file = OS.Path.concat(workdir, "param.csdp")
-      val sdpa = sdpa_of_blockproblem nblocks blocksizes obj mats
-      val _ = with_out_file input_file (fn os => TextIO.output(os, sdpa))
-      val params = "axtol=1.0e-8\natytol=1.0e-8\nobjtol=1.0e-8\n" ^
-                   "pinftol=1.0e8\ndinftol=1.0e8\nmaxiter=100\n" ^
-                   "minstepfrac=0.9\nmaxstepfrac=0.97\n" ^
-                   "minstepp=1.0e-8\nminstepd=1.0e-8\n" ^
-                   "usexzgap=1\ntweakgap=0\naffine=0\nprintlevel=0\n"
-      val _ = with_out_file params_file (fn os => TextIO.output(os, params))
-      val cmd = csdp_bin ^ " " ^ input_file ^ " " ^ output_file ^
-                (if !sos_debugging then "" else " > /dev/null 2>&1")
-      val rv = run_csdp_command workdir cmd
-      val op_str = with_in_file output_file TextIO.inputAll
-                   handle IO.Io _ => ""
-      val res = parse_csdp_output op_str
-      val _ = if !sos_debugging then ()
-              else ((OS.FileSys.remove input_file;
-                     OS.FileSys.remove output_file;
-                     OS.FileSys.remove params_file) handle OS.SysErr _ => ())
-    in
-      (rv, res)
-    end;
+        run_csdp_problem csdp_bin
+          (fn () => sdpa_of_blockproblem nblocks blocksizes obj mats);
 
 fun run_csdp_blocks nblocks blocksizes (obj:vector) (mats:bmatrix list)
     : vector =
