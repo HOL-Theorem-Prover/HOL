@@ -232,8 +232,7 @@ fun script_cachekey g thy inputs =
             val load_path =
                 let
                   val paths = ref [SIGOBJ]
-                  val _ = ReadHMF.extend_path_with_includes
-                            {lpref = paths, verbosity = 0}
+                  val _ = ReadHMF.extend_path_with_includes_quietly paths
                   val project_dirs =
                       case HMProject.find_root {start = cwd} of
                           NONE => []
@@ -574,7 +573,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                    andalso null (hm_target.tgtset_diff theory_targets
                                                       cache_targets)
                 then cache_dir else NONE
-            val cache_files = map (fromFile o hm_target.filepart) theory_targets
+            val cache_files =
+                map (fromFile o hm_target.filepart) theory_targets
             val search_dirs = memoise (fn ((), ()) => EQUAL)
                                 (fn () => parent_search_dirs g)
             fun resolve_parent thy =

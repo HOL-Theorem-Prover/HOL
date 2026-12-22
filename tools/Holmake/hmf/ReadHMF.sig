@@ -12,6 +12,7 @@ sig
   val find_includes : string -> string list
   val extend_path_with_includes :
       {verbosity : int, lpref : string list ref} -> unit
+  val extend_path_with_includes_quietly : string list ref -> unit
 
 end;
 
@@ -25,6 +26,9 @@ end;
 
    [extend_path_with_includes {verbosity, lpref}] follows Holmakefile
    PRE_INCLUDES and INCLUDES from the current directory and adds them
-   to lpref. At verbosity zero, discovery suppresses diagnostics.
+   to lpref. Verbosity controls traversal diagnostics.
+
+   [extend_path_with_includes_quietly lpref] also suppresses diagnostics
+   from reading Holmakefiles.
 
 *)

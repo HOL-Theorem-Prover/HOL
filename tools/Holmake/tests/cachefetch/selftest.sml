@@ -289,7 +289,8 @@ val _ =
           <> "fooTheory.sig"
       val files = JSONUtil.arrayMap (fn x => x)
                                      (JSONUtil.lookupField json "files")
-      val partial = JSON.OBJECT [("files", JSON.ARRAY (List.filter keep files))]
+      val partial =
+          JSON.OBJECT [("files", JSON.ARRAY (List.filter keep files))]
       val _ = write_file manifest (JSONPrinter.valueToString partial)
       val (status, log) = run_holmake_out
           ["--cache-dir", cache_populates, "fooTheory.sig"]
