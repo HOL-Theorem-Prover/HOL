@@ -13,6 +13,65 @@ val {get = word_cast_on, flag = cast_printing, ...} =
     HOLFlags.create_btrace ({group = "words", name = "cast_printing"}, false)
 val {get = int_word_pp, flag = pp_as_2s_comp, ...} =
     HOLFlags.create_btrace ({group = "words", name = "pp_as_2s_comp"}, false)
+val {get = oversized_mode, flag = oversized_literals, ...} =
+    HOLFlags.create_trace ({group = "words", name = "oversized_literals"},
+                           {initial = 1, max = 2})
+
+local
+   (* Recognize the types built by the parser for positive numeric widths. *)
+   fun literal_width ty =
+      case Type.dest_thy_type ty of
+         {Thy = "one", Tyop = "one", Args = []} => Arbnum.one
+       | {Thy = "fcp", Tyop = "bit0", Args = [a]} =>
+           Arbnum.times2 (literal_width a)
+       | {Thy = "fcp", Tyop = "bit1", Args = [a]} =>
+           Arbnum.plus1 (Arbnum.times2 (literal_width a))
+       | _ => raise mk_HOL_ERR "wordspp" "literal_width" "not a numeric width"
+
+   fun oversized_application tm f arg =
+      case dest_thy_const f of
+         {Thy = "words", Name = "n2w", ...} =>
+           let
+              val n = numSyntax.dest_numeral arg
+              val width = literal_width (fcpSyntax.dim_of tm)
+           in
+              if n <> Arbnum.zero andalso Arbnum.<= (width, Arbnum.log2 n)
+              then SOME (n, width) else NONE
+           end
+       | _ => NONE
+
+   fun oversized_literal (_, tm) =
+      (if is_comb tm then
+          let val (f, arg) = dest_comb tm in
+             if is_const f then oversized_application tm f arg else NONE
+          end
+       else NONE)
+      handle HOL_ERR _ => NONE
+
+   fun check_literals tm =
+      case oversized_mode() of
+         0 => tm
+       | mode =>
+           let
+              fun report (n, width) =
+                 let
+                    val msg = "Oversized word literal: " ^ Arbnum.toString n ^
+                              " does not fit in a word of width " ^
+                              Arbnum.toString width
+                 in
+                    if mode = 1 then
+                       Feedback.HOL_WARNING "wordspp" "oversized_literals" msg
+                    else raise mk_HOL_ERR "wordspp" "oversized_literals" msg
+                 end
+              val oversized = gen_find_terms oversized_literal tm
+              val _ = List.app report (rev oversized)
+           in
+              tm
+           end
+in
+   val _ = Parse.post_process_term :=
+      (check_literals o !Parse.post_process_term)
+end
 
 local
    fun lsr (x, y) =
