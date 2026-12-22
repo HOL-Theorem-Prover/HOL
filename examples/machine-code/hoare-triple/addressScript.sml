@@ -45,11 +45,18 @@ Proof
   SIMP_TAC std_ss [fcpTheory.CART_EQ,word_xor_def,fcpTheory.FCP_BETA,word_0]
 QED
 
+local
+  val mode = HOLFlags.get_flag wordspp.oversized_literals
+  (* This theorem states the wrap at 2^30 explicitly. *)
+  val _ = HOLFlags.set_flag (wordspp.oversized_literals, 0)
+in
 Theorem ZERO_word30:
     1073741824w = 0w:word30
 Proof
   SRW_TAC [WORD_ARITH_EQ_ss] []
 QED
+val _ = HOLFlags.set_flag (wordspp.oversized_literals, mode)
+end
 
 val lem = (GEN_ALL o SIMP_RULE std_ss [AND_IMP_INTRO] o
    Q.DISCH `dimindex (:'b) - 1 = h` o

@@ -85,6 +85,12 @@ End
 (* Multiply a byte representing a polynomial by x.                           *)
 (*---------------------------------------------------------------------------*)
 
+local
+  val mode = HOLFlags.get_flag wordspp.oversized_literals
+  (* Keep the full polynomial literals in the definitions below. *)
+  val _ = HOLFlags.set_flag (wordspp.oversized_literals, 0)
+in
+
 (* For MDS multiplication, v(x) = x^8 + x^6 + x^5 + x^3 + 1 , i.e. 0wx165    *)
 
 Definition xtime1_def:
@@ -107,6 +113,9 @@ Definition xtime2_def:
    xtime2 (w : word8) =
      if word_msb w then w << 1 ?? 0x14Dw else w << 1
 End
+
+val _ = HOLFlags.set_flag (wordspp.oversized_literals, mode)
+end
 
 val _ = set_fixity "***" (Infixl 675);
 
