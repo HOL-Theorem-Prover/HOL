@@ -77,6 +77,24 @@ in
                       testfn = HOLFlags.trace ("words.oversized_literals", 2)
                                              Parse.Term}
                      too_big
+
+  val _ = HOLFlags.trace ("words.guess_lengths", 1) (fn () =>
+    let
+      val _ = quietly Define
+        `read_part b (w : word32) =
+           w2n (case b of F => (7 >< 0) w | T => (15 >< 0) w)`
+      fun check label tm =
+        (tprint label;
+         require_msg (check_result (aconv “256n” o rhs o concl))
+                     thm_to_string EVAL tm)
+    in
+      check "Define guesses word lengths in constructor order"
+        “read_part T 0x100w”;
+      check "Sequential parser guesses word lengths in constructor order"
+        (seq.hd (term_seq
+          `w2n (case T of F => (7 >< 0) (0x100w : word32)
+                      | T => (15 >< 0) (0x100w : word32))`))
+    end) ()
 end
 
 val prs = StringCvt.padRight #" "

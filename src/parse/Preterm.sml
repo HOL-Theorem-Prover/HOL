@@ -970,6 +970,7 @@ fun remove_case_magic tm =
 
 val () = rcm_for_msg := remove_case_magic
 
+val pre_case_check = ref (ignore : term -> unit)
 val post_process_term = ref (I : term -> term);
 val typecheck_listener : (preterm * Pretype.Env.t) Listener.t =
     Listener.new_listener()
@@ -984,6 +985,7 @@ fun typecheck pfns ptm0 =
           (report_ovl_ambiguity b >> to_term ptm) >-         (fn t =>
          fn e => (
           ignore (Listener.call_listener typecheck_listener (ptm, e));
+          !pre_case_check t;
           errormonad.Some(e, !post_process_term t)))))
   end
 
@@ -994,10 +996,11 @@ fun typecheckS ptm =
                 (HOLFlags.with_bflags[(show_typecheck_errors, false)])
                 (TC NONE ptm)
   in
-    lift (remove_case_magic o !post_process_term)
+    lift (!post_process_term o remove_case_magic)
          (fromErr TC' >> overloading_resolutionS ptm >-
           (fn ptm' => fromErr (errormonad.bind (to_term ptm', fn t => fn e => (
             ignore (Listener.call_listener typecheck_listener (ptm', e));
+            !pre_case_check t;
             errormonad.Some(e, t))))))
   end
 

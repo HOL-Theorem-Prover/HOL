@@ -64,9 +64,12 @@ sig
      constants *)
   val remove_case_magic : term -> term
 
+  (* Checks the typed term before case expansion and term rewrites. *)
+  val pre_case_check : (term -> unit) ref
+
   val post_process_term : (term -> term) ref
 
-  (* essentially the composition of all four of the above *)
+  (* Full typechecking, including term checks and case expansion. *)
   val typecheck:
     ((term -> HOLmessage.message) * (hol_type -> HOLmessage.message)) option ->
     preterm -> term errM

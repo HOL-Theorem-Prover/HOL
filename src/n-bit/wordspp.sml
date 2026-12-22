@@ -51,7 +51,7 @@ local
    fun check_literals tm =
       (* The hook can outlive the trace when an older context is restored. *)
       case (oversized_mode() handle HOL_ERR _ => 0) of
-         0 => tm
+         0 => ()
        | mode =>
            let
               fun report (n, width) =
@@ -65,13 +65,14 @@ local
                     else raise mk_HOL_ERR "wordspp" "oversized_literals" msg
                  end
               val oversized = gen_find_terms oversized_literal tm
-              val _ = List.app report (rev oversized)
            in
-              tm
+              List.app report (rev oversized)
            end
+
+   val previous_check = !Preterm.pre_case_check
 in
-   val _ = Parse.post_process_term :=
-      (check_literals o !Parse.post_process_term)
+   val () = Preterm.pre_case_check :=
+      (fn tm => (previous_check tm; check_literals tm))
 end
 
 local
