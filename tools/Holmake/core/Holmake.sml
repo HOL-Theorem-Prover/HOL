@@ -2580,17 +2580,19 @@ fun resolve_tgtname depgraph diep n =
         end
     end
 
+fun project_build_graph () =
+    create_complete_graph_for_roots
+      (map hm_extend (all_project_dirs()))
+      (dirmode_roots [hmdir.curdir()])
+      idmap0
+
 fun projects_work () =
     let
       (* there is no --dirs flag, so targets are derived from cwd's
          Holmakefile, or c/line.  With -r they are derived from every
          directory of the project cwd belongs to, and of every project
          nested inside it. *)
-      val (depgraph0, default_must_build) =
-          create_complete_graph_for_roots
-            (map hm_extend (all_project_dirs()))
-            (dirmode_roots [hmdir.curdir()])
-            idmap0
+      val (depgraph0, default_must_build) = project_build_graph ()
       val real_targets =
           case targets of
               [] => default_must_build
@@ -2687,7 +2689,9 @@ fun work() =
 fun do_cachekey thyname =
     let
       val dat_tgt = filestr_to_tgt (thyname ^ ".dat")
-      val (depgraph, _) = toplevel_build_graph()
+      val depgraph =
+          if modep_for cwd_abs_canon then #1 (project_build_graph ())
+          else #1 (toplevel_build_graph ())
       val node =
           case HM_DepGraph.target_node depgraph dat_tgt of
               SOME n => n

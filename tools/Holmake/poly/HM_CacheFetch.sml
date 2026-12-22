@@ -239,12 +239,20 @@ fun fetch base_url cachekey expected parent_path
                           staged
                   in
                     if all_valid then
-                      (List.app (fn {tmp = SOME t, dest, ...} =>
-                                    ignore (commit_staged t dest)
-                                  | _ => ())
-                                staged;
-                       info "Cache hit! local theory building can be skipped.";
-                       true)
+                      if List.all (fn {tmp = SOME t, dest, ...} =>
+                                      commit_staged t dest
+                                    | _ => false)
+                                  staged
+                      then
+                        (info
+                           "Cache hit! local theory building can be skipped.";
+                         true)
+                      else
+                        (discard_all ();
+                         warn
+                           ("Cache restore could not install every output. " ^
+                            "The theory will be built locally.");
+                         false)
                     else
                       (discard_all ();
                        warn "Cache hit ignored: parent hashes do not match \

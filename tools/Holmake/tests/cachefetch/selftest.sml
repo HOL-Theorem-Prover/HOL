@@ -258,6 +258,114 @@ val _ =
     then OK()
     else die ("Cross-directory cache hit broke dependent build: " ^ out9)
 
+fun test_fixture name check =
+    let
+      val _ = tprint name
+      val root = fresh_cache ()
+      val result = check root
+    in
+      rm_rf root;
+      case result of NONE => OK () | SOME log => die log
+    end
+
+fun output_path dir file = HFS_NameMunge.objdir_for dir ++ file
+
+val _ = test_fixture "a failed staged install does not report a cache hit"
+    (fn dir =>
+        let
+          val _ = write_file (dir ++ "fooScript.sml")
+                             (read_all "fooScript.sml")
+          val dat = output_path dir "fooTheory.dat"
+          val _ = HOLFS_dtype.createDirIfNecessary dat
+          val _ = write_file (dat ++ "blocker") ""
+          val (status, log) = run_holmake_out
+              ["-C", dir, "-j1", "--cache-dir", cache_populates,
+               "fooTheory.sig"]
+        in
+          if not (OS.Process.isSuccess status) andalso
+             String.isSubstring "Cache restore could not install" log andalso
+             not (OS.FileSys.access (output_path dir "fooTheory.cachekey", []))
+          then NONE
+          else SOME log
+        end)
+
+val _ = test_fixture "a producer hashes the regenerated source"
+    (fn dir =>
+        let
+          val args = ["-C", dir, "-j1", "--cache-dir", dir ++ "cache"]
+          fun install name text = write_file (dir ++ name) text
+          fun toggle value =
+              "structure Toggle :> Toggle = struct val value = " ^ value ^
+              " end\n"
+          val _ = install "Holmakefile"
+              "Toggle.sml: Toggle.ML\n\tcp $< $@\n\n\
+              \aTheory.sml aTheory.sig aTheory.dat: Toggle.ui\n"
+          val _ = install "Toggle.sig"
+              "signature Toggle = sig val value : bool end\n"
+          val _ = install "Toggle.ML" (toggle "false")
+          val _ = install "aScript.sml"
+              "Theory a[bare]\nAncestors bool\nTheorem marker = TRUTH\n"
+          val _ = install "bScript.sml"
+              "Theory b[bare]\nAncestors bool\nLibs Toggle\n\
+              \val _ = print (\"value=\" ^ Bool.toString Toggle.value ^\n\
+              \               \"\\n\")\n\
+              \Theorem marker = TRUTH\n"
+          val (object, object_log) = run_holmake_out (args @ ["Toggle.uo"])
+          val (seed, seed_log) =
+              run_holmake_out (args @ ["aTheory", "bTheory"])
+          val stamp = output_path dir "bTheory.cachekey"
+          val old_key = read_all stamp
+          val _ = install "Toggle.ML" (toggle "true")
+          val time = Time.+ (Time.now (), Time.fromSeconds 2)
+          val _ = List.app (fn file => OS.FileSys.setTime (dir ++ file,
+                                                          SOME time))
+                           ["aScript.sml", "Toggle.ML"]
+          val (built, log) =
+              run_holmake_out ("--use-cache" :: args @ ["bTheory"])
+          val key = read_all stamp
+        in
+          if List.all OS.Process.isSuccess [object, seed, built] andalso
+             old_key <> "" andalso key <> "" andalso key <> old_key andalso
+             String.isSubstring "value=false\n" seed_log andalso
+             String.isSubstring "value=true\n" log
+          then NONE
+          else SOME (object_log ^ seed_log ^ log)
+        end)
+
+val _ = test_fixture "a project cache-key query matches the producer"
+    (fn root =>
+        let
+          val project = root ++ "p"
+          val vendor = root ++ "a-vendor"
+          val main = project ++ "main"
+          val library = project ++ "lib"
+          val _ = List.app OS.FileSys.mkDir [project, vendor, main, library]
+          val _ = write_file (project ++ "holproject.toml")
+              "name = \"shadow\"\nexternal_includes = [\"../a-vendor\"]\n"
+          val _ = write_file (library ++ "Choice.sml")
+              "structure Choice = struct val value = true end\n"
+          val _ = write_file (vendor ++ "Choice.sml")
+              "structure Choice = struct val value = false end\n"
+          val _ = write_file (main ++ "choiceScript.sml")
+              "Theory choice[bare]\nAncestors bool\nLibs Choice\n\
+              \val _ = print (\"value=\" ^ Bool.toString Choice.value ^\n\
+              \               \"\\n\")\n\
+              \Theorem marker = TRUTH\n"
+          val (external, external_log) =
+              run_holmake_out ["-C", vendor, "-j1", "Choice.uo"]
+          val (built, log) =
+              run_holmake_out ["-C", main, "-j1", "choiceTheory"]
+          val (query, key) =
+              run_holmake_out ["-C", main, "-q", "--cachekey", "choiceTheory"]
+        in
+          if List.all OS.Process.isSuccess [external, built, query] andalso
+             String.isSubstring "value=true\n" log andalso
+             size key = 41 andalso
+             key = read_all (output_path main "choiceTheory.cachekey")
+          then NONE
+          else SOME (external_log ^ log ^ key)
+        end)
+
 val _ = tprint "script group missing its signature does not publish a bundle"
 val _ =
     let
