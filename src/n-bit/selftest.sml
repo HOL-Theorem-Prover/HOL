@@ -49,6 +49,8 @@ local
               Int.toString (!seen))
   end
   val too_big = [QUOTE "0x100w : word8"]
+  val wildcard_case =
+      "case x of SOME T => 0w | _ => (n2w 256 : word8)"
   val term_seq = TermParse.termS (term_grammar()) (type_grammar())
 in
   val _ = tprint "Oversized word literal warns in batch"
@@ -60,10 +62,10 @@ in
                           \ n2w n : word8, -1w : word8)"]
 
   val _ = tprint "Oversized word literal warns once in sequential parsing"
-  val _ = warnings 1 (seq.hd o term_seq) too_big
+  val _ = warnings 1 (seq.hd o term_seq) [QUOTE wildcard_case]
 
-  val _ = tprint "Oversized word literal warns once in definition parsing"
-  val _ = warnings 1 Defn.parse_quote [QUOTE "wrap_test = (n2w 256 : word8)"]
+  val _ = tprint "Oversized word literal warns once in Define"
+  val _ = warnings 1 Define [QUOTE ("wrap_test x = " ^ wildcard_case)]
 
   val _ = tprint "Oversized word literal warning can be disabled"
   val _ = warnings 0 (HOLFlags.trace ("words.oversized_literals", 0)

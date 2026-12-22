@@ -994,7 +994,7 @@ fun typecheckS ptm =
                 (HOLFlags.with_bflags[(show_typecheck_errors, false)])
                 (TC NONE ptm)
   in
-    lift (!post_process_term o remove_case_magic)
+    lift (remove_case_magic o !post_process_term)
          (fromErr TC' >> overloading_resolutionS ptm >-
           (fn ptm' => fromErr (errormonad.bind (to_term ptm', fn t => fn e => (
             ignore (Listener.call_listener typecheck_listener (ptm', e));

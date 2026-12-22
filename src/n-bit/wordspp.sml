@@ -49,7 +49,8 @@ local
       handle HOL_ERR _ => NONE
 
    fun check_literals tm =
-      case oversized_mode() of
+      (* The hook can outlive the trace when an older context is restored. *)
+      case (oversized_mode() handle HOL_ERR _ => 0) of
          0 => tm
        | mode =>
            let
