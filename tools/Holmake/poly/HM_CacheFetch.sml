@@ -172,7 +172,7 @@ fun upload base_url cachekey dir filenames (ofns : Holmake_tools.output_function
         else (warn "Cache upload: not all files found; skipping"; false)
     end handle _ => false
 
-fun fetch base_url cachekey parent_path
+fun fetch base_url cachekey expected parent_path
           (ofns : Holmake_tools.output_functions) =
     case cachekey of
         HM_Cachekey.Missing _ => false
@@ -194,14 +194,9 @@ fun fetch base_url cachekey parent_path
             false
         end
         else
-            let
-                val src = JSONParser.openFile file
-                val json = JSONParser.parse src before JSONParser.close src
-                val _ = cleanup()
-                val files = JSONUtil.arrayMap
-                                (fn v => { name = JSONUtil.asString (JSONUtil.lookupField v "name"),
-                                           url  = JSONUtil.asString (JSONUtil.lookupField v "url") })
-                                (JSONUtil.lookupField json "files")
+          let
+            fun restore files =
+              let
                 fun to_dest_dir s =
                     case HFS_NameMunge.HOLtoFS s of
                         NONE => s
@@ -227,7 +222,7 @@ fun fetch base_url cachekey parent_path
                                | _ => ())
                              staged
                 val all_staged = List.all (fn {tmp, ...} => isSome tmp) staged
-            in
+              in
                 if not all_staged then
                   (discard_all ();
                    warn "Only managed a partial cache hit; theory will \
@@ -257,12 +252,29 @@ fun fetch base_url cachekey parent_path
                             \locally.";
                        false)
                   end
-            end
-            handle _ => let
-                val _ = warn "Something went wrong; theory will be built locally."
-            in
-                false
-            end
+              end
+            val src = JSONParser.openFile file
+            val json = JSONParser.parse src before JSONParser.close src
+            val _ = cleanup()
+            val files = JSONUtil.arrayMap
+                (fn v => { name = JSONUtil.asString
+                                    (JSONUtil.lookupField v "name"),
+                           url = JSONUtil.asString
+                                    (JSONUtil.lookupField v "url") })
+                (JSONUtil.lookupField json "files")
+            val names = map #name files
+            fun has_file name = List.exists (fn n => n = name) names
+          in
+            if length names = length expected andalso
+               List.all has_file expected
+            then restore files
+            else
+              (warn "Incomplete cache manifest; theory will be built locally.";
+               false)
+          end
+            handle _ =>
+              (warn "Something went wrong; theory will be built locally.";
+               false)
     end
 
 end

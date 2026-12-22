@@ -567,11 +567,14 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             in
               List.mapPartial (Option.map #target o peeknode g) nodes
             end
-            (* A shared hit can only supply the standard theory outputs. *)
+            (* Share cache entries only for complete standard bundles. *)
             val theory_targets = map hm_target.filestr_to_tgt expected
             val cache_dir =
                 if null (hm_target.tgtset_diff cache_targets theory_targets)
+                   andalso null (hm_target.tgtset_diff theory_targets
+                                                      cache_targets)
                 then cache_dir else NONE
+            val cache_files = map (fromFile o hm_target.filepart) theory_targets
             val search_dirs = memoise (fn ((), ()) => EQUAL)
                                 (fn () => parent_search_dirs g)
             fun resolve_parent thy =
@@ -580,15 +583,15 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                   | NONE => HM_TheoryDat.find_parent_dat (search_dirs ()) thy
             fun fetch_cache () =
                 case cache_dir of
-                    SOME url => HM_CacheFetch.fetch url ck resolve_parent outs
+                    SOME url =>
+                      HM_CacheFetch.fetch url ck cache_files
+                                          resolve_parent outs
                   | NONE => false
             fun write_cache () =
                 case cache_dir of
                     SOME url =>
-                      ignore (HM_CacheFetch.upload url ck
-                                cache_upload_dir
-                                (map (fromFile o hm_target.filepart)
-                                     cache_targets) outs)
+                      ignore (HM_CacheFetch.upload url ck cache_upload_dir
+                                                   cache_files outs)
                   | NONE => ()
           in
             run_script fetch_cache g extra scriptetc objectfiles expected
@@ -693,7 +696,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
         BR_OK => true
       | BR_ClineK{cline = (_,cl), job_kont = k, fetch_cache,
                   prep_for_build, ...} =>
-        if fetch_cache () then true
+        if fetch_cache () then k warn OS.Process.success
         else (prep_for_build (); k warn (run_job cl))
       | BR_Failed => false
 

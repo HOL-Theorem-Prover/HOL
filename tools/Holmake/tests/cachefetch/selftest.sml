@@ -65,6 +65,11 @@ val _ =
        OS.FileSys.isDir (cache_populates ++ "key")
     then OK()
     else die "Expected cache/data and cache/key directories"
+val stamp_path =
+    case HFS_NameMunge.HOLtoFS "fooTheory.dat" of
+        SOME {fullfile, ...} => OS.Path.base fullfile ^ ".cachekey"
+      | NONE => "fooTheory.cachekey"
+val seed_stamp = read_all stamp_path
 
 (* ------------------------------------------------------------ *)
 (* Test 2: clean and rebuild fetches from populated cache        *)
@@ -77,6 +82,19 @@ val _ =
        String.isSubstring "CACHED" out2
     then OK()
     else die ("Expected success with cache hit, got: " ^ out2)
+
+val _ = tprint "serial cache restore records the stamp and cleans up"
+val _ = run_holmake ["cleanAll"]
+val (serial, serial_log) = run_holmake_out
+    ["-j1", "--cache-dir", cache_populates, "fooTheory.sig"]
+val _ =
+    if OS.Process.isSuccess serial andalso
+       String.isSubstring "Cache hit!" serial_log andalso
+       seed_stamp <> "" andalso read_all stamp_path = seed_stamp andalso
+       not (HOLFileSys.access ("fooScript.ui", [])) andalso
+       not (HOLFileSys.access ("fooScript.uo", []))
+    then OK()
+    else die ("Serial restore did not finish the script job: " ^ serial_log)
 
 (* ------------------------------------------------------------ *)
 (* Test 3: corrupt manifest falls back to local build            *)
@@ -239,6 +257,48 @@ val _ =
        HOLFileSys.access (sibling ++ "barTheory.dat", [OS.FileSys.A_READ])
     then OK()
     else die ("Cross-directory cache hit broke dependent build: " ^ out9)
+
+val _ = tprint "script group missing its signature does not publish a bundle"
+val _ =
+    let
+      val project = fresh_cache ()
+      val cache = project ++ "cache"
+      val _ = write_file (project ++ "fooScript.sml")
+                         (read_all "fooScript.sml")
+      val _ = write_file (project ++ "Holmakefile")
+                         "fooTheory.sig:\n\ttouch $@\n"
+      val (status, log) = run_holmake_out
+          ["-C", project, "--cache-dir", cache, "fooTheory.dat"]
+      val built = HOLFileSys.access (project ++ "fooTheory.dat", [])
+      val published = OS.FileSys.access (cache ++ "key", [])
+    in
+      rm_rf project;
+      if OS.Process.isSuccess status andalso built andalso not published
+      then OK ()
+      else die ("Expected a local build without publication: " ^ log)
+    end
+
+val _ = tprint "cache manifest missing a signature falls back to a build"
+val _ =
+    let
+      val key = hd (String.tokens Char.isSpace seed_stamp)
+      val manifest = cache_populates ++ "key" ++ key
+      val json = JSONParser.parseFile manifest
+      fun keep file =
+          JSONUtil.asString (JSONUtil.lookupField file "name")
+          <> "fooTheory.sig"
+      val files = JSONUtil.arrayMap (fn x => x)
+                                     (JSONUtil.lookupField json "files")
+      val partial = JSON.OBJECT [("files", JSON.ARRAY (List.filter keep files))]
+      val _ = write_file manifest (JSONPrinter.valueToString partial)
+      val (status, log) = run_holmake_out
+          ["--cache-dir", cache_populates, "fooTheory.sig"]
+    in
+      if OS.Process.isSuccess status andalso
+         HOLFileSys.access ("fooTheory.sig", [])
+      then OK ()
+      else die ("Expected a local build of the missing signature: " ^ log)
+    end
 
 (* ------------------------------------------------------------ *)
 (* Cleanup                                                       *)
