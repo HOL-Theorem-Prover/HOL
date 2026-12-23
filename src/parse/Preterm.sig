@@ -64,8 +64,10 @@ sig
      constants *)
   val remove_case_magic : term -> term
 
-  (* Checks the typed term before case expansion and term rewrites. *)
-  val pre_case_check : (term -> unit) ref
+  (* Checks run in registration order before case expansion and rewrites.
+     Exceptions from a check propagate to the caller. *)
+  val register_pre_case_check : (term -> unit) -> unit
+  val run_pre_case_checks : term -> unit
 
   val post_process_term : (term -> term) ref
 

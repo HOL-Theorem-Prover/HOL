@@ -68,11 +68,8 @@ local
            in
               List.app report (rev oversized)
            end
-
-   val previous_check = !Preterm.pre_case_check
 in
-   val () = Preterm.pre_case_check :=
-      (fn tm => (previous_check tm; check_literals tm))
+   val () = Preterm.register_pre_case_check check_literals
 end
 
 local

@@ -970,7 +970,16 @@ fun remove_case_magic tm =
 
 val () = rcm_for_msg := remove_case_magic
 
-val pre_case_check = ref (ignore : term -> unit)
+local
+  val checks = Sref.new (ignore : term -> unit)
+in
+  fun register_pre_case_check check =
+    Sref.update checks
+      (fn previous_checks => fn tm => (previous_checks tm; check tm))
+
+  fun run_pre_case_checks tm = Sref.value checks tm
+end
+
 val post_process_term = ref (I : term -> term);
 val typecheck_listener : (preterm * Pretype.Env.t) Listener.t =
     Listener.new_listener()
@@ -985,7 +994,7 @@ fun typecheck pfns ptm0 =
           (report_ovl_ambiguity b >> to_term ptm) >-         (fn t =>
          fn e => (
           ignore (Listener.call_listener typecheck_listener (ptm, e));
-          !pre_case_check t;
+          run_pre_case_checks t;
           errormonad.Some(e, !post_process_term t)))))
   end
 
@@ -1000,7 +1009,7 @@ fun typecheckS ptm =
          (fromErr TC' >> overloading_resolutionS ptm >-
           (fn ptm' => fromErr (errormonad.bind (to_term ptm', fn t => fn e => (
             ignore (Listener.call_listener typecheck_listener (ptm', e));
-            !pre_case_check t;
+            run_pre_case_checks t;
             errormonad.Some(e, t))))))
   end
 

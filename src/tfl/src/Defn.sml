@@ -1886,7 +1886,7 @@ fun defn_absyn_to_term a = let
       report_ovl_ambiguity b     >>
       to_term pt                 >- (fn t => fn e => (
       ignore (Listener.call_listener Preterm.typecheck_listener (pt, e));
-      !pre_case_check t;
+      run_pre_case_checks t;
       return (t |> remove_case_magic |> !post_process_term) e)))
     end
   val M =
