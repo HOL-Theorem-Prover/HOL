@@ -391,3 +391,114 @@ val _ =
   in
     if all 0 then ok () else die "the lock was left held"
   end;
+(* [InterruptibleProcess] under interrupts.  A command left running, or a
+   shell left unreaped, outlives the call that was meant to stop it. *)
+
+fun await what ready =
+  let val deadline = Time.+ (Time.now (), Time.fromSeconds 30)
+  in
+    wait_until (fn () => ready () orelse Time.> (Time.now (), deadline));
+    if ready () then () else die what
+  end;
+
+(* The listing must show the shell running it, or ps failed. *)
+fun running pid =
+  case Posix.Process.fromStatus (OS.Process.system
+         ("ps -A -o pid= -o stat= | awk -v self=$$ -v pid=" ^
+          Int.toString pid ^ " '$1 == self { seen = 1 } " ^
+          "$1 == pid && $2 !~ /^Z/ { live = 1 } " ^
+          "END { exit seen ? !live : 2 }'")) of
+      Posix.Process.W_EXITED => true
+    | Posix.Process.W_EXITSTATUS 0w1 => false
+    | _ => die "ps did not list the processes";
+
+fun no_child_left () =
+  (ignore (Posix.Process.waitpid_nh (Posix.Process.W_ANY_CHILD, [])); false)
+  handle OS.SysErr (_, SOME code) => code = Posix.Error.child;
+
+val _ = tprint "InterruptibleProcess: the command's status is returned";
+val _ =
+  case map (Posix.Process.fromStatus o InterruptibleProcess.system)
+           ["exit 0", "cat; exit 3"] of
+      [Posix.Process.W_EXITED, Posix.Process.W_EXITSTATUS 0w3] => ok ()
+    | _ => die "wrong status";
+
+val _ = tprint "InterruptibleProcess: an interrupt stops the command's group";
+val _ =
+  let
+    val record = OS.FileSys.tmpName ()
+    val outcome = ref NONE
+    fun run () =
+      let
+        val r = Exn.capture InterruptibleProcess.system
+                  ("sleep 120 & echo $$ $! > " ^ record ^ "; wait")
+      in
+        outcome := SOME (r, Thread_Attributes.convert_attributes
+                              (Thread_Attributes.get_attributes ()))
+      end
+    fun pids () =
+      let
+        val ins = TextIO.openIn record
+        val text = TextIO.inputAll ins before TextIO.closeIn ins
+      in
+        if String.isSuffix "\n" text
+        then List.mapPartial Int.fromString (String.tokens Char.isSpace text)
+        else []
+      end
+    val worker = Thread.fork (run, one_shot)
+    val _ = await "the command did not start" (fn () => length (pids ()) = 2)
+    val (shell, child) = case pids () of [s, c] => (s, c) | _ => die "pids"
+    val _ = OS.FileSys.remove record
+    val _ = Thread.interrupt worker
+    val _ = await "the interrupt did not stop the caller"
+                  (fn () => not (Thread.isActive worker))
+    val group =
+        OS.Process.isSuccess (OS.Process.system
+          "command -v setsid >/dev/null || command -v perl >/dev/null")
+    val _ = if group then await "the group survived"
+                                (fn () => not (running child))
+            else Posix.Process.kill
+                   (Posix.Process.K_PROC (Posix.Process.wordToPid
+                                            (SysWord.fromInt child)),
+                    Posix.Signal.kill)
+  in
+    case !outcome of
+        SOME (r, atts) =>
+          (check_interrupt "the command returned" r;
+           if running shell then die "the command survived"
+           else if not (no_child_left ()) then die "the shell was not reaped"
+           else if List.exists (fn a => a = Thread.InterruptState
+                                          Thread.InterruptSynch) atts
+           then ok ()
+           else die "the one-shot interrupt was re-armed")
+      | NONE => die "no outcome"
+  end;
+
+(* Interrupts land anywhere from before the shell starts to after it
+   prints its pid; none may leave the shell behind.  The command execs in
+   place on every route, so a surviving command is a child left too.  The
+   timing is not controlled, so a run may miss a narrow window. *)
+val _ = tprint "InterruptibleProcess: an early interrupt leaves no child";
+val _ =
+  let
+    fun run i =
+      let
+        val outcome = ref (Exn.Res ())
+        (* Forked deferred, so the interrupt waits for the capture. *)
+        fun call () =
+          (Thread.setAttributes one_shot;
+           ignore (InterruptibleProcess.system "exec sleep 120"))
+        val t = Thread.fork (fn () => outcome := Exn.capture call (),
+                             deferred)
+        val _ = sleep (real (i mod 10) * 0.0005)
+        val _ = Thread.interrupt t
+        val _ = await "the interrupt did not stop the caller"
+                      (fn () => not (Thread.isActive t))
+      in
+        check_interrupt "the command returned" (!outcome);
+        no_child_left ()
+      end
+  in
+    if List.all run (Portable.upto 0 29) then ok ()
+    else die "a shell was left behind"
+  end;
