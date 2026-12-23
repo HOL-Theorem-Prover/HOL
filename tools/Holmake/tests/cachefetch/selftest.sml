@@ -315,10 +315,17 @@ val _ = test_fixture "a producer hashes the regenerated source"
               run_holmake_out (args @ ["aTheory", "bTheory"])
           val stamp = output_path dir "bTheory.cachekey"
           val old_key = read_all stamp
+          (* Holmake may see mtimes at whole-second resolution. *)
+          val now = Time.now ()
+          val gap = Time.fromSeconds 2
+          val seed_time = SOME (Time.- (now, gap))
+          val _ = List.app
+              (fn ext => OS.FileSys.setTime
+                           (output_path dir ("bTheory." ^ ext), seed_time))
+              ["sml", "sig", "dat"]
           val _ = install "Toggle.ML" (toggle "true")
-          val time = Time.+ (Time.now (), Time.fromSeconds 2)
-          val _ = List.app (fn file => OS.FileSys.setTime (dir ++ file,
-                                                          SOME time))
+          val time = SOME (Time.+ (now, gap))
+          val _ = List.app (fn file => OS.FileSys.setTime (dir ++ file, time))
                            ["aScript.sml", "Toggle.ML"]
           val (built, log) =
               run_holmake_out ("--use-cache" :: args @ ["bTheory"])
