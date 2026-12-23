@@ -51,8 +51,10 @@ fun isSuccess s = Process.isSuccess s
 ** as a string of integers) or NONE, if unsatisfiable
 *)
 
+fun is_minisat name = name = "minisat" orelse name = "minisatp"
+
 fun sat_sysl name =
-    if name = getSolverName minisatp then MiniSatProcess.system
+    if is_minisat name then MiniSatProcess.system
     else InterruptibleProcess.system
 
 fun invokeSat sat_solver tm vc nr svm sva infile =
@@ -66,8 +68,7 @@ fun invokeSat sat_solver tm vc nr svm sva infile =
    val outfile    = infile ^ "." ^ name
    val run_cmd    = notime_run executable (infile,outfile)
    val code       = sat_sysl name run_cmd
-   val _          = if isSuccess code orelse
-                       (name="minisat" orelse name="minisatp")
+   val _          = if isSuccess code orelse is_minisat name
                     then () (* minisat returns non-std exit code on success *)
                     else print("Warning:\n Process.system reports failure \
                                \signal returned by\n " ^ run_cmd ^ "\n")

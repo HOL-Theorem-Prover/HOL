@@ -2,7 +2,7 @@ HOLHEAP = $(HOLDIR)/bin/hol.state0
 
 ifdef HOLSELFTESTLEVEL
 holsat-process-selftest.log: selftest.exe
-	$(tee ./selftest.exe,$@)
+	$(tee TMPDIR=. ./selftest.exe,$@)
 
 selftest.exe: selftest.uo
 	$(HOLMOSMLC) -o $@ $<

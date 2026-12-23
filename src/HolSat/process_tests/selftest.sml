@@ -24,7 +24,7 @@ fun alive pid =
         ("ps -A -o pid= -o stat= | awk -v pid=" ^ pid ^
          " '$1 == pid && $2 !~ /^Z/ { live = 1 } END { exit !live }'"))
 
-fun interrupted_solver base pending =
+fun interrupted_solver name base pending =
     let
       val ready = base ^ ".pid"
       val paths = Synchronized.var "solver paths" ([] : string list)
@@ -50,7 +50,7 @@ fun interrupted_solver base pending =
           end
       val SatSolver fields = minisatp
       val solver = SatSolver
-        {name = #name fields, URL = #URL fields, executable = "/bin/sh",
+        {name = name, URL = #URL fields, executable = "/bin/sh",
          post_exe = NONE, notime_run = command, time_run = #time_run fields,
          post_run = #post_run fields, only_true = #only_true fields,
          failure_string = #failure_string fields,
@@ -84,22 +84,25 @@ fun interrupted_solver base pending =
             List.all (not o exists) (Synchronized.value paths)
               orelse raise Fail "solver files survived interruption";
             scratch <> fallback andalso not (exists (OS.Path.dir scratch))
-              orelse raise Fail "solver scratch directory was not removed"; ()
+              orelse raise Fail "solver scratch directory was not removed";
+            OS.Path.dir (OS.Path.dir scratch) =
+              OS.Path.mkCanonical (getOpt (OS.Process.getEnv "TMPDIR","/tmp"))
+              orelse raise Fail "solver scratch directory was not in TMPDIR"; ()
           end
       fun cleanup () = dimacsTools.clean_files
           (ready :: fallback :: Synchronized.value paths)
     in Portable.finally cleanup check () end
 
-val _ =
-    if Systeml.isUnix then
-      (tprint "Interrupting HolSat stops its solver and cleans up its files";
-       (let
-          fun remove path = dimacsTools.clean_files [path]
-        in
-          Portable.bracket OS.FileSys.tmpName remove (fn base =>
-            Portable.bracket OS.FileSys.tmpName remove
-              (interrupted_solver base))
-        end;
-        OK ())
-        handle e => die (Feedback.exn_to_string e))
-    else ()
+fun test name =
+    (tprint ("Interrupting " ^ name ^ " stops it and cleans up its files");
+     (let
+        fun remove path = dimacsTools.clean_files [path]
+      in
+        Portable.bracket OS.FileSys.tmpName remove (fn base =>
+          Portable.bracket OS.FileSys.tmpName remove
+            (interrupted_solver name base))
+      end;
+      OK ())
+      handle e => die (Feedback.exn_to_string e))
+
+val _ = if Systeml.isUnix then List.app test ["minisat","minisatp"] else ()

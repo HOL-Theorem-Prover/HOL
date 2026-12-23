@@ -3,9 +3,16 @@ struct
 local
   fun remove_file path = OS.FileSys.remove path handle OS.SysErr _ => ()
 
+  (* MiniSat's scratch files can be large, so they stay under TMPDIR, which
+     tmpName ignores. *)
   fun make_solver_tmp () =
       let val base = OS.FileSys.tmpName ()
-          val dir = base ^ ".d"
+          val {dir = default,file} = OS.Path.splitDirFile base
+          fun is_dir path = OS.FileSys.isDir path handle OS.SysErr _ => false
+          val parent = case OS.Process.getEnv "TMPDIR" of
+                           SOME path => if is_dir path then path else default
+                         | NONE => default
+          val dir = OS.Path.concat (parent,file ^ ".d")
       in (Posix.FileSys.mkdir (dir,Posix.FileSys.S.irwxu); (base,dir))
          handle e => (remove_file base; Exn.reraise e)
       end
