@@ -67,6 +67,14 @@ in
   val _ = tprint "Oversized word literal warns once in Define"
   val _ = warnings 1 Define [QUOTE ("wrap_test x = " ^ wildcard_case)]
 
+  val _ = Parse.temp_overload_on ("square8", Parse.Term `\x : word8. x * x`)
+
+  val _ = tprint "Duplicating overload warns once for its literal argument"
+  val _ = warnings 1 Define [QUOTE "wrap_square = square8 256w"]
+
+  val _ = tprint "Equal literals in separate arguments each warn"
+  val _ = warnings 2 Parse.Term [QUOTE "(square8 256w, square8 256w)"]
+
   val _ = tprint "Oversized word literal warning can be disabled"
   val _ = warnings 0 (HOLFlags.trace ("words.oversized_literals", 0)
                                       Parse.Term) too_big
