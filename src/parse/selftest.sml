@@ -780,6 +780,56 @@ val _ =
     end
 end
 
+local
+  fun id name = {Thy = "parseSelftest", Name = name}
+  val both_id = id "hideBothConst"
+  val print_id = id "hidePrintConst"
+  val stale_id = id "hideStaleConst"
+  val both_tm = Term.prim_new_const both_id bool
+  val print_tm = Term.prim_new_const print_id bool
+  val stale_tm = Term.prim_new_const stale_id bool
+  val old as (tyg, tmg) = Parse.current_grammars ()
+  fun setup oi =
+    oi |> Overload.add_overloading ("hideBoth", both_tm)
+       |> Overload.raw_map_insert "hidePrint" ([], [print_id])
+       |> Overload.raw_map_insert "hideParse" ([both_id], [])
+       |> Overload.add_overloading ("hideStale", stale_tm)
+  fun oinfo () = term_grammar.overload_info (Parse.term_grammar ())
+  fun stale_in_net () =
+    let
+      val net = Overload.raw_print_map (oinfo ())
+    in
+      List.exists (fn (_, (_, s, _)) => s = "hideStale")
+                  (Overload.PrintMap.match (net, stale_tm))
+    end
+in
+  val _ = tprint "Overload: hide absent, two-sided and one-sided names"
+  val _ = Parse.temp_set_grammars
+            (tyg, term_grammar.fupdate_overload_info setup tmg)
+  val _ = Term.prim_delete_const stale_id
+  val absent = Parse.hide "hideAbsent"
+  val kept_stale = stale_in_net () andalso
+                   Overload.overloading_of_term (oinfo ()) stale_tm = NONE
+  val both = Parse.hide "hideBoth"
+  val swept_stale = not (stale_in_net ())
+  val print_only_still_prints =
+    Overload.overloading_of_term (oinfo ()) print_tm = SOME "hidePrint"
+  val print_only = Parse.hide "hidePrint"
+  val parse_only = Parse.hide "hideParse"
+  val hidden = oinfo ()
+  val removed = Overload.overloading_of_term hidden print_tm = NONE andalso
+                not (Overload.is_overloaded hidden "hideBoth" orelse
+                     Overload.is_overloaded hidden "hideParse")
+  val _ = Parse.temp_set_grammars old
+  val _ =
+    if absent = ([], []) andalso kept_stale andalso swept_stale andalso
+       both = ([both_id], [both_id]) andalso print_only_still_prints andalso
+       print_only = ([], [print_id]) andalso parse_only = ([both_id], []) andalso
+       removed
+    then OK ()
+    else die "Unexpected overloads after hiding"
+end
+
 val cINS_t = Term.prim_new_const{Thy = "parseSelftest", Name = "INS"}
                        (alpha --> (alpha --> bool) --> (alpha --> bool))
 val cEMP_t = Term.prim_new_const{Thy = "parseSelftest", Name = "EMP"} (alpha --> bool)

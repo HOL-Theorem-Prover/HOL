@@ -1,6 +1,6 @@
 (* ========================================================================= *)
 (* FILE          : hhExportLib.sml                                           *)
-(* DESCRIPTION   :                                                           *)
+(* DESCRIPTION   : Shared helpers of the TPTP exporters                      *)
 (* AUTHOR        : (c) Thibault Gauthier, Czech Technical University         *)
 (* DATE          : 2018                                                      *)
 (* ========================================================================= *)
@@ -61,9 +61,8 @@ fun strip_funty_n n ty =
       else raise ERR "strip_funty_n" ""
     end
 
-fun strip_funty ty = case strip_funty_aux ty of
-    [] => raise ERR "strip_funty" ""
-  | x => (last x, butlast x)
+fun strip_funty ty =
+  let val x = strip_funty_aux ty in (last x, butlast x) end
 
 
 fun full_match_type t1 t2 =

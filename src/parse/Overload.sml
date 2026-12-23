@@ -28,7 +28,8 @@ type overloaded_op_info = {base_type : Type.hol_type, actual_ops : term list,
      term shape rather than by a {Name,Thy} record, so a single
      constant may match multiple patterns; the pretty-printer breaks
      ties by preferring the most recent timestamp.  If nothing
-     matches, the constant is printed in thy$constname form.
+     matches, the constant is printed in thy$constname form. The net
+     is paired with the count of its entries by print name.
 *)
 
 
@@ -65,25 +66,42 @@ end
 
 structure PrintMap = LVTermNetFunctor(PMDataSet)
 
-type overload_info =
-     (overloaded_op_info Symtab.table * PrintMap.lvtermnet)
+type print_info = PrintMap.lvtermnet * int Symtab.table
+type overload_info = overloaded_op_info Symtab.table * print_info
 
-fun raw_print_map ((x,y):overload_info) = y
+fun raw_print_map ((_, (pm, _)):overload_info) = pm
+
+fun insert_print ((pm, counts), key, value as (_, name, _)) = let
+  val counts' =
+    if Symtab.defined counts name andalso
+       HOLset.member (PrintMap.peek (pm, key), value)
+    then counts
+    else Symtab.map_default (name, 0) (fn n => n + 1) counts
+in
+  (PrintMap.insert (pm, key, value), counts')
+end
+
+fun subtract_print_count name removed counts = let
+  val remaining = valOf (Symtab.lookup counts name) - removed
+in
+  if remaining = 0 then Symtab.delete name counts
+  else Symtab.update (name, remaining) counts
+end
 
 fun nthy_rec_cmp ({Name = n1, Thy = thy1}, {Name = n2, Thy = thy2}) =
     pair_compare (String.compare, String.compare) ((thy1, n1), (thy2, n2))
 
-val null_oinfo : overload_info = (Symtab.empty, PrintMap.empty)
+val null_oinfo : overload_info = (Symtab.empty, (PrintMap.empty, Symtab.empty))
 
 fun oinfo_ops (oi,_) = Symtab.dest oi
-fun print_map (_, pm) = let
+fun print_map oi = let
   fun foldthis (_,(t,nm,_),acc) =
       if Theory.uptodate_term t then
         (lose_constrec_ty (dest_thy_const t),nm) :: acc
         handle HOL_ERR _ => acc
       else acc
 in
-  PrintMap.fold foldthis [] pm
+  PrintMap.fold foldthis [] (raw_print_map oi)
 end
 
 fun update_assoc k v [] = [(k,v)]
@@ -201,24 +219,32 @@ fun info_for_name (overloads:overload_info) s =
 fun is_overloaded (overloads:overload_info) s =
   isSome (info_for_name overloads s)
 
-fun remove_overloaded_form s (oinfo:overload_info) = let
-  val (op2cnst, cnst2op) = oinfo
-  val (okopc, badopc0) =
-      case Symtab.lookup op2cnst s of
-          NONE => (op2cnst, [])
-        | SOME info => (Symtab.delete s op2cnst, #actual_ops info)
-  val badopc = List.filter Theory.uptodate_term badopc0
-  (* will keep okopc, but should now remove from cnst2op all pairs of the form
-       (c, s)
-     where s is the s above *)
-  fun foldthis (k,fullv as (t,v,_),acc as (map,removed)) =
-      if not (Theory.uptodate_term t) then (map, removed)
-      else if v = s then (map, t ::removed)
-      else (PrintMap.insert(map, k, fullv), removed)
-
-  val (okcop, badcop) = PrintMap.fold foldthis (PrintMap.empty,[]) cnst2op
+fun remove_overloaded_form s
+      (oinfo as (op2cnst, (cnst2op, counts)):overload_info) = let
+  val parse_entry = Symtab.lookup op2cnst s
 in
-  ((okopc, okcop), (badopc, badcop))
+  if not (isSome parse_entry orelse Symtab.defined counts s) then
+    (oinfo, ([], []))
+  else let
+    val (okopc, badopc) =
+      case parse_entry of
+        NONE => (op2cnst, [])
+      | SOME info =>
+          (Symtab.delete s op2cnst,
+           List.filter Theory.uptodate_term (#actual_ops info))
+    fun foldthis (k, entry as (t, name, _), (pm, counts, removed)) =
+      if name = s then
+        (pm, counts, if Theory.uptodate_term t then t::removed else removed)
+      else if Theory.uptodate_term t then
+        (PrintMap.insert (pm, k, entry), counts, removed)
+      else
+        (pm, subtract_print_count name 1 counts, removed)
+    val (okcop, okcounts, badcop) =
+      PrintMap.fold foldthis
+        (PrintMap.empty, Symtab.delete_safe s counts, []) cnst2op
+  in
+    ((okopc, (okcop, okcounts)), (badopc, badcop))
+  end
 end
 
 fun raw_map_insert s (new_op2cs, new_c2ops) (op2c_map, c2op_map) = let
@@ -231,7 +257,7 @@ fun raw_map_insert s (new_op2cs, new_c2ops) (op2c_map, c2op_map) = let
   val new_c2op_map = let
     val withtypes = map install_ty new_c2ops
   in
-    List.foldl (fn (t,acc) => PrintMap.insert(acc, ([],t), (t,s,tstamp())))
+    List.foldl (fn (t,acc) => insert_print (acc, ([],t), (t,s,tstamp())))
                c2op_map
                withtypes
   end
@@ -317,7 +343,7 @@ fun add_overloading_with_inserter {inserter_opt, tstamp_opt} (opname, term) oinf
             val fvs = free_vars term
             val (_, pat) = strip_abs term
           in
-            PrintMap.insert(cop0,(fvs,pat),(term,opname,tstamp()))
+            insert_print (cop0, (fvs,pat), (term,opname,tstamp()))
           end
 in
   (opc, cop)
@@ -386,8 +412,8 @@ fun isize0 acc f [] = acc
   | isize0 acc f ({redex,residue} :: rest) = isize0 (acc + f residue + 1) f rest
 fun isize f x = isize0 0 f x
 
-fun strip_comb ((_, prmap): overload_info) namePred t = let
-  val matches = PrintMap.match(prmap, t)
+fun strip_comb oinfo namePred t = let
+  val matches = PrintMap.match (raw_print_map oinfo, t)
   val cmp0 = pair_compare (measure_cmp (isize term_size),
                            pair_compare (measure_cmp (isize type_size),
                                          flip_order o Int.compare))
@@ -477,7 +503,7 @@ end
 fun oi_strip_comb oinfo t = oi_strip_combP oinfo (fn _ => true) t
 
 
-fun overloading_of_termP (oinfo as (_, prmap) : overload_info) P t =
+fun overloading_of_termP oinfo P t =
     case strip_comb oinfo P t of
       SOME (f, []) => f |> dest_var |> #1 |> GrammarSpecials.dest_fakeconst_name
                         |> Option.map #fake
@@ -522,9 +548,9 @@ fun merge_oinfos (O1:overload_info) (O2:overload_info) : overload_info = let
       end
     infix ##
     fun foldthis (k,v as (t,_,_),acc) =
-        if Theory.uptodate_term t then PrintMap.insert(acc,k,v)
+        if Theory.uptodate_term t then insert_print (acc,k,v)
         else acc
-    val new_prmap = PrintMap.fold foldthis (#2 O2) (#2 O1)
+    val new_prmap = PrintMap.fold foldthis (#2 O2) (raw_print_map O1)
 in
   (List.foldr (fn ((k,v),dict) => Symtab.update (k,v) dict)
               Symtab.empty
@@ -547,22 +573,22 @@ fun remove_omapping t str opdict =
           else Symtab.update (str, new_rec) dictlessk
         end
 
-fun gen_remove_mapping str t ((opc, cop) : overload_info) = let
-  val cop' = let
-    val ds = PrintMap.peek (cop, ([], t))
-    val ds' = PMDataSet.filter (fn (_, s, _) => s <> str) ds
-  in
-    if PMDataSet.numItems ds' = PMDataSet.numItems ds then cop
-    else let
-        val (pm',_) = PrintMap.delete(cop, ([], t))
-      in
-        PMDataSet.fold (fn (d,acc) => PrintMap.insert(acc,([],t),d))
-                       pm'
-                       ds'
-      end
-  end
+fun gen_remove_mapping str t ((opc, print as (cop, counts)) : overload_info) =
+let
+  val key = ([], t)
+  val ds = PrintMap.peek (cop, key)
+  val ds' = PMDataSet.filter (fn (_, s, _) => s <> str) ds
+  val removed = PMDataSet.numItems ds - PMDataSet.numItems ds'
+  val opc' = remove_omapping t str opc
 in
-  (remove_omapping t str opc, cop')
+  if removed = 0 then (opc', print)
+  else let
+    val (pm', _) = PrintMap.delete (cop, key)
+    val cop' =
+      PMDataSet.fold (fn (d, acc) => PrintMap.insert (acc, key, d)) pm' ds'
+  in
+    (opc', (cop', subtract_print_count str removed counts))
+  end
 end
 fun remove_mapping str crec = gen_remove_mapping str (prim_mk_const crec)
 

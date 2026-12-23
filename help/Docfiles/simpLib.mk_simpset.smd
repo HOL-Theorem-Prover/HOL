@@ -11,10 +11,13 @@ Creates a simpset by combining a list of `ssfrag` values.
 
 This function creates a `simpset` value by repeatedly adding (as per the
 `++` operator) `simpset` fragment values to the base `empty_ss`.
+Fragments may also carry loopers and solvers (see `simpLib.looper_ss`,
+`simpLib.solver_ss` and `simpLib.split_ss`).
 
 ### Failure
 
-Never fails.
+Can fail if a fragment holds a malformed threaded congruence rule (see
+`simpLib.threaded_cong_ss`).
 
 Creates simpsets, which are a necessary argument to any simplification
 function.
@@ -22,4 +25,5 @@ function.
 ### See also
 
 [`simpLib.++`](#simpLib..KAL), [`simpLib.rewrites`](#simpLib.rewrites),
-[`simpLib.SIMP_CONV`](#simpLib.SIMP_CONV)
+[`simpLib.SIMP_CONV`](#simpLib.SIMP_CONV),
+[`simpLib.filter_rewrites`](#simpLib.filter_rewrites)

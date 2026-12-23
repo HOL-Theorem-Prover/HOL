@@ -87,9 +87,19 @@ fun seq_mapp f xq yq =
   in  copy xq end;
 
 (*Flatten a sequence of sequences to a single sequence. *)
-fun seq_flat ss = mk_seq (fn()=> case seq_pull(ss) of
-        NONE => NONE
-      | SOME(s,ss') =>  seq_pull(seq_append(s, seq_flat ss')));
+fun seq_flat ss =
+  let
+    fun outer rest () =
+      case seq_pull rest of
+          NONE => NONE
+        | SOME (inner, rest') => pull_inner inner rest' ()
+    and pull_inner inner rest () =
+      case seq_pull inner of
+          NONE => outer rest ()
+        | SOME (x, inner') => SOME (x, mk_seq (pull_inner inner' rest))
+  in
+    mk_seq (outer ss)
+  end;
 
 
 (*accumulating a function over a sequence;  this is lazy*)

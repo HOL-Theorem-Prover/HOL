@@ -518,6 +518,78 @@ def test_small_typerror_at_open():
         c.close()
 
 
+def test_blamed_operand_says_what_the_slot_wanted():
+    """A theorem left in tactic position is blamed on the operand, and
+    the message leads with what the combinator there takes.
+
+    Poly/ML leads with `Type error in function application.' and puts
+    the two types four lines down.  Nothing between here and the
+    editor truncates -- but Emacs's flymake shows a diagnostic's first
+    line and no more, in the echo area, in the mouse tooltip and in
+    the end-of-line summary alike, so a first line naming the category
+    of the error is the whole of what a reader there gets."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/blamed_operand.sml"
+        src = ("Theory blamed_operand\n"
+               "Ancestors arithmetic\n\n"
+               "Theorem t:\n"
+               "  !n:num. n + 0 = n\n"
+               "Proof\n"
+               "  rpt strip_tac >- (simp[]) >>\n"
+               "  ADD_COMM\n"
+               "QED\n")
+        _did_open(c, uri, src)
+        assert_true(c.wait_for_method("$/compileCompleted", 30) is not None,
+                    "compileCompleted arrived")
+        d = _diag_count(c, uri)
+        assert_ge(len(d), 1, "at least one diagnostic")
+        first = [x["message"].split("\n")[0] for x in d]
+        assert_true(any("needs a tactic on its right" in f for f in first),
+                    f"first line says what `>>` wanted (got {first})")
+        # The compiler's own account is still there, under the lead.
+        assert_true(any("Type error" in x["message"] for x in d),
+                    "Poly/ML's message is kept below the lead")
+    finally:
+        c.close()
+
+
+def test_a_type_error_leads_with_its_reason():
+    """Where the operand cannot be singled out, the first line is the
+    reason the compiler gave rather than the category of error.
+
+    `tactic' is an abbreviation, and Poly/ML expands it when it
+    reports a unification it could not make, so the word the reader is
+    looking for is folded back in -- the rest of the same message
+    already says `tactic'."""
+    c = Client("/tmp")
+    try:
+        _init(c, "/tmp")
+        uri = "file:///tmp/reason_first.sml"
+        src = ("Theory reason_first\n"
+               "Ancestors arithmetic\n\n"
+               "Theorem t:\n"
+               "  !n:num. n + 0 = n\n"
+               "Proof\n"
+               "  rpt strip_tac >>\n"
+               "  ADD_COMM\n"
+               "QED\n")
+        _did_open(c, uri, src)
+        assert_true(c.wait_for_method("$/compileCompleted", 30) is not None,
+                    "compileCompleted arrived")
+        d = _diag_count(c, uri)
+        assert_ge(len(d), 1, "at least one diagnostic")
+        first = [x["message"].split("\n")[0] for x in d]
+        assert_true(any(f.startswith("Can't unify") for f in first),
+                    f"first line is the reason (got {first})")
+        assert_true(any("tactic" in f and "Context.t" not in f
+                        for f in first),
+                    f"`tactic' is not spelt out as its expansion "
+                    f"(got {first})")
+    finally:
+        c.close()
+
 def test_small_recompile_blank_line():
     c = Client("/tmp")
     try:
@@ -2330,6 +2402,73 @@ def test_whole_file_recompile_keeps_ancestors_loaded():
             assert_eq(bad, [], "no sealed-theory / ancestry errors")
             assert_eq(len(v2), len(v1),
                       f"diag count parity v1={len(v1)} v2={len(v2)}")
+        finally:
+            c.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@requires("sorting")
+def test_unclosed_comment_over_the_header_is_recoverable():
+    """Deleting the closer of a comment that sits above `Ancestors`
+    turns the whole file into one comment, so the pass that follows
+    compiles no declaration at all and captures no snapshot.  Putting
+    the closer back must bring the file straight back.
+
+    What it used to do instead was kill the session.  A pass that
+    captures nothing still commits its empty `declSnapshots`, which
+    left the next pass with no base to restore and sent it to the boot
+    state -- and from there `test_whole_file_recompile_keeps_ancestors_
+    loaded` says exactly what happens: the preload re-reads theories
+    this process has already sealed, the server latches "restart the
+    language server to compile this file", and no later edit lifts it.
+    The base therefore outlives the trees it was captured with.
+
+    The ancestor has to be one `hol.state` does not already hold, or
+    nothing is loaded and the test cannot fail."""
+    d = tempfile.mkdtemp(prefix="lsp_uncomment_")
+    try:
+        _point_at_sorting(d)
+        closer = "*)\n"
+        src = ("Theory uncomment\n\n(* a note about this theory\n" + closer
+               + "\nAncestors sorting\n\n"
+               + "\n".join(f"val x{i} = {i}" for i in range(10))
+               + "\nval s = sortingTheory.SORTED_DEF\n")
+        at = src.index(closer)
+        broken = src[:at] + src[at + len(closer):]
+        uri = f"file://{d}/uncommentScript.sml"
+        c = Client(d, args=["--dbg"])
+        try:
+            _init(c, d, timeout=30)
+            _did_open(c, uri, src)
+            assert_true(c.wait_for_method("$/compileCompleted", 120),
+                        "first compileCompleted")
+            v1 = _diag_count(c, uri)
+
+            idx = c.total_msgs()
+            _did_change_incr(c, uri, src, at, at + len(closer), "", 2)
+            assert_true(c.wait_for_method("$/compileCompleted", 120, idx),
+                        "compileCompleted with the comment unclosed")
+            v2 = _diag_count(c, uri, ver=2)
+            assert_true(any("unclosed comment" in dg.get("message", "")
+                            for dg in v2),
+                        f"unclosed comment reported ({v2!r})")
+
+            idx = c.total_msgs()
+            _did_change_incr(c, uri, broken, at, at, closer, 3)
+            # The block is what used to arrive here instead of a
+            # compile, and it is latched, so this wait is the test.
+            assert_true(c.wait_for_method("$/compileCompleted", 120, idx),
+                        "compileCompleted after restoring the closer")
+            assert_true(c.wait_for_method("$/compileBlocked", 1, idx) is None,
+                        "no block after restoring the closer")
+            v3 = _diag_count(c, uri, ver=3)
+
+            bad = [l for l in c.stderr_text().splitlines()
+                   if "is sealed" in l or "not in ancestry" in l]
+            assert_eq(bad, [], "no sealed-theory / ancestry errors")
+            assert_eq(len(v3), len(v1),
+                      f"diag count parity v1={len(v1)} v3={len(v3)}")
         finally:
             c.close()
     finally:
@@ -14535,6 +14674,10 @@ TESTS = [
     ("edit_across_multibyte",        test_edit_across_multibyte_char),
     ("small_clean_file",             test_small_clean_file),
     ("small_typerror_at_open",       test_small_typerror_at_open),
+    ("blamed_operand_says_what_the_slot_wanted",
+                          test_blamed_operand_says_what_the_slot_wanted),
+    ("a_type_error_leads_with_its_reason",
+                          test_a_type_error_leads_with_its_reason),
     ("small_recompile_blank_line",   test_small_recompile_blank_line),
     ("small_recompile_type_error",   test_small_recompile_type_error_inserted),
     ("small_recompile_bare_val",     test_small_recompile_bare_val),
@@ -14654,6 +14797,8 @@ TESTS = [
                                      test_snapshot_resume_full_text_replace_resets),
     ("whole_file_recompile_keeps_ancestors_loaded",
                         test_whole_file_recompile_keeps_ancestors_loaded),
+    ("unclosed_comment_over_the_header_is_recoverable",
+                        test_unclosed_comment_over_the_header_is_recoverable),
     ("snapshot_resume_whole_document_range",
                               test_snapshot_resume_whole_document_range),
     ("snapshot_resume_survives_grammar_delta",

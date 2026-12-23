@@ -1347,3 +1347,76 @@ happened to be."
   "And never narrower than the bound the server would refuse."
   (should (integerp (hol-lsp--search-width)))
   (should (>= (hol-lsp--search-width) 20)))
+
+;;; What the echo area gets of a hover.  eglot hands eldoc the index
+;;; of the first newline, and the server's second line is the one
+;;; worth reading, so the line that survives has to be built rather
+;;; than cut.
+
+(ert-deftest hol-lsp-hover-oneline-carries-the-statement ()
+  "A theorem's statement sits under `val name: Thm.thm =', which on
+its own says nothing at all."
+  (let ((info (concat "val big_thm: Thm.thm =\n"
+                      "  ⊢ ∀n m. n + 0 = n ∧ n + m = m + n ∧\n"
+                      "      n * 1 = n")))
+    (should (equal (hol-lsp--hover-oneline info)
+                   (concat "val big_thm: Thm.thm = ⊢ ∀n m. "
+                           "n + 0 = n ∧ n + m = m + n ∧ n * 1 = n")))))
+
+(ert-deftest hol-lsp-hover-oneline-drops-the-fences ()
+  "Without markdown-mode the fences are the rendered text, and the
+line eldoc shows is literally \"```\"."
+  (should (equal (hol-lsp--hover-oneline "```\nval foo: int -> int\n```")
+                 "val foo: int -> int")))
+
+(ert-deftest hol-lsp-hover-oneline-stops-above-the-documentation ()
+  "An entry runs to tens of lines and none of them say what the
+identifier is."
+  (should (equal (hol-lsp--hover-oneline
+                  (concat "val STRIP_TAC: Tactic.tactic\n\n"
+                          "Removes the outermost\nconnective.\n\n"
+                          "\U0001F4D6 Reference entry"))
+                 "val STRIP_TAC: Tactic.tactic")))
+
+(ert-deftest hol-lsp-hover-oneline-has-nothing-to-say-about-nothing ()
+  (should (null (hol-lsp--hover-oneline nil)))
+  (should (null (hol-lsp--hover-oneline "")))
+  (should (null (hol-lsp--hover-oneline "```\n```"))))
+
+(ert-deftest hol-lsp-hover-eldoc-rewrites-only-the-echo ()
+  "The hover itself is eglot's request and eglot's answer; what this
+changes is the `:echo' beside it, which eglot gives as the index of
+the first newline."
+  (let* ((info "val foo: Thm.thm =\n  ⊢ 1 = 1")
+         (reported nil))
+    (cl-letf (((symbol-function 'hol-lsp--server) (lambda () 'server))
+              ((symbol-function 'eglot-hover-eldoc-function)
+               (lambda (cb) (funcall cb info :echo (string-match "\n" info))
+                 t)))
+      (hol-lsp--hover-eldoc
+       (lambda (doc &rest plist) (setq reported (cons doc plist)))))
+    ;; The document is eglot's, unabridged.
+    (should (equal (car reported) info))
+    ;; The echo is ours, and is a string rather than a cut.
+    (should (equal (plist-get (cdr reported) :echo)
+                   "val foo: Thm.thm = ⊢ 1 = 1"))))
+
+(ert-deftest hol-lsp-hover-eldoc-is-quiet-without-a-server ()
+  (cl-letf (((symbol-function 'hol-lsp--server) (lambda () nil)))
+    (should (null (hol-lsp--hover-eldoc #'ignore)))))
+
+(ert-deftest hol-lsp-hover-eldoc-takes-over-from-eglot ()
+  "Both on the hook would answer the same request, and the echo area
+would carry the answer twice.  `eglot-managed-mode-hook' runs after
+eglot has put its own function there, which is what makes the swap
+possible."
+  (with-temp-buffer
+    (add-hook 'eldoc-documentation-functions
+              #'eglot-hover-eldoc-function nil t)
+    (hol-lsp--install-hover-eldoc)
+    (should-not (memq #'eglot-hover-eldoc-function
+                      eldoc-documentation-functions))
+    (should (memq #'hol-lsp--hover-eldoc eldoc-documentation-functions))
+    (hol-lsp--remove-hover-eldoc)
+    (should-not (memq #'hol-lsp--hover-eldoc
+                      eldoc-documentation-functions))))

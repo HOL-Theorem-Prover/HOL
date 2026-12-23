@@ -1,6 +1,6 @@
 (* ========================================================================= *)
 (* FILE          : hhExportTf0.sml                                           *)
-(* DESCRIPTION   :                                                           *)
+(* DESCRIPTION   : Export of HOL4 theories to TPTP TF0                       *)
 (* AUTHOR        : (c) Thibault Gauthier, Czech Technical University         *)
 (* DATE          : 2018                                                      *)
 (* ========================================================================= *)
@@ -10,7 +10,6 @@ struct
 
 open HolKernel boolLib aiLib mlThmData hhTranslate hhExportLib
 
-val ERR = mk_HOL_ERR "hhExportTf0"
 type thmid = string * string
 val tffpar = "tff("
 
@@ -55,15 +54,6 @@ fun tf0_forall_tyvarl_tm oc tm =
   end
 
 (* mono *)
-fun tf0_quantv_mono oc v =
-  let val ty = type_of v in
-    os oc (namea_v (v,0) ^ ":"); os oc (name_tyu_mono ty)
-  end
-
-fun tf0_quant_vl_mono oc s vl =
-  if null vl then () else
-  (os oc s; os oc "["; oiter oc ", " tf0_quantv_mono vl; os oc "]: ")
-
 (* poly *)
 fun tf0_quantv_poly oc v =
   let val ty = type_of v in
@@ -302,8 +292,7 @@ fun tf0def_obj_poly oc (tm,a) =
   tf0def_objnamed_poly oc (namea_cv (tm,a), a)
 
 fun namea_ty_mono (ty,arity) = case strip_funty_n arity ty of
-    [] => raise ERR "namea_ty_mono" ""
-  | [a] => name_tyu_mono a
+    [a] => name_tyu_mono a
   | [a,b] => name_tyu_mono a ^ " > " ^ name_tyu_mono b
   | l => "(" ^ String.concatWith " * " (map name_tyu_mono (butlast l))
     ^ ") > " ^ name_tyu_mono (last l)
@@ -490,8 +479,6 @@ fun prepare_cval_mono objal =
 
 (* types *)
 val tyopl_extra_poly = tyopset_of_tyl [``:bool -> bool``]
-
-val tya_compare = cpl_compare Type.compare Int.compare
 
 fun fo_subterms tm =
   let val (oper,argl) = strip_comb tm in

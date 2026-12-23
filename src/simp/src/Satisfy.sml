@@ -6,11 +6,10 @@ open HolKernel boolLib Sequence liteLib Unify Trace;
 (*-----------------------------------------------------------------
  * satisfy_in_envs
  *
- * return all the unifications of a single term against a sequence of terms,
- * over a sequence of environments.
- * Do not return instantiations local to the terms from the sequence
- * This corresponds to matching a goal against a series of facts, where
- * some of the facts are universally quantified.
+ * Return the unifications of a single term against a list of facts,
+ * over a sequence of environments. Start scanning the facts for an
+ * environment when its results are pulled. Omit instantiations local
+ * to the facts, which may be universally quantified.
  *
  * satisfyl_in_envs
  *
@@ -23,16 +22,42 @@ open HolKernel boolLib Sequence liteLib Unify Trace;
  *----------------------------------------------------------------*)
 
 fun satisfy_in_envs consts tms (tm1,envs) =
-  let fun f env tm2 =
+  let
+    fun unify env tm2 =
       let val new_env = simp_unify_terms_in_env consts tm1 tm2 env
-      in restrict_tmenv (not o C (op_mem aconv) (free_vars tm2)) new_env
+      in
+        (* The unifier binds variables. A few bindings are cheaper to
+           check directly than through a free-variable set. *)
+        case new_env of
+            [] => []
+          | [{redex,...}] => if var_occurs redex tm2 then [] else new_env
+          | [_,_] =>
+              List.filter (fn {redex,...} => not (var_occurs redex tm2))
+                new_env
+          | _ =>
+              let val locals = FVL [tm2] empty_varset
+              in
+                if HOLset.isEmpty locals then new_env
+                else List.filter (fn {redex,...} =>
+                       not (HOLset.member (locals, redex))) new_env
+              end
       end
-  in seq_flat (seq_map (fn env => seq_mapfilter (f env) tms) envs)
+    fun next_env remaining_envs () =
+      case seq_pull remaining_envs of
+          NONE => NONE
+        | SOME (env, rest_envs) => scan env tms rest_envs ()
+    and scan _ [] rest_envs () = next_env rest_envs ()
+      | scan env (tm2 :: rest) rest_envs () =
+          case (SOME (unify env tm2)
+                handle Interrupt => raise Interrupt | _ => NONE) of
+              NONE => scan env rest rest_envs ()
+            | SOME env' => SOME (env', mk_seq (scan env rest rest_envs))
+  in
+    mk_seq (next_env envs)
   end;
 
 fun satisfyl_in_envs consts tms1 tms2 envs =
-    seq_iterate (satisfy_in_envs consts (seq_of_list tms1))
-    (seq_of_list tms2,envs);
+    seq_iterate (satisfy_in_envs consts tms1) (seq_of_list tms2,envs);
 
 fun satisfy consts tms1 tms2 =
     seq_hd (satisfyl_in_envs consts tms1 tms2 (seq_single []))
@@ -60,7 +85,7 @@ fun satisfy1 (consts,facts) gl =
       val gvars = map (genvar o type_of) vars  (* rename to avoid clashes *)
       val g' = subst (map2 (curry op |->) vars gvars) g
       val goals = strip_conj g'
-      val facts' = map (snd o strip_forall) facts
+      val facts' = map (snd o strip_forall o concl) facts
       fun choose choices v =
         deref_tmenv choices v handle HOL_ERR _ => mk_select(v,T)
       val choices = satisfy (op_union aconv consts (free_vars gl)) facts' goals
@@ -68,7 +93,7 @@ fun satisfy1 (consts,facts) gl =
   end;
 
 fun SATISFY (consts,facts) gl =
-    let val choices = satisfy1 (consts,map concl facts) gl
+    let val choices = satisfy1 (consts,facts) gl
     in TAC_PROOF ((op_U aconv (map hyp facts),gl),
                   EVERY (map EXISTS_TAC choices) THEN
                   REPEAT CONJ_TAC THEN FIRST (map MATCH_ACCEPT_TAC facts))
@@ -84,15 +109,26 @@ fun SATISFY_TAC (asms,gl) =
   CONV_TAC (SATISFY_CONV (free_varsl asms,map ASSUME asms)) (asms,gl);
 
 fun GSPEC thm = SPEC(genvar(type_of(bvar(rand(concl thm))))) thm;
-fun FACT_CANON thm =
-  if (is_conj (concl thm)) then flatten (map FACT_CANON (CONJUNCTS thm))
-  else if (is_forall (concl thm)) then FACT_CANON(GSPEC thm)
-       else [thm];;
+
+fun is_fact_conj tm =
+  is_comb tm andalso
+  let val f = rator tm
+  in is_comb f andalso same_const conjunction (rator f) end
+
+(* Visit conjuncts left to right so GSPEC draws fresh variables in order. *)
+fun collect_facts (thm, acc) =
+  let val c = concl thm in
+    if is_fact_conj c then
+      let val acc' = collect_facts (CONJUNCT1 thm, acc)
+      in collect_facts (CONJUNCT2 thm, acc') end
+    else if is_forall c then collect_facts (GSPEC thm, acc)
+    else thm :: acc
+  end;
 
 
 fun add_facts (consts,facts) thms =
   (op_union aconv consts (op_U aconv (map (free_varsl o hyp) thms)),
-   flatten (map FACT_CANON thms)@facts);
+   List.revAppend (List.foldl collect_facts [] thms, facts));
 
 end (* struct *)
 
@@ -109,7 +145,7 @@ SIMP_QCONV tspec_ss [] (--`!c'.
 SIMP_CONV tspec_ss [] (--`
     T_SPEC(p,c,q) /\ T_SPEC(q,c',r) ==> T_SPEC(p,MK_SEQ(c,c'),r)`--);
 
-fun mk_facts tms = concat (map (FACT_CANON o ASSUME) tms);
+fun mk_facts tms = #2 (add_facts ([], []) (map ASSUME tms));
 val facts = mk_facts
 val facts = mk_facts [`!x:'a. P x (b:'a)`, `!x y:'a. Q x y`, `!z:'a. R x z`];
 fun S f =

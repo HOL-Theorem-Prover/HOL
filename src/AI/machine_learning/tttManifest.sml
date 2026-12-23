@@ -54,7 +54,9 @@ fun find_script thy =
 (* A completed theory's ancestry cannot change, and sort_thyl topologically
    sorts it (calling ancestry once per ancestor), so memoize completed
    theories: the staleness scan asks for the same ancestries repeatedly.
-   The current theory is a graph fringe whose ancestry can still grow. *)
+   The current theory is a graph fringe whose ancestry can still grow.  A
+   parallel recording worker runs under bin/hol run and has no current
+   theory, so ask Thm.getCT rather than current_theory, which raises. *)
 val ancestry_cache = ref (dempty String.compare)
 
 (* min and bool are foundational theories and deliberately excluded from
@@ -66,7 +68,7 @@ fun compute_ancestry thy =
   in l end
 
 fun ttt_ancestry thy =
-  if thy = current_theory () then compute_ancestry thy else
+  if Thm.getCT () = SOME thy then compute_ancestry thy else
   dfind thy (!ancestry_cache) handle NotFound =>
   let val l = compute_ancestry thy
   in

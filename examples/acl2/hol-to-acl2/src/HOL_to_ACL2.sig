@@ -13,11 +13,14 @@ sig
     | GOAL of string * term * (thm list * term) option
     | DEF  of thm * (thm list * thm list * thm) option
     | SPEC of term list * thm * (thm list * thm list * thm) option
+    | DTYPE of hol_type * term list * term list
 
   val def_bundle : thm -> bundle
   val thm_bundle : string -> thm -> bundle
   val goal_bundle : string -> term -> bundle
   val spec_bundle : term list -> thm -> bundle
+  val dtype_bundle : hol_type -> bundle
+  val full_dtype_bundle : hol_type -> bundle list
 
   val builtin_const_map : (term * (string * int)) list
   val ty_sexp : hol_type -> t
@@ -26,15 +29,16 @@ sig
   val goal_sexp : thm -> string * t
   val def_sexp : thm -> string * t
   val spec_sexp : thm -> string * t
+  val dtype_sexp : hol_type * term list -> string * t
+
   val pp_sexp : t HOLPP.pprinter
   val pp_defhol : t -> PolyML.pretty
-  val pp_bundle : bundle -> PolyML.pretty
+  val pp_bundle_comment : bundle -> PolyML.pretty
+  val pp_bundle_as_defhols : bundle -> PolyML.pretty
 
   val print_bundles : TextIO.outstream -> bundle list -> unit
   val print_bundles_to_stdout : bundle list -> unit
   val print_bundles_to_file : string -> bundle list -> unit
-
-  val pp_bundle_as_defhols : bundle -> PolyML.pretty
 
   val mk_named_thm : string -> thm -> thm
   val mk_named_goal : string -> term -> thm
