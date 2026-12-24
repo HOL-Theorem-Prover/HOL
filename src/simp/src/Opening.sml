@@ -203,6 +203,14 @@ let
        can (match_term left) right andalso can (match_term right) left
    val matcher =
       HO_PART_MATCH (rator o skip_n_imp nconds) congrule'
+   (* A left-hand side applying a constant to n arguments matches only
+      an application of that constant to n arguments *)
+   val (left_head,left_args) = strip_comb left
+   fun applies n t =
+       if n = 0 then same_const left_head t
+       else is_comb t andalso applies (n - 1) (rator t)
+   val may_match =
+       if is_const left_head then applies (length left_args) else K true
 
  (* work out whether context assumptions need to be reprocessed *)
  (* e.g "~g" in the "else" branch of COND_CONG needs to be.     *)
@@ -369,6 +377,7 @@ in fn relation =>
   else
     fn {solver,depther,freevars=_} => fn tm =>
       let
+        val _ = if may_match tm then () else liteLib.failwith "no match"
         val from_type = #1 (dom_rng (type_of relation))
         val to_type = type_of tm
         val relation' =

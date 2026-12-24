@@ -374,9 +374,15 @@ fun protect_policy failure
  *   - The depther should only fail with UNCHANGED.
  *   - A plain traversal (parent-first, no abort check, no observer)
  *     cannot abort, and skips the abort bookkeeping on its hot paths.
- *   - In a plain traversal the congruence procedures are built once per
- *     context; otherwise each time a descent is attempted, after the
- *     policy's charge.
+ *   - The congruence procedures are built once per context: in a plain
+ *     traversal with the context, otherwise at the first descent, after
+ *     the policy's charge.
+ *   - A child-first loop is offered its normal subterms again after each
+ *     rewrite above them.  An attempt that fails without a reduction or
+ *     a call of the solver or conv continuation depends only on the
+ *     term, the loop's context and whether the limit is exhausted.  The
+ *     loop remembers such a failure, and raises it again after spending
+ *     the attempt's charges.
  * ---------------------------------------------------------------------*)
 
 fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
@@ -419,12 +425,46 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
      case observer of
         NONE => ()
       | SOME visit => protect_callback aborted visit tm)
+  fun count r = r := !r + 1
+  val charges = ref 0
+  (* Reductions, and calls of the solver and conv continuations *)
+  val activity = ref 0
+  fun spend charge = (protect_callback aborted charge (); count charges)
   fun charge tm =
     (check_abort ();
      case policy of
         ParentFirst => ()
-      | ChildFirst {charge,...} =>
-          (observe tm; protect_callback aborted charge ()))
+      | ChildFirst {charge,...} => (observe tm; spend charge))
+  fun limit_exhausted () =
+    case !lim_r of NONE => false | SOME n => n <= 0
+  fun remember_failures charge run =
+    let
+      val failures = ref (Redblackmap.mkDict Term.compare)
+      fun recharge n =
+        if n = 0 then () else (check_abort (); spend charge; recharge (n - 1))
+      fun record tm =
+        let
+          val active = !activity
+          val charged = !charges
+        in
+          run tm
+          handle e as HOL_ERR _ =>
+            (if !activity = active then
+               failures :=
+                 Redblackmap.insert
+                   (!failures, tm,
+                    (!charges - charged, limit_exhausted (), e))
+             else ();
+             raise e)
+        end
+    in
+      fn tm =>
+        case Redblackmap.peek (!failures, tm) of
+            SOME (spent, exhausted, e) =>
+              if exhausted = limit_exhausted () then (recharge spent; raise e)
+              else record tm
+          | NONE => record tm
+    end
   (* The root_only entry applies the reducers at the root only; every
      recursive context, side conditions included, uses the full loop. *)
   fun trav_with_rel select_root rel_info stack context  = let
@@ -480,6 +520,7 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
            EQ_MP (SYM eq) (first_solver solvers tm'))
       end
       fun ctxt_solver stack tm = let
+        val _ = count activity
         val _ = if plain then () else observe tm
         val old = !lim_r
       in
@@ -488,6 +529,7 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
         handle e as HOL_ERR _ => (lim_r := old ; raise e)
       end
       fun ctxt_conv stack tm = let
+        val _ = count activity
         val old = !lim_r
       in
         trav_with_rel' equality stack context tm
@@ -500,7 +542,7 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
                            context=context,
                            stack=stack, relation=(relname, mkrefl)}
                           tm before
-           dec lim_r)
+           (dec lim_r; count activity))
       fun first_reducer tm (r::rs) (c::cs) =
             (apply_reducer (r, c, tm)
              handle HOL_ERR _ => first_reducer tm rs cs)
@@ -541,12 +583,17 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
           (FIRSTCQC_CONV (mapfilter apply_congproc congprocs'),
            FIRST_CONV (mapfilter apply_congproc weakenprocs'))
         else
-          (fn tm =>
-             ((if plain then () else charge tm);
-              FIRSTCQC_CONV (mapfilter apply_congproc congprocs') tm),
-           fn tm =>
-             ((if plain then () else charge tm);
-              FIRST_CONV (mapfilter apply_congproc weakenprocs') tm))
+          let
+            val congs = Susp.delay (fn () =>
+                          FIRSTCQC_CONV (mapfilter apply_congproc congprocs'))
+            val weakens = Susp.delay (fn () =>
+                            FIRST_CONV (mapfilter apply_congproc weakenprocs'))
+          in
+            (fn tm =>
+               ((if plain then () else charge tm); Susp.force congs tm),
+             fn tm =>
+               ((if plain then () else charge tm); Susp.force weakens tm))
+          end
 
       fun make_conversion loop =
         case policy of
@@ -593,7 +640,13 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
              same-context descents. *)
           val conversion = make_conversion (fn tm => !loop tm)
           fun run tm = (visit tm; conversion tm)
-        in loop := run; run end
+        in
+          loop :=
+            (case policy of
+                 ParentFirst => run
+               | ChildFirst {charge,...} => remember_failures charge run);
+          !loop
+        end
     end
   in
     trav_entry select_root stack context
