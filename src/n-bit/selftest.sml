@@ -75,6 +75,21 @@ in
   val _ = tprint "Equal literals in separate arguments each warn"
   val _ = warnings 2 Parse.Term [QUOTE "(square8 256w, square8 256w)"]
 
+  val _ = Parse.temp_overload_on ("byte_literal", Parse.Term `\n. n2w n : word8`)
+
+  val _ = tprint "Define warns for a literal formed by an overload"
+  val _ = warnings 1 Define [QUOTE "wrap_byte = byte_literal 256"]
+
+  val _ = tprint "An overload-created literal copied by another overload warns once"
+  val _ = warnings 1 Parse.Term [QUOTE "square8 (byte_literal 256)"]
+
+  val _ = shouldfail {checkexn = is_struct_HOL_ERR "wordspp",
+                      printarg = K "Strict mode rejects overload-created literals",
+                      printresult = term_to_string,
+                      testfn = HOLFlags.trace ("words.oversized_literals", 2)
+                                             Parse.Term}
+                     [QUOTE "byte_literal 256"]
+
   val _ = tprint "Oversized word literal warning can be disabled"
   val _ = warnings 0 (HOLFlags.trace ("words.oversized_literals", 0)
                                       Parse.Term) too_big

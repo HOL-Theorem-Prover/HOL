@@ -205,12 +205,11 @@ end
 
 
 
-fun apply_pattern note_substitution (f, args) = let
+fun apply_pattern prepare_arg (f, args) = let
   open Term
   val (bvs, _) = strip_abs f
-  val inst = ListPair.map Lib.|-> (bvs, args)
+  val inst = ListPair.map (fn (bv, arg) => bv |-> prepare_arg arg) (bvs, args)
   val body = funpow (length inst) (#2 o dest_abs) f
-  val () = if null inst then () else note_substitution ()
 in
   list_mk_comb(subst inst body, List.drop(args, length inst))
 end
@@ -364,7 +363,7 @@ fun convert_term pattern_comb (tm : preterm) : term in_env =
         (fn e => Some (e, clean pattern_comb (shr e) tm))
       end
 
-val to_term = convert_term (apply_pattern ignore)
+val to_term = convert_term (apply_pattern I)
 
 
 
@@ -970,7 +969,8 @@ val typecheck_listener : (preterm * Pretype.Env.t) Listener.t =
     Listener.new_listener()
 
 local
-  val checks = Sref.new (NONE : (term -> unit) option)
+  type term_check = ((term -> term) -> term) -> unit
+  val checks = Sref.new (NONE : term_check option)
 in
   fun register_pre_case_check check =
     Sref.update checks
@@ -980,22 +980,22 @@ in
   fun to_term_with_checks ptm env =
     let
       val substituted = ref false
-      val pattern_comb = apply_pattern (fn () => substituted := true)
+      fun note_substitution arg = (substituted := true; arg)
     in
-      case convert_term pattern_comb ptm env of
+      case convert_term (apply_pattern note_substitution) ptm env of
           Error err => Error err
         | Some (env', tm) =>
             let
               val () =
                 ignore (Listener.call_listener typecheck_listener (ptm, env'))
+              fun with_overload_args prepare_arg =
+                if !substituted then
+                  clean (apply_pattern prepare_arg) (fn _ => clean_type env') ptm
+                else tm
               val () =
                 case Sref.value checks of
                     NONE => ()
-                  | SOME check =>
-                      check (if !substituted then
-                               clean Term.list_mk_comb
-                                     (fn _ => clean_type env') ptm
-                             else tm)
+                  | SOME check => check with_overload_args
             in
               Some (env', tm)
             end
