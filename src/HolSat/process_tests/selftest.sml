@@ -86,7 +86,7 @@ fun interrupted_solver name base pending =
             scratch <> fallback andalso not (exists (OS.Path.dir scratch))
               orelse raise Fail "solver scratch directory was not removed";
             OS.Path.dir (OS.Path.dir scratch) =
-              OS.Path.mkCanonical (getOpt (OS.Process.getEnv "TMPDIR","/tmp"))
+              OS.FileSys.fullPath (getOpt (OS.Process.getEnv "TMPDIR","/tmp"))
               orelse raise Fail "solver scratch directory was not in TMPDIR"; ()
           end
       fun cleanup () = dimacsTools.clean_files
