@@ -193,11 +193,11 @@ sig
      CHILD_FIRST_WITH_ABORT calls the check before each step and solver
      call, and the observer, if any, on every term offered to the
      reducers and to the side-condition solvers, even where they fail.
-     A term the same context has already failed to change, without a
-     reduction or a solver call, is not offered or observed again: the
-     traversal spends the charges of that attempt and fails as it did.
-     Such a replay calls the check once before each charge, and raises
-     none of the attempt's events on Trace.trace_hook.
+     On a recursive visit the traversal may replay a recent failure in
+     the same context if the attempt made no reduction and called neither
+     the solver nor the conversion continuation. A replay spends the same
+     charges and calls the check once per charge. It skips the observer
+     and raises none of the attempt's events on Trace.trace_hook.
      ROOT_REWRITE_WITH_CONTEXT applies the reducers at the root of the
      term only; side conditions are still simplified by the full
      parent-first traversal.  Exceptions raised by a policy, an observer

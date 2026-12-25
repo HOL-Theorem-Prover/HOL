@@ -381,8 +381,7 @@ fun protect_policy failure
  *     rewrite above them.  An attempt that fails without a reduction or
  *     a call of the solver or conv continuation depends only on the
  *     term, the loop's context and whether the limit is exhausted.  The
- *     loop remembers such a failure, and raises it again after spending
- *     the attempt's charges.
+ *     loop can replay a recent failure after spending its charges.
  * ---------------------------------------------------------------------*)
 
 fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
@@ -412,12 +411,13 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
           ChildFirst
             {charge=charge,
              keep_abstraction=protect_callback aborted keep_abstraction}
-  fun check r = case !r of NONE => ()
-    | SOME n => if n <= 0 then
-                               (trace(2,TEXT "Limit exhausted");
-                                raise ERR "TRAVERSE_IN_CONTEXT"
-                                          "Limit exhausted")
-                             else ()
+  fun limit_exhausted () =
+    case !lim_r of NONE => false | SOME n => n <= 0
+  fun check_limit () =
+    if limit_exhausted () then
+      (trace(2,TEXT "Limit exhausted");
+       raise ERR "TRAVERSE_IN_CONTEXT" "Limit exhausted")
+    else ()
   fun dec r = case !r of NONE => ()
     | SOME n => r := SOME (n - 1)
   fun observe tm =
@@ -435,11 +435,13 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
      case policy of
         ParentFirst => ()
       | ChildFirst {charge,...} => (observe tm; spend charge))
-  fun limit_exhausted () =
-    case !lim_r of NONE => false | SOME n => n <= 0
   fun remember_failures charge run =
     let
-      val failures = ref (Redblackmap.mkDict Term.compare)
+      (* In f a a the failure of f a intervenes between the two visits
+         to a. Keeping just these two failures avoids indexing every
+         prefix of a deep term by structural comparison. *)
+      val latest = ref NONE
+      val previous = ref NONE
       fun recharge n =
         if n = 0 then () else (check_abort (); spend charge; recharge (n - 1))
       fun record tm =
@@ -450,20 +452,18 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
           run tm
           handle e as HOL_ERR _ =>
             (if !activity = active then
-               failures :=
-                 Redblackmap.insert
-                   (!failures, tm,
-                    (!charges - charged, limit_exhausted (), e))
+               (previous := !latest;
+                latest := SOME (tm, !charges - charged, limit_exhausted (), e))
              else ();
              raise e)
         end
+      fun replay tm NONE = ()
+        | replay tm (SOME (prev, spent, exhausted, e)) =
+            if aconv prev tm andalso exhausted = limit_exhausted () then
+              (recharge spent; raise e)
+            else ()
     in
-      fn tm =>
-        case Redblackmap.peek (!failures, tm) of
-            SOME (spent, exhausted, e) =>
-              if exhausted = limit_exhausted () then (recharge spent; raise e)
-              else record tm
-          | NONE => record tm
+      fn tm => (replay tm (!latest); replay tm (!previous); record tm)
     end
   (* The root_only entry applies the reducers at the root only; every
      recursive context, side conditions included, uses the full loop. *)
@@ -548,9 +548,9 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
              handle HOL_ERR _ => first_reducer tm rs cs)
         | first_reducer tm _ _ = NO_CONV tm
       fun high_priority tm =
-          (check lim_r; first_reducer tm rewriters contexts1)
+          (check_limit (); first_reducer tm rewriters contexts1)
       fun low_priority tm =
-          (check lim_r; first_reducer tm dprocs contexts2)
+          (check_limit (); first_reducer tm dprocs contexts2)
       fun descend_in_context (thms,relation) =
         trav_with_rel' relation stack (add_context' (context,thms))
       (* A descent under the same relation that adds no context reuses
@@ -578,22 +578,21 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
              each use of a procedure built earlier. *)
           fn tm => (check_abort (); conversion tm)
         end
-      val (descend,weaken) =
-        if plain andalso not select_root then
-          (FIRSTCQC_CONV (mapfilter apply_congproc congprocs'),
-           FIRST_CONV (mapfilter apply_congproc weakenprocs'))
-        else
-          let
-            val congs = Susp.delay (fn () =>
-                          FIRSTCQC_CONV (mapfilter apply_congproc congprocs'))
-            val weakens = Susp.delay (fn () =>
-                            FIRST_CONV (mapfilter apply_congproc weakenprocs'))
-          in
-            (fn tm =>
-               ((if plain then () else charge tm); Susp.force congs tm),
-             fn tm =>
-               ((if plain then () else charge tm); Susp.force weakens tm))
-          end
+      fun prepare combine procs =
+        let
+          fun build () = combine (mapfilter apply_congproc procs)
+        in
+          if select_root then NO_CONV
+          else if plain then build ()
+          else if null procs then (fn tm => (charge tm; combine [] tm))
+          else
+            let val conversion = Susp.delay build
+            in
+              fn tm => (charge tm; Susp.force conversion tm)
+            end
+        end
+      val descend = prepare FIRSTCQC_CONV congprocs'
+      val weaken = prepare FIRST_CONV weakenprocs'
 
       fun make_conversion loop =
         case policy of
@@ -644,8 +643,10 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
           loop :=
             (case policy of
                  ParentFirst => run
-               | ChildFirst {charge,...} => remember_failures charge run);
-          !loop
+               | ChildFirst {charge,...} =>
+                   fn t => (loop := remember_failures charge run; !loop t));
+          (* Only recursive visits can reuse a failure in this loop. *)
+          run
         end
     end
   in
