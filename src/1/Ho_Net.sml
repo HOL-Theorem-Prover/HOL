@@ -167,16 +167,71 @@ fun fold' f n A =
         end
       | EMPTY vs => Portable.foldl' f vs A
 
+(* Shares every node from which [P] removes nothing.  [LabelTab.map] is
+   the quickest way through a node's children, and its result is kept
+   only where a child changed.  Most nodes hold no entry or one, which
+   are tested here, quicker than by a call to [filter_shared]. *)
 fun vfilter P n =
-    case n of
-        NODE (children, vals) =>
-        let
-          val children' = LabelTab.map (fn _ => fn a => vfilter P a) children
-          val vals' = List.filter P vals
-        in
-          if LabelTab.size children' = 0 then EMPTY vals'
-          else NODE (children', vals')
-        end
-      | EMPTY vs => EMPTY (List.filter P vs)
+    let
+      fun filter [] = []
+        | filter (vals as [v]) = if P v then vals else []
+        | filter vals = filter_shared P vals
+    in
+      case n of
+          NODE (children, vals) =>
+          let
+            val changed = ref false
+            fun filter_child _ child =
+              let val child' = vfilter P child
+              in
+                if Portable.pointer_eq (child, child') then ()
+                else changed := true;
+                child'
+              end
+            val children' = LabelTab.map filter_child children
+            val vals' = filter vals
+          in
+            if not (!changed) andalso Portable.pointer_eq (vals, vals')
+            then n
+            else if LabelTab.is_empty children' then EMPTY vals'
+            else NODE (children', vals')
+          end
+        | EMPTY vs =>
+          let val vs' = filter vs
+          in if Portable.pointer_eq (vs, vs') then n else EMPTY vs' end
+    end
+
+(* Filters only the entries [enter] stores under the key [(fvars,tm)]:
+   where [P] keeps every other entry, every lookup and fold gives what
+   [vfilter P] gives *)
+fun vfilter_at (fvars, tm) P net =
+    let
+      fun walk [] n =
+          let
+            val vals = tips n
+            val vals' = filter_shared P vals
+          in
+            if Portable.pointer_eq (vals, vals') then n
+            else
+              case n of
+                  NODE (children, _) => NODE (children, vals')
+                | EMPTY _ => EMPTY vals'
+          end
+        | walk (tm :: rtms) n =
+          let
+            val (label, ntms) = stored_label tm
+          in
+            case check_edge (n, label) of
+                NONE => n
+              | SOME child =>
+                let val child' = walk (ntms @ rtms) child
+                in
+                  if Portable.pointer_eq (child, child') then n
+                  else new_edge (n, label, child')
+                end
+          end
+    in
+      walk [(fvars, tm)] net
+    end
 
 end (* struct *)

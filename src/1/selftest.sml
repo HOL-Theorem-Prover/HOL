@@ -1879,3 +1879,34 @@ in
                          String.isSubstring "out of date" msg)
   } ()
 end
+
+val _ = let
+  fun enter ((tm, n), net) = Ho_Net.enter ([], tm, n) net
+  fun build entries = List.foldl enter Ho_Net.empty entries
+  val entries = [(“~p”, 1), (“~q”, 2), (“p /\ q”, 3), (“~r”, 4)]
+  val net = build entries
+  val without_2 = Ho_Net.vfilter (fn n => n <> 2) net
+  val built = build (List.filter (fn (_, n) => n <> 2) entries)
+in
+  tprint "Ho_Net.vfilter keeps the order of the entries it keeps";
+  require (check_result I)
+    (fn () => Ho_Net.lookup “~p” without_2 = Ho_Net.lookup “~p” built andalso
+              Ho_Net.lookup “p /\ q” without_2 = [3]) ();
+  tprint "Ho_Net.vfilter returns the net when it removes nothing";
+  require (check_result I)
+    (fn () => Portable.pointer_eq (Ho_Net.vfilter (K true) net, net)) ();
+  tprint "Ho_Net.vfilter_at filters the entries under its key";
+  require (check_result I)
+    (fn () =>
+        let
+          val net = build ((“~q”, 5) :: entries)
+          fun without m n = n <> m
+          val at = Ho_Net.vfilter_at ([], “~q”) (without 2) net
+          val everywhere = Ho_Net.vfilter (without 2) net
+          val elsewhere = Ho_Net.vfilter_at ([], “~q”) (without 3) net
+        in
+          List.all (fn t => Ho_Net.lookup t at = Ho_Net.lookup t everywhere)
+                   [“~p”, “~q”, “p /\ q”] andalso
+          Ho_Net.lookup “p /\ q” elsewhere = [3]
+        end) ()
+end

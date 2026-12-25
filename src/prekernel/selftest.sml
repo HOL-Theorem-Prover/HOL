@@ -256,3 +256,19 @@ val _ =
              if !later = 1 then print "OK\n"
              else die "FAILED: a later listener did not run"
     end
+
+val _ = tprint "filter_shared returns a list it removes nothing from"
+val l = [1, 2, 3]
+val _ = if Portable.pointer_eq (Lib.filter_shared (fn _ => true) l, l)
+        then print "OK\n"
+        else die "FAILED"
+
+val _ = tprint "filter_shared tests each element once, keeping the tail"
+val l = [1, 2, 3, 4, 5, 6]
+val tested : int list ref = ref []
+fun keep x = (tested := x :: !tested; x <> 2 andalso x <> 4)
+val kept = Lib.filter_shared keep l
+val _ = if kept = [1, 3, 5, 6] andalso rev (!tested) = l andalso
+           Portable.pointer_eq (List.drop (kept, 2), List.drop (l, 4))
+        then print "OK\n"
+        else die "FAILED"

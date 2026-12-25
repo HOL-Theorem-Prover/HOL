@@ -169,6 +169,26 @@ fun last [] = raise ERR "last" "empty list"
   | last [x] = x
   | last (_ :: t) = last t
 
+(* The list after the last element [P] rejects is shared: between such
+   elements, [first_rejected] finds the next, and [copy] copies what
+   comes before it *)
+local
+   fun first_rejected _ [] = []
+     | first_rejected P (l as x :: xs) =
+         if P x then first_rejected P xs else l
+   fun copy (l as x :: xs) stop rest =
+         if Portable.pointer_eq (l, stop) then rest
+         else x :: copy xs stop rest
+     | copy [] _ rest = rest
+   fun segments P l =
+      case first_rejected P l of
+          [] => l
+        | stop as _ :: after => copy l stop (segments P after)
+in
+   fun filter_shared _ [] = []
+     | filter_shared P l = segments P l
+end
+
 fun pluck P =
    let
       fun pl _ [] = raise ERR "pluck" "predicate not satisfied"
