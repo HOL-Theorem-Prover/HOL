@@ -167,39 +167,35 @@ fun fold' f n A =
         end
       | EMPTY vs => Portable.foldl' f vs A
 
-(* Shares every node from which [P] removes nothing.  [LabelTab.map] is
-   the quickest way through a node's children, and its result is kept
-   only where a child changed.  Most nodes hold no entry or one, which
-   are tested here, quicker than by a call to [filter_shared]. *)
-fun vfilter P n =
-    let
-      fun filter [] = []
-        | filter (vals as [v]) = if P v then vals else []
-        | filter vals = filter_shared P vals
-    in
+(* Count changed value lists across the traversal. If the count stays
+   the same while visiting a subtree, reuse that subtree. *)
+fun vfilter P net =
+  let
+    val changes = ref 0
+    fun filter [] = []
+      | filter (vals as [v]) = if P v then vals else []
+      | filter vals = filter_shared P vals
+    fun walk n =
       case n of
-          NODE (children, vals) =>
-          let
-            val changed = ref false
-            fun filter_child _ child =
-              let val child' = vfilter P child
-              in
-                if Portable.pointer_eq (child, child') then ()
-                else changed := true;
-                child'
-              end
-            val children' = LabelTab.map filter_child children
-            val vals' = filter vals
-          in
-            if not (!changed) andalso Portable.pointer_eq (vals, vals')
-            then n
-            else if LabelTab.is_empty children' then EMPTY vals'
-            else NODE (children', vals')
-          end
-        | EMPTY vs =>
-          let val vs' = filter vs
-          in if Portable.pointer_eq (vs, vs') then n else EMPTY vs' end
-    end
+          EMPTY vals =>
+            let val vals' = filter vals
+            in
+              if Portable.pointer_eq (vals,vals') then n
+              else (changes := !changes + 1;
+                    if null vals' then empty else EMPTY vals')
+            end
+        | NODE (children,vals) =>
+            let
+              val start = !changes
+              val children' = LabelTab.map visit children
+              val vals' = filter vals
+              val _ = if Portable.pointer_eq (vals,vals') then ()
+                      else changes := !changes + 1
+            in
+              if start = !changes then n else NODE (children',vals')
+            end
+    and visit _ child = walk child
+  in walk net end
 
 (* Filters only the entries [enter] stores under the key [(fvars,tm)]:
    where [P] keeps every other entry, every lookup and fold gives what

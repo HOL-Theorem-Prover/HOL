@@ -196,12 +196,15 @@ fun bound_tagged th =
                                aconv (rator h) boolSyntax.bounded_tm)
                       (hypset th))
 
+val anonymous_rewrite = "rewrite:<anonymous>"
+val rewrite_trace = 100 (* COND_REWR_CONV provides the tracing. *)
+
 fun split_name {Thy,Name} = (SOME Thy, Name)
 fun mk_rewr_convdata (nmopt,(thm,tag)) : tagged_convdata option = let
   val th = SPEC_ALL thm
   val (thypart,nm) =
       case Option.map split_name nmopt of
-          NONE => (NONE, "rewrite:<anonymous>")
+          NONE => (NONE, anonymous_rewrite)
         | SOME (thypart,b) => (thypart, "rewrite:"^b)
 in
   let
@@ -223,7 +226,7 @@ in
     SOME {thypart = thypart, source = SOME (nmopt, th), legacy = legacy,
           prepared = SOME prepared, bound = bound,
           cd = {name = nm, key = key,
-                trace = 100, (* COND_REWR_CONV provides the tracing. *)
+                trace = rewrite_trace,
                 conv = configured}}
   end before
   trace(2, Trace.LZ_TEXT(fn () =>
@@ -256,21 +259,14 @@ fun rebind_convdata
 type relsimpdata = {refl: thm, trans:thm, weakenings:thm list,
                     subsets : thm list, rewrs : thm list}
 
-type conv_info =
-  {name : string,
-   conval : (term list -> term -> thm) -> term list -> conv}
-(* Every entry owns its cold companion, including rules compiled from
-   supplied facts and addcontext, which source inventories do not cover.
-   The lifted default evaluator selects ci, never this companion.  A
-   rule of the simpset's own rewrites, or of a view of one, carries the
-   origin of the rewrite's source, for removing the rules of a filtered
-   rewrite from the net.  It carries no more of the source, so that the
-   net leads to none of what a deletion reads in the lists of sources,
-   and a saved heap keeps those lists together. *)
-type configured_conv_info = {conval : reducer_ctxt -> conv}
+(* Keep the configured runner even for supplied facts and addcontext
+   rules, which have no source inventory. Native rewrites and their
+   views need only the origin for deletion. Keeping the rest of the
+   source out of the net preserves locality in saved heaps. *)
 type net_conv_info =
-  {thypart : string option, ci : conv_info,
-   configured : configured_conv_info, origin : source_origin option}
+  {name : string, thypart : string option, origin : source_origin option,
+   legacy : (term list -> term -> thm) -> term list -> conv,
+   configured : reducer_ctxt -> conv}
 type net = net_conv_info Ho_Net.net
 type weakener_data =
   Travrules.preorder list * thm list * Traverse.reducer
@@ -295,16 +291,9 @@ fun same_installed ({net,rewrite_sources,native_sources} : installed,
   Portable.pointer_eq (rewrite_sources,#rewrite_sources current) andalso
   Portable.pointer_eq (native_sources,#native_sources current)
 
-(* What adding a fragment made of the simpset it was added to, for a
-   replay that reaches the fragment with the same inputs: the maker
-   [result] the fragment left behind and the rules its rewrites compiled
-   to with [maker], unless one is bounded; the traversal rules [merged]
-   it made of [travrules]; the decision procedures [primed] it made of
-   [reducers], with its rewrites [facts] less those [suspended], unless
-   it gave one a bounded fact; and the net and sources [output] it made
-   of [input] with the rules [native].  Rewrite makers, congruence
-   procedures and reducers are taken to be functions of their arguments:
-   a replay reusing these does not run them again. *)
+(* Replay can reuse each stage independently when its inputs match.
+   Makers, congruence procedures and reducers are assumed pure, except
+   for bounded rules and facts, which need fresh counters. *)
 type fragment_memo =
   {maker : controlled_thm -> controlled_thm list,
    result : controlled_thm -> controlled_thm list,
@@ -315,9 +304,6 @@ type fragment_memo =
    native : (tagged_convdata * rewrite_source) list,
    input : installed, output : installed}
 
-(* What rule exclusions made of the simpset they were applied to: the
-   net and sources [output] of [input], and the decision procedures
-   [kept] of [reducers]. *)
 type deletion_memo =
   {input : installed, reducers : reducer list,
    output : installed, kept : reducer list}
@@ -405,6 +391,11 @@ withtype strategy_data =
    cond_depth     : int option,
    term_ord       : (term * term -> order) option,
    excl_splits    : split_target Binaryset.set}
+
+fun installed_rules (SS {initial_net,rewrite_sources,native_sources,...})
+    : installed =
+  {net=initial_net, rewrite_sources=rewrite_sources,
+   native_sources=native_sources}
 
 fun frag_name (SSFRAG_CON {name,...}) = name
 
@@ -839,8 +830,8 @@ fun prepare_source_name_match pats =
         | matchers => fn nm => List.exists (fn matches => matches nm) matchers
     end
 
-fun name_match matches ({thypart,ci,...}:net_conv_info) =
-  matches thypart (#name ci)
+fun name_match matches ({thypart,name,...}:net_conv_info) =
+  matches thypart name
 
 (* The dotted spelling of a user key: [Name], [Name.<digits>],
    [Thy.Name] or [Thy.Name.Suffix]. [qualify] handles a [Thy.Name] key. *)
@@ -923,93 +914,77 @@ fun dphas_name_from nms reducer =
       SOME name => Lib.mem name nms
     | NONE => false
 
-(* Apply already parsed exclusions. Replay refreshes strict Excl patterns
-   first, but retains resolved ExclX patterns. The history records that
-   distinction even when no current entry matches a strict exclusion.
-   What the exclusions make depends only on them and on the net, sources
-   and decision procedures they apply to.  Refreshing a strict pattern
-   either fails or gives it again, so a replay reaching the [memo]'s
-   inputs reuses what the exclusions made of them.  A replay that does
-   not [install] leaves the net as it is, and records the [memo]. *)
+(* The previous output is a subsequence of the previous input. Reuse
+   each source's verdict while the lists line up, then test any new
+   sources. Keep unchanged tails shared for later history events. *)
+fun refilter P old kept current =
+  let
+    fun walk [] _ _ = []
+      | walk l [] _ = filter_shared P l
+      | walk (l as x::xs) (prev as y::ys) kept =
+          if Portable.pointer_eq (l,prev) then kept
+          else
+            let
+              val (keep,rest) =
+                case kept of
+                    z::zs => if Portable.pointer_eq (y,z) then (true,zs)
+                             else (false,kept)
+                  | [] => (false,kept)
+            in
+              if not (Portable.pointer_eq (x,y)) then walk l ys rest
+              else if not keep then walk xs ys rest
+              else
+                let val tail = walk xs ys rest
+                in if Portable.pointer_eq (xs,tail) then l else x::tail end
+            end
+  in walk current old kept end
+
+(* Replay refreshes strict Excl patterns first, but retains resolved
+   ExclX patterns. Refreshing a strict pattern either fails or gives
+   the same pattern, so matching inputs can reuse the deletion. *)
 fun delete_exclusions install memo (excls : rule_exclusion list)
                       (ss as SS s) =
     if null excls then ss
     else
       let
-        val input = {net = #initial_net s,
-                     rewrite_sources = #rewrite_sources s,
-                     native_sources = #native_sources s}
-        fun delete () =
+        val input = installed_rules ss
+        val reducers = #dprocs s
+        fun delete () : deletion_memo =
           let
             val patterns = map #pattern excls
             val excluded_source = prepare_source_name_match patterns
             fun retained (nm, _) = not (excluded_source nm)
-            fun retained_native (RewriteSource {rewrite = (nm, _), ...}) =
-              not (excluded_source nm)
-            (* What [P] keeps of [l], where the [memo] says what it kept
-               of a [previous] list.  [P] depends only on the element,
-               so an element of that list keeps its verdict.  Walking
-               the two lists together finds it, and any other element
-               is tested.  With no memo, what [P] keeps whole is shared,
-               as the net is, so that the memos of later events find it
-               again. *)
-            fun refilter P previous l =
+            fun filter_sources P sources =
               case memo of
-                  NONE => filter_shared P l
-                | SOME {input,output,...} =>
-                    let
-                      fun walk [] _ _ = []
-                        | walk (l as x :: xs) old kept =
-                          case old of
-                              [] => List.filter P l
-                            | y :: ys =>
-                              let
-                                val (keeps,kept) =
-                                  case kept of
-                                      z :: zs =>
-                                        if Portable.pointer_eq (y,z)
-                                        then (true,zs)
-                                        else (false,kept)
-                                    | [] => (false,kept)
-                              in
-                                if not (Portable.pointer_eq (x,y))
-                                then walk l ys kept
-                                else if keeps then x :: walk xs ys kept
-                                else walk xs ys kept
-                              end
-                      val l' = walk l (previous input) (previous output)
-                    in
-                      if length l' = length l then l else l'
-                    end
+                  NONE => filter_shared P (sources input)
+                | SOME {input=old,output,...} =>
+                    refilter P (sources old) (sources output) (sources input)
+            val net =
+              if not install then #net input
+              else
+                let val matches = prepare_entry_name_match patterns
+                in Ho_Net.vfilter (not o name_match matches) (#net input) end
+            val output =
+              {net = net,
+               rewrite_sources = filter_sources retained #rewrite_sources,
+               native_sources =
+                 filter_sources (retained o source_rewrite) #native_sources}
+            val kept =
+              filter_shared (not o dphas_name_from (map #original excls))
+                reducers
           in
-            ({net = if not install then #initial_net s
-                    else
-                      let val matches = prepare_entry_name_match patterns
-                      in
-                        Ho_Net.vfilter (fn e => not (name_match matches e))
-                          (#initial_net s)
-                      end,
-              rewrite_sources =
-                refilter retained #rewrite_sources (#rewrite_sources s),
-              native_sources =
-                refilter retained_native #native_sources
-                  (#native_sources s)},
-             filter_shared (not o dphas_name_from (map #original excls))
-               (#dprocs s))
+            {input=input,reducers=reducers,output=output,kept=kept}
           end
-        val reused =
+        val result =
           case memo of
-              SOME {input = previous,reducers,...} =>
-                same_installed (previous,input) andalso
-                Portable.pointer_eq (reducers,#dprocs s)
-            | NONE => false
-        val (output,kept) =
-          if reused then (#output (valOf memo),#kept (valOf memo))
-          else delete ()
-        val recorded =
-          if install orelse reused then
-            {input = input,reducers = #dprocs s,output = output,kept = kept}
-          else valOf memo
+              SOME previous =>
+                if same_installed (#input previous,input) andalso
+                   Portable.pointer_eq (#reducers previous,reducers)
+                then previous else delete ()
+            | NONE => delete ()
+        val {output,kept,...} = result
+        (* A replay that skips net installation keeps the last full memo. *)
+        val recorded = if install then result else Option.getOpt (memo,result)
         val history = DELETE_EVENT (excls,recorded) :: #history s
       in
         SS {mk_rewrs = #mk_rewrs s, history = history,
@@ -1033,21 +1008,11 @@ fun ss -* [] = ss
 fun remove_simps nms ss = ss -* nms
 
 
-  (* ---------------------------------------------------------------------
-   * USER_CONVS shares trace strings between direct and configured runners.
-   * Each runner wraps a bit of tracing around a user conversion: [enter]
-   * before applying it, [leave] with its result and [failed] with the
-   * exception it raised.
-   *
-   * net_add_convs (internal function) adds conversions to the
-   * initial context net.
-   * ---------------------------------------------------------------------*)
-
- fun USER_CONVS {name,key,trace=trace_level,conv} legacy =
+ (* Both evaluators use the same trace messages and handlers. *)
+ fun traced_entry name trace_level =
   let val trace_string1 = "trying "^name^" on"
       val trace_string2 = name^" ineffectual"
       val trace_string3 = name^" left term unchanged"
-      val trace_string4 = name^" raised an unusual exception (ignored)"
       fun enter tm = trace(trace_level+2,Trace.REDUCE(trace_string1,tm))
       fun leave (tm, thm) =
           (trace(trace_level,Trace.PRODUCE(tm,name,thm)); thm)
@@ -1055,33 +1020,34 @@ fun remove_simps nms ss = ss -* nms
             (trace (trace_level+2,Trace.TEXT trace_string2); raise e)
         | failed (e as Conv.UNCHANGED) =
             (trace (trace_level+2,Trace.TEXT trace_string3); raise e)
-        | failed e = (trace (trace_level, Trace.TEXT trace_string4); raise e)
+        | failed e =
+            (trace (trace_level, Trace.TEXT
+              (name ^ " raised an unusual exception (ignored)")); raise e)
   in
-    {legacy = fn solver => fn stack => fn tm =>
-                 (enter tm; leave (tm, legacy solver stack tm))
-                 handle e => failed e,
-     configured = fn ctxt => fn tm =>
-                 (enter tm; leave (tm, conv ctxt tm))
-                 handle e => failed e}
-  end;
+    fn (origin,{thypart,legacy,cd={conv,...},...} : tagged_convdata) =>
+      {name=name, thypart=thypart, origin=origin,
+       legacy = fn solver => fn stack => fn tm =>
+                   (enter tm; leave (tm, legacy solver stack tm))
+                   handle e => failed e,
+       configured = fn ctxt => fn tm =>
+                   (enter tm; leave (tm, conv ctxt tm))
+                   handle e => failed e} : net_conv_info
+  end
 
+ val anonymous_entry = traced_entry anonymous_rewrite rewrite_trace
  val any = mk_var("x",Type.alpha);
 
- (* The key a rule is entered in the net under *)
  fun entry_key ({cd = {key,...},...} : tagged_convdata) =
-   (option_cases #1 [] key, option_cases #2 any key)
+   Option.getOpt (key,([],any))
 
  fun net_add_conv origin
-       (tagged as {thypart,legacy,cd = data as {name,...},...}
-          : tagged_convdata) =
+       (tagged as {cd={name,trace,...},...} : tagged_convdata) =
    let
-     val runners = USER_CONVS data legacy
+     val entry = if trace = rewrite_trace andalso name = anonymous_rewrite
+                 then anonymous_entry else traced_entry name trace
      val (fvars,tm) = entry_key tagged
    in
-     enter (fvars, tm,
-            {thypart = thypart,
-             configured = {conval = #configured runners},
-             ci = {name = name, conval = #legacy runners}, origin = origin})
+     enter (fvars,tm,entry (origin,tagged))
    end
 
 (* itlist is like foldr, so that theorems get added to the context starting
@@ -2081,8 +2047,7 @@ fun mk_tactic_solver (name,tac) =
             all_native
        end
    val native = case rebind of NONE => retained | SOME bind => bind retained
-   val input = {net = initial_net, rewrite_sources = #rewrite_sources sset,
-                native_sources = #native_sources sset}
+   val input = installed_rules ss
    (* What installing makes depends only on the rules, the fragment's
       conversions and views, and what they are installed in.  A replay
       finds the views installing found, by the same sources, and their
@@ -2258,17 +2223,15 @@ fun mk_tactic_solver (name,tac) =
    let
      fun retain_source ({source,...} : tagged_convdata,sources) =
        case source of NONE => sources | SOME source => source::sources
-     val view_rewrites =
-       List.foldr (fn ((data,_),sources) => retain_source (data,sources))
-         (#rewrite_sources sset) view_convs
+     fun retain_rule ((data,_),sources) = retain_source (data,sources)
      val rewrite_sources =
        case installed of
            SOME {rewrite_sources,...} => rewrite_sources
          | NONE =>
              List.foldr retain_source
-               (List.foldr
-                  (fn ((data,_),sources) => retain_source (data,sources))
-                  view_rewrites native) convs
+               (List.foldr retain_rule
+                 (List.foldr retain_rule (#rewrite_sources sset) view_convs)
+                 native) convs
      fun merge () =
        case (sset_rels,congs,threaded_congs,relsimps) of
            ([_],[],[],[]) => travrules
@@ -2545,24 +2508,23 @@ fun adds_named_frag names =
   let val member = names_member names o frag_name
   in fn ADDFRAG (f,_,_,_,_) => member f | _ => false end
 
+fun replay_filtered preserve install (SS {native_sources,limit,excluded,...})
+                    history =
+  let
+    val rebind = if not preserve then NONE else
+      SOME (rebind_source_controls
+        (fn () => source_index source_is_bounded native_sources))
+  in
+    build_from_history_with rebind install history
+      |> fupdlimit (fn _ => limit) |> setexcluded excluded
+  end
+
 fun remove_ssfrags_with_controls _ [] _ = raise Conv.UNCHANGED
-  | remove_ssfrags_with_controls preserve names
-      (SS{history,limit,excluded,native_sources,...}) =
-    let
-      val removes = adds_named_frag names
-      (* Check the prefix once and copy it only if a fragment is removed. *)
-      fun remove_first _ [] = raise Conv.UNCHANGED
-        | remove_first n (item::rest) =
-            if removes item then
-              List.take (history,n) @ List.filter (not o removes) rest
-            else remove_first (n + 1) rest
-      val history' = remove_first 0 history
-      val rebind = if not preserve then NONE else
-        SOME (rebind_source_controls
-          (fn () => source_index source_is_bounded native_sources))
+  | remove_ssfrags_with_controls preserve names (ss as SS{history,...}) =
+    let val history' = filter_shared (not o adds_named_frag names) history
     in
-      build_from_history_with rebind true history'
-        |> fupdlimit (fn _ => limit) |> setexcluded excluded
+      if Portable.pointer_eq (history,history') then raise Conv.UNCHANGED
+      else replay_filtered preserve true ss history'
     end
 
 fun remove_ssfrags names ss = remove_ssfrags_with_controls false names ss
@@ -2582,112 +2544,112 @@ fun remove_ssfrags_preserving_controls names ss =
    Returns the simpset itself where the predicate rejects nothing, so
    the common case costs no replay, and never raises Conv.UNCHANGED. *)
 fun filter_rewrites_with_controls preserve keep
-      (ss as SS{history,limit,excluded,native_sources,initial_net,...}) =
+      (ss as SS{history,native_sources,initial_net,...}) =
     let
-      (* The rewrites kept, if the predicate rejects one *)
-      fun retained_rewrites rewrs =
-        let
-          fun retain ({item,...} : (thname option * thm) source_slot) =
-            keep item
-          val retained = filter_shared retain rewrs
-        in
-          if Portable.pointer_eq (retained,rewrs) then NONE
-          else SOME retained
-        end
-      (* A filtered fragment, with its event and the slots whose rules it
-         keeps, and the rules it installed that it drops *)
+      type change =
+        {event : int, slots : int Binaryset.set, removed : int,
+         rules : (tagged_convdata * rewrite_source) list}
+      (* Keep the common no-change scan local and allocation-free.
+         Copy the prefix by length so keep runs once per rewrite. *)
+      fun retain ({item,...} : (thname option * thm) source_slot) =
+        keep item
+      fun first_removed _ [] = NONE
+        | first_removed n (entry::rest) =
+            if retain entry then first_removed (n + 1) rest
+            else SOME (n,rest)
       fun filtered (ADDFRAG (f,event,cached,suspended,memo)) =
-            let
-              val {rewrs,ac,...} = D f
-            in
-              case retained_rewrites rewrs of
+            let val {rewrs,ac,...} = D f in
+              case first_removed 0 rewrs of
                   NONE => NONE
-                | SOME retained =>
-                  let
-                    val slots = Binaryset.addList (Binaryset.empty Int.compare,
-                      map #token retained @ map #token ac)
-                    (* Compiling is slot by slot, so the rules of the
-                       retained slots are what compiling the retained
-                       rewrites gives. *)
-                    fun kept_rule (_,RewriteSource {origin,...}) =
-                      Binaryset.member (slots,#slot origin)
-                    val retain = List.filter kept_rule
-                  in
-                    SOME (ADDFRAG (setfrag_rewrs retained f,event,
-                      Option.map (fn {rules,slot_local} =>
-                        {rules=retain rules,slot_local=slot_local}) cached,
-                      suspended,
-                      let
-                        val {maker,result,rules,travrules,merged,
-                             reducers,facts,suspended,primed,native,input,
-                             output} = memo
-                      in
-                        {maker=maker,result=result,
-                         rules=Option.map retain rules,
-                         travrules=travrules,merged=merged,
-                         reducers=reducers,facts=facts,suspended=suspended,
-                         primed=primed,native=native,input=input,
-                         output=output}
-                      end),
-                      ((event,slots),
-                       List.filter (not o kept_rule) (#native memo)))
-                  end
+                | SOME (n,rest) =>
+                let
+                  val retained = List.take (rewrs,n) @ List.filter retain rest
+                  val slots = Binaryset.addList (Binaryset.empty Int.compare,
+                    map #token retained @ map #token ac)
+                  (* Compilation is slot-local, so filtering the compiled
+                     rules gives the same result as recompiling. *)
+                  fun retain_rules rules =
+                    if Binaryset.isEmpty slots then []
+                    else filter_shared (fn (_,RewriteSource {origin,...}) =>
+                      Binaryset.member (slots,#slot origin)) rules
+                  fun prepare {rules,slot_local} =
+                    {rules=retain_rules rules,slot_local=slot_local}
+                  val {maker,result,rules,travrules,merged,reducers,facts,
+                       suspended=previous,primed,native,input,output} = memo
+                  val memo' =
+                    {maker=maker,result=result,
+                     rules=Option.map retain_rules rules,
+                     travrules=travrules,merged=merged,reducers=reducers,
+                     facts=facts,suspended=previous,primed=primed,
+                     native=native,input=input,output=output}
+                  val item = ADDFRAG (setfrag_rewrs retained f,event,
+                    Option.map prepare cached,suspended,memo')
+                in
+                  SOME (item,{event=event,slots=slots,rules=native,
+                              removed=length rewrs - length retained})
+                end
             end
         | filtered _ = NONE
-      fun updated (item,(items,kept)) =
+      fun updated (item,(items,changes)) =
         case filtered item of
-            NONE => (item::items,kept)
-          | SOME (item,dropped) => (item::items,dropped::kept)
+            NONE => (item::items,changes)
+          | SOME (item,change) => (item::items,change::changes)
       (* Only build a new history when a rewrite was dropped. *)
       fun first_changed _ [] = NONE
         | first_changed n (item::rest) =
             case filtered item of
                 NONE => first_changed (n + 1) rest
-              | SOME (changed,dropped) =>
-                  let val (rest,kept) = List.foldr updated ([],[]) rest
+              | SOME (changed,change) =>
+                  let val (rest,changes) = List.foldr updated ([],[]) rest
                   in
                     SOME (List.take (history,n) @ changed :: rest,
-                          dropped :: kept)
+                          change :: changes)
                   end
-      (* A replay compiles rules fresh only where they are bounded, and
-         finds a view again exactly where it finds the view's source, a
-         rule it keeps.  So without bounded rules it makes the net it was
-         built from less the rules of the dropped rewrites and of their
-         views.  Removing entries keeps the order of the others in every
-         node of the net, so lookups give what a rebuilt net gives, and
-         the net is not rebuilt.  Those rules are entered under their
-         own keys, or a view's, so only the entries there are tested. *)
-      val installs = List.exists source_is_bounded native_sources
-      fun view_rules (ADDFRAG (f,_,_,_,_)) =
-            List.mapPartial (fn (_,_,cached) => Option.join cached)
-              (#views (D f))
-        | view_rules _ = []
-      fun dropped kept ({origin,...} : net_conv_info) =
-        case origin of
-            NONE => false
-          | SOME {event,slot,...} =>
-              case List.find (fn (e,_) => e = event) kept of
-                  NONE => false
-                | SOME (_,slots) => not (Binaryset.member (slots,slot))
+      (* Without bounded rules, replay only removes native rules and
+         their views. Filtering at their keys preserves lookup order. *)
+      fun prune (changes : change list) =
+        let
+          val kept = List.foldl
+            (fn ({event,slots,...},index) =>
+              Binarymap.insert (index,event,slots))
+            (Binarymap.mkDict Int.compare) changes
+          fun dropped ({event,slot,...} : source_origin) =
+            case Binarymap.peek (kept,event) of
+                NONE => false
+              | SOME slots => not (Binaryset.member (slots,slot))
+          fun retain ({origin,...} : net_conv_info) =
+            case origin of NONE => true | SOME src => not (dropped src)
+          fun remove rule = Ho_Net.vfilter_at (entry_key rule) retain
+          fun native ({slots,rules,...},net) =
+            let
+              fun prune_rule ((rule,RewriteSource {origin,...}),net) =
+                if Binaryset.member (slots,#slot origin) then net
+                else remove rule net
+            in List.foldl prune_rule net rules end
+          fun view ((RewriteSource {origin,...},_,SOME (SOME rule)),net) =
+                if dropped origin then remove rule net else net
+            | view (_,net) = net
+          fun views (ADDFRAG (f,_,_,_,_),net) =
+                List.foldl view net (#views (D f))
+            | views (_,net) = net
+        in
+          List.foldl native (List.foldl views initial_net history) changes
+        end
     in
       case first_changed 0 history of
           NONE => ss
         | SOME (history',changes) =>
         let
-          val kept = map #1 changes
-          val rules = List.concat (map (map #1 o #2) changes) @
-                      List.concat (map view_rules history)
-          fun remove rule =
-            Ho_Net.vfilter_at (entry_key rule) (not o dropped kept)
-          val rebind = if not preserve then NONE else
-            SOME (rebind_source_controls
-              (fn () => source_index source_is_bounded native_sources))
-          val replayed =
-            build_from_history_with rebind installs history'
-            |> fupdlimit (fn _ => limit) |> setexcluded excluded
+          (* Bounded rules need fresh counters. For large deletions, use
+             the number of dropped slots to estimate when rebuilding
+             the net is cheaper than pruning individual keys. *)
+          val removed = List.foldl (fn (c,sum) => sum + #removed c) 0 changes
+          val installs = not (at_least (2 * removed) native_sources) orelse
+                         List.exists source_is_bounded native_sources
+          val replayed = replay_filtered preserve installs ss history'
         in
           if installs then replayed
-          else ssupd_net (fn _ => itlist remove rules initial_net) replayed
+          else ssupd_net (fn _ => prune changes) replayed
         end
     end
 
@@ -3037,7 +2999,7 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
    fun apply {solver,conv,context,stack,relation} tm = let
      val net = context_net context
    in
-     tryfind (fn {ci = {conval,...},...} => conval solver stack tm)
+     tryfind (fn {legacy,...} => legacy solver stack tm)
              (lookup tm net)
    end
    in Traverse.REDUCER
@@ -3060,7 +3022,7 @@ fun rewrite_context_changes (old_ss as SS old,current_ss as SS current) =
        #keep_abstraction policy tm
        handle e => raise PolicyAbort e
      fun apply_entry
-           ({ci = {name,...},configured={conval,...},...} : net_conv_info) =
+           ({name,configured=conval,...} : net_conv_info) =
        case traversal of
            ChildFirst policy =>
              if name = "ETA_CONV (eta reduction)" andalso
@@ -4316,7 +4278,7 @@ fun pp_ssfrag (SSFRAG_CON {name,convs,rewrs,ac,views,dprocs,congs,
 fun pp_simpset (ss as SS {initial_net,strategy,...}) =
   let
     val {loopers,unsafe_solvers,safe_solvers,...} = strategy
-    fun foldthis {thypart, ci = {name,...},...} nms =
+    fun foldthis {thypart,name,...} nms =
       opttheory thypart name::nms
     val keysl = Ho_Net.fold' foldthis initial_net []
     val frag_names = map ssfrag_name (ssfrags_of ss)

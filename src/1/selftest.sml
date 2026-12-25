@@ -1895,6 +1895,14 @@ in
   tprint "Ho_Net.vfilter returns the net when it removes nothing";
   require (check_result I)
     (fn () => Portable.pointer_eq (Ho_Net.vfilter (K true) net, net)) ();
+  tprint "Ho_Net.vfilter removes entries from sibling subtrees";
+  require (check_result I)
+    (fn () =>
+        let val cleared = Ho_Net.vfilter (K false) net
+        in
+          null (Ho_Net.fold' (fn v => fn vs => v::vs) cleared []) andalso
+          Portable.pointer_eq (Ho_Net.vfilter (K false) cleared, cleared)
+        end) ();
   tprint "Ho_Net.vfilter_at filters the entries under its key";
   require (check_result I)
     (fn () =>
