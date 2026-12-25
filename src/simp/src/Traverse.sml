@@ -374,9 +374,14 @@ fun protect_policy failure
  *   - The depther should only fail with UNCHANGED.
  *   - A plain traversal (parent-first, no abort check, no observer)
  *     cannot abort, and skips the abort bookkeeping on its hot paths.
- *   - In a plain traversal the congruence procedures are built once per
- *     context; otherwise each time a descent is attempted, after the
- *     policy's charge.
+ *   - The congruence procedures are built once per context: in a plain
+ *     traversal with the context, otherwise at the first descent, after
+ *     the policy's charge.
+ *   - A child-first loop is offered its normal subterms again after each
+ *     rewrite above them.  An attempt that fails without a reduction or
+ *     a call of the solver or conv continuation depends only on the
+ *     term, the loop's context and whether the limit is exhausted.  The
+ *     loop can replay a recent failure after spending its charges.
  * ---------------------------------------------------------------------*)
 
 fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
@@ -406,12 +411,13 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
           ChildFirst
             {charge=charge,
              keep_abstraction=protect_callback aborted keep_abstraction}
-  fun check r = case !r of NONE => ()
-    | SOME n => if n <= 0 then
-                               (trace(2,TEXT "Limit exhausted");
-                                raise ERR "TRAVERSE_IN_CONTEXT"
-                                          "Limit exhausted")
-                             else ()
+  fun limit_exhausted () =
+    case !lim_r of NONE => false | SOME n => n <= 0
+  fun check_limit () =
+    if limit_exhausted () then
+      (trace(2,TEXT "Limit exhausted");
+       raise ERR "TRAVERSE_IN_CONTEXT" "Limit exhausted")
+    else ()
   fun dec r = case !r of NONE => ()
     | SOME n => r := SOME (n - 1)
   fun observe tm =
@@ -419,12 +425,46 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
      case observer of
         NONE => ()
       | SOME visit => protect_callback aborted visit tm)
+  fun count r = r := !r + 1
+  val charges = ref 0
+  (* Reductions, and calls of the solver and conv continuations *)
+  val activity = ref 0
+  fun spend charge = (protect_callback aborted charge (); count charges)
   fun charge tm =
     (check_abort ();
      case policy of
         ParentFirst => ()
-      | ChildFirst {charge,...} =>
-          (observe tm; protect_callback aborted charge ()))
+      | ChildFirst {charge,...} => (observe tm; spend charge))
+  fun remember_failures charge run =
+    let
+      (* In f a a the failure of f a intervenes between the two visits
+         to a. Keeping just these two failures avoids indexing every
+         prefix of a deep term by structural comparison. *)
+      val latest = ref NONE
+      val previous = ref NONE
+      fun recharge n =
+        if n = 0 then () else (check_abort (); spend charge; recharge (n - 1))
+      fun record tm =
+        let
+          val active = !activity
+          val charged = !charges
+        in
+          run tm
+          handle e as HOL_ERR _ =>
+            (if !activity = active then
+               (previous := !latest;
+                latest := SOME (tm, !charges - charged, limit_exhausted (), e))
+             else ();
+             raise e)
+        end
+      fun replay tm NONE = ()
+        | replay tm (SOME (prev, spent, exhausted, e)) =
+            if aconv prev tm andalso exhausted = limit_exhausted () then
+              (recharge spent; raise e)
+            else ()
+    in
+      fn tm => (replay tm (!latest); replay tm (!previous); record tm)
+    end
   (* The root_only entry applies the reducers at the root only; every
      recursive context, side conditions included, uses the full loop. *)
   fun trav_with_rel select_root rel_info stack context  = let
@@ -480,6 +520,7 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
            EQ_MP (SYM eq) (first_solver solvers tm'))
       end
       fun ctxt_solver stack tm = let
+        val _ = count activity
         val _ = if plain then () else observe tm
         val old = !lim_r
       in
@@ -488,6 +529,7 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
         handle e as HOL_ERR _ => (lim_r := old ; raise e)
       end
       fun ctxt_conv stack tm = let
+        val _ = count activity
         val old = !lim_r
       in
         trav_with_rel' equality stack context tm
@@ -500,15 +542,15 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
                            context=context,
                            stack=stack, relation=(relname, mkrefl)}
                           tm before
-           dec lim_r)
+           (dec lim_r; count activity))
       fun first_reducer tm (r::rs) (c::cs) =
             (apply_reducer (r, c, tm)
              handle HOL_ERR _ => first_reducer tm rs cs)
         | first_reducer tm _ _ = NO_CONV tm
       fun high_priority tm =
-          (check lim_r; first_reducer tm rewriters contexts1)
+          (check_limit (); first_reducer tm rewriters contexts1)
       fun low_priority tm =
-          (check lim_r; first_reducer tm dprocs contexts2)
+          (check_limit (); first_reducer tm dprocs contexts2)
       fun descend_in_context (thms,relation) =
         trav_with_rel' relation stack (add_context' (context,thms))
       (* A descent under the same relation that adds no context reuses
@@ -536,17 +578,21 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
              each use of a procedure built earlier. *)
           fn tm => (check_abort (); conversion tm)
         end
-      val (descend,weaken) =
-        if plain andalso not select_root then
-          (FIRSTCQC_CONV (mapfilter apply_congproc congprocs'),
-           FIRST_CONV (mapfilter apply_congproc weakenprocs'))
-        else
-          (fn tm =>
-             ((if plain then () else charge tm);
-              FIRSTCQC_CONV (mapfilter apply_congproc congprocs') tm),
-           fn tm =>
-             ((if plain then () else charge tm);
-              FIRST_CONV (mapfilter apply_congproc weakenprocs') tm))
+      fun prepare combine procs =
+        let
+          fun build () = combine (mapfilter apply_congproc procs)
+        in
+          if select_root then NO_CONV
+          else if plain then build ()
+          else if null procs then (fn tm => (charge tm; combine [] tm))
+          else
+            let val conversion = Susp.delay build
+            in
+              fn tm => (charge tm; Susp.force conversion tm)
+            end
+        end
+      val descend = prepare FIRSTCQC_CONV congprocs'
+      val weaken = prepare FIRST_CONV weakenprocs'
 
       fun make_conversion loop =
         case policy of
@@ -593,7 +639,15 @@ fun TRAVERSE_IN_CONTEXT (config : run_config) limit rewriters dprocs
              same-context descents. *)
           val conversion = make_conversion (fn tm => !loop tm)
           fun run tm = (visit tm; conversion tm)
-        in loop := run; run end
+        in
+          loop :=
+            (case policy of
+                 ParentFirst => run
+               | ChildFirst {charge,...} =>
+                   fn t => (loop := remember_failures charge run; !loop t));
+          (* Only recursive visits can reuse a failure in this loop. *)
+          run
+        end
     end
   in
     trav_entry select_root stack context
