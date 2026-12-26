@@ -358,15 +358,15 @@ Definition ppc_exec_instr_def:
       OK_nextinstr ii (reg_update ii rd (\x y. x << w2n ((w2w y):word6)) (read_ireg ii r1) (read_ireg ii r2))) /\
 
   (ppc_exec_instr ii (Psraw rd r1 r2) =
-      OK_nextinstr ii (parT_unit (reg_update ii rd (\x y. x >>> w2n ((w2w y):word6)) (read_ireg ii r1) (read_ireg ii r2))
+      OK_nextinstr ii (parT_unit (reg_update ii rd (\x y. x >> w2n ((w2w y):word6)) (read_ireg ii r1) (read_ireg ii r2))
                                  (no_carry ii))) /\
 
   (ppc_exec_instr ii (Psrawi rd r1 sh) =
-      OK_nextinstr ii (parT_unit (reg_update ii rd (\x:word32 y:word32. x >>> w2n ((w2w y):word6)) (read_ireg ii r1) (constT (w2w sh)))
+      OK_nextinstr ii (parT_unit (reg_update ii rd (\x:word32 y:word32. x >> w2n ((w2w y):word6)) (read_ireg ii r1) (constT (w2w sh)))
                                  (no_carry ii))) /\
 
   (ppc_exec_instr ii (Psrw rd r1 r2) =
-      OK_nextinstr ii (reg_update ii rd (\x y. x >> w2n ((w2w y):word6)) (read_ireg ii r1) (read_ireg ii r2))) /\
+      OK_nextinstr ii (reg_update ii rd (\x y. x >>> w2n ((w2w y):word6)) (read_ireg ii r1) (read_ireg ii r2))) /\
 
   (ppc_exec_instr ii (Pstb rd cst r1) =
       OK_nextinstr ii (reg_store ii 1 rd (gpr_or_zero ii r1) (const_low_s cst))) /\
