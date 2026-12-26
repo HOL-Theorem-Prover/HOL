@@ -59,6 +59,7 @@ sig
   val save_defn  : defn -> unit
   val save_defn_at : DB.thm_src_location -> defn -> unit
 
+  val defn_names  : absyn -> string list
   val parse_absyn : absyn -> term * string list
   val parse_quote : term quotation -> term list
 

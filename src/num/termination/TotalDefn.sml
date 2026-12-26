@@ -908,7 +908,7 @@ fun quotation_to_stem q =
     let
       val absyn0 = Parse.Absyn q
       val locn = Absyn.locn_of_absyn absyn0
-      val (_,names) = Defn.parse_absyn absyn0
+      val names = Defn.defn_names absyn0
     in
       mk_bindstem (ERRloc "Define" locn "") "Define <quotation>" names
     end

@@ -35,6 +35,91 @@ val _ = parse_n_eval "(2w : word4) + 11w" “13w : word4”
 val _ = parse_n_eval "LOG 2 x" “LOG 2 x”
 val _ = parse_n_eval "LOG 2 1023" “9n”
 
+local
+  fun warnings n f q = let
+    val seen = ref 0
+    fun record s =
+      if String.isSubstring "Oversized word literal" s then
+        seen := !seen + 1
+      else ()
+    val _ = Lib.with_flag (Feedback.WARNING_outstream, record) f q
+  in
+    if !seen = n then OK()
+    else die ("Expected " ^ Int.toString n ^ " warnings, got " ^
+              Int.toString (!seen))
+  end
+  val too_big = [QUOTE "0x100w : word8"]
+  val wildcard_case =
+      "case x of SOME T => 0w | _ => (n2w 256 : word8)"
+  val term_seq = TermParse.termS (term_grammar()) (type_grammar())
+in
+  val _ = tprint "Oversized word literal warns in batch"
+  val _ = warnings 1 (in_batch_mode Parse.Term) too_big
+
+  val _ = tprint "Word literals warn only for concrete oversized values"
+  val _ = warnings 0 Parse.Term
+                   [QUOTE "(255w : word8, 256w : 'a word,\
+                          \ n2w n : word8, -1w : word8)"]
+
+  val _ = tprint "Oversized word literal warns once in sequential parsing"
+  val _ = warnings 1 (seq.hd o term_seq) [QUOTE wildcard_case]
+
+  val _ = tprint "Oversized word literal warns once in Define"
+  val _ = warnings 1 Define [QUOTE ("wrap_test x = " ^ wildcard_case)]
+
+  val _ = Parse.temp_overload_on ("square8", Parse.Term `\x : word8. x * x`)
+
+  val _ = tprint "Duplicating overload warns once for its literal argument"
+  val _ = warnings 1 Define [QUOTE "wrap_square = square8 256w"]
+
+  val _ = tprint "Equal literals in separate arguments each warn"
+  val _ = warnings 2 Parse.Term [QUOTE "(square8 256w, square8 256w)"]
+
+  val _ = Parse.temp_overload_on ("byte_literal", Parse.Term `\n. n2w n : word8`)
+
+  val _ = tprint "Define warns for a literal formed by an overload"
+  val _ = warnings 1 Define [QUOTE "wrap_byte = byte_literal 256"]
+
+  val _ = tprint "An overload-created literal copied by another overload warns once"
+  val _ = warnings 1 Parse.Term [QUOTE "square8 (byte_literal 256)"]
+
+  val _ = shouldfail {checkexn = is_struct_HOL_ERR "wordspp",
+                      printarg = K "Strict mode rejects overload-created literals",
+                      printresult = term_to_string,
+                      testfn = HOLFlags.trace ("words.oversized_literals", 2)
+                                             Parse.Term}
+                     [QUOTE "byte_literal 256"]
+
+  val _ = tprint "Oversized word literal warning can be disabled"
+  val _ = warnings 0 (HOLFlags.trace ("words.oversized_literals", 0)
+                                      Parse.Term) too_big
+
+  val _ = shouldfail {checkexn = is_struct_HOL_ERR "wordspp",
+                      printarg = K "Oversized word literal strict mode",
+                      printresult = term_to_string,
+                      testfn = HOLFlags.trace ("words.oversized_literals", 2)
+                                             Parse.Term}
+                     too_big
+
+  val _ = HOLFlags.trace ("words.guess_lengths", 1) (fn () =>
+    let
+      val _ = quietly Define
+        `read_part b (w : word32) =
+           w2n (case b of F => (7 >< 0) w | T => (15 >< 0) w)`
+      fun check label tm =
+        (tprint label;
+         require_msg (check_result (aconv “256n” o rhs o concl))
+                     thm_to_string EVAL tm)
+    in
+      check "Define guesses word lengths in constructor order"
+        “read_part T 0x100w”;
+      check "Sequential parser guesses word lengths in constructor order"
+        (seq.hd (term_seq
+          `w2n (case T of F => (7 >< 0) (0x100w : word32)
+                      | T => (15 >< 0) (0x100w : word32))`))
+    end) ()
+end
+
 val prs = StringCvt.padRight #" "
 fun trunc w t = let
   val s = Lib.with_flag (Globals.linewidth, 10000) term_to_string t

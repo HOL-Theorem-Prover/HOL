@@ -2512,6 +2512,13 @@ example:
 >> ``0x3Aw : word8``;
 ```
 
+For a concrete numeric width `N`, HOL warns when a word literal is at
+least `2 ** N`. This also applies to an explicit `n2w` applied to a numeral.
+The word still has its usual value modulo `2 ** N`. The
+`words.oversized_literals` trace controls this diagnostic in interactive
+sessions and builds. Use `HOLFlags.set_trace "words.oversized_literals" 0`
+to turn it off, `1` for warnings (the default), or `2` for errors.
+
 It is possible to parse octal numbers, but this must be enabled
 first by setting the reference `base_tokens.allow_octal_input`
 to true.  For example:
@@ -2710,7 +2717,7 @@ logic and shift fragments help tidy up basic word expressions:
 ```repl
 >> conv wordsLib.WORD_LOGIC_ss ``a && 12w || 11w && a``;
 
->> conv wordsLib.WORD_ARITH_ss ``3w * b + a + 2w * b - a * 4w:word2``;
+>> conv wordsLib.WORD_ARITH_ss ``3w * b + a + 2w * b - a * 4w:word3``;
 
 >> conv wordsLib.WORD_SHIFT_ss ``0w << 12 + a >>> 0 + b << 2 << 3``;
 ```
