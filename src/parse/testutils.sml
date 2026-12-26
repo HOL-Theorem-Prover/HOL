@@ -165,7 +165,7 @@ fun tppw width {input=s,output,testf} = let
 in
   case cres of
       Exn.Exn e => die ("  Pretty printer raised exception:\n    " ^
-                        General.exnMessage e)
+                        exn_to_string e)
     | Exn.Res res =>
       if res = output then OK()
       else
@@ -193,7 +193,7 @@ fun timed f check x =
   end
 
 fun exncheck f (Res a) = f a
-  | exncheck f (Exn e) = die ("  Unexpected EXN:\n    "^General.exnMessage e)
+  | exncheck f (Exn e) = die ("  Unexpected EXN:\n    "^exn_to_string e)
 
 fun runtac tac g = tac g (Context.snapshot())
 
@@ -213,7 +213,7 @@ fun convtest (nm,conv,tm,expected) =
             end handle e =>
               raise InternalDie
                     (S ("Didn't get equality; rather exn "^
-                        General.exnMessage e))
+                        exn_to_string e))
         open HOLPP
       in
         if aconv l tm then
@@ -264,7 +264,7 @@ fun require_msgk P pr f k x =
                             S " ", add_break(1,0),
                             block CONSISTENT 2[
                               S "Unexpected exception:", add_break(1,0),
-                              S (General.exnMessage e)
+                              S (exn_to_string e)
                             ]
                           ]
                         )
