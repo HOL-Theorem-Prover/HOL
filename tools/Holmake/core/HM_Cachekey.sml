@@ -6,23 +6,10 @@ datatype rebuild_strategy = datatype HM_Cachekey_dtype.rebuild_strategy
 datatype compute_result =
          Key of string
        | Missing of {name : string, path : string} list
+       | Unavailable of string
 
 open Holmake_tools
 structure FileSys = HOLFileSys
-
-(* --------------------------------------------------------------------
-   Cachekey computation for a single theory-target node.
-
-   The set of files that contribute to the hash is exactly the set the
-   --cachekey CLI option uses: all direct dependencies of the target,
-   with the following normalisations:
-     - .uo/.ui of Theory files are replaced by the corresponding .dat
-       (the actual theory content);
-     - other .uo/.ui files and the holheap state are excluded.
-   Each file is SHA1-hashed, pairs (filename, hash) are canonically
-   sorted, and the concatenation of hashes is SHA1-hashed to produce
-   the final key.
-   -------------------------------------------------------------------- *)
 
 fun dep_to_hashable dep =
     let open hm_target HOLFS_dtype
@@ -69,7 +56,123 @@ fun resolve_dat_path dep holpath =
           | _ => fspath
     end
 
-fun compute_for_deps g raw_deps =
+datatype load_input = Tag of string | Source of dep
+
+exception Unreadable of {name : string, path : string}
+
+fun source_content dep =
+    case hm_target.filepart dep of
+        SML (Theory s) => hm_target.setFile (DAT s) dep
+      | SIG (Theory s) => hm_target.setFile (DAT s) dep
+      | _ => dep
+
+(* The loader visits .ui before .uo, and may skip a module by name.
+   Keep each ordered record, including references to modules already
+   visited. A saved heap can skip a module and its children at runtime. *)
+fun load_inputs {script, interface, modules, load_path, preloaded} =
+    let
+      val inputs = ref []
+      fun emit s = inputs := Tag s :: !inputs
+      val seen = ref (Binarymap.mkDict (lex_compare String.compare))
+      val available = ref (Binaryset.empty String.compare)
+      val skip = Binaryset.addList (Binaryset.empty String.compare,
+                                    script :: preloaded)
+      val resolve = memoise String.compare (fn file =>
+          Option.map OS.Path.mkCanonical
+            (List.find (fn p => FileSys.access (p, []))
+               (map (fn d => OS.Path.mkAbsolute {path = file, relativeTo = d})
+                    load_path)))
+      val read_record = memoise String.compare (fn path =>
+          let val stream = FileSys.openIn path
+              val text = FileSys.inputAll stream
+                         handle e => (FileSys.closeIn stream; raise e)
+              val _ = FileSys.closeIn stream
+          in String.tokens (fn c => c = #"\n") text end
+          handle IO.Io _ =>
+            raise Unreadable {name = OS.Path.file path, path = path})
+      fun source p = hm_target.filestr_to_tgt (holpathdb.subst_pathvars p)
+      val module_paths = memoise String.compare
+          (fn path => (resolve (path ^ ".ui"), resolve (path ^ ".uo")))
+      fun missing_module path ui =
+          let val file = path ^ (if isSome ui then ".uo" else ".ui")
+          in raise Unreadable {name = OS.Path.file file, path = file} end
+      fun read_entries use load path =
+          List.app (fn entry =>
+              case OS.Path.ext entry of
+                  SOME "sig" => use (source entry)
+                | SOME "sml" => use (source entry)
+                | _ => load entry) (read_record path)
+      fun walk record visit =
+          (Option.app record interface; List.app visit modules)
+      fun record path =
+          (emit "record";
+           read_entries (fn dep => inputs := Source dep :: !inputs) visit path;
+           emit "end")
+      and visit path =
+          let
+            val path = holpathdb.subst_pathvars path
+            val name = OS.Path.file path
+          in
+            if Binaryset.member (skip, name) then ()
+            else
+              case module_paths path of
+                  (SOME ui, SOME uo) =>
+                    let val key = [name, ui, uo]
+                    in
+                      case Binarymap.peek (!seen, key) of
+                          SOME i => (emit "ref"; emit (Int.toString i))
+                        | NONE =>
+                          (seen := Binarymap.insert
+                                     (!seen, key, Binarymap.numItems (!seen));
+                           available := Binaryset.add (!available, name);
+                           emit "module"; emit name;
+                           record ui; record uo)
+                    end
+                | (ui, _) =>
+                    (* A manifest can repeat a name at a path without object
+                       files, such as a local Table after the one in sigobj. *)
+                    if Binaryset.member (!available, name) then
+                      (emit "unavailable"; emit name)
+                    else missing_module path ui
+          end
+      val _ = if isSome interface then () else emit "absent"
+      val _ = walk record visit
+
+      (* Validation follows the first load of each module name. The key
+         also includes records that the loader skips. *)
+      val selected_parents = memoise (fn ((), ()) => EQUAL) (fn () =>
+          let
+            val loaded = ref skip
+            val parents = ref (Binarymap.mkDict String.compare)
+            fun use dep =
+                case hm_target.filepart dep of
+                    SML (Theory thy) =>
+                      if isSome (Binarymap.peek (!parents, thy)) then ()
+                      else parents := Binarymap.insert
+                             (!parents, thy, source_content dep)
+                  | _ => ()
+            fun record path = read_entries use load path
+            and load path =
+                let val path = holpathdb.subst_pathvars path
+                    val name = OS.Path.file path
+                in
+                  if Binaryset.member (!loaded, name) then ()
+                  else
+                    (loaded := Binaryset.add (!loaded, name);
+                     case module_paths path of
+                         (SOME ui, SOME uo) => (record ui; record uo)
+                       | (ui, _) => missing_module path ui)
+                end
+            val _ = walk record load
+          in !parents end)
+      fun parent_path thy =
+          Option.map (fn dep => resolve_dat_path dep (tgt_toString dep))
+                     (Binarymap.peek (selected_parents (), thy))
+    in
+      (rev (!inputs), parent_path)
+    end
+
+fun compute g raw_deps ordered =
     let
       val deps0 =
           let
@@ -194,24 +297,52 @@ fun compute_for_deps g raw_deps =
                parent (boolTheory.dat, optionTheory.dat, etc.) gets
                hashed once across all targets that reference it
                instead of once per target. *)
-            fun hash_one ({dep, name, path}, (acc, g)) =
+            fun hash_file dep path g =
                 case HM_DepGraph.peek_file_hash g dep of
-                    SOME h => ((name, h) :: acc, g)
+                    SOME h => (h, g)
                   | NONE =>
                     let val h = SHA1.sha1_file {filename = path}
-                    in ((name, h) :: acc,
-                        HM_DepGraph.set_file_hash g dep h)
-                    end
+                    in (h, HM_DepGraph.set_file_hash g dep h) end
+            fun hash_one ({dep, name, path}, (acc, g)) =
+                let val (h, g') = hash_file dep path g
+                in ((name, h) :: acc, g') end
             val (hashed_deps_rev, g') = List.foldl hash_one ([], g) deps
             val hashed_deps = List.rev hashed_deps_rev
             val sorted_hashes =
                 Listsort.sort (pair_compare (String.compare, String.compare))
                               hashed_deps
             val dep_hashes = map #2 sorted_hashes
+            fun field s = Int.toString (size s) ^ ":" ^ s
+            fun hash_input (Tag s, (acc, g)) = (field ("t" ^ s) :: acc, g)
+              | hash_input (Source dep, (acc, g)) =
+                let
+                  val file = hm_target.filepart dep
+                  (* Bind each generated source to its own theory data. *)
+                  val content = source_content dep
+                  val path = resolve_dat_path content (tgt_toString content)
+                  val name = fromFile file
+                  val _ = OS.FileSys.access (path, [OS.FileSys.A_READ]) orelse
+                          raise Unreadable
+                            {name = fromFile (hm_target.filepart content),
+                             path = path}
+                  val (h, g') = hash_file content path g
+                in
+                  (field ("s" ^ h ^ name) :: acc, g')
+                end
+            val (prefix, g') =
+                case ordered of
+                    NONE => ([], g')
+                  | SOME inputs =>
+                    let val (fields, g') = List.foldl hash_input ([], g') inputs
+                    in (":poly-load-order:1:"
+                        :: field (Int.toString (length fields))
+                        :: rev fields, g')
+                    end
             val tmpfile = OS.FileSys.tmpName ()
             val _ = let val out = TextIO.openOut tmpfile
                     in
-                      List.app (fn h => TextIO.output (out, h)) dep_hashes;
+                      List.app (fn h => TextIO.output (out, h))
+                               (prefix @ dep_hashes);
                       TextIO.closeOut out
                     end
             val key = SHA1.sha1_file {filename = tmpfile}
@@ -221,11 +352,13 @@ fun compute_for_deps g raw_deps =
           end
     end
 
-fun compute_for_node depgraph node =
-    case HM_DepGraph.peeknode depgraph node of
-        NONE => raise Fail "HM_Cachekey.compute_for_node: node not found"
-      | SOME nodeinfo =>
-          compute_for_deps depgraph (map #2 (#dependencies nodeinfo))
+fun compute_for_deps g deps = compute g deps NONE
+
+fun compute_for_loads g deps loads =
+    let val (inputs, parent_path) = load_inputs loads
+        val (result, g') = compute g deps (SOME inputs)
+    in ((result, parent_path), g') end
+    handle Unreadable missing => ((Missing [missing], fn _ => NONE), g)
 
 (* --------------------------------------------------------------------
    Stamp files.  For a theory-target foo, the stamp sits next to the

@@ -106,15 +106,14 @@ fun is_theory_output f =
    no longer match the current on-disk parents.  Loading that .dat
    would fail link_parents.  Detect and treat as a cache miss.
 
-   DatHeader checks the parent header; HM_TheoryDat supplies the
-   Holmake-specific artifact search policy. *)
+   DatHeader checks the parent header against the supplied artifact paths. *)
 
 (* Validate before exposing staged outputs. This checks compatibility,
    not the validity of the theory body. *)
-fun validate_dat search_dirs dat_path =
+fun validate_dat parent_path dat_path =
     let
       fun resolve thy =
-          case HM_TheoryDat.find_parent_dat search_dirs thy of
+          case parent_path thy of
               NONE => DatHeader.Missing
             | SOME path => DatHeader.Artifact path
     in
@@ -124,6 +123,7 @@ fun validate_dat search_dirs dat_path =
 fun upload base_url cachekey dir filenames (ofns : Holmake_tools.output_functions) =
     case cachekey of
         HM_Cachekey.Missing _ => false
+      | HM_Cachekey.Unavailable _ => false
       | HM_Cachekey.Key key =>
     if already_cached base_url key then true else
     if not (List.all is_theory_output filenames) then false else
@@ -172,9 +172,11 @@ fun upload base_url cachekey dir filenames (ofns : Holmake_tools.output_function
         else (warn "Cache upload: not all files found; skipping"; false)
     end handle _ => false
 
-fun fetch base_url cachekey search_dirs (ofns : Holmake_tools.output_functions) =
+fun fetch base_url cachekey expected parent_path
+          (ofns : Holmake_tools.output_functions) =
     case cachekey of
         HM_Cachekey.Missing _ => false
+      | HM_Cachekey.Unavailable _ => false
       | HM_Cachekey.Key key =>
     let
         val {info, warn, ...} = ofns
@@ -192,14 +194,9 @@ fun fetch base_url cachekey search_dirs (ofns : Holmake_tools.output_functions) 
             false
         end
         else
-            let
-                val src = JSONParser.openFile file
-                val json = JSONParser.parse src before JSONParser.close src
-                val _ = cleanup()
-                val files = JSONUtil.arrayMap
-                                (fn v => { name = JSONUtil.asString (JSONUtil.lookupField v "name"),
-                                           url  = JSONUtil.asString (JSONUtil.lookupField v "url") })
-                                (JSONUtil.lookupField json "files")
+          let
+            fun restore files =
+              let
                 fun to_dest_dir s =
                     case HFS_NameMunge.HOLtoFS s of
                         NONE => s
@@ -225,7 +222,7 @@ fun fetch base_url cachekey search_dirs (ofns : Holmake_tools.output_functions) 
                                | _ => ())
                              staged
                 val all_staged = List.all (fn {tmp, ...} => isSome tmp) staged
-            in
+              in
                 if not all_staged then
                   (discard_all ();
                    warn "Only managed a partial cache hit; theory will \
@@ -237,17 +234,25 @@ fun fetch base_url cachekey search_dirs (ofns : Holmake_tools.output_functions) 
                         List.all
                           (fn {name, tmp = SOME t, ...} =>
                               not (String.isSuffix "Theory.dat" name)
-                              orelse validate_dat search_dirs t
+                              orelse validate_dat parent_path t
                             | _ => false)
                           staged
                   in
                     if all_valid then
-                      (List.app (fn {tmp = SOME t, dest, ...} =>
-                                    ignore (commit_staged t dest)
-                                  | _ => ())
-                                staged;
-                       info "Cache hit! local theory building can be skipped.";
-                       true)
+                      if List.all (fn {tmp = SOME t, dest, ...} =>
+                                      commit_staged t dest
+                                    | _ => false)
+                                  staged
+                      then
+                        (info
+                           "Cache hit! local theory building can be skipped.";
+                         true)
+                      else
+                        (discard_all ();
+                         warn
+                           ("Cache restore could not install every output. " ^
+                            "The theory will be built locally.");
+                         false)
                     else
                       (discard_all ();
                        warn "Cache hit ignored: parent hashes do not match \
@@ -255,12 +260,29 @@ fun fetch base_url cachekey search_dirs (ofns : Holmake_tools.output_functions) 
                             \locally.";
                        false)
                   end
-            end
-            handle _ => let
-                val _ = warn "Something went wrong; theory will be built locally."
-            in
-                false
-            end
+              end
+            val src = JSONParser.openFile file
+            val json = JSONParser.parse src before JSONParser.close src
+            val _ = cleanup()
+            val files = JSONUtil.arrayMap
+                (fn v => { name = JSONUtil.asString
+                                    (JSONUtil.lookupField v "name"),
+                           url = JSONUtil.asString
+                                    (JSONUtil.lookupField v "url") })
+                (JSONUtil.lookupField json "files")
+            val names = map #name files
+            fun has_file name = List.exists (fn n => n = name) names
+          in
+            if length names = length expected andalso
+               List.all has_file expected
+            then restore files
+            else
+              (warn "Incomplete cache manifest; theory will be built locally.";
+               false)
+          end
+            handle _ =>
+              (warn "Something went wrong; theory will be built locally.";
+               false)
     end
 
 end
