@@ -135,6 +135,16 @@ fun nftest (r as (n,c,t1,t2)) =
 fun simpl ths = SIMP_CONV (BasicProvers.srw_ss()) ths
 fun asimpl ths = SIMP_CONV (BasicProvers.srw_ss() ++ numSimps.ARITH_ss) ths
 val simp = simpl []
+val _ = shouldfail {
+    testfn = simp, printresult = thm_to_string,
+    printarg = term_to_string, checkexn = isunch} “(a:real) / (1/3) <= x”
+val _ = shouldfail {
+    testfn = mulrelnorm “$<= : real -> real -> bool”
+      [(realTheory.REAL_LE_LMUL, rhs), (realTheory.REAL_LE_LMUL_NEG, rhs)]
+      (fn _ => RealArith.REAL_ARITH) [],
+    printresult = thm_to_string,
+    printarg = fn t => "mulrelnorm " ^ term_to_string t,
+    checkexn = fn HOL_ERR _ => true | _ => false} “0r / 1 <= 0”
 val _ = List.app nftest [
       ("MULCANON01", REALMULCANON, “x:real * y * x”, “x pow 2 * y”),
       ("MULCANON02", REALMULCANON, “x:real * y * x * 2”, “2 * (x pow 2 * y)”),
@@ -193,6 +203,7 @@ val _ = List.app nftest [
       ("MULCANON38", REALMULCANON, “1r * x”, “x:real”),
       ("MULCANON39", REALMULCANON, “x/-1r”, “-x:real”),
       ("MULCANON40", REALMULCANON, “x/-2r”, “-1/2 * x:real”),
+      ("MULCANON41", REALMULCANON, “(-1/1) * (x:real)”, “-x:real”),
 
       ("MULRELNORM01", simp,
        “z <> 0 ⇒ 2r * z pow 2 * inv yy = 5 * z pow 2 * inv y * a”,
@@ -253,6 +264,11 @@ val _ = List.app nftest [
       ("MULRELNORM32", simp, “x / 2r = y”, “x = 2 * y”),
       ("MULRELNORM33", simp, “x pow 4 = (inv x) pow 3”, “x = 0 \/ x pow 7 = 1”),
       ("MULRELNORM34", simp, “x/-1 = -x:real”, “T”),
+      ("MULRELNORM35", simp, “(1/3) pow 2 * x <= (1/2) pow 3 * y”,
+       “8 * x <= 9 * y:real”),
+      ("MULRELNORM36", simp,
+       “(x:real) / (((inv 3) pow n) pow m) <=
+        y * (3 pow n) pow m”, “x <= y:real”),
       ("ADDCANON1", REALADDCANON, “10 + x * 2 + x * y + 6 + x”,
        “3 * x + x * y + 16”)
     ]

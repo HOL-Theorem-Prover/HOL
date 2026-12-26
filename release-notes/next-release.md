@@ -184,6 +184,9 @@ New features
 
 Bugs fixed
 ----------
+-   The real simplifier now terminates on comparisons such as
+    `a / (1/3) <= x` and `(1/3) pow 2 * a <= x`.
+
 
 -   Theory export now rejects out-of-date theorems stored in theory data
     and reports which kind of theory data contains them.
