@@ -185,6 +185,9 @@ New features
 Bugs fixed
 ----------
 
+-   Finding the current theory's parents and walking theory ancestry are
+    much faster in large theory graphs.
+
 -   Theory export now rejects out-of-date theorems stored in theory data
     and reports which kind of theory data contains them.
 
