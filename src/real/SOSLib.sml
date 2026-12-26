@@ -899,97 +899,120 @@ fun run_csdp (obj:vector) (mats:matrix list) : vector =
 (* Newton polytope and convex hull                                       *)
 (* ===================================================================== *)
 
-fun vec_const c n : vector =
-    if c = rat0 then vec_0 n
-    else
-      (n, List.foldl
-            (fn (i, m) => Inttab.update (i, c) m)
-            imap_empty
-            (List.tabulate(n, fn i => i + 1)));
-
-fun mat_column j (((rows, _), m):matrix) : vector =
-    (rows, IntPairTab.fold
-             (fn ((i, j'), c) => fn acc =>
-                 if j = j' then Inttab.update (i, c) acc else acc)
-             m imap_empty);
-
-fun diagonal ((n, vm):vector) : matrix =
-    ((n, n), Inttab.fold
-               (fn (i, c) => fn acc => IntPairTab.update ((i, i), c) acc)
-               vm mmap_empty);
-
-fun linear_program_basic (a:matrix) =
+(* Phase-one simplex over exact rationals: is there an x >= 0 with
+   a x = b?  The pivot choice follows Bland's rule, so the search
+   terminates on every input.  Deciding this here rather than handing
+   the LP to CSDP (as HOL Light's sos.ml does) is what keeps the pure
+   SOS path independent of any external solver. *)
+fun lp_feasible (a : rat list list) (b : rat list) =
     let
-      val (m, n) = mat_dims a
-      val mats = map (fn j => diagonal (mat_column j a))
-                     (List.tabulate(n, fn i => i + 1))
-      val obj = vec_const rat1 m
-      val (rv, _) = run_csdp_raw obj mats
+      fun app_index f =
+          let fun go _ [] = ()
+                | go i (x :: xs) = (f (i, x); go (i + 1) xs)
+          in go 0 end
+      val m = length b
+      val n = case a of [] => 0 | r :: _ => length r
+      val vcol = n + m                   (* index of the value column *)
+      val cols = List.tabulate(vcol + 1, fn k => k)
+      val tab = Array.tabulate(m + 1, fn _ => Array.array(vcol + 1, rat0))
+      fun el i j = Array.sub(Array.sub(tab, i), j)
+      fun set i j v = Array.update(Array.sub(tab, i), j, v)
+      (* One row per equation, each with its own artificial variable as
+         the initial basic variable; a row with a negative value is
+         negated so that the starting basis is feasible. *)
+      val _ =
+        app_index
+          (fn (i, (row, v)) =>
+              let
+                val flip = rat_lt(v, rat0)
+                fun adj x = if flip then rat_neg x else x
+              in
+                app_index (fn (j, c) => set i j (adj c)) row;
+                set i (n + i) rat1;
+                set i vcol (adj v)
+              end)
+          (ListPair.zip(a, b))
+      val basis = Array.tabulate(m, fn i => n + i)
+      (* Minimise the sum of the artificials.  With all of them basic,
+         the reduced costs are the negated column sums, and the value
+         column holds the negated objective. *)
+      val eqs = List.tabulate(m, fn i => i)
+      fun colsum j = List.foldl (fn (i, s) => rat_add(s, el i j)) rat0 eqs
+      val _ = List.app (fn j => set m j (rat_neg (colsum j)))
+                       (List.tabulate(n, fn j => j) @ [vcol])
+      (* Artificial columns are never re-entered, so only the structural
+         ones are scanned. *)
+      fun entering j =
+          if j >= n then NONE
+          else if rat_lt(el m j, rat0) then SOME j
+          else entering (j + 1)
+      fun leaving j =
+          let
+            fun go i best =
+                if i >= m then best
+                else
+                  let val aij = el i j in
+                    if rat_le(aij, rat0) then go (i + 1) best
+                    else
+                      let val ratio = rat_div(el i vcol, aij) in
+                        case best of
+                            NONE => go (i + 1) (SOME (i, ratio))
+                          | SOME (bi, br) =>
+                            if rat_lt(ratio, br) orelse
+                               (ratio = br andalso
+                                Array.sub(basis, i) < Array.sub(basis, bi))
+                            then go (i + 1) (SOME (i, ratio))
+                            else go (i + 1) best
+                      end
+                  end
+          in Option.map #1 (go 0 NONE)
+          end
+      fun pivot i j =
+          let
+            val p = el i j
+            val _ = List.app (fn k => set i k (rat_div(el i k, p))) cols
+            val _ =
+              List.app
+                (fn r =>
+                    let val f = el r j in
+                      if r = i orelse f = rat0 then ()
+                      else
+                        List.app
+                          (fn k =>
+                              set r k (rat_sub(el r k, rat_mul(f, el i k))))
+                          cols
+                    end)
+                (List.tabulate(m + 1, fn r => r))
+          in Array.update(basis, i, j)
+          end
+      fun solve () =
+          case entering 0 of
+              NONE => ()
+            | SOME j =>
+              (case leaving j of
+                   NONE => ()   (* phase one is bounded below by zero *)
+                 | SOME i => (pivot i j; solve ()))
+      val _ = solve ()
     in
-      if rv = 1 orelse rv = 2 then false
-      else if rv = 0 then true
-      else raise ERR "linear_program_basic"
-        ("unexpected solver exit code " ^ Int.toString rv)
-    end;
-
-fun linear_program (a:matrix) (b:vector) =
-    let
-      val (m, n) = mat_dims a
-    in
-      if vec_dim b <> m then
-        raise ERR "linear_program" "incompatible dimensions"
-      else
-        let
-          val mats = diagonal b ::
-                     map (fn j => diagonal (mat_column j a))
-                         (List.tabulate(n, fn i => i + 1))
-          val obj = vec_const rat1 m
-          val (rv, _) = run_csdp_raw obj mats
-        in
-          if rv = 1 orelse rv = 2 then false
-          else if rv = 0 then true
-          else raise ERR "linear_program"
-            ("unexpected solver exit code " ^ Int.toString rv)
-        end
+      el m vcol = rat0
     end;
 
 fun funpow 0 f x = x
   | funpow n f x = funpow (n - 1) f (f x);
 
+(* Is pt a convex combination of the points of pts?  All of them are
+   exponent vectors over one variable list, so they share a length.
+   The convex hull of the empty set is empty; the equation making the
+   multipliers sum to one rules that case out on its own. *)
 fun in_convex_hull pts pt =
-    if null pts then
-      (* The convex hull of the empty set is empty, and the corresponding
-         zero-constraint LP encoding is not accepted by CSDP. *)
-      false
-    else
     let
-      val pts1 = (1 :: pt) :: map (fn xs => 1 :: xs) pts
-      val pts2 = map (fn p => map (fn x => ~x) p @ p) pts1
-      val n = length pts + 1
-      val v = 2 * (length pt + 1)
-      val m = v + n - 1
-      val base =
-        List.foldl
-          (fn (i, acc) => IntPairTab.update ((v + i, i + 1), rat1) acc)
-          mmap_empty
-          (List.tabulate(n, fn i => i + 1))
-      val entries =
-        #2 (List.foldl
-              (fn (col, (j, acc)) =>
-                  let
-                    val acc' =
-                      #2 (List.foldl
-                            (fn (x, (i, a)) =>
-                                (i + 1,
-                                 IntPairTab.update ((i, j), Arbrat.fromInt x) a))
-                            (1, acc) col)
-                  in
-                    (j + 1, acc')
-                  end)
-              (1, base) pts2)
-      val mat = ((m, n), entries)
+      val rows =
+        List.tabulate(length pt,
+          fn i => map (fn p => Arbrat.fromInt (List.nth(p, i))) pts) @
+        [map (fn _ => rat1) pts]
+      val vals = map Arbrat.fromInt pt @ [rat1]
     in
-      linear_program_basic mat
+      lp_feasible rows vals
     end;
 
 fun minimal_convex_hull mons =
@@ -2095,6 +2118,15 @@ fun SOS_PROVER translator (eqs, les, lts) =
              CSDP work and repeats its warnings. *)
           tryfind try_i (List.tabulate(k+1, fn i => i))
         end
+
+      (* Every branch of the search below ends in a call to the solver,
+         so without one there is nothing to look for: say so now rather
+         than enumerate monomials up to the maximum degree first. *)
+      val _ =
+        if isSome (find_csdp ()) then ()
+        else raise ERR "SOS_PROVER"
+               "certificate search needs CSDP (install it, or set \
+               \HOL4_CSDP_EXECUTABLE)"
 
       val (dd, i, (cert_ideal, cert_cone)) = deepen tryall 0
 

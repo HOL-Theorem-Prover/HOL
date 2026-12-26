@@ -14,7 +14,8 @@ sig
 
   (* Given a term representing a real polynomial p, prove
        |- p = k * (q1^2 + ... + qn^2)
-     by exact rational Cholesky decomposition (no external tools).
+     by exact rational Cholesky decomposition, which needs no external
+     tools; CSDP is consulted only if that finds nothing.
      Raises HOL_ERR if no decomposition found. *)
   val SOS_CONV    : conv
 
