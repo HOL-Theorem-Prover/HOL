@@ -345,6 +345,13 @@ structure Refute_ModelFinder_Util :> Refute_ModelFinder_Util = struct
             else (Exn.release test; Exn.release result)
           end)
 
+  (* [apply_within_wall_time time work argument] is Timeout.apply: it runs
+     [work argument] and stops it with TIMEOUT after [time] of wall time.
+     HolRefute's library code calls Timeout.apply only here.  Unlike
+     [apply_within_budget], a non-positive [time] raises nothing up front. *)
+  fun apply_within_wall_time time work argument =
+    Timeout.apply time work argument
+
   fun flip_polarity Pos = Neg
     | flip_polarity Neg = Pos
     | flip_polarity Neut = Neut
