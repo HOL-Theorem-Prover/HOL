@@ -78,12 +78,26 @@ in {readByte = rb, readBytes = rbs,
     pos = fn () => !chunk_pos + !next,
     close = fn () => BinIO.closeIn inp} end
 
-fun skip_to (r: bin_reader) target = let
-  fun loop n =
-    if n <= 0 then ()
-    else let val chunk = Int.min (n, chunk_size)
-         in ignore (#readBytes r chunk); loop (n - chunk) end
-in loop (target - #pos r ()) end
+fun with_ranges file use = let
+  val stream = BinIO.openIn file
+  val (BinPrimIO.RD {setPos, readVec, close, ...}, _) =
+    BinIO.StreamIO.getReader (BinIO.getInstream stream)
+    handle e => (BinIO.closeIn stream; raise e)
+  fun run () =
+    case (setPos, readVec) of
+      (SOME seek, SOME read) =>
+        use (fn (start, size) => let
+          fun fill left chunks =
+            if left = 0 then Word8Vector.concat (rev chunks)
+            else let
+              val bytes = read left
+              val count = Word8Vector.length bytes
+            in if count = 0 then raise Fail "PFTReader: unexpected EOF"
+               else if count = size then bytes
+               else fill (left - count) (bytes :: chunks) end
+        in seek (Position.fromInt start); fill size [] end)
+    | _ => raise Fail ("PFTReader: cannot seek in " ^ file)
+in (run () handle e => (close (); raise e)) before close () end
 
 fun mk_readVarint (r: bin_reader) () = let
   val rb = #readByte r
@@ -131,11 +145,8 @@ fun read_footer_raw file = let
   val window_size = Int.min (file_size, 65537)
   val () = if window_size >= 2 then () else
     raise Fail "PFTReader: missing footer length"
-  val r = open_bin_reader file
-  val bytes = (skip_to r (file_size - window_size);
-               #readBytes r window_size)
-    handle e => (#close r (); raise e)
-  val () = #close r ()
+  val bytes = with_ranges file (fn read =>
+    read (file_size - window_size, window_size))
   fun byte i = Word8.toInt (Word8Vector.sub(bytes, i))
   val footer_len = byte (window_size - 2) +
                    256 * byte (window_size - 1)
@@ -173,32 +184,37 @@ fun header (r: bin_reader) = let
   val ruleset = mk_readString r ()
 in {version = version, ruleset = ruleset} end
 
-fun read_header {file, binary} =
+fun inspect_header {file, binary} =
   if not binary then raise Fail "PFTReader: JSONL input unsupported"
   else let
     val r = open_bin_reader file
     val result = header r handle e => (#close r (); raise e)
     val () = #close r ()
-  in result end
+  in (result, #pos r ()) end
+
+fun read_header args = #1 (inspect_header args)
 
 type input = {file: string, version: string, ruleset: string,
-              n_ty: int, n_tm: int, n_th: int, cmd_end: int}
+              n_ty: int, n_tm: int, n_th: int, cmd_start: int, cmd_end: int}
 
 fun inspect {file, binary} : input = let
-  val {version, ruleset} = read_header {file=file, binary=binary}
+  val ({version, ruleset}, cmd_start) =
+    inspect_header {file=file, binary=binary}
   val {n_ty, n_tm, n_th, footer_len, file_size} = read_footer_raw file
+  val cmd_end = file_size - footer_len - 2
+  val () = if cmd_end >= cmd_start then ()
+           else raise Fail "PFTReader: footer overlaps header"
 in {file=file, version=version, ruleset=ruleset,
-    n_ty=n_ty, n_tm=n_tm, n_th=n_th,
-    cmd_end=file_size - footer_len - 2} end
+    n_ty=n_ty, n_tm=n_tm, n_th=n_th, cmd_start=cmd_start, cmd_end=cmd_end} end
 
-fun read_commands ({file, cmd_end, ...}: input) = let
-  val r = open_bin_reader file
-  fun commands () = let
-    val _ = header r
-    val size = cmd_end - #pos r ()
-  in if size >= 0 then #readBytes r size
-     else raise Fail "PFTReader: footer overlaps header" end
-in (commands () handle e => (#close r (); raise e)) before #close r () end
+fun command_size ({cmd_start, cmd_end, ...}: input) = cmd_end - cmd_start
+
+fun with_commands (input as {file, cmd_start, ...}: input) use =
+  with_ranges file (fn read =>
+    use (fn (start, size) =>
+      if start < 0 orelse size < 0 orelse size > command_size input - start
+      then raise Subscript
+      else read (cmd_start + start, size)))
 
 fun input_info ({version, ruleset, n_ty, n_tm, n_th, ...}: input) =
   {version=version, ruleset=ruleset, n_ty=n_ty, n_tm=n_tm, n_th=n_th}

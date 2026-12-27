@@ -10,7 +10,7 @@ identities receive distinct private names, avoiding collisions with live
 declarations. Imported public identities are recognized from recorded origin
 metadata rather than their process-local epochs. Portable PFT uses semantic version 0.1.0.
 
-Build the modules from the HOL root before using the driver:
+Build the modules with Poly/ML from the HOL root before using the driver:
 
 ```sh
 bin/Holmake --poly_not_hol -C src/postkernel/prooftrace PFTCLI.uo
@@ -81,13 +81,11 @@ results of a Candle type definition. Input IDs may be sparse, nonmonotonic
 and reused, so a merged output can be merged again. An output that aliases an
 input is rejected before opening it.
 
-The merger builds no graph of the commands. It holds the bytes of one input
-at a time and walks them three times: forward through all inputs to index the
-names and the length of each command, backward to count the uses of each result
-that the targets need, and forward again to write the needed commands. Between
-walks it keeps about a byte per command, and a few more per needed one. Tables
-indexed by input ID last for one input, and use dense storage bounded by its
-size plus sparse maps, so large ID gaps do not determine their allocation.
+The merger seeks to each input's footer for its ID limits, then reads blocks of
+whole commands. It indexes names and block offsets in a forward pass, recovers
+command lengths one block at a time in a backward pass, and writes the needed
+commands in a final forward pass. Tables indexed by input ID last for one input
+and use dense storage bounded by its size plus sparse maps.
 
 ## Limits
 
