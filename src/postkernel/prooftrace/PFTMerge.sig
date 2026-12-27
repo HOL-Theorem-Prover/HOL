@@ -27,11 +27,11 @@ signature PFTMerge = sig
        their constant/type definitions)
      - Writes the footer with namespace bounds
 
-     Inputs use version 0.1.0 and a single supported ruleset. Input IDs must
-     never be reused, even after deletion. Sparse and nonmonotonic IDs are supported. Output IDs are reused after last
-     use, so merged outputs are not valid merger inputs. Footer bounds record
-     their high-water counts. Candle type-definition
-     results occupy consecutive theorem IDs.
+     Inputs use version 0.1.0 and a single supported ruleset. Their IDs may be
+     sparse, nonmonotonic and reused, so a merged output can be merged again.
+     Output IDs are reused after their last use, and footer bounds record
+     their high-water counts. Candle type-definition results occupy
+     consecutive theorem IDs.
      Malformed headers and unsupported dependency order fail before the
      output is opened. Named and anonymous cross-file references are
      resolved by their SAVE/LOAD names (e.g. thy$name and thy#0). *)

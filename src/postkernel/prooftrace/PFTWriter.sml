@@ -2,10 +2,35 @@ structure PFTWriter :> PFTWriter = struct
 
 (* --- Low-level output ---------------------------------------------------- *)
 
-type pft_out = BinIO.outstream
+(* BinIO locks the stream on every call, so collect bytes in a private
+   buffer; its first !used bytes are still to be written. *)
+type pft_out = {stream: BinIO.outstream, buf: Word8Array.array,
+                used: int ref}
 
-fun bByte out b = BinIO.output1 (out, b)
-fun bBytes out v = BinIO.output (out, v)
+val buf_size = 65536
+
+(* Empty the buffer before writing it: after a failed or interrupted write,
+   losing bytes is better than writing them twice. *)
+fun flush ({stream, buf, used}: pft_out) = let
+  val bytes = Word8ArraySlice.vector
+                (Word8ArraySlice.slice (buf, 0, SOME (!used)))
+in used := 0; BinIO.output (stream, bytes) end
+
+fun bByte (out as {buf, used, ...}: pft_out) b =
+  (if !used = buf_size then flush out else ();
+   Word8Array.update (buf, !used, b);
+   used := !used + 1)
+
+fun bytes (out as {stream, buf, used}: pft_out) slice = let
+  val n = Word8VectorSlice.length slice
+in
+  if !used + n > buf_size then flush out else ();
+  if n > buf_size then BinIO.output (stream, Word8VectorSlice.vector slice)
+  else (Word8ArraySlice.copyVec {src = slice, dst = buf, di = !used};
+        used := !used + n)
+end
+
+fun bBytes out v = bytes out (Word8VectorSlice.full v)
 
 (* LEB128 varint *)
 fun bVarint out (n: int) = let
@@ -24,13 +49,18 @@ end
 
 fun bOpcode out opc = bByte out (Word8.fromInt opc)
 
+val opcode = bOpcode
+val varint = bVarint
+
 (* --- Header and footer ---------------------------------------------------- *)
 
 (* A failed flush can leave the stream open; retry closing after it. *)
-fun abortOut out = BinIO.closeOut out handle _ => BinIO.closeOut out
+fun abortOut ({stream, ...}: pft_out) =
+  BinIO.closeOut stream handle _ => BinIO.closeOut stream
 
 fun openOut {file, version, ruleset} = let
-  val out = BinIO.openOut file
+  val buf = Word8Array.array (buf_size, 0w0)
+  val out = {stream = BinIO.openOut file, buf = buf, used = ref 0}
 in
   (bBytes out (Byte.stringToBytes "PFT\000");
    bString out version;
@@ -53,7 +83,8 @@ fun closeOut out {n_ty, n_tm, n_th} = let
   val lo = Word8.fromInt (footer_len mod 256)
   val hi = Word8.fromInt (footer_len div 256)
 in bByte out lo; bByte out hi;
-   BinIO.closeOut out
+   flush out;
+   BinIO.closeOut (#stream out)
 end
 
 
@@ -293,49 +324,6 @@ fun save out name th_id =
 
 fun load out id name =
     (bOpcode out 0x51; bVarint out id; bString out name)
-
-(* --- Generic ruleset-command write --------------------------------------- *)
-
-fun write_raw out {opcode, desc: PFTOpcodes.opcode_desc, result, args} =
-  let
-    open PFTOpcodes
-    fun shape_vs_val (AId _,          VId _)         = true
-      | shape_vs_val (AVal,           VVal _)        = true
-      | shape_vs_val (AIdList _,      VIdList _)     = true
-      | shape_vs_val (AIdPairs _,     VIdPairs _)    = true
-      | shape_vs_val (AStrIdPairs _,  VStrIdPairs _) = true
-      | shape_vs_val (AName,          VName _)       = true
-      | shape_vs_val (ANameList,      VNameList _)   = true
-      | shape_vs_val _                               = false
-    val () =
-      if length (#args desc) <> length args then
-        raise Fail ("PFTWriter.write_raw: arity mismatch for " ^ #tag desc)
-      else ()
-    val () =
-      ListPair.appEq (fn (s, v) =>
-        if shape_vs_val (#shape s, v) then ()
-        else raise Fail ("PFTWriter.write_raw: shape mismatch for " ^
-                         #tag desc ^ "." ^ #label s))
-        (#args desc, args)
-    val () = bOpcode out opcode
-    val () = if null (#results desc) then () else bVarint out result
-    fun emit v =
-      case v of
-        VId n         => bVarint out n
-      | VVal n        => bVarint out n
-      | VIdList ns    => (bVarint out (length ns);
-                          List.app (bVarint out) ns)
-      | VIdPairs ps   => (bVarint out (length ps);
-                          List.app (fn (a,b) => (bVarint out a;
-                                                 bVarint out b)) ps)
-      | VStrIdPairs es => (bVarint out (length es);
-                           List.app (fn (n,v) => (bString out n;
-                                                  bVarint out v)) es)
-      | VName s       => bString out s
-      | VNameList ss  => (bVarint out (length ss);
-                          List.app (bString out) ss)
-  in List.app emit args
-  end
 
 (* --- Expect -------------------------------------------------------------- *)
 
