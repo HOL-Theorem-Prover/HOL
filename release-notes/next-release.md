@@ -184,6 +184,9 @@ New features
 
 Bugs fixed
 ----------
+-   The real simplifier now terminates on comparisons such as
+    `a / (1/3) <= x` and `(1/3) pow 2 * a <= x`.
+
 
 -   Finding the current theory's parents and walking theory ancestry are
     much faster in large theory graphs.
