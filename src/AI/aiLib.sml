@@ -412,28 +412,63 @@ fun subset l1 l2 = all (fn x => mem x l2) l1
 
 fun topo_sort cmp graph =
   let
-    val (topl,downl) = List.partition (fn (x,xl) => null xl) graph
-    fun list_diff l1 l2 =
-        let
-          open HOLset
-        in
-          listItems (difference (fromList cmp l1, fromList cmp l2))
-        end
+    val blocked = ERR "topo_sort" "loop or missing nodes"
+    val nodes = Vector.fromList graph
+    val size = Vector.length nodes
+    val pending = Array.array (size,0)
+    val dependents = List.foldl
+      (fn ((key,_),tab) => Redblackmap.insert (tab,key,ref []))
+      (Redblackmap.mkDict cmp) graph
+    fun edges key =
+      case Redblackmap.peek (dependents,key) of
+        SOME indices => indices
+      | NONE => raise blocked
+
+    fun index (i,(_,deps),ready) =
+      let
+        (* The head detects repeats as we add all edges for this node. *)
+        fun add (key,count) =
+          let val indices = edges key in
+            case !indices of
+              j :: _ => if i = j then count
+                        else (indices := i :: !indices; count + 1)
+            | [] => (indices := [i]; count + 1)
+          end
+        val count = List.foldl add 0 deps
+      in
+        if count = 0 then i :: ready
+        else (Array.update (pending,i,count); ready)
+      end
+
+    val empty = HOLset.empty Int.compare
+    fun release (i,ready) =
+      let val count = Array.sub (pending,i) - 1 in
+        Array.update (pending,i,count);
+        if count = 0 then HOLset.add (ready,i) else ready
+      end
+    fun emit (i,(ready,result)) =
+      let
+        val (key,_) = Vector.sub (nodes,i)
+        val indices = edges key
+        val ready' = List.foldl release ready (!indices)
+        (* Several nodes can share a key. Release its dependents once. *)
+        val _ = indices := []
+      in
+        (ready',key :: result)
+      end
+
+    fun layers [] remaining result =
+          if remaining = 0 then rev result else raise blocked
+      | layers ready remaining result =
+          let val (next,result') = List.foldl emit (empty,result) ready in
+            layers (HOLset.listItems next) (remaining - length ready) result'
+          end
   in
-    case (topl,downl) of
-        ([],[]) => []
-      | ([],_)  => raise ERR "topo_sort" "loop or missing nodes"
-      | _       =>
-        let
-          val topl' = List.map fst topl
-          val graph' = List.map (fn (x,xl) => (x,list_diff xl topl')) downl
-        in
-          topl' @ topo_sort cmp graph'
-        end
+    layers (rev (Vector.foldli index [] nodes)) size []
   end
 
 fun sort_thyl thyl =
-    topo_sort String.compare (map (fn x => (x, ancestry x)) thyl)
+    topo_sort String.compare (map (fn x => (x, parents x)) thyl)
 
 fun interleave offset l1 l2 =
   let
