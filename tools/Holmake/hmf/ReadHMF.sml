@@ -591,17 +591,15 @@ fun readlist diags e vref =
   map dequote (tokenize (perform_substitution diags e [VREF vref]))
 
 
+(* Discovery passes leave user diagnostics to the main Holmakefile
+   parse. Keep $(error) live so discovery stops on a bogus file. *)
+val silent_diags : internal_functions.diags =
+    {info = fn _ => (),
+     warn = fn _ => (),
+     die  = fn s => raise internal_functions.HolmakeError s}
+
 fun find_includes0 dirname =
   let
-    (* Pre-exec INCLUDES discovery: parse silently regardless of -q/-v
-       but keep $(error) live so it aborts this parse and the surrounding
-       handler treats the file as bogus.  The main graph-build parse
-       re-reads the same Holmakefile with the real diag channels, so any
-       $(info)/$(warning) fires exactly once then. *)
-    val silent_diags : internal_functions.diags =
-        {info = fn _ => (),
-         warn = fn _ => (),
-         die  = fn s => raise internal_functions.HolmakeError s}
     val warn = #warn internal_functions.default_diags
     val hm_fname = OS.Path.concat(dirname, "Holmakefile")
   in
@@ -641,7 +639,8 @@ fun canonicalise d1 d2 = OS.Path.mkAbsolute{path = d2, relativeTo = d1}
 fun fromList l = Binaryset.addList (Binaryset.empty String.compare, l)
 
 (* returns updated accumulator and list of new places to visit *)
-fun extend_path_with_includes0 (A as (visited,prem,postm)) dir verbosity =
+fun extend_path_with_includes0 (A as (visited,prem,postm)) dir
+                               (diags, verbosity) =
     if Binaryset.member(visited, dir) then (A,[])
     else
       if OS.FileSys.access (dir ++ "Holmakefile", [OS.FileSys.A_READ]) then
@@ -679,26 +678,16 @@ fun extend_path_with_includes0 (A as (visited,prem,postm)) dir verbosity =
                        (extend_with_layout_vars dir (base_environment()))
                        extensions
           end
-          (* The cwd Holmakefile is not re-parsed through here -- it's
-             read once via diagread in Holmake.sml's get_hmf0 with the
-             real channels.  This call services ancestors' Holmakefiles
-             during INCLUDES traversal. *)
-          (* Same reason as `find_includes0': the parse and the
-             INCLUDES expansions belong to `dir', not to the fixed cwd
-             this traversal runs from.  `dir' is absolute. *)
+          (* Like find_includes0, expand paths in the file's directory. *)
           val (raw_pre, raw_post) =
               pushdir dir
                 (fn () =>
                     let
-                      val (env, _, _, _) = read (dir ++ "Holmakefile") base_env
-                      fun envlist id =
-                          map dequote
-                              (tokenize
-                                 (perform_substitution
-                                    internal_functions.default_diags
-                                    env [VREF id]))
+                      val (env, _, _, _) =
+                          diagread diags (dir ++ "Holmakefile") base_env
                     in
-                      (envlist "PRE_INCLUDES", envlist "INCLUDES")
+                      (readlist diags env "PRE_INCLUDES",
+                       readlist diags env "INCLUDES")
                     end) ()
           fun diag nm incs =
               if null incs orelse verbosity < 2 then ()
@@ -740,11 +729,12 @@ fun extend_paths A cfg worklist =
 
 val empty_strset = Binaryset.empty String.compare
 val empty_strmap = Binarymap.mkDict String.compare
-fun extend_path_with_includes (cfg as {lpref,verbosity=v}) =
+fun extend_path (diags, v) lpref =
     let
       val wlist = [OS.FileSys.getDir()]
       val (_, prem, postm) =
-          extend_paths (empty_strset, empty_strmap, empty_strmap) v wlist
+          extend_paths (empty_strset, empty_strmap, empty_strmap)
+                       (diags, v) wlist
       fun m s = holpathdb.reverse_lookup {path = s}
       fun foldthis nm (dirname,incs,acc) = (
         if v > 1 then
@@ -761,5 +751,10 @@ fun extend_path_with_includes (cfg as {lpref,verbosity=v}) =
     in
       lpref := all_preincs @ !lpref @ all_incs
     end
+
+fun extend_path_with_includes {lpref, verbosity} =
+    extend_path (internal_functions.default_diags, verbosity) lpref
+
+val extend_path_with_includes_quietly = extend_path (silent_diags, 0)
 
 end (* struct *)

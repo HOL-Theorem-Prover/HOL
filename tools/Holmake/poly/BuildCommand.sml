@@ -311,8 +311,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                            if #holmake cfg then HMProject.discover_dirs cfg
                            else []
                      in dirs @ #external_includes cfg end handle Fail _ => [])
-          val _ =
-              ReadHMF.extend_path_with_includes {verbosity = 0, lpref = paths}
+          val _ = ReadHMF.extend_path_with_includes_quietly paths
           val _ = List.app holpathdb.extend_db
                     (holpathdb.search_for_extensions ReadHMF.find_includes
                       {starter_dirs = [cwd], skip = empty_strset})

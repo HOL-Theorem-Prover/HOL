@@ -28,12 +28,12 @@ val baseScript_v2 =
 
 val _ = HOLFileSys.chDir "subdir"
 
-(* Test 1: --cachekey produces output *)
+(* Test 1: the quiet query gives a hash with no Holmakefile messages. *)
 val _ = tprint "Checking --cachekey produces a hash"
 val tmpfile1 = OS.FileSys.tmpName ()
 val result1 =
     Systeml.systeml_out {outfile = tmpfile1}
-      ([Holmake] @ holstate_args @ ["--cachekey", "fooTheory"])
+      ([Holmake] @ holstate_args @ ["-q", "--cachekey", "fooTheory"])
 fun read_line f =
     let val strm = TextIO.openIn f
         val result = case TextIO.inputLine strm of
@@ -54,7 +54,7 @@ val _ = tprint "Checking --cachekey is deterministic"
 val tmpfile2 = OS.FileSys.tmpName ()
 val result2 =
     Systeml.systeml_out {outfile = tmpfile2}
-      ([Holmake] @ holstate_args @ ["--cachekey", "fooTheory"])
+      ([Holmake] @ holstate_args @ ["-q", "--cachekey", "fooTheory"])
 val line2 = if OS.Process.isSuccess result2 then read_line tmpfile2 else ""
 val _ = OS.FileSys.remove tmpfile2 handle OS.SysErr _ => ()
 val _ = if line1 = line2 then OK()
