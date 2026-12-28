@@ -8,6 +8,7 @@ sig
   val sorter : {projects : HMProject.config list,
                 owning_root : string -> string option,
                 source_includes : string -> string list option,
+                directory_includes : string -> string list,
                 project_dirs : string -> string list,
                 generated_modules : string -> string list,
                 holdir : string} -> order

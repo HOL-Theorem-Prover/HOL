@@ -6,8 +6,8 @@ open Holmake_tools
 type order = {source : string, includes : string list option,
               objects : string list, deps : string list} -> string list
 
-fun sorter {projects, owning_root, source_includes, project_dirs,
-            generated_modules, holdir = holdir0} =
+fun sorter {projects, owning_root, source_includes, directory_includes,
+            project_dirs, generated_modules, holdir = holdir0} =
     let
       val holdir = OS.Path.mkCanonical holdir0
       val sigobj = OS.Path.concat (holdir, "sigobj")
@@ -61,6 +61,29 @@ fun sorter {projects, owning_root, source_includes, project_dirs,
                       (map (tier (root :: visiting) o #path) (#externals p))
       fun project_key (p : HMProject.config) =
           (#root p, (tier [] (#root p), valOf (#name p)))
+      (* Follow include edges for the shadow check only. Eligibility
+         still uses the module's own includes and direct dependencies. *)
+      fun reachable [] seen = seen
+        | reachable (dir0 :: rest) seen =
+            let val dir = OS.Path.mkCanonical dir0
+            in
+              if set_member seen dir then reachable rest seen
+              else reachable (directory_includes dir @ rest) (set_add dir seen)
+            end
+      val has_shadow =
+          let
+            val compare = lex_compare String.compare
+          in
+            memoise (pair_compare (compare, compare)) (fn (projects, hol) =>
+              let
+                fun add (dir, names) = set_addList (source_modules dir) names
+                val modules = List.foldl add empty_strset projects
+              in
+                List.exists
+                  (fn dir => set_exists (set_member modules) (hol_modules dir))
+                  hol
+              end)
+          end
       fun project_keys root =
           case closure [root] empty_strset [] of
               NONE => NONE
@@ -73,21 +96,13 @@ fun sorter {projects, owning_root, source_includes, project_dirs,
                 then
                   let
                     val dirs = List.concat (map (project_dirs o #root) configs)
-                    val modules =
-                        List.foldl
-                          (fn (d, m) => set_addList (source_modules d) m)
-                          empty_strset dirs
                     val incs = List.concat
                           (map #external_includes configs @
                            List.mapPartial source_includes dirs)
-                    val hol_dirs =
-                        List.filter (fn dir => is_hol_dir dir (owning_root dir))
-                                    incs
-                    val shadows = memoise String.compare (fn d =>
-                          set_exists (set_member modules) (hol_modules d))
+                    val reached = reachable (sigobj :: (dirs @ incs))
+                                            empty_strset
                   in
-                    SOME (map project_key configs, shadows,
-                          List.exists shadows (sigobj :: hol_dirs))
+                    SOME (map project_key configs, reached)
                   end
                 else NONE
               end
@@ -120,28 +135,36 @@ fun sorter {projects, owning_root, source_includes, project_dirs,
               NONE => deps
             | SOME root =>
               case keys_by_root root of
-                  SOME (keys, shadows, false) =>
+                  SOME (keys, reached) =>
                   let
                     val dirkey = directory_key keys
                     fun key path =
                         let val {dir, file} = OS.Path.splitDirFile path
                         in
-                          case dirkey dir of
-                              SOME (t, (n, d)) =>
-                                if t = 0 andalso shadows dir then NONE
-                                else SOME ((t, (n, (d, file))), path)
-                            | NONE => NONE
+                          Option.map
+                            (fn (t, (n, d)) => ((t, (n, (d, file))), path))
+                            (dirkey dir)
                         end
                     val includes =
                         case includes of
                             SOME _ => includes
                           | NONE => source_includes (OS.Path.dir source)
-                    fun eligible dir =
-                        case dirkey dir of
-                            SOME (0, _) => not (shadows dir)
-                          | SOME _ => true
-                          | NONE => false
-                    val eligible_incs = Option.map (List.all eligible) includes
+                    fun overlaps incs =
+                        let
+                          val dirs = reachable (incs @ map OS.Path.dir deps)
+                                               reached
+                          fun add (dir, (projects, hol)) =
+                              case dirkey dir of
+                                  SOME (0, _) => (projects, dir :: hol)
+                                | SOME _ => (dir :: projects, hol)
+                                | NONE => (projects, hol)
+                        in
+                          has_shadow (Binaryset.foldr add ([], []) dirs)
+                        end
+                    val eligible_incs =
+                        Option.map (fn incs => List.all (isSome o dirkey) incs
+                                              andalso not (overlaps incs))
+                                   includes
                     val keyed = List.mapPartial key deps
                   in
                     if not (is_hol_dir (OS.Path.dir source) (SOME root))

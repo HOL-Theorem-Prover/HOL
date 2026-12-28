@@ -737,15 +737,9 @@ fun getnewincs dir =
           end
       val () = Binaryset.app check_one raw_incs
       val () = Binaryset.app check_one raw_pres
+      val own = map hmdir.toAbsPath (listItems (set_union raw_incs raw_pres))
       val () =
-          if modep_for abs_dir then
-            let val own =
-                    map hmdir.toAbsPath
-                      (listItems (set_union raw_incs raw_pres))
-            in direct_includes :=
-                 Binarymap.insert (!direct_includes, abs_dir, own)
-            end
-          else ()
+          direct_includes := Binarymap.insert (!direct_includes, abs_dir, own)
     in
       {includes = raw_incs, preincludes = raw_pres}
     end
@@ -2015,6 +2009,9 @@ fun manifest_order graph =
         in
           HM_LoadOrder.sorter {projects = projects, owning_root = owner,
                                source_includes = source_includes,
+                               directory_includes = fn dir =>
+                                 getOpt (Binarymap.peek (!direct_includes, dir),
+                                         []),
                                project_dirs = project_dirs,
                                generated_modules = generated_modules,
                                holdir = absolute HOLDIR}
