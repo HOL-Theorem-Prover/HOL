@@ -72,6 +72,8 @@ let
   val {const_name, type_name} = names heap root_ptr
   val {all_thms, anon_thms, constants, types, roles, ...} =
     shRoot heap root_ptr;
+  val declared_const_types = Redblackmap.fromList String.compare
+    (list heap (tuple2 heap (str heap, I)) constants)
 
   val register_def = if thyname = "bool" then register_bool_def
                      else K (K (K ()))
@@ -84,6 +86,8 @@ let
   in if c < 0wxFF then Word8Array.update(refcounts, k, c + 0w1) else ()
   end else ()
   fun on_def_thm thm_ptr = BoolArray.update(pinned, ptr thm_ptr, true)
+  val fv_names = ref (HOLset.empty String.compare)
+  fun on_fv s = fv_names := HOLset.add (!fv_names, s)
 
   val {tm_defs, ty_defs, is_closed, get_const_id, get_type_id} =
     ProofTraceWalk.walk
@@ -91,7 +95,14 @@ let
        const_name=const_name, type_name=type_name,
        roles = roles, require_full = false,
        named_thms = all_thms, anon_thms = anon_thms,
-       incr = incr, on_def_thm = on_def_thm, on_fv = fn _ => ()}
+       incr = incr, on_def_thm = on_def_thm, on_fv = on_fv}
+
+  fun fresh_binder ty = let
+    val v = genvar ty
+  in
+    if HOLset.member (!fv_names, #1 (dest_var v)) then fresh_binder ty
+    else v
+  end
 
   val replayed_heap = Array.array(heapSize heap, Unknown);
 
@@ -163,7 +174,7 @@ let
       Abs (t1,t2) => let
         val x = replay_term_sub env t1
         val (s,ty) = dest_var x
-        val g = genvar ty
+        val g = fresh_binder ty
         val b = replay_term_sub (Subst.cons(env,g)) t2
       in rename_bvar s (mk_abs(g,b)) end
     | Comb (t1,t2) => let
@@ -173,14 +184,9 @@ let
     | Const (_,typ) => let
         val (Thy,Name) = get_const_id tm_ptr
         val () = check_def tm_defs Thy Name
+        val () = if Thy = thyname then ensure_const Name typ else ()
         val ty = replay_type typ
-      in mk_thy_const {Thy=Thy, Name=Name, Ty=ty}
-         handle e as (HOL_ERR _) =>
-           if Thy = thyname then
-             (msg_print("WARNING: prim_new_const "^Thy^"$"^Name^"\n");
-              prim_new_const {Thy=Thy, Name=Name} ty)
-           else raise e
-      end
+      in mk_thy_const {Thy=Thy, Name=Name, Ty=ty} end
     | Fv (s,typ) => mk_var(s, replay_type typ)
     | Bv n => (case Subst.exp_rel(env, n) of
                  (0, SOME t) => t
@@ -191,6 +197,20 @@ let
 
   and replay_term tm_ptr =
   cache (Tm,destTm) (replay_term_core Subst.id) tm_ptr
+
+  and ensure_const Name fallback = let
+    val name = {Thy=thyname, Name=Name}
+    val present = (ignore (prim_mk_const name); true)
+      handle HOL_ERR _ => false
+  in
+    if present then () else let
+      val declared = case Redblackmap.peek(declared_const_types, Name) of
+          SOME ty => ty
+        | NONE => fallback
+      val ty = replay_type declared
+      val () = msg_print("WARNING: prim_new_const "^thyname^"$"^Name^"\n")
+    in ignore (prim_new_const name ty) end
+  end
 
   and check_concl expected actual =
     if aconv (replay_term expected) actual then ()
@@ -401,15 +421,10 @@ let
                          (list heap export all_thms)
   val anons = list heap replay_root anon_thms
 
-  fun ensure_const p = let
-    val (Name, ty) = tuple2 heap (str heap, replay_type) p
+  fun ensure_declared_const p = let
+    val (Name, ty) = tuple2 heap (str heap, I) p
     val () = check_def tm_defs thyname Name
-  in
-    prim_mk_const {Thy=thyname, Name=Name}
-    handle HOL_ERR _ =>
-      (msg_print("WARNING: prim_new_const "^thyname^"$"^Name^"\n");
-       prim_new_const {Thy=thyname, Name=Name} ty)
-  end
+  in ensure_const Name ty end
 
   fun ensure_type p = let
     val (Tyop, ar) = tuple2 heap (str heap, int) p
@@ -421,7 +436,7 @@ let
                  prim_new_type {Thy=thyname, Tyop=Tyop} ar)
   end
 
-  val () = appList heap ensure_const constants
+  val () = appList heap ensure_declared_const constants
   val () = appList heap ensure_type types
 
   val () = if !print_statistics then let

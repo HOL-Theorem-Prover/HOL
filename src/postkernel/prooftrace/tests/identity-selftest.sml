@@ -8,6 +8,18 @@ fun write file text = let val out = TextIO.openOut file
 val () = (use (source ^ "ProofTraceReplay.sig");
           use (source ^ "ProofTraceReplay.sml"));
 
+fun raw_replay_terms () = let
+  val b = Type.bool
+  fun arr a c = Type.--> (a,c)
+  fun c ty = Term.mk_thy_const {Thy="identity_raw_replay",Name="c",Ty=ty}
+  val poly = Term.mk_comb(c (arr (arr b b) (arr b b)), c (arr b b))
+  val y = Term.mk_var("y",b)
+  val vs = List.tabulate (8,fn i =>
+    Term.mk_var("%%genvar%%" ^ Int.toString i,b))
+  val f = Term.mk_var("f",List.foldl (fn (_,ty) => arr b ty) b (y::vs))
+  val lam = Term.mk_abs(y,Term.list_mk_comb(f,y::vs))
+in [("POLY",poly),("BINDER",lam)] end;
+
 (* Replay and check before loading the libraries used to produce the traces. *)
 val () = if phase <> "raw" andalso phase <> "convert" andalso
     phase <> "separate" andalso phase <> "merged" then () else let
@@ -23,6 +35,17 @@ val () = if phase <> "raw" andalso phase <> "convert" andalso
   fun trace "bool" = bootstrap
     | trace thy = ".hol/objs/" ^ thy ^ "Theory.tr.gz"
   fun output thy = "hol4/" ^ thy ^ ".pft.bin"
+  val () = if phase <> "raw" then () else let
+    val thy = "identity_raw_replay"
+    val () = ProofTraceReplay.replay (trace thy)
+    val (named,_) = ProofTraceReplay.replayed_thms thy
+    val generic = Term.prim_mk_const {Thy=thy,Name="c"}
+    val expected_type = Type.--> (Type.alpha,Type.alpha)
+    val () = require "polymorphic declaration"
+      (Term.type_of generic = expected_type)
+  in List.app (fn (name,tm) =>
+       check_sequent name [] (mk_test_eq tm tm)
+         (valOf (Symtab.lookup named name))) (raw_replay_terms ()) end
   val () = if phase = "raw" then ProofTraceReplay.replay bootstrap else ()
   val () = if phase <> "convert" then () else
     (List.app (fn thy => PFTEmit.emit_theory
@@ -193,5 +216,12 @@ val result = identity_keep olddef (identity_keep (REFL oldabs)
 val _ = Term.prim_new_const {Thy="unused",Name="x"} bool;
 val () = check_type_names_result result;
 val _ = save_thm("RESULT",result);
+val () = export_theory ();
+(* Raw replay must preserve declaration types and avoid generated binders
+   colliding with free variables in a fresh replay process. *)
+val () = identity_start "identity_raw_replay";
+val () = new_constant("c",alpha --> alpha);
+val () = List.app (fn (name,tm) => ignore (save_thm(name,REFL tm)))
+  (raw_replay_terms ());
 val () = export_theory ();
 val () = pass ();
