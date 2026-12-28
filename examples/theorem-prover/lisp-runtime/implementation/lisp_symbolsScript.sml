@@ -1814,9 +1814,7 @@ val one_byte_list_IMP = prove(
   \\ FULL_SIMP_TAC std_ss [one_byte_list_APPEND]
   \\ Cases_on `xs1` \\ FULL_SIMP_TAC std_ss [LENGTH]
   \\ FULL_SIMP_TAC std_ss [one_byte_list_def]
-  \\ (fn g => fn ctxt =>
-        HOLFlags.with_flags [(wordspp.oversized_literals, 0)]
-          ((`~(a = a + 0x10000000000000000w)` by SEP_NEQ_TAC) g) ctxt)
+  \\ `~(a = a + 0x10000000000000000w)` by SEP_NEQ_TAC
   \\ POP_ASSUM MP_TAC \\ SIMP_TAC std_ss [] \\ Cases_on `a`
   \\ FULL_SIMP_TAC wstd_ss [word_add_n2w,n2w_11,ADD_MODULUS_LEFT]);
 

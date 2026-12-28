@@ -1749,8 +1749,6 @@ fun elim_wildcards eqs =
    (Absyn.list_mk_conj (rev eql), rev fset)
  end;
 
-val defn_names = snd o elim_wildcards
-
 (*---------------------------------------------------------------------------*)
 (* To parse a purported definition, we have to convince the parser that the  *)
 (* names to be defined aren't constants.  We can do this using "hide".       *)
@@ -1884,8 +1882,9 @@ fun defn_absyn_to_term a = let
     in
       overloading_resolution ptm >- (fn (pt,b) =>
       report_ovl_ambiguity b     >>
-      to_term_with_checks pt     >- (fn t =>
-      return (t |> remove_case_magic |> !post_process_term)))
+      to_term pt                 >- (fn t => fn e => (
+      ignore (Listener.call_listener Preterm.typecheck_listener (pt, e));
+      return (t |> remove_case_magic |> !post_process_term) e)))
     end
   val M =
     ptsM >-

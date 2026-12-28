@@ -85,22 +85,12 @@ End
 (* Multiply a byte representing a polynomial by x.                           *)
 (*---------------------------------------------------------------------------*)
 
-local
-  (* Keep the full polynomial literals in the definitions below. *)
-  fun with_wrapping f =
-    HOLFlags.with_flags [(wordspp.oversized_literals, 0)] f ()
-in
-
 (* For MDS multiplication, v(x) = x^8 + x^6 + x^5 + x^3 + 1 , i.e. 0wx165    *)
 
-val xtime1_def = with_wrapping (fn () => let
 Definition xtime1_def:
    xtime1 (w : word8) =
      if word_msb w then w << 1 ?? 0x165w else w << 1
 End
-in
-  xtime1_def
-end)
 
 val _ = set_fixity "**" (Infixl 675);
 
@@ -113,16 +103,10 @@ val Mult1_def = xDefine "Mult1"
 
 (* For RS multiplication, v(x) = x^8 + x^6 + x^3 + x^2 + 1 , i.e. 0wx14D*)
 
-val xtime2_def = with_wrapping (fn () => let
 Definition xtime2_def:
    xtime2 (w : word8) =
      if word_msb w then w << 1 ?? 0x14Dw else w << 1
 End
-in
-  xtime2_def
-end)
-
-end
 
 val _ = set_fixity "***" (Infixl 675);
 

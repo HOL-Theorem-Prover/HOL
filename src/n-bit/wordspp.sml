@@ -40,7 +40,7 @@ local
            end
        | _ => NONE
 
-   fun oversized_literal tm =
+   fun oversized_literal (_, tm) =
       (if is_comb tm then
           let val (f, arg) = dest_comb tm in
              if is_const f then oversized_application tm f arg else NONE
@@ -48,10 +48,9 @@ local
        else NONE)
       handle HOL_ERR _ => NONE
 
-   fun check_literals with_overload_args =
-      (* The hook can outlive the trace when an older context is restored. *)
+   fun check_literals tm =
       case (oversized_mode() handle HOL_ERR _ => 0) of
-         0 => ()
+         0 => tm
        | mode =>
            let
               fun report (n, width) =
@@ -64,28 +63,14 @@ local
                        Feedback.HOL_WARNING "wordspp" "oversized_literals" msg
                     else raise mk_HOL_ERR "wordspp" "oversized_literals" msg
                  end
-              fun find (_, tm) =
-                 Option.map (fn diagnostic => (tm, diagnostic))
-                            (oversized_literal tm)
-              fun report_all tm =
-                 let val oversized = rev (gen_find_terms find tm) in
-                    List.app (report o #2) oversized;
-                    map #1 oversized
-                 end
-              fun prepare_arg arg =
-                 let
-                    val reported = report_all arg
-                    val literals = HOLset.addList (empty_tmset, reported)
-                    (* Do not report substituted copies of checked literals. *)
-                    fun mask tm = tm |-> mk_comb (rator tm, numSyntax.zero_tm)
-                 in
-                    subst (map mask (HOLset.listItems literals)) arg
-                 end
+              val oversized = gen_find_terms oversized_literal tm
+              val _ = List.app report (rev oversized)
            in
-              ignore (report_all (with_overload_args prepare_arg))
+              tm
            end
 in
-   val () = Preterm.register_pre_case_check check_literals
+   val _ = Parse.post_process_term :=
+      (check_literals o !Parse.post_process_term)
 end
 
 local

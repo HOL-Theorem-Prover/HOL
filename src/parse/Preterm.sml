@@ -199,22 +199,13 @@ end
 
      shr takes a location for now, until Preterm has a location built-in.
 
-     Delegates applications of Pattern terms to pattern_comb.
+     Handles the beta-conversion that occurs into Pattern terms.
 
    ---------------------------------------------------------------------- *)
 
 
 
-fun apply_pattern prepare_arg (f, args) = let
-  open Term
-  val (bvs, _) = strip_abs f
-  val inst = ListPair.map (fn (bv, arg) => bv |-> prepare_arg arg) (bvs, args)
-  val body = funpow (length inst) (#2 o dest_abs) f
-in
-  list_mk_comb(subst inst body, List.drop(args, length inst))
-end
-
-fun clean pattern_comb shr = let
+fun clean shr = let
   open Term
   fun cl t =
       case t of
@@ -227,7 +218,15 @@ fun clean pattern_comb shr = let
           val args = map cl args0
         in
           case f of
-            Pattern{Ptm,...} => pattern_comb (cl Ptm, args)
+            Pattern{Ptm,...} => let
+              val t = cl Ptm
+              val (bvs, _) = strip_abs t
+              val inst = ListPair.map (fn (p,a) => p |-> a) (bvs, args)
+              val result0 = funpow (length inst) (#2 o dest_abs) t
+            in
+              list_mk_comb(Term.subst inst result0,
+                           List.drop(args, length inst))
+            end
           | _ => list_mk_comb(cl f, args)
         end
       | Abs{Bvar,Body,...}           => mk_abs(cl Bvar, cl Body)
@@ -281,10 +280,7 @@ val {get = guessing_tyvars, flag = guess_tyvars, ...} =
       true
     )
 
-fun clean_type env ty =
-  smash (lift Pretype.clean (Pretype.remove_made_links ty)) env
-
-fun convert_term pattern_comb (tm : preterm) : term in_env =
+fun to_term (tm : preterm) : term in_env =
     if guessing_tyvars() then
       let
         fun cleanup tm = let
@@ -307,10 +303,20 @@ fun convert_term pattern_comb (tm : preterm) : term in_env =
               open Term
             in
               case f of
-                Pattern{Ptm,...} =>
-                  cleanup Ptm >- (fn f_t =>
+                Pattern{Ptm,...} => let
+                  fun doit f_t args = let
+                    val (bvs, _) = strip_abs f_t
+                    val inst = ListPair.map Lib.|-> (bvs, args)
+                    val res0 = funpow (length inst) (#2 o dest_abs) f_t
+                  in
+                    list_mk_comb(Term.subst inst res0,
+                                 List.drop(args, length inst))
+                  end
+                in
+                  cleanup Ptm >- (fn f =>
                   mmap cleanup args >- (fn args' =>
-                  return (pattern_comb (f_t, args'))))
+                  return (doit f args')))
+                end
               | _ => cleanup f >- (fn f_t =>
                      mmap cleanup args >- (fn args' =>
                      return (list_mk_comb(f_t, args'))))
@@ -358,12 +364,12 @@ fun convert_term pattern_comb (tm : preterm) : term in_env =
               raise ERRloc "typecheck.to_term" l
                            "Unconstrained type variable (and Globals.\
                            \guessing_tyvars is false)"
-            else clean_type env ty
+            else smash (lift Pretype.clean (Pretype.remove_made_links ty))
+                       env
       in
-        (fn e => Some (e, clean pattern_comb (shr e) tm))
+        (fn e => Some (e, clean (shr e) tm))
       end
 
-val to_term = convert_term (apply_pattern I)
 
 
 
@@ -968,40 +974,6 @@ val post_process_term = ref (I : term -> term);
 val typecheck_listener : (preterm * Pretype.Env.t) Listener.t =
     Listener.new_listener()
 
-local
-  type term_check = ((term -> term) -> term) -> unit
-  val checks = Sref.new (NONE : term_check option)
-in
-  fun register_pre_case_check check =
-    Sref.update checks
-      (fn NONE => SOME check
-        | SOME previous => SOME (fn tm => (previous tm; check tm)))
-
-  fun to_term_with_checks ptm env =
-    let
-      val substituted = ref false
-      fun note_substitution arg = (substituted := true; arg)
-    in
-      case convert_term (apply_pattern note_substitution) ptm env of
-          Error err => Error err
-        | Some (env', tm) =>
-            let
-              val () =
-                ignore (Listener.call_listener typecheck_listener (ptm, env'))
-              fun with_overload_args prepare_arg =
-                if !substituted then
-                  clean (apply_pattern prepare_arg) (fn _ => clean_type env') ptm
-                else tm
-              val () =
-                case Sref.value checks of
-                    NONE => ()
-                  | SOME check => check with_overload_args
-            in
-              Some (env', tm)
-            end
-    end
-end
-
 fun typecheck pfns ptm0 =
   let
     open errormonad
@@ -1009,8 +981,10 @@ fun typecheck pfns ptm0 =
     lift remove_case_magic
          (TC pfns ptm0 >>
           overloading_resolution ptm0 >-                     (fn (ptm,b) =>
-          (report_ovl_ambiguity b >> to_term_with_checks ptm) >-
-          (fn t => return (!post_process_term t))))
+          (report_ovl_ambiguity b >> to_term ptm) >-         (fn t =>
+         fn e => (
+          ignore (Listener.call_listener typecheck_listener (ptm, e));
+          errormonad.Some(e, !post_process_term t)))))
   end
 
 fun typecheckS ptm =
@@ -1022,7 +996,9 @@ fun typecheckS ptm =
   in
     lift (!post_process_term o remove_case_magic)
          (fromErr TC' >> overloading_resolutionS ptm >-
-          (fromErr o to_term_with_checks))
+          (fn ptm' => fromErr (errormonad.bind (to_term ptm', fn t => fn e => (
+            ignore (Listener.call_listener typecheck_listener (ptm', e));
+            errormonad.Some(e, t))))))
   end
 
 
