@@ -566,5 +566,12 @@ in
   else die ("FAILED: " ^ Int.toString (length sgs) ^ " subgoals remain")
 end;
 
+(* bitArithLib multiplies in a script that lists it but not bitArithTheory *)
+val _ = DeclaredTables.set_from_declarations [] ["bitArithLib"]
+val _ = convtest("Testing EVAL on ``3 * 9`` with only bitArithLib declared",
+                  bossLib.EVAL,
+                 ``3 * (9:num)``,
+                 ``27:num``)
+
 val _ = print "\n"
 val _ = exit_count0 errc

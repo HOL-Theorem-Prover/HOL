@@ -1998,8 +1998,11 @@ used for evaluating terms with numbers and booleans.  Given a
 `compset`, the function `CBV_CONV` generates an
 evaluator: it is used to implement `EVAL`.  A conversion for
 `EVAL` that itself needs to evaluate is added with
-`add_eval_convs`, which passes it the evaluator in use.  See
-REFERENCE for more details.
+`add_eval_convs`, which passes it the evaluator in use.  A
+library whose conversions evaluate with the rules of a theory
+should add those rules too, since a script that lists only the
+library does not get them from the theory.  See REFERENCE for
+more details.
 
 #### Dealing with Functions over Peano Numbers
 

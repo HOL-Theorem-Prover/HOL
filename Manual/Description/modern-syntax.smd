@@ -127,7 +127,7 @@ In particular, the libraries that an ancestor's script listed must be listed aga
 The rules are added in an order that depends only on what is listed, never on the order in which files were loaded.
 Of two rewrites with the same left-hand side, the one added later is used.
 This does not hold for the conversions that `EVAL` uses: one added later does not replace an earlier one for the same constant.
-Nor does `del_consts` affect the use of a constant inside rules that were added before the deletion.
+Nor does `del_consts` affect the use of a constant inside rewrites that were added before the deletion.
 
 A proof that relies on the rules of a theory or library that is not listed can fail, or can run for a very long time as `EVAL` or `simp` expands a term that it would otherwise have reduced at once.
 The remedy is to add the missing name.

@@ -120,6 +120,11 @@ struct
         handle NotFound => ());
     (computeLib.del_consts [“($*):real->real->real”]
         handle NotFound => ());
+    (* The rules that the conversions evaluate with: a script that lists this
+       library but not bitArithTheory doesn't get them from the theory *)
+    computeLib.add_funs
+      (ThmSetData.added_thms
+         (ThmSetData.theory_data {settype = "compute", thy = "bitArith"}));
     (* Add karatsuba multiplication as conversion for reals and nums *)
     computeLib.add_convs [(“($*):real->real->real”,2, real_mul_conv),
                           (“($*):num->num->num”, 2, karatsuba_conv)])
