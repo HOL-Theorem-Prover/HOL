@@ -2,7 +2,8 @@ signature PFTEmit = sig
 
   datatype ruleset = HOL4 | Candle
 
-  (* When true, emit debug EXPECT records (opcode 0xEF) after each derived
+  (* Requires capture with HOL_TRACE_FULL_SEQUENTS=1.
+     When true, emit debug EXPECT records (opcode 0xEF) after each derived
      theorem, carrying its expected hypothesis term-ids and conclusion
      term-id. Downstream tools that do not understand EXPECT (merge, replay,
      transcode) will reject input files that contain them. *)
@@ -23,7 +24,7 @@ signature PFTEmit = sig
      blocks required by implicit multi-result commands.
 
      The raw producer must use the current kernel identifier layout and the
-     six-field identity-aware envelope; older raw traces must be regenerated.
+     seven-field version-3 identity-aware envelope. Regenerate older raw traces.
      Exported side-file proofs and deleted/NoTrace proofs are unsupported.
      Candle compute consumers need the standalone compute preamble first.
 

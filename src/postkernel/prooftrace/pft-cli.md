@@ -124,7 +124,11 @@ conditional proposition and restores the hypotheses with checked inference
 steps. It does not assert the conclusion unconditionally. Axiom policies
 must account for these conditional oracle obligations.
 
-Debug EXPECT records are accepted by Candle but not by the HOL reader. The CLI emits the supported binary stream without these records.
+Debug EXPECT records are accepted by Candle but not by the HOL reader.
+The CLI emits the supported binary stream without these records. To enable
+EXPECT records through `PFTEmit.emit_expect`, capture with
+`HOL_TRACE_FULL_SEQUENTS=1`. Conversion rejects a trace missing statements
+needed for EXPECT before opening the output file.
 The portable semver-header format is separate from the producer-specific raw heap
 format; changing a raw producer pin requires rechecking its layout.
 

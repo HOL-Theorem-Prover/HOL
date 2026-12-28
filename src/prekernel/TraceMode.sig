@@ -14,4 +14,8 @@ signature TraceMode = sig
      anything else is treated as TraceAndExport. *)
   val mode : trace_mode ref
 
+  (* Retain full intermediate sequents for diagnostic EXPECT records.
+     Set before tracing starts; ordinary tracing keeps only used operands. *)
+  val full_sequents : bool ref
+
 end
