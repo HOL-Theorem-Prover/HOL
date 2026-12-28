@@ -200,16 +200,20 @@ let
 
   and ensure_const Name fallback = let
     val name = {Thy=thyname, Name=Name}
-    val present = (ignore (prim_mk_const name); true)
+    fun present () = (ignore (prim_mk_const name); true)
       handle HOL_ERR _ => false
   in
-    if present then () else let
+    if present () then () else let
       val declared = case Redblackmap.peek(declared_const_types, Name) of
           SOME ty => ty
         | NONE => fallback
       val ty = replay_type declared
-      val () = msg_print("WARNING: prim_new_const "^thyname^"$"^Name^"\n")
-    in ignore (prim_new_const name ty) end
+    in
+      (* Replaying a type definition may already have declared this name. *)
+      if present () then () else
+        (msg_print("WARNING: prim_new_const "^thyname^"$"^Name^"\n");
+         ignore (prim_new_const name ty))
+    end
   end
 
   and check_concl expected actual =
