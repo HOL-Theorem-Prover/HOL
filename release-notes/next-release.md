@@ -30,7 +30,7 @@ New features
     `src/postkernel/prooftrace/pft.sh` converts a theory's proof dump, and `pft.sh merge` combines selected exports and their dependencies into one file; see `src/postkernel/prooftrace/README.md`.
     The tracing kernel now retains compact premise proof links.
     Raw traces from earlier versions must be regenerated. Set
-    `HOL_TRACE_FULL_SEQUENTS=1` to retain intermediate statements for diagnostic EXPECT records.
+    `TraceMode.full_sequents := true` before tracing a proof to retain intermediate statements for diagnostic EXPECT records.
 
 -   Types and constants of theories loaded from disk now get canonical kernel ids, the same in every process whatever was loaded before.
     On Poly/ML runtimes with dependent modules, `Meta.configureTheoryModuleCache` saves a loaded theory's signature, theorems and decoded data in a module (up to `Meta.theoryModuleWriteLimit` per process), so later loads skip compiling the generated code and reading the `.dat`, and repeat only the theory's registration and load hooks.  `Meta.writeTheoryModules` writes modules from `.dat` files alone, for stores the loading processes must not write.

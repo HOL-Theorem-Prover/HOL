@@ -2,7 +2,7 @@ signature PFTEmit = sig
 
   datatype ruleset = HOL4 | Candle
 
-  (* Requires capture with HOL_TRACE_FULL_SEQUENTS=1.
+  (* Requires capture with TraceMode.full_sequents enabled.
      When true, emit debug EXPECT records (opcode 0xEF) after each derived
      theorem, carrying its expected hypothesis term-ids and conclusion
      term-id. Downstream tools that do not understand EXPECT (merge, replay,
