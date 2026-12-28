@@ -3,8 +3,7 @@ sig
 
   (* What modules declare as they load, such as their updates of a table,
      kept by module so that a table can be rebuilt from chosen modules in a
-     chosen order.  A module's entries are dropped when it is loaded again,
-     and when its load fails. *)
+     chosen order.  A module's entries are dropped when it is loaded again. *)
   type 'a t
 
   val new     : string -> 'a t

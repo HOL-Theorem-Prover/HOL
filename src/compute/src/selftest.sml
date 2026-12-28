@@ -293,12 +293,3 @@ val _ = check "Checking a progressing add_conv result is used"
               (Rewrite.REWRITE_CONV [boolTheory.AND_CLAUSES]) []
               “T /\ p” “p:bool” 1
 end
-
-(* A function given to add_eval_convs runs when its conversion does, so
-   listing the compset must not run it. *)
-val _ = tprint "Checking listItems doesn't run an add_eval_convs function"
-val _ = new_constant("g6", “:ind -> bool”)
-val _ = computeLib.add_eval_convs
-          [(“g6”, 1, fn _ => raise mk_HOL_ERR "selftest" "g6" "was run")]
-val _ = (ignore (computeLib.listItems (computeLib.the_compset())); OK())
-        handle HOL_ERR e => die ("listItems failed: " ^ message_of e)

@@ -46,7 +46,7 @@ val _ = use "../tools/Holmake/Systeml.sml";
    modules whose source this thread is running, innermost first, and each
    loaded module's direct dependencies (the module names in its .ui/.uo
    files).  The functions in at_run are called with a module's name when its
-   source starts to run, and again if that fails. *)
+   source starts to run. *)
 structure HOLLoadTrack =
 struct
   val running_tag : string list Universal.tag = Universal.tag ()
@@ -56,8 +56,6 @@ struct
   fun announce m = List.app (fn f => f m) (!at_run)
   val deps : (string, string list) Binarymap.dict ref =
       ref (Binarymap.mkDict String.compare)
-  fun forget_deps m =
-      deps := #1 (Binarymap.remove (!deps, m)) handle Binarymap.NotFound => ()
 end
 
 val polyInitStatus = 1;

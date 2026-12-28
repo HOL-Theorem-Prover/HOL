@@ -102,8 +102,7 @@ fun myuseWith sourceUse f =
          HOLLoadTrack.set_running (module :: running);
          PolyML.print_depth 0;
          restore_attributes (quseWith sourceUse) f
-           handle e => (restore (); HOLLoadTrack.announce module;
-                        PolyML.Exception.reraise e);
+           handle e => (restore (); PolyML.Exception.reraise e);
          restore ())
   in
     Thread_Attributes.uninterruptible run ()
@@ -160,7 +159,9 @@ fun loadUo ps use modName uo =
     val _ = checkLoadCase modName files
     fun isSource f =
         OS.Path.ext f = SOME "sml" orelse OS.Path.ext f = SOME "sig"
-    val known = getOpt (Binarymap.peek (!HOLLoadTrack.deps, modName), [])
+    (* .ui is read first *)
+    val known = if OS.Path.ext uo = SOME "ui" then []
+                else Binarymap.find (!HOLLoadTrack.deps, modName)
     fun isNew d = not (List.exists (fn k => k = d) known)
     val depNames =
         map (OS.Path.file o holpathdb.subst_pathvars)
@@ -195,11 +196,9 @@ and load ps use modPath =
       ()
     else
       (loadedMods := Binaryset.add (!loadedMods, modName);
-       HOLLoadTrack.forget_deps modName;
        (l ".ui"; l ".uo")
        handle e =>
               (loadedMods := Binaryset.delete (!loadedMods, modName);
-               HOLLoadTrack.forget_deps modName;
                PolyML.Exception.reraise e))
   end handle e => (
     maybeWriteStderr("error in load " ^ modPath ^ " : " ^ General.exnMessage e);

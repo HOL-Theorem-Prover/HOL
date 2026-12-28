@@ -389,17 +389,8 @@ fun upd_compset f =
                \add_convs, add_eval_convs, del_consts, del_funs or \
                \temp_set_EVAL_skip")
 
-(* What module m declares as it loads.  A library may have sealed the session's
-   compset, which then refuses rules that a script's own takes, so a refused
-   update is logged too, unless an empty compset refuses it as well. *)
-fun declare m u =
-    (update_compset u
-     handle e as HOL_ERR _ =>
-       (apply_update (u, new_compset []);
-        HOL_WARNING "computeLib" "declare"
-                    ("The session's compset refuses a rule of " ^ m ^ ": " ^
-                     exn_to_string e));
-     LoadLog.add load_log m u)
+(* what module m declares as it loads *)
+fun declare m u = (update_compset u; LoadLog.add load_log m u)
 fun update u =
     case Portable.loading_module () of
         NONE => update_compset u

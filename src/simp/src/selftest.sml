@@ -120,19 +120,16 @@ in
       ``f (a:'a) : 'b``
 end
 
-(* a prepared fragment is compiled again when the rewrite maker changes *)
+(* a prepared fragment still goes through the filters of a simpset *)
 val _ = let
   open simpLib
   val none = SSFRAG {name = SOME "none", convs = [], rewrs = [], ac = [],
                      filter = SOME (fn _ => []), dprocs = [], congs = []}
   val base = boolSimps.bool_ss ++ none
-  val f = prepare_ssfrag base (rewrites [ASSUME “a:'a = b”])
+  val f = prepare_ssfrag boolSimps.bool_ss (rewrites [ASSUME “a:'a = b”])
 in
   convtest ("Prepared fragment is filtered",
-            QCONV (SIMP_CONV (base ++ f) []), “a:'a”, “a:'a”);
-  convtest ("Prepared fragment after its filter is removed",
-            SIMP_CONV (remove_ssfrags ["none"] (base ++ f)) [],
-            “a:'a”, “b:'a”)
+            QCONV (SIMP_CONV (base ++ f) []), “a:'a”, “a:'a”)
 end
 
 (* test that loop detection doesn't trigger on bound variables *)

@@ -1,6 +1,6 @@
 Theory dtSide
 Ancestors
-  dtExtra
+  dtBase
 Libs
   dtExtraLib
 

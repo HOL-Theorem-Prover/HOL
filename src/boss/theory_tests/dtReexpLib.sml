@@ -1,7 +1,8 @@
 structure dtReexpLib =
 struct
-(* loads dtLeakLib and dtExtraLib and passes their updates on, in two steps *)
+
+(* passes on dtLeakLib's updates, but not dtExtraLib's *)
 local open dtLeakLib dtExtraLib in end
 val () = DeclaredTables.reexport ["dtLeakLib"]
-val () = DeclaredTables.reexport ["dtExtraLib"]
+
 end

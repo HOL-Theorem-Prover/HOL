@@ -16,6 +16,10 @@ Proof
   simp[dt_f_def]
 QED
 
+Definition dt_h_def:
+  dt_h (x:num) = x + 3
+End
+
 Datatype:
   dtcol = Red | Green | Blue
 End
