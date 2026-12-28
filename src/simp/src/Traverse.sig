@@ -198,6 +198,11 @@ sig
      the solver nor the conversion continuation. A replay spends the same
      charges and calls the check once per charge. It skips the observer
      and raises none of the attempt's events on Trace.trace_hook.
+     So keep_abstraction, and a reducer that fails without calling the
+     solver or the conversion continuation, must give the same answer
+     each time they are asked about a term in the same context.
+     Failures are matched up to alpha-equivalence: the observer may not
+     see the body of an abstraction under a second bound name.
      ROOT_REWRITE_WITH_CONTEXT applies the reducers at the root of the
      term only; side conditions are still simplified by the full
      parent-first traversal.  Exceptions raised by a policy, an observer
