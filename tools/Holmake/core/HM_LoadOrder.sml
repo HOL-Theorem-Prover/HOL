@@ -6,9 +6,34 @@ open Holmake_tools
 type order = {source : string, includes : string list option,
               objects : string list, deps : string list} -> string list
 
-fun sorter {projects, owning_root, source_includes, holdir = holdir0} =
+fun sorter {projects, owning_root, source_includes, project_dirs,
+            generated_modules, holdir = holdir0} =
     let
       val holdir = OS.Path.mkCanonical holdir0
+      val sigobj = OS.Path.concat (holdir, "sigobj")
+      fun is_hol_dir dir owner =
+          HMProject.is_path_under holdir dir andalso
+          (case owner of
+               NONE => true
+             | SOME root => HMProject.is_path_under root holdir)
+      fun source_names f =
+          case toFile f of
+              SML (Script s) => [s ^ "Script", s ^ "Theory"]
+            | SIG (Script s) => [s ^ "Script", s ^ "Theory"]
+            | _ => [OS.Path.base f]
+      val source_modules = memoise String.compare (fn dir =>
+          List.concat (map source_names (HMProject.source_files dir)) @
+          generated_modules dir)
+      val hol_modules = memoise String.compare (fn dir =>
+          let
+            fun object f =
+                OS.Path.ext f = SOME "ui" orelse OS.Path.ext f = SOME "uo"
+            fun add {base, physdir = _} = set_add (OS.Path.base base)
+            val sources = set_addList (source_modules dir) empty_strset
+          in
+            HOLFileSys.read_files_with_objs {dirname = dir} object add sources
+            handle HOLFileSys.DirNotFound => sources
+          end)
       fun find root = List.find (fn (p : HMProject.config) => #root p = root)
                                 projects
       fun closure [] seen configs = SOME configs
@@ -45,12 +70,28 @@ fun sorter {projects, owning_root, source_includes, holdir = holdir0} =
               in
                 if length names = Binaryset.numItems
                                     (Binaryset.addList (empty_strset, names))
-                then SOME (map project_key configs)
+                then
+                  let
+                    val dirs = List.concat (map (project_dirs o #root) configs)
+                    val modules =
+                        List.foldl
+                          (fn (d, m) => set_addList (source_modules d) m)
+                          empty_strset dirs
+                    val incs = List.concat
+                          (map #external_includes configs @
+                           List.mapPartial source_includes dirs)
+                    val hol_dirs =
+                        List.filter (fn dir => is_hol_dir dir (owning_root dir))
+                                    incs
+                    val shadows = memoise String.compare (fn d =>
+                          set_exists (set_member modules) (hol_modules d))
+                  in
+                    SOME (map project_key configs, shadows,
+                          List.exists shadows (sigobj :: hol_dirs))
+                  end
                 else NONE
               end
-      val keys_by_root =
-          map (fn (p : HMProject.config) => (#root p, project_keys (#root p)))
-              projects
+      val keys_by_root = memoise String.compare project_keys
       fun directory_key keys dir0 =
           let
             val dir = OS.Path.mkCanonical dir0
@@ -58,49 +99,53 @@ fun sorter {projects, owning_root, source_includes, holdir = holdir0} =
                 let val d = OS.Path.mkRelative {path = dir, relativeTo = root}
                 in if d = OS.Path.currentArc then "" else d end
             fun holkey () = SOME (0, ("", relative holdir))
-            val in_hol = HMProject.is_path_under holdir dir
+            val owner = owning_root dir
           in
-            case owning_root dir of
-                SOME root =>
-                if in_hol andalso HMProject.is_path_under root holdir then
-                  holkey ()
-                else
-                  (case List.find (fn (r, _) => r = root) keys of
-                       SOME (_, (t, name)) => SOME (t, (name, relative root))
-                     | NONE => NONE)
-              | NONE => if in_hol then holkey () else NONE
+            if is_hol_dir dir owner then holkey ()
+            else
+              case owner of
+                  NONE => NONE
+                | SOME root =>
+                    (case List.find (fn (r, _) => r = root) keys of
+                         SOME (_, (t, name)) => SOME (t, (name, relative root))
+                       | NONE => NONE)
           end
       val cmp =
           pair_compare (Int.compare,
             pair_compare (String.compare,
               pair_compare (String.compare, String.compare)))
       fun order {source, includes, objects, deps} =
+          if not (null objects) then deps else
           case owning_root (OS.Path.dir source) of
               NONE => deps
             | SOME root =>
-              case List.find (fn (r, _) => r = root) keys_by_root of
-                  SOME (_, SOME keys) =>
+              case keys_by_root root of
+                  SOME (keys, shadows, false) =>
                   let
                     val dirkey = directory_key keys
                     fun key path =
                         let val {dir, file} = OS.Path.splitDirFile path
                         in
-                          Option.map
-                            (fn (t, (n, d)) => ((t, (n, (d, file))), path))
-                            (dirkey dir)
+                          case dirkey dir of
+                              SOME (t, (n, d)) =>
+                                if t = 0 andalso shadows dir then NONE
+                                else SOME ((t, (n, (d, file))), path)
+                            | NONE => NONE
                         end
                     val includes =
                         case includes of
                             SOME _ => includes
                           | NONE => source_includes (OS.Path.dir source)
-                    val eligible_incs =
-                        Option.map (List.all (isSome o dirkey)) includes
+                    fun eligible dir =
+                        case dirkey dir of
+                            SOME (0, _) => not (shadows dir)
+                          | SOME _ => true
+                          | NONE => false
+                    val eligible_incs = Option.map (List.all eligible) includes
                     val keyed = List.mapPartial key deps
                   in
-                    if not (HMProject.is_path_under holdir (OS.Path.dir source)
-                            andalso HMProject.is_path_under root holdir)
+                    if not (is_hol_dir (OS.Path.dir source) (SOME root))
                        andalso eligible_incs = SOME true
-                       andalso List.all (isSome o dirkey o OS.Path.dir) objects
                        andalso length keyed = length deps then
                       map #2 (Listsort.sort (inv_img_cmp #1 cmp) keyed)
                     else deps

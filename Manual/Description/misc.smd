@@ -774,8 +774,10 @@ and direct dependencies to belong to those projects or HOL. For
 ordinary compilation these inputs are the source directory's own
 `INCLUDES` and `PRE_INCLUDES`, implicit project directories and
 command-line includes. Explicit compiler commands use their own
-include flags. A module that does not meet these conditions retains
-absolute path ordering. An unrelated project in a `--dirs` build
+include flags and retain absolute path ordering when they name
+`.ui` or `.uo` operands. Absolute path ordering also applies when
+a source module in the declared project closure could shadow a HOL
+module visible to the build, or if the other conditions above fail. An unrelated project in a `--dirs` build
 does not affect the ordering. Module resolution and build scheduling
 are unchanged.
 

@@ -2495,9 +2495,14 @@ fun print_dispatch_order depgraph =
       loop depgraph
     end
 
-fun manifest_order () =
+fun manifest_order graph =
     let
-      val projects = map #cfg (all_projects ())
+      val contexts = all_projects ()
+      val projects = map #cfg contexts
+      fun project_dirs root =
+          case List.find (fn c => #root (#cfg c) = root) contexts of
+              SOME c => #dirs c
+            | NONE => []
       val owners = ref (Binarymap.mkDict String.compare)
       (* An unregistered nested project is still a project boundary. *)
       fun owner dir =
@@ -2511,16 +2516,42 @@ fun manifest_order () =
       val cli_includes =
           map hmdir.toAbsPath
             (listItems (slist_to_dset original_dir cline_additional_includes))
+      val absolute = HMProject.abs_relative_to (hmdir.toAbsPath original_dir)
       fun source_includes dir =
-          Option.map (fn own => own @ std_include_flags @ cli_includes @
+          Option.map (fn own => own @ map absolute std_include_flags @
+                                cli_includes @
                                 active_dirs_for dir)
                      (Binarymap.peek (!direct_includes, dir))
     in
       if Systeml.ML_SYSNAME <> "poly" orelse
          not (List.exists #holmake projects) then #deps
-      else HM_LoadOrder.sorter {projects = projects, owning_root = owner,
-                                source_includes = source_includes,
-                                holdir = HOLDIR}
+      else
+        let
+          fun add_module (_, {target, ...} : GraphExtra.t nodeInfo) names =
+              let
+                val dir = hmdir.toAbsPath (hm_target.dirpart target)
+                val f = hm_target.filepart target
+                fun add () =
+                    Binarymap.insert
+                      (names, dir, fromFileNoSuf f ::
+                                   getOpt (Binarymap.peek (names, dir), []))
+              in
+                case f of
+                    SML _ => add ()
+                  | SIG _ => add ()
+                  | _ => names
+              end
+          val generated =
+              HM_DepGraph.fold add_module graph (Binarymap.mkDict String.compare)
+          fun generated_modules dir =
+              getOpt (Binarymap.peek (generated, dir), [])
+        in
+          HM_LoadOrder.sorter {projects = projects, owning_root = owner,
+                               source_includes = source_includes,
+                               project_dirs = project_dirs,
+                               generated_modules = generated_modules,
+                               holdir = absolute HOLDIR}
+        end
     end
 
 fun dispatch_built_graph depgraph =
@@ -2532,7 +2563,7 @@ fun dispatch_built_graph depgraph =
     ) else
       (HM_Progress.init info (count_needed_theories depgraph);
        postmortem finish_logging outputfns
-         (build_graph (manifest_order ()) depgraph)
+         (build_graph (manifest_order depgraph) depgraph)
        handle e => die ("Exception: " ^ General.exnMessage e))
 
 fun dirs_work () =
@@ -2715,7 +2746,7 @@ fun work() =
         else
           (HM_Progress.init info (count_needed_theories depgraph);
            postmortem finish_logging outputfns
-             (build_graph (manifest_order ()) depgraph)
+             (build_graph (manifest_order depgraph) depgraph)
            handle e => die ("Exception: "^General.exnMessage e))
       end
 
