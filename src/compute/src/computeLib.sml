@@ -48,11 +48,7 @@ datatype cbv_stack =
       Proved: thm list,
       Pending: (term * db fterm) list,
       Mk_thm: thm list -> thm,
-      Const_info:
-        { Head : term,
-          Args : (term * db fterm) list,
-          Rws  : db,
-          Skip : int option },
+      Next: db fterm, (* What to go on with if an antecedent fails *)
       Ctx: cbv_stack }
 
 val ERR = mk_HOL_ERR "computeLib"
@@ -144,16 +140,17 @@ fun cbv_wk rws ((th,CLOS{Env, Term=App(a,args)}), stk) =
   (* Combination where the operator is a constant that we can reduce. *)
   | cbv_wk rws ((th,CST cargs), stk) =
       let
-        val (reduced_p, t', cl', ants, mk_thm) = reduce_cst rws (th, cargs)
+        val (reduced_p, t', cl', ants, mk_thm, next) =
+            reduce_cst rws (th, cargs)
       in
         if reduced_p then
-          prove_ants rws (th, cl', [], ants, mk_thm, cargs, stk)
+          prove_ants rws (th, cl', [], ants, mk_thm, next, stk)
         else
           cbv_up rws ((th, cl'), stk)
       end
   | cbv_wk rws (clos, stk) = cbv_up rws (clos,stk)
 
-and prove_ants rws (th, cl, proved_acc, ants_left, mk_thm, cargs, stk) =
+and prove_ants rws (th, cl, proved_acc, ants_left, mk_thm, next, stk) =
   case ants_left of
     (* All antecedents proved. *)
     [] => cbv_wk rws ((mk_thm (rev proved_acc), cl), stk)
@@ -166,7 +163,7 @@ and prove_ants rws (th, cl, proved_acc, ants_left, mk_thm, cargs, stk) =
                       Proved = proved_acc,
                       Pending = ants_rest,
                       Mk_thm = mk_thm,
-                      Const_info = cargs,
+                      Next = next,
                       Ctx = stk})
 
 (*
@@ -192,18 +189,10 @@ and cbv_up rws (hcl, Cbv_rator{Rand=(mka,clos), Ctx}) =
   | cbv_up rws ((thb,NEUTR), Cbv_rand{Rator=(mka,false,(th,NEUTR)), Ctx=stk}) =
       cbv_up rws ((mka th thb, NEUTR), stk)
   | cbv_up rws ((current_thm, _),
-            Cbv_ant {Thm=thm,Cl,Proved,Pending,Mk_thm,Const_info,Ctx}) =
+            Cbv_ant {Thm=thm,Cl,Proved,Pending,Mk_thm,Next,Ctx}) =
       let
-        fun next_rw () =
-          (* In this code path `cargs` is a `Try` because `reduce_cst` returned
-          `reduced_p = true`. Note that the following pops the `Cbv_ant` from
-          the stack. *)
-          case Const_info of
-            {Head, Args, Rws=Try{Hcst,Rws=Rewrite rls,Tail},Skip} =>
-              cbv_wk
-                rws
-                ((thm, CST {Head=Head,Args=Args,Rws=Tail,Skip=Skip}),Ctx)
-          | _ => raise DEAD_CODE "cbv_wk"
+        (* Note that the following pops the `Cbv_ant` from the stack. *)
+        fun next_rw () = cbv_wk rws ((thm, Next), Ctx)
       in
         case Ctx of
            Cbv_top =>
@@ -212,7 +201,7 @@ and cbv_up rws (hcl, Cbv_rator{Rand=(mka,clos), Ctx}) =
                    prove next antecedent. *)
                 prove_ants
                   rws
-                  (thm,Cl,current_thm::Proved,Pending,Mk_thm,Const_info,Ctx)
+                  (thm,Cl,current_thm::Proved,Pending,Mk_thm,Next,Ctx)
               else
                 (* The current antecedent did not reduce to `T`; abandon this
                 rewrite rule. *)
