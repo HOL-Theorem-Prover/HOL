@@ -1277,7 +1277,8 @@ val binfo : HM_Cline.t BuildCommand.buildinfo_t =
      hmenv = start_hmenv,
      quit_on_failure = quit_on_failure, outs = outputfns,
      SIGOBJ = SIGOBJ}
-val {extra_impl_deps,build_graph} = BuildCommand.make_build_command binfo
+val {extra_impl_deps, build_graph, cachekey} =
+    BuildCommand.make_build_command binfo
 
 val _ = let
 in
@@ -1531,7 +1532,7 @@ type g = GraphExtra.t HM_DepGraph.t
     beside it is called fresh; the build marks that same group Succeeded
     as a unit (`other_nodes' in BuildCommand).
    ---------------------------------------------------------------------- *)
-fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
+fun decide_status order (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
                   {deps_unbuilt} =
     let
       (* Where the group has a .dat, that node speaks for it: its
@@ -1582,11 +1583,11 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
           case HM_Cachekey.read_stamp (stamp_path thy) of
               NONE => (false, g)
             | SOME recorded =>
-              let val (ck, g') = HM_Cachekey.compute_for_node g repnode
+              let val (ck, g') = cachekey order g repnode
               in
                 case ck of
                     HM_Cachekey.Key k => (k = recorded, g')
-                  | HM_Cachekey.Missing _ => (false, g')
+                  | _ => (false, g')
               end
       (* A theory's compile products are written alongside the .dat by
          the same script, so under --rebuild=cachekey they inherit its
@@ -1960,6 +1961,66 @@ fun extend_graph_in_dir incinfo warn dir graph =
         dir_targets
     end
 
+fun manifest_order graph =
+    let
+      val contexts = all_projects ()
+      val projects = map #cfg contexts
+      fun project_dirs root =
+          case List.find (fn c => #root (#cfg c) = root) contexts of
+              SOME c => #dirs c
+            | NONE => []
+      val owners = ref (Binarymap.mkDict String.compare)
+      (* An unregistered nested project is still a project boundary. *)
+      fun owner dir =
+          case Binarymap.peek (!owners, dir) of
+              SOME root => root
+            | NONE =>
+              let val root = HMProject.find_root {start = dir}
+              in owners := Binarymap.insert (!owners, dir, root); root end
+      (* The graph walk accumulates other directories' includes. Use the
+         source's own inputs so its load order is independent of that walk. *)
+      val cli_includes =
+          map hmdir.toAbsPath
+            (listItems (slist_to_dset original_dir cline_additional_includes))
+      val absolute = HMProject.abs_relative_to (hmdir.toAbsPath original_dir)
+      fun source_includes dir =
+          Option.map (fn own => own @ map absolute std_include_flags @
+                                cli_includes @
+                                active_dirs_for dir)
+                     (Binarymap.peek (!direct_includes, dir))
+    in
+      if Systeml.ML_SYSNAME <> "poly" orelse
+         not (List.exists #holmake projects) then #deps
+      else
+        let
+          fun add_module (_, {target, ...} : GraphExtra.t nodeInfo) names =
+              let
+                val dir = hmdir.toAbsPath (hm_target.dirpart target)
+                val f = hm_target.filepart target
+                fun add () =
+                    Binarymap.insert
+                      (names, dir, fromFileNoSuf f ::
+                                   getOpt (Binarymap.peek (names, dir), []))
+              in
+                case f of
+                    SML _ => add ()
+                  | SIG _ => add ()
+                  | _ => names
+              end
+          val generated =
+              HM_DepGraph.fold add_module graph
+                (Binarymap.mkDict String.compare)
+          fun generated_modules dir =
+              getOpt (Binarymap.peek (generated, dir), [])
+        in
+          HM_LoadOrder.sorter {projects = projects, owning_root = owner,
+                               source_includes = source_includes,
+                               project_dirs = project_dirs,
+                               generated_modules = generated_modules,
+                               holdir = absolute HOLDIR}
+        end
+    end
+
 fun create_complete_graph cline_incs idm =
     with_dircache (fn () =>
     let
@@ -1984,11 +2045,12 @@ fun create_complete_graph cline_incs idm =
       (* Statuses are settled only now, over the finished graph: while
          the walk is in progress a cross-directory target may still be a
          placeholder judged on its own existence alone. *)
-      val g = HM_DepGraph.assign_statuses decide_status g
+      val order = manifest_order g
+      val g = HM_DepGraph.assign_statuses (decide_status order) g
     in
       diag (fn _ => "Finished building complete dep graph (has " ^
                     Int.toString (HM_DepGraph.size g) ^ " nodes)");
-      (g,idm_lookup incdirmap d)
+      (g, idm_lookup incdirmap d, order)
     end)
 
 fun clean_deps() =
@@ -2402,11 +2464,12 @@ fun create_complete_graph_for_roots roots dirmode_roots idm =
       (* See create_complete_graph: the walk decides no statuses, so
          that no verdict can be taken against a placeholder a later
          directory is going to replace. *)
-      val graph = HM_DepGraph.assign_statuses decide_status graph
+      val order = manifest_order graph
+      val graph = HM_DepGraph.assign_statuses (decide_status order) graph
     in
       diag (fn _ => "Finished building complete dep graph (has " ^
                     Int.toString (HM_DepGraph.size graph) ^ " nodes)");
-      (graph, must_build)
+      (graph, must_build, order)
     end)
 
 fun get_targets_recursively {incs, pres} =
@@ -2495,66 +2558,7 @@ fun print_dispatch_order depgraph =
       loop depgraph
     end
 
-fun manifest_order graph =
-    let
-      val contexts = all_projects ()
-      val projects = map #cfg contexts
-      fun project_dirs root =
-          case List.find (fn c => #root (#cfg c) = root) contexts of
-              SOME c => #dirs c
-            | NONE => []
-      val owners = ref (Binarymap.mkDict String.compare)
-      (* An unregistered nested project is still a project boundary. *)
-      fun owner dir =
-          case Binarymap.peek (!owners, dir) of
-              SOME root => root
-            | NONE =>
-              let val root = HMProject.find_root {start = dir}
-              in owners := Binarymap.insert (!owners, dir, root); root end
-      (* The graph walk accumulates other directories' includes. Use the
-         source's own inputs so its load order is independent of that walk. *)
-      val cli_includes =
-          map hmdir.toAbsPath
-            (listItems (slist_to_dset original_dir cline_additional_includes))
-      val absolute = HMProject.abs_relative_to (hmdir.toAbsPath original_dir)
-      fun source_includes dir =
-          Option.map (fn own => own @ map absolute std_include_flags @
-                                cli_includes @
-                                active_dirs_for dir)
-                     (Binarymap.peek (!direct_includes, dir))
-    in
-      if Systeml.ML_SYSNAME <> "poly" orelse
-         not (List.exists #holmake projects) then #deps
-      else
-        let
-          fun add_module (_, {target, ...} : GraphExtra.t nodeInfo) names =
-              let
-                val dir = hmdir.toAbsPath (hm_target.dirpart target)
-                val f = hm_target.filepart target
-                fun add () =
-                    Binarymap.insert
-                      (names, dir, fromFileNoSuf f ::
-                                   getOpt (Binarymap.peek (names, dir), []))
-              in
-                case f of
-                    SML _ => add ()
-                  | SIG _ => add ()
-                  | _ => names
-              end
-          val generated =
-              HM_DepGraph.fold add_module graph (Binarymap.mkDict String.compare)
-          fun generated_modules dir =
-              getOpt (Binarymap.peek (generated, dir), [])
-        in
-          HM_LoadOrder.sorter {projects = projects, owning_root = owner,
-                               source_includes = source_includes,
-                               project_dirs = project_dirs,
-                               generated_modules = generated_modules,
-                               holdir = absolute HOLDIR}
-        end
-    end
-
-fun dispatch_built_graph depgraph =
+fun dispatch_built_graph order depgraph =
     if cline_nobuild then
       (print_dispatch_order depgraph; OS.Process.success)
     else if show_json then (
@@ -2563,10 +2567,10 @@ fun dispatch_built_graph depgraph =
     ) else
       (HM_Progress.init info (count_needed_theories depgraph);
        postmortem finish_logging outputfns
-         (build_graph (manifest_order depgraph) depgraph)
+         (build_graph order depgraph)
        handle e => die ("Exception: " ^ General.exnMessage e))
 
-fun dirs_work () =
+fun directory_graph () =
     let
       val _ = case targets of
                   [] => die "--dirs given but no root directories supplied"
@@ -2590,9 +2594,13 @@ fun dirs_work () =
          contribute everything a project owns beneath them -- for a root
          that is a project's own top, the whole project including any
          projects nested in it. *)
-      val (depgraph, must_build) =
-          create_complete_graph_for_roots
-            roots (dirmode_roots hmd_targets) idmap0
+    in
+      create_complete_graph_for_roots roots (dirmode_roots hmd_targets) idmap0
+    end
+
+fun dirs_work () =
+    let
+      val (depgraph, must_build, order) = directory_graph ()
       val depgraph =
           if toplevel_no_prereqs then
             mk_dirneeded tgtfatal (hmdir.curdir())
@@ -2601,7 +2609,7 @@ fun dirs_work () =
             mkneeded must_build depgraph
     in
       diag_built_graph must_build depgraph;
-      dispatch_built_graph depgraph
+      dispatch_built_graph order depgraph
     end
 
 (* turns a c/line target name, probably a file like thing, but could also be "all" etc,
@@ -2645,17 +2653,19 @@ fun resolve_tgtname depgraph diep n =
         end
     end
 
+fun project_graph () =
+    create_complete_graph_for_roots
+      (map hm_extend (all_project_dirs()))
+      (dirmode_roots [hmdir.curdir()])
+      idmap0
+
 fun projects_work () =
     let
       (* there is no --dirs flag, so targets are derived from cwd's
          Holmakefile, or c/line.  With -r they are derived from every
          directory of the project cwd belongs to, and of every project
          nested inside it. *)
-      val (depgraph0, default_must_build) =
-          create_complete_graph_for_roots
-            (map hm_extend (all_project_dirs()))
-            (dirmode_roots [hmdir.curdir()])
-            idmap0
+      val (depgraph0, default_must_build, order) = project_graph ()
       val real_targets =
           case targets of
               [] => default_must_build
@@ -2668,7 +2678,7 @@ fun projects_work () =
             mkneeded real_targets depgraph0
     in
       diag_built_graph real_targets depgraph;
-      dispatch_built_graph depgraph
+      dispatch_built_graph order depgraph
     end
 
 val cleanTargets =
@@ -2715,7 +2725,7 @@ fun work() =
   else
     case targets of
       [] => let
-        val (depgraph, local_incinfo) = toplevel_build_graph()
+        val (depgraph, local_incinfo, order) = toplevel_build_graph()
         val targets = if cline_recursive_build then
                         get_targets_recursively local_incinfo
                       else generate_all_plausible_targets warn start_tgt
@@ -2727,11 +2737,11 @@ fun work() =
               mkneeded targets depgraph
       in
         diag_built_graph targets depgraph;
-        dispatch_built_graph depgraph
+        dispatch_built_graph order depgraph
       end
     | xs =>
       let
-        val (depgraph, local_incinfo) = toplevel_build_graph()
+        val (depgraph, local_incinfo, order) = toplevel_build_graph()
         val targets = List.mapPartial (resolve_tgtname depgraph true) xs
         val depgraph =
             if toplevel_no_prereqs then
@@ -2746,14 +2756,20 @@ fun work() =
         else
           (HM_Progress.init info (count_needed_theories depgraph);
            postmortem finish_logging outputfns
-             (build_graph (manifest_order depgraph) depgraph)
+             (build_graph order depgraph)
            handle e => die ("Exception: "^General.exnMessage e))
       end
 
 fun do_cachekey thyname =
     let
       val dat_tgt = filestr_to_tgt (thyname ^ ".dat")
-      val (depgraph, _) = toplevel_build_graph()
+      val (depgraph, order) =
+          if cline_dirs then
+            let val (g, _, order) = directory_graph () in (g, order) end
+          else if modep_for cwd_abs_canon then
+            let val (g, _, order) = project_graph () in (g, order) end
+          else
+            let val (g, _, order) = toplevel_build_graph () in (g, order) end
       val node =
           case HM_DepGraph.target_node depgraph dat_tgt of
               SOME n => n
@@ -2769,14 +2785,13 @@ fun do_cachekey thyname =
               HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript _, _) => ()
             | _ => die ("--cachekey: " ^ thyname ^ " is not a theory target")
     in
-      case #1 (HM_Cachekey.compute_for_node depgraph node) of
+      case #1 (cachekey order depgraph node) of
           HM_Cachekey.Key k => (print (k ^ "\n"); OS.Process.success)
-        | HM_Cachekey.Missing ms =>
-          let val first = hd ms
-          in
-            die ("--cachekey: dependency " ^ #name first ^
-                 " (" ^ #path first ^ ") does not exist")
-          end
+        | HM_Cachekey.Unavailable why => die ("--cachekey: " ^ why)
+        | HM_Cachekey.Missing ({name, path} :: _) =>
+            die ("--cachekey: dependency " ^ name ^ " (" ^ path ^
+                 ") is missing or unreadable")
+        | HM_Cachekey.Missing [] => die "--cachekey: missing dependencies"
     end
 
 in

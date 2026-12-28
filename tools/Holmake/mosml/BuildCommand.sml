@@ -176,7 +176,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                          (case #1 (HM_Cachekey.compute_for_deps g deps) of
                               HM_Cachekey.Key k =>
                                 HM_Cachekey.write_stamp stamp_path k
-                            | HM_Cachekey.Missing _ => ())
+                            | _ => ())
             in
               isSuccess res2 andalso
               (exists_readable thysmlfile orelse
@@ -207,7 +207,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                                    system = Systeml.system_ps,
                                    hmenv = hmenv}
 in
-  {extra_impl_deps = [], build_graph = build_graph}
+  {extra_impl_deps = [], build_graph = build_graph,
+   cachekey = fn _ => HM_Cachekey.compute_for_node}
 end (* make_build_command's let *)
 
 end (* struct *)

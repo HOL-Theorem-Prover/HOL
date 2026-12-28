@@ -4,9 +4,10 @@ struct
 val empty_strset = Binaryset.empty String.compare
 type dbrec = {mapf : (string,string) Binarymap.dict,
               dom : string Binaryset.set, rng : string Binaryset.set}
-val holpath_db : dbrec ref =
-    ref {mapf = Binarymap.mkDict String.compare, dom = empty_strset,
-         rng = empty_strset}
+val empty_db : dbrec =
+    {mapf = Binarymap.mkDict String.compare, dom = empty_strset,
+     rng = empty_strset}
+val holpath_db = ref empty_db
 
 fun fold f x = Binarymap.foldl (fn (k,v,A) => f {vname = k, path = v} A) x
                                (#mapf (!holpath_db))
@@ -42,6 +43,16 @@ fun extend_db {vname, path} =
       holpath_db := {mapf = Binarymap.insert(mapf, vname, path),
                      dom = Binaryset.add(dom, vname),
                      rng = Binaryset.add(rng, path)}
+    end
+
+fun with_db entries f =
+    let
+      val saved = !holpath_db
+      val _ = holpath_db := empty_db
+      fun run () = (List.app extend_db entries; f ())
+    in
+      (run () handle e => (holpath_db := saved; raise e))
+      before holpath_db := saved
     end
 
 fun db_vnames() = #dom (!holpath_db)

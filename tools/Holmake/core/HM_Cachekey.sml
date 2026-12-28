@@ -6,6 +6,7 @@ datatype rebuild_strategy = datatype HM_Cachekey_dtype.rebuild_strategy
 datatype compute_result =
          Key of string
        | Missing of {name : string, path : string} list
+       | Unavailable of string
 
 open Holmake_tools
 structure FileSys = HOLFileSys
@@ -13,12 +14,12 @@ structure FileSys = HOLFileSys
 (* --------------------------------------------------------------------
    Cachekey computation for a single theory-target node.
 
-   The set of files that contribute to the hash is exactly the set the
-   --cachekey CLI option uses: all direct dependencies of the target,
-   with the following normalisations:
+   The graph portion of the key uses the target's dependencies with the
+   following normalisations:
      - .uo/.ui of Theory files are replaced by the corresponding .dat
        (the actual theory content);
      - other .uo/.ui files and the holheap state are excluded.
+   Poly/ML also includes the ordered records read by its module loader.
    Each file is SHA1-hashed, pairs (filename, hash) are canonically
    sorted, and the concatenation of hashes is SHA1-hashed to produce
    the final key.
@@ -69,7 +70,101 @@ fun resolve_dat_path dep holpath =
           | _ => fspath
     end
 
-fun compute_for_deps g raw_deps =
+type file_input = {dep : dep, name : string, path : string}
+datatype load_input = Tag of string | File of file_input
+datatype manifest = Entries of string list | OnDisk of string
+exception Unreadable of {name : string, path : string}
+
+(* Walk .ui before .uo and load each basename once, like the loader. *)
+fun load_inputs {interface, modules, script, load_path, preloaded} =
+    let
+      val inputs = ref []
+      fun emit s = inputs := Tag s :: !inputs
+      val seen = ref (set_addList (script :: preloaded) empty_strset)
+      val resolve = memoise String.compare (fn file =>
+          let
+            fun in_dir dir = OS.Path.mkAbsolute {path = file, relativeTo = dir}
+            val choices =
+                if OS.Path.isAbsolute file then [file]
+                else map in_dir load_path
+          in
+            case List.find (fn p => FileSys.access (p, [FileSys.A_READ]))
+                           choices of
+                SOME p => p
+              | NONE => raise Unreadable {name = OS.Path.file file, path = file}
+          end)
+      fun source record_path p =
+          let
+            val dep = hm_target.filestr_to_tgt (holpathdb.subst_pathvars p)
+            fun theory_dat s =
+                let
+                  val d = hm_target.setFile (DAT s) dep
+                  val path = resolve_dat_path d (tgt_toString d)
+                in
+                  case record_path of
+                      SOME manifest =>
+                        if OS.FileSys.access (path, [OS.FileSys.A_READ]) then
+                          path
+                        else
+                          (OS.Path.concat
+                             (OS.Path.dir
+                                (OS.FileSys.realPath (toFSpath manifest)),
+                              s ^ "Theory.dat")
+                           handle OS.SysErr _ => path)
+                    | NONE => path
+                end
+            val path =
+                case hm_target.filepart dep of
+                    SML (Theory s) => theory_dat s
+                  | SIG (Theory s) => theory_dat s
+                  | _ => toFSpath (tgt_toString dep)
+          in
+            inputs := File {dep = hm_target.filestr_to_tgt path,
+                            name = OS.Path.file p, path = path} :: !inputs
+          end
+      fun read_manifest path =
+          let
+            val stream = FileSys.openIn path
+            val contents = FileSys.inputAll stream
+                           handle e => (FileSys.closeIn stream; raise e)
+          in
+            FileSys.closeIn stream;
+            String.tokens (fn c => c = #"\n") contents
+          end handle IO.Io _ =>
+            raise Unreadable {name = OS.Path.file path, path = path}
+      fun record path entries =
+          (emit "record"; List.app (entry path) entries; emit "end")
+      and entry path file =
+          case OS.Path.ext file of
+              SOME "sig" => source path file
+            | SOME "sml" => source path file
+            | _ => visit file
+      and visit raw_path =
+          let
+            val path = holpathdb.subst_pathvars raw_path
+            val name = OS.Path.file path
+          in
+            emit "module"; emit name;
+            if set_member (!seen) name then emit "ref"
+            else
+              let val ui = resolve (path ^ ".ui")
+                  val uo = resolve (path ^ ".uo")
+              in
+                seen := set_add name (!seen);
+                record (SOME ui) (read_manifest ui);
+                record (SOME uo) (read_manifest uo)
+              end
+          end
+      val _ =
+          case interface of
+              Entries entries => record NONE entries
+            | OnDisk path => record (SOME path) (read_manifest path)
+      val _ = List.app visit modules
+    in
+      rev (!inputs)
+    end
+
+fun compute ordered g raw_deps =
     let
       val deps0 =
           let
@@ -178,10 +273,16 @@ fun compute_for_deps g raw_deps =
                     | _ => true)
               deps0
           end
+      val ordered_inputs = Option.map load_inputs ordered
+      val load_files =
+          case ordered_inputs of
+              NONE => []
+            | SOME inputs => List.mapPartial
+                  (fn File file => SOME file | Tag _ => NONE) inputs
       val missing =
           List.filter (fn {path, ...} =>
                           not (OS.FileSys.access (path, [OS.FileSys.A_READ])))
-                      deps
+                      (deps @ load_files)
     in
       case missing of
           _ :: _ =>
@@ -194,32 +295,52 @@ fun compute_for_deps g raw_deps =
                parent (boolTheory.dat, optionTheory.dat, etc.) gets
                hashed once across all targets that reference it
                instead of once per target. *)
-            fun hash_one ({dep, name, path}, (acc, g)) =
+            fun hash_file ({dep, path, ...} : file_input) g =
                 case HM_DepGraph.peek_file_hash g dep of
-                    SOME h => ((name, h) :: acc, g)
+                    SOME h => (h, g)
                   | NONE =>
                     let val h = SHA1.sha1_file {filename = path}
-                    in ((name, h) :: acc,
-                        HM_DepGraph.set_file_hash g dep h)
-                    end
-            val (hashed_deps_rev, g') = List.foldl hash_one ([], g) deps
-            val hashed_deps = List.rev hashed_deps_rev
+                    in (h, HM_DepGraph.set_file_hash g dep h) end
+            fun hash_one ({dep, name, path}, (acc, g)) =
+                let val (h, g') = hash_file {dep = dep, name = name,
+                                            path = path} g
+                in ((name, h) :: acc, g') end
+            val (hashed_deps, g') = List.foldl hash_one ([], g) deps
             val sorted_hashes =
                 Listsort.sort (pair_compare (String.compare, String.compare))
                               hashed_deps
             val dep_hashes = map #2 sorted_hashes
+            fun ordered_hashes inputs g =
+                let
+                  fun frame tag s = tag ^ Int.toString (size s) ^ ":" ^ s
+                  fun add (Tag s, (acc, g)) = (frame "T" s :: acc, g)
+                    | add (File (file as {name, ...}), (acc, g)) =
+                        let val (h, g') = hash_file file g
+                        in (h :: frame "F" name :: acc, g') end
+                  val (chunks, g') = List.foldl add ([], g) inputs
+                in
+                  ("poly-loads-v1\n" :: Int.toString (length dep_hashes) ::
+                   "\n" :: (dep_hashes @ rev chunks), g')
+                end
+            val (hashes, g'') =
+                case ordered_inputs of
+                    NONE => (dep_hashes, g')
+                  | SOME inputs => ordered_hashes inputs g'
             val tmpfile = OS.FileSys.tmpName ()
             val _ = let val out = TextIO.openOut tmpfile
                     in
-                      List.app (fn h => TextIO.output (out, h)) dep_hashes;
+                      List.app (fn h => TextIO.output (out, h)) hashes;
                       TextIO.closeOut out
                     end
             val key = SHA1.sha1_file {filename = tmpfile}
             val _ = OS.FileSys.remove tmpfile handle OS.SysErr _ => ()
           in
-            (Key key, g')
+            (Key key, g'')
           end
-    end
+    end handle Unreadable dep => (Missing [dep], g)
+
+fun compute_for_deps g deps = compute NONE g deps
+fun compute_for_loads g deps ordered = compute (SOME ordered) g deps
 
 fun compute_for_node depgraph node =
     case HM_DepGraph.peeknode depgraph node of

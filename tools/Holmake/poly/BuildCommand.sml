@@ -133,55 +133,56 @@ fun finish_compilation warn depMods0 filename tgt =
              Systeml.build_after_reloc_envvar ^ " environment variable");
        OS.Process.success)
 
-fun poly_compile order_deps warn diag quietp file I order_includes
-                 (deps : dep list) objs =
+fun compile_inputs order_deps diag file includes order_includes deps objs =
+    let
+      open hm_target
+      val {deps = extra_deps, ...} =
+          Holdep.main {assumes = [], includes = includes, diag = diag,
+                       fname = fromFile file}
+      val deps =
+          Binaryset.listItems
+            (set_addList (deps @ map filestr_to_tgt extra_deps) empty_tgtset)
+      fun mod_path (Unhandled _) = NONE
+        | mod_path (DAT _) = NONE
+        | mod_path f = SOME (fromFileNoSuf f)
+      val depfiles = map (toFile o tgt_toString) deps
+      val objMods = map (tgt_toString o addPath includes)
+                        (List.mapPartial mod_path (map toFile objs))
+      val filename = tgt_toString (filestr_to_tgt (fromFile file))
+      fun absolute dir =
+          OS.Path.mkAbsolute {path = dir, relativeTo = FileSys.getDir()}
+      val mods = order_deps
+            {source = filename,
+             includes = Option.map (map absolute) order_includes,
+             objects = objMods, deps = List.mapPartial mod_path depfiles}
+      val _ = diag (fn _ => "Depfiles are " ^
+                 String.concatWith ", " (map HOLFS_dtype.fileToString depfiles))
+      val paths = map (fn p => holpathdb.reverse_lookup {path = p})
+    in
+      {deps = deps, modules = paths (mods @ objMods), filename = filename,
+       source = holpathdb.reverse_lookup {path = filename}}
+    end
+
+fun has_interface ct deps =
+    let val ui = UI (HOLFileSys.map_CodeType OS.Path.file ct)
+    in List.exists (fn d => hm_target.filepart d = ui) deps end
+
+fun poly_compile order_deps warn diag quietp file includes order_includes
+                 deps objs =
 let
-  open hm_target
   val _ = diag (fn _ => "poly-compiling " ^ fromFile file ^ "\n  deps = [" ^
                         concatWithf tgt_toString ", " deps ^ "]\n  objs = [" ^
                         String.concatWith ", " objs ^ "]")
   val modName = fromFileNoSuf file
-  val deps : hm_target.t list = let
-    open Binaryset
-    val dep_set0 = addList (empty_tgtset, deps)
-    val {deps = extra_deps, ...} =
-        Holdep.main {assumes = [], includes = I, diag = diag,
-                     fname = fromFile file}
-    val dep_set =
-        addList (dep_set0, map filestr_to_tgt extra_deps)
-  in
-    listItems dep_set
-  end
-  val depfiles = map (toFile o tgt_toString) deps
-  val _ = diag (fn _ =>
-    "Depfiles are " ^
-    String.concatWith ", " (map HOLFS_dtype.fileToString depfiles))
-  val objfiles = map toFile objs
-  fun mapthis (Unhandled _) = NONE
-    | mapthis (DAT _) = NONE
-    | mapthis f = SOME (fromFileNoSuf f)
-  val objMods =
-      map (tgt_toString o addPath I) (List.mapPartial mapthis objfiles)
-  val filename = tgt_toString (filestr_to_tgt (fromFile file))
-  fun absolute dir =
-      OS.Path.mkAbsolute {path = dir, relativeTo = FileSys.getDir()}
-  val depMods = order_deps {source = filename,
-                            includes = Option.map (map absolute) order_includes,
-                            objects = objMods,
-                            deps = List.mapPartial mapthis depfiles}
-  fun usePathVars p = holpathdb.reverse_lookup {path = p}
-  val depMods = List.map usePathVars (depMods @ objMods)
+  val {deps, modules = depMods, source, filename} =
+      compile_inputs order_deps diag file includes order_includes deps objs
   val say = if quietp then (fn s => ())
             else (fn s => FileSys.output(FileSys.stdOut, s ^ "\n"))
   val _ = say ("HOLMOSMLC -c " ^ fromFile file)
   val _ = diag (fn _ => "Compiling " ^ HOLFS_dtype.fileToString file ^
                         "; writing target with dependencies: " ^
                         String.concatWith ", " depMods)
-  fun uiOfCodeIsDep ct =
-      let val file_ct = UI (HOLFileSys.map_CodeType OS.Path.file ct)
-      in
-        List.exists (fn tgt => filepart tgt = file_ct) deps
-      end
+
 in
 case file of
   SIG _ =>
@@ -191,7 +192,7 @@ case file of
      in
        FileSys.output (outUi, String.concatWith "\n" depMods);
        FileSys.output (outUi, "\n");
-       FileSys.output (outUi, usePathVars filename ^ "\n");
+       FileSys.output (outUi, source ^ "\n");
        FileSys.closeOut outUi;
        finish_compilation warn depMods filename tgt
      end
@@ -203,9 +204,9 @@ case file of
      in
        FileSys.output (outUo, String.concatWith "\n" depMods);
        FileSys.output (outUo, "\n");
-       FileSys.output (outUo, usePathVars filename ^ "\n");
+       FileSys.output (outUo, source ^ "\n");
        FileSys.closeOut outUo;
-       if uiOfCodeIsDep ct then ()
+       if has_interface ct deps then ()
        else
          let
            val _ = diag (fn _ => "Creating empty " ^ modName ^
@@ -293,6 +294,118 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     Systeml.mk_xable result;
     OS.Process.success
   end handle IO.Io _ => OS.Process.failure
+
+  (* Model the load path and path database of bin/hol run in this
+     script's directory. Keep them out of Holmake's own source lookup. *)
+  val load_context = memoise String.compare (fn cwd =>
+      holpathdb.with_db [{vname = "HOLDIR", path = HOLDIR}] (fn () =>
+        let
+          val paths = ref [SIGOBJ]
+          val project_dirs =
+              case HMProject.find_root {start = cwd} of
+                  NONE => []
+                | SOME root =>
+                    (let
+                       val cfg = HMProject.load {root = root}
+                       val dirs =
+                           if #holmake cfg then HMProject.discover_dirs cfg
+                           else []
+                     in dirs @ #external_includes cfg end handle Fail _ => [])
+          val _ =
+              ReadHMF.extend_path_with_includes {verbosity = 0, lpref = paths}
+          val _ = List.app holpathdb.extend_db
+                    (holpathdb.search_for_extensions ReadHMF.find_includes
+                      {starter_dirs = [cwd], skip = empty_strset})
+        in
+          {load_path = cwd :: (project_dirs @ !paths),
+           bindings = holpathdb.fold (fn entry => fn acc => entry :: acc) []}
+        end))
+
+  fun script_cachekey order_deps g (thy, ii : include_info, deps) =
+    let
+      open HM_DepGraph
+      exception Unpredictable of string
+      val dir = hmdir.curdir ()
+      val cwd = hmdir.toAbsPath dir
+      val name = Path.file thy
+      val script = name ^ "Script"
+      fun local_path f = Path.concat (cwd, f)
+      fun script_nodes s =
+          find_nodes_by_command g (dir, BuiltInCmd (BIC_BuildScript s, ii))
+      fun inputs f {preincludes, includes} raw_deps =
+          compile_inputs order_deps (diag "cachekey") f
+                         (preincludes @ includes) NONE raw_deps []
+      val dep_set = set_addList deps hm_target.empty_tgtset
+      fun same_inputs modules n =
+          case peeknode g n of
+              SOME {command = BuiltInCmd (_, incs), dependencies, ...} =>
+                let
+                  val other_deps = map #2 dependencies
+                in
+                  Binaryset.equal (dep_set, set_addList other_deps
+                                                      hm_target.empty_tgtset)
+                  andalso (ii = incs orelse
+                           #modules (inputs (SML (Script thy)) incs other_deps)
+                           = modules)
+                end
+            | _ => false
+      fun script_interface () =
+          let val ui = hm_target.mk (dir, UI (Script name))
+          in
+            case Option.mapPartial (peeknode g) (target_node g ui) of
+                SOME {command = BuiltInCmd (BIC_Compile, incs),
+                      status, dependencies, ...} =>
+                  let
+                    val path = local_path (script ^ ".ui")
+                    val exists = FileSys.access (path, [FileSys.A_READ])
+                  in
+                    if status = Succeeded andalso exists then
+                      HM_Cachekey.OnDisk path
+                    else
+                      let val {modules, source, ...} =
+                              inputs (SIG (Script name)) incs
+                                     (map #2 dependencies)
+                      in HM_Cachekey.Entries (modules @ [source]) end
+                  end
+              | _ => raise Unpredictable
+                         "the script interface has no built-in compile rule"
+          end
+      fun compute () =
+          let
+            val {deps = compile_deps, modules, ...} =
+                inputs (SML (Script thy)) ii deps
+            val siblings = script_nodes name @ script_nodes (local_path name)
+            val _ = if List.all (same_inputs modules) siblings then ()
+                    else raise Unpredictable
+                           "theory outputs have different build inputs"
+            val interface =
+                if has_interface (Script thy) compile_deps then
+                  script_interface ()
+                else HM_Cachekey.Entries []
+            val {load_path, bindings} = load_context cwd
+          in
+            holpathdb.with_db bindings (fn () =>
+                HM_Cachekey.compute_for_loads g deps
+                  {interface = interface, modules = modules, script = script,
+                   load_path = load_path, preloaded = PolyBootstrap.modules})
+          end
+          handle Unpredictable why => (HM_Cachekey.Unavailable why, g)
+    in
+      if thy <> name andalso thy <> local_path name then
+        (HM_Cachekey.Unavailable "the script runs from another directory", g)
+      else compute ()
+    end
+
+  fun cachekey order_deps g node =
+      case HM_DepGraph.peeknode g node of
+          SOME {command = HM_DepGraph.BuiltInCmd
+                            (HM_DepGraph.BIC_BuildScript thy, ii),
+                dir, dependencies, ...} =>
+            pushdir (hmdir.toAbsPath dir)
+              (fn () =>
+                  script_cachekey order_deps g (thy, ii, map #2 dependencies))
+              ()
+        | _ => (HM_Cachekey.Unavailable "target has no theory build rule", g)
 
   fun build_command order_deps g (ii as {preincludes,includes}) c arg = let
     val diag = diag "build_command"
@@ -477,11 +590,11 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             (* Discard the cache-updated graph: this code runs inside
                a forked child whose graph state isn't visible to
                anyone after the build completes. *)
-            val ck = #1 (HM_Cachekey.compute_for_deps g deps)
+            val ck = #1 (script_cachekey order_deps g (s, ii, deps))
             fun write_stamp () =
                 case ck of
                     HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
-                  | HM_Cachekey.Missing _ => ()
+                  | _ => ()
             val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
             val cache_filenames = let
               open HM_DepGraph
@@ -665,8 +778,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                                 jobs = jobs,
                                 outs = outs } g |> interpret_graph
 in
-  {extra_impl_deps = [],
-   build_graph = build_graph}
+  {extra_impl_deps = [], build_graph = build_graph, cachekey = cachekey}
 end
 
 end (* struct *)

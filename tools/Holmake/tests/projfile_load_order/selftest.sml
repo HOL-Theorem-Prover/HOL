@@ -154,7 +154,28 @@ fun check swapped mode =
                              [consumerRoot, amber, quartz, top, other]
             val _ = OS.FileSys.remove (consumer ++ "observed")
             val _ = observe dirs
-          in check_other () end
+            val _ = check_other ()
+            fun key () =
+                let
+                  val tmp = OS.FileSys.tmpName ()
+                  val status = Systeml.systeml_out {outfile = tmp}
+                        (args @ ["--cachekey", "probeTheory"])
+                  val key = read tmp
+                  val _ = OS.FileSys.remove tmp
+                  val _ = if OS.Process.isSuccess status then ()
+                          else die ("cachekey query failed: " ^ key)
+                in key end
+            val stamp = consumer ++ ".hol" ++ "objs" ++ "probeTheory.cachekey"
+            val firstKey = key ()
+            val _ = if firstKey = read stamp then ()
+                    else die "cachekey differs from the build stamp"
+            val lines = String.tokens (fn c => c = #"\n") (read manifest)
+            val source :: deps = List.rev lines
+            val _ = write manifest (String.concatWith "\n" (deps @ [source, ""]))
+          in
+            if key () <> firstKey then ()
+            else die "cachekey ignored a change in transitive module order"
+          end
           else ()
       val _ = OS.FileSys.chDir cwd
       val _ = Systeml.systeml ["rm", "-r", root]

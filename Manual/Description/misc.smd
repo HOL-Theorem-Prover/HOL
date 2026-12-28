@@ -784,11 +784,17 @@ are unchanged.
 When upgrading an existing named project build, run
 `Holmake -r cleanAll` with project mode enabled from every
 participating project root, including separate external roots.
-Then rebuild with `--no-cache` to regenerate dependency lists
-and theories under the new order. Follow the same procedure when
-changing a project's name or otherwise changing which ordering
-applies. When disabling project mode, run the clean in every root
-before disabling it, then rebuild with the new settings.
+Then rebuild to regenerate dependency lists and theories.
+Follow the same procedure when changing a project's name or
+otherwise changing which ordering applies. When disabling
+project mode, run the clean in every root before disabling it,
+then rebuild with the new settings.
+
+Poly/ML theory cache keys include the ordered module load
+records. Existing Poly/ML entries and stamps use the previous
+key format and will be repopulated as theories build. A theory
+whose build rules give its outputs different prerequisites may
+be ineligible for caching.
 
 #### Cross-directory build order
 

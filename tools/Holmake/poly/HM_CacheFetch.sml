@@ -124,6 +124,7 @@ fun validate_dat search_dirs dat_path =
 fun upload base_url cachekey dir filenames (ofns : Holmake_tools.output_functions) =
     case cachekey of
         HM_Cachekey.Missing _ => false
+      | HM_Cachekey.Unavailable _ => false
       | HM_Cachekey.Key key =>
     if already_cached base_url key then true else
     if not (List.all is_theory_output filenames) then false else
@@ -175,6 +176,7 @@ fun upload base_url cachekey dir filenames (ofns : Holmake_tools.output_function
 fun fetch base_url cachekey search_dirs (ofns : Holmake_tools.output_functions) =
     case cachekey of
         HM_Cachekey.Missing _ => false
+      | HM_Cachekey.Unavailable _ => false
       | HM_Cachekey.Key key =>
     let
         val {info, warn, ...} = ofns

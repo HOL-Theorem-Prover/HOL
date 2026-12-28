@@ -7,10 +7,12 @@ sig
        Key k      : the cachekey is k.
        Missing ds : at least one dependency file does not exist or is
                     unreadable; ds lists them (each as {name, path}).
-     Callers should treat Missing as a reason to rebuild. *)
+       Unavailable msg : the build inputs cannot be predicted.
+     Both Missing and Unavailable require an ordinary build. *)
   datatype compute_result =
            Key of string
          | Missing of {name : string, path : string} list
+         | Unavailable of string
 
   (* Both [compute_for_node] and [compute_for_deps] return the
      updated graph alongside the cachekey: per-dep file hashes
@@ -29,6 +31,16 @@ sig
      BuildCommand after a successful script run. *)
   val compute_for_deps :
       'a HM_DepGraph.t -> Holmake_tools.dep list ->
+      compute_result * 'a HM_DepGraph.t
+
+  datatype manifest = Entries of string list | OnDisk of string
+
+  (* Poly/ML's key includes the ordered load records of the script.
+     Paths are interpreted in the loader's working directory and path DB. *)
+  val compute_for_loads :
+      'a HM_DepGraph.t -> Holmake_tools.dep list ->
+      {interface : manifest, modules : string list, script : string,
+       load_path : string list, preloaded : string list} ->
       compute_result * 'a HM_DepGraph.t
 
   (* Filesystem helpers for cachekey stamp files.  Each theory-target

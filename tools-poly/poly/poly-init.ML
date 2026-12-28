@@ -42,4 +42,6 @@ val _ = use "../tools-poly/Holmake/CompilerSpecific.ML";
 val _ = use "../tools/Holmake/Systeml.sig";
 val _ = use "../tools/Holmake/Systeml.sml";
 
+val _ = use "../tools/Holmake/poly/PolyBootstrap.sml";
+
 val polyInitStatus = 1;
