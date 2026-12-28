@@ -950,38 +950,34 @@ val float_Sign_fupd_tm =
        Name = TypeBasePure.mk_recordtype_fieldfupd {tyname = "float",
                                                     fieldname = "Sign"}}
 
-fun add_ieee_to_compset cmp =
-   let
-      open computeLib
-   in
-      cmp |> add_thms ieee_rewrites
-          |> (fn cs => foldl (fn (a, c) => add_conv a c) cs
-        [
-         (float_Sign_fupd_tm, 2, infinity_intro_CONV),
-         (binary_ieeeSyntax.ULP_tm, 1, ULP_CONV),
-         (binary_ieeeSyntax.largest_tm, 1, largest_CONV),
-         (binary_ieeeSyntax.threshold_tm, 1, threshold_CONV),
-         (binary_ieeeSyntax.round_tm, 2, round_CONV),
-         (binary_ieeeSyntax.float_sqrt_tm, 2, sqrt_CONV),
-         (binary_ieeeSyntax.float_add_tm, 3, add_CONV),
-         (binary_ieeeSyntax.float_sub_tm, 3, sub_CONV),
-         (binary_ieeeSyntax.float_mul_tm, 3, mul_CONV),
-         (binary_ieeeSyntax.float_div_tm, 3, div_CONV),
-         (binary_ieeeSyntax.float_mul_add_tm, 4, mul_add_CONV),
-         (binary_ieeeSyntax.float_mul_sub_tm, 4, mul_sub_CONV),
-         (binary_ieeeSyntax.float_round_tm, 3, float_round_CONV),
-         (binary_ieeeSyntax.float_round_with_flags_tm, 3,
-           float_round_with_flags_CONV),
-         (binary_ieeeSyntax.float_compare_tm, 2, compare_CONV),
-         (binary_ieeeSyntax.float_equal_tm, 2, equal_CONV),
-         (binary_ieeeSyntax.float_less_than_tm, 2, less_than_CONV),
-         (binary_ieeeSyntax.float_less_equal_tm, 2, less_equal_CONV),
-         (binary_ieeeSyntax.float_greater_than_tm, 2, greater_than_CONV),
-         (binary_ieeeSyntax.float_greater_equal_tm, 2, greater_equal_CONV)
-        ])
-   end
+val ieee_convs =
+  [(float_Sign_fupd_tm, 2, infinity_intro_CONV),
+   (binary_ieeeSyntax.ULP_tm, 1, ULP_CONV),
+   (binary_ieeeSyntax.largest_tm, 1, largest_CONV),
+   (binary_ieeeSyntax.threshold_tm, 1, threshold_CONV),
+   (binary_ieeeSyntax.round_tm, 2, round_CONV),
+   (binary_ieeeSyntax.float_sqrt_tm, 2, sqrt_CONV),
+   (binary_ieeeSyntax.float_add_tm, 3, add_CONV),
+   (binary_ieeeSyntax.float_sub_tm, 3, sub_CONV),
+   (binary_ieeeSyntax.float_mul_tm, 3, mul_CONV),
+   (binary_ieeeSyntax.float_div_tm, 3, div_CONV),
+   (binary_ieeeSyntax.float_mul_add_tm, 4, mul_add_CONV),
+   (binary_ieeeSyntax.float_mul_sub_tm, 4, mul_sub_CONV),
+   (binary_ieeeSyntax.float_round_tm, 3, float_round_CONV),
+   (binary_ieeeSyntax.float_round_with_flags_tm, 3,
+     float_round_with_flags_CONV),
+   (binary_ieeeSyntax.float_compare_tm, 2, compare_CONV),
+   (binary_ieeeSyntax.float_equal_tm, 2, equal_CONV),
+   (binary_ieeeSyntax.float_less_than_tm, 2, less_than_CONV),
+   (binary_ieeeSyntax.float_less_equal_tm, 2, less_equal_CONV),
+   (binary_ieeeSyntax.float_greater_than_tm, 2, greater_than_CONV),
+   (binary_ieeeSyntax.float_greater_equal_tm, 2, greater_equal_CONV)]
 
-val () = computeLib.upd_compset add_ieee_to_compset
+val add_ieee_to_compset =
+   computeLib.extend_compset
+      [computeLib.Defs ieee_rewrites, computeLib.Convs ieee_convs]
+
+val () = (computeLib.add_funs ieee_rewrites; computeLib.add_convs ieee_convs)
 
 (* ------------------------------------------------------------------------ *)
 

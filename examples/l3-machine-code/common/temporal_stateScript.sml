@@ -1,6 +1,8 @@
 Theory temporal_state
 Ancestors
   set_sep prog temporal state
+Libs
+  wordsLib
 
 (* ------------------------------------------------------------------------ *)
 

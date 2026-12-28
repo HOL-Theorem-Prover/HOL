@@ -1,6 +1,6 @@
 CLINE_OPTIONS = --poly_not_hol
 
-interactive-selftest.log: selftest.exe gh2023.ML reentrancy.ML
+interactive-selftest.log: selftest.exe gh2023.ML loadlog.ML reentrancy.ML
 	$(tee ./$<, $@)
 
 selftest.exe: selftest.uo

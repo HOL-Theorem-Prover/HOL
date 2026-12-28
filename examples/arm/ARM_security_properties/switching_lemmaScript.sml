@@ -4,7 +4,7 @@ Ancestors
   inference_rules switching_lemma_helper priv_constraints_cpsr_pc
   priv_constraints_lr priv_constraints_bisim user_lemma_basics
 Libs
-  proofManagerLib tacticsLib ARM_proverLib
+  wordsLib proofManagerLib tacticsLib ARM_proverLib
 
 (* user_lemma_primitive_operationsTheory;*)
 (****************************************************************)

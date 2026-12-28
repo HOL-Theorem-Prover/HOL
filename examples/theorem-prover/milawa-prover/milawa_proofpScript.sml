@@ -1851,7 +1851,7 @@ Proof
   (* the size of a list of appeals is a fold now, so the step down to
      the tail is stated in the form the induction hypothesis asks for *)
   \\ `list_size logic_appeal_size t <
-      1 + (logic_appeal_size h + list_size logic_appeal_size t)` by DECIDE_TAC
+      1 + logic_appeal_size h + list_size logic_appeal_size t` by DECIDE_TAC
   \\ FS []
   \\ POP_ASSUM (K ALL_TAC) \\ POP_ASSUM (K ALL_TAC) \\ POP_ASSUM MP_TAC
   \\ ONCE_REWRITE_TAC [logic_flag_proofp_def] \\ FS [a2sexp_HYPS]

@@ -2,6 +2,8 @@
 Theory x86_seq_monad
 Ancestors
   words bit_list list opmon combin x86_coretypes
+Libs
+  wordsLib
 
 val _ = ParseExtras.temp_loose_equality()
 

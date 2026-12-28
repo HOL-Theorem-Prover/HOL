@@ -244,13 +244,16 @@ val _ = BasicProvers.new_let_thms
   [o_UNCURRY_R, C_UNCURRY_L, S_UNCURRY_R, FORALL_UNCURRY];
 end
 
-val add_pair_compset = computeLib.add_thms
-  (List.map computeLib.lazyfy_thm
-     let open pairTheory in
-       [CLOSED_PAIR_EQ,FST,SND,pair_case_thm,SWAP_def,
-        CURRY_DEF,UNCURRY_DEF,PAIR_MAP_THM]
-     end)
-
-val () = computeLib.upd_compset add_pair_compset
+local
+  val thms =
+      List.map computeLib.lazyfy_thm
+        let open pairTheory in
+          [CLOSED_PAIR_EQ,FST,SND,pair_case_thm,SWAP_def,
+           CURRY_DEF,UNCURRY_DEF,PAIR_MAP_THM]
+        end
+in
+  val add_pair_compset = computeLib.add_thms thms
+  val () = computeLib.add_funs thms
+end
 
 end

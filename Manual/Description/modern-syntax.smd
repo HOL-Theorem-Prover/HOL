@@ -83,6 +83,7 @@ The name following the `Theory` keyword must match the name that precedes the `S
 In some cases, such as when a theory is huge and the theorems not particularly interesting, it is possible to disable the generation of documentation in `<thyname>Theory.sig` by following the theory name with the `no_sig_docs` annotation.
 The other annotation possible in this position is `bare`, which is used to indicate that the theory is built with the minimal `hol --bare` mode (and won't be using the facilities in `bossLib`, for example).
 We expect this modifier should only be necessary for developers.
+The `loaded_rules` annotation is described below, with the rules that a script starts with.
 
 \index{Ancestors keyword@\ml{Ancestors} keyword}
 \index{special syntactic forms for scripts!Ancestors@\ml{Ancestors}}
@@ -115,11 +116,34 @@ For convenience, the `qualified` and `ignore_grammar` options can be given “al
 The `alias=`*ident* modifier does not make sense immediately after the `Ancestors` and `Libs` keywords;
 it should only be used after individual theory or library names to establish aliases for just those names.
 
+\index{loaded_rules (theory annotation)@\ml{loaded\_rules} (theory annotation)}
+\index{srw_ss (simplification set)@\ml{srw\_ss} (simplification set)!in script files}
+\index{EVAL@\ml{EVAL}!in script files}
+The `Ancestors` and `Libs` lists also decide which rules a script starts with: the rewrites and other tools in `srw_ss()`, used by tactics such as `simp`, and the definitions and conversions that `EVAL` uses.
+A script starts with the rules of `bossLib`, of the ancestors that it lists and those that they list in turn, and of the libraries that it lists.
+The rules of any other theory or library are absent, even if something the script lists happens to load it.
+In particular, the libraries that an ancestor's script listed must be listed again if their rules are wanted.
+The rules are added in an order that depends only on what is listed, never on the order in which files were loaded.
+
+A proof that relies on the rules of a theory or library that is not listed can fail, or can run for a very long time as `EVAL` or `simp` expands a term that it would otherwise have reduced at once.
+The remedy is to add the missing name.
+For example, a script that calculates with words should list `wordsLib` under `Libs`: listing `words` under `Ancestors` provides the theory's own rules, but not the library's rules for word arithmetic.
+
+If a library should pass on the rules of other libraries that it loads, it must say so as it loads.
+For example, `wordsLib` calls `DeclaredTables.reexport ["bitLib", "numposrepLib", "ASCIInumbersLib"]`.
+As it loads, a library changes what `EVAL` uses only through functions such as `computeLib.add_funs`, `add_convs` and `del_consts`;
+`computeLib.upd_compset`, which takes an arbitrary function, is for scripts and raises an error there.
+
+A theory marked `loaded_rules`, as in `Theory foo[loaded_rules]`, starts instead with the rules that the session already has.
+In a build, where every script has a session of its own, those are the rules of everything that has been loaded.
+In a session that has already run another script, they are the rules that script left.
+This is also what happens in `bare` theories, in script files with no `Theory` line, and in all scripts when HOL is built with Moscow ML.
+
 | Non-terminal | | Production |
 |----------|:---:|--------------------------------|
 | ⟨*theory*⟩ | ::= | `Theory` ⟨*thyname*⟩⟨*build-mods*⟩^?^<br>(⟨*ancestors*⟩ \| ⟨*libraries*⟩)^\*^<br>⟨*thydecl*⟩^\*^ |
 | ⟨*build-mods*⟩ | ::= | `[` ⟨*build-mod*⟩ (`,`⟨*build-mod*⟩)^\*^ `]` |
-| ⟨*build-mod*⟩ | ::= | `no_sig_docs`    \|    `bare` |
+| ⟨*build-mod*⟩ | ::= | `no_sig_docs`    \|    `bare`    \|    `loaded_rules` |
 | ⟨*ancestors*⟩ | ::= | `Ancestors` ⟨*thy-modifier*⟩^?^ ⟨*ancestor-spec*⟩^\*^ |
 | ⟨*libraries*⟩ | ::= | `Libs` ⟨*lib-modifier*⟩^?^ ⟨*lib-spec*⟩^\*^ |
 | ⟨*ancestor-spec*⟩ | ::= | ⟨*thyname*⟩ ⟨*thy-modifier*⟩^?^ |

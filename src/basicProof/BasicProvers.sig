@@ -51,12 +51,16 @@ sig
   val merge_simpsets  : string list -> simpset
   datatype srw_update = ADD_SSFRAG of simpLib.ssfrag | REMOVE_RWT of string
   val simpset_state   : unit -> simpset * bool * srw_update list
+  (* A script that declares a library gets the fragments that the library adds
+     with logged_addfrags, but not its logged_update. *)
   val logged_update   : {thyname : string} -> (simpset -> simpset) -> unit
   val logged_addfrags : {thyname : string} -> simpLib.ssfrag list -> unit
   val do_logged_updates : {theories : string list} -> unit
   val apply_logged_updates : {theories : string list} -> (simpset -> simpset)
   val augment_with_typebase : TypeBasePure.typeBase -> simpset -> simpset
   val temp_set_simpset_ancestry : string list -> unit
+  (* the simpset the named modules' updates give, applied in that order *)
+  val simpset_of_modules : string list -> simpset
   val set_simpset_ancestry : string list -> unit
   val recreate_sset_at_parentage : string list -> unit
 

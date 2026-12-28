@@ -92,13 +92,21 @@ end handle
 
 fun myuseWith sourceUse f =
   let val op ++ = OS.Path.concat
-      val file = OS.Path.file f
+      val module = OS.Path.base (OS.Path.file f)
       val pd = !PolyML.Compiler.printDepth
+      val running = HOLLoadTrack.running ()
+      fun restore () = (HOLLoadTrack.set_running running;
+                        PolyML.print_depth pd)
+      fun run restore_attributes () =
+        (HOLLoadTrack.announce module;
+         HOLLoadTrack.set_running (module :: running);
+         PolyML.print_depth 0;
+         restore_attributes (quseWith sourceUse) f
+           handle e => (restore (); HOLLoadTrack.announce module;
+                        PolyML.Exception.reraise e);
+         restore ())
   in
-    PolyML.print_depth 0;
-    (quseWith sourceUse f
-       handle e => (PolyML.print_depth pd; PolyML.Exception.reraise e));
-    PolyML.print_depth pd
+    Thread_Attributes.uninterruptible run ()
   end handle OS.Path.Path => die ("Path exception in myuse "^f)
 
 val loadPath : string list ref = ref [OS.Path.concat(HOLDIR, "sigobj")];
@@ -150,6 +158,16 @@ fun loadUo ps use modName uo =
       String.tokens (fn c => c = #"\n") (HFS.inputAll i)
     val _ = HFS.closeIn i
     val _ = checkLoadCase modName files
+    fun isSource f =
+        OS.Path.ext f = SOME "sml" orelse OS.Path.ext f = SOME "sig"
+    val known = getOpt (Binarymap.peek (!HOLLoadTrack.deps, modName), [])
+    fun isNew d = not (List.exists (fn k => k = d) known)
+    val depNames =
+        map (OS.Path.file o holpathdb.subst_pathvars)
+            (List.filter (not o isSource) files)
+    val _ = HOLLoadTrack.deps :=
+              Binarymap.insert (!HOLLoadTrack.deps, modName,
+                                known @ List.filter isNew depNames)
     fun str f = ">" ^ f ^ "< -- " ^ String.concatWith " -- " ps
     fun loadOne f =
       (case OS.Path.ext f of
@@ -177,9 +195,11 @@ and load ps use modPath =
       ()
     else
       (loadedMods := Binaryset.add (!loadedMods, modName);
+       HOLLoadTrack.forget_deps modName;
        (l ".ui"; l ".uo")
        handle e =>
               (loadedMods := Binaryset.delete (!loadedMods, modName);
+               HOLLoadTrack.forget_deps modName;
                PolyML.Exception.reraise e))
   end handle e => (
     maybeWriteStderr("error in load " ^ modPath ^ " : " ^ General.exnMessage e);
@@ -251,13 +271,15 @@ in
     fun loaded () = Binaryset.listItems (!loadedMods);
     fun fakeload s =
         loadedMods := Binaryset.add(!loadedMods,s)
-    (* Snapshot / restore of the load-tracking set.  Used by the LSP
+    (* Snapshot / restore of what the loader tracks.  Used by the LSP
        to keep loadedMods in sync with Context: on Context.restore
        ancestor theory data disappears from the graph, so their entries
        must also come out of loadedMods or subsequent `load`s see them
        as already-loaded and skip re-populating the graph.  *)
-    fun snapshotLoaded () = let val s = !loadedMods
-                            in fn () => loadedMods := s end
+    fun snapshotLoaded () =
+      let val s = !loadedMods
+          val deps = !HOLLoadTrack.deps
+      in fn () => (loadedMods := s; HOLLoadTrack.deps := deps) end
     fun findMod modname = findUo (modname ^ ".uo") ("." :: !loadPath)
     fun fileDirMap () = !loadpathdb
   end;

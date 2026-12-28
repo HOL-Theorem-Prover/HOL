@@ -2,7 +2,7 @@ Theory m0_decomp_demo
 Ancestors
   m0_prog
 Libs
-  m0_decompLib
+  wordsLib m0_decompLib
 
 (* test program *)
 val q =

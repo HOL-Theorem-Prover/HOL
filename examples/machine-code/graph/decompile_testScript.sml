@@ -2,7 +2,7 @@ Theory decompile_test
 Ancestors
   GraphLang
 Libs
-  decompileLib backgroundLib
+  wordsLib decompileLib backgroundLib
 
 (*
 

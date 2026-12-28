@@ -294,7 +294,7 @@ fun CBVn_CONV n rws t =
  * and reduce_cst moves on to the constant's remaining rules.
  *---------------------------------------------------------------------------*)
 
-fun add_conv (cst,arity,conv) rws = add_extern (cst,arity,conv) rws;
+fun add_conv (cst,arity,conv) rws = add_extern (cst,arity,K conv) rws;
 
 fun set_skip compset c opt =
  let val {Name,Thy,...} = dest_thy_const c
@@ -319,26 +319,97 @@ val bool_compset =
      branches before the guard is fully true or false *)
   seal (set_skip (from_list bool_redns) boolSyntax.conditional NONE);
 
+(* The changes a library may make to the global compset as it loads.  They are
+   data, so that a script's compset can be made from its header's declarations
+   by making them again. *)
+datatype update =
+    ADD_THMS of thm list
+  | ADD_CONVS of (term * int * conv) list
+  | ADD_EVAL_CONVS of (term * int * (conv -> conv)) list
+  | DEL_CONSTS of term list
+  | DEL_FUNS of thm list
+  | SET_SKIP of term * int option
+
+fun apply_update (u, cs) =
+    case u of
+        ADD_THMS thms => add_thms thms cs
+      | ADD_CONVS convs => foldl (fn (c, cs) => add_conv c cs) cs convs
+      | ADD_EVAL_CONVS convs =>
+        foldl (fn ((t, n, f), cs) => add_extern (t, n, f o CBV_CONV) cs)
+              cs convs
+      | DEL_CONSTS ts => foldl (fn (t, cs) => scrub_const cs t) cs ts
+      | DEL_FUNS thms => scrub_thms thms cs
+      | SET_SKIP (t, n) => set_skip cs t n
+
+(* Most scripts never evaluate, so a script's compset is built from its updates
+   (latest first here) when it is first read. *)
+datatype global_compset =
+    BUILT of compset
+  | WAITING of {updates : update list, built : compset option ref}
+
 local
-  val compset_slot : compset Context.Data.slot =
+  val build_lock = Lock.new "computeLib.compset"
+  fun waiting updates = WAITING {updates = updates, built = ref NONE}
+  fun build updates = List.foldr apply_update (copy bool_compset) updates
+  fun read (BUILT cs) = cs
+    | read (WAITING {updates, built}) =
+      Lock.synchronized build_lock (fn () =>
+        case !built of
+            SOME cs => cs
+          | NONE => let val cs = build updates in built := SOME cs; cs end)
+  val compset_slot : global_compset Context.Data.slot =
       Context.Data.new
         {name = "computeLib.compset",
-         empty = copy bool_compset,
+         empty = BUILT (copy bool_compset),
          pp = fn _ => "<compset>"}
+  (* An update that waits is tried on an empty compset, so that one no compset
+     takes is refused here. *)
+  fun add_update u (WAITING {updates, built = ref NONE}) =
+      (apply_update (u, new_compset []); waiting (u :: updates))
+    | add_update u g = BUILT (apply_update (u, read g))
 in
-  fun the_compset_of ctxt = Context.Data.get compset_slot ctxt
+  val the_compset_of = read o Context.Data.get compset_slot
   fun the_compset () = the_compset_of (Context.snapshot())
-  val put_compset = Context.Data.write compset_slot
-  val upd_compset = Context.Data.modify compset_slot
+  val put_compset = Context.Data.write compset_slot o BUILT
+  fun modify_compset f = Context.Data.modify compset_slot (BUILT o f o read)
+  val update_compset = Context.Data.modify compset_slot o add_update
+  val put_updates = Context.Data.write compset_slot o waiting
 end
 
-fun add_funs thms = upd_compset (add_thms thms)
-fun add_convs convs =
-    upd_compset (fn cs => foldl (fn (c, cs) => add_conv c cs) cs convs)
+val load_log : update LoadLog.t = LoadLog.new "computeLib.load_log"
+fun set_compset_from_modules ms =
+    put_updates (List.rev (LoadLog.entries load_log ms))
 
-fun del_consts cs =
-    upd_compset (fn cset => foldl (fn (c, cset) => scrub_const cset c) cset cs)
-fun del_funs thms = upd_compset (scrub_thms thms)
+fun upd_compset f =
+    case Portable.loading_module () of
+        NONE => modify_compset f
+      | SOME m =>
+        raise mk_HOL_ERR "computeLib" "upd_compset"
+              ("not allowed while a library (" ^ m ^ ") loads; use add_funs, \
+               \add_convs, add_eval_convs, del_consts, del_funs or \
+               \temp_set_EVAL_skip")
+
+(* What module m declares as it loads.  A library may have sealed the session's
+   compset, which then refuses rules that a script's own takes, so a refused
+   update is logged too, unless an empty compset refuses it as well. *)
+fun declare m u =
+    (update_compset u
+     handle e as HOL_ERR _ =>
+       (apply_update (u, new_compset []);
+        HOL_WARNING "computeLib" "declare"
+                    ("The session's compset refuses a rule of " ^ m ^ ": " ^
+                     exn_to_string e));
+     LoadLog.add load_log m u)
+fun update u =
+    case Portable.loading_module () of
+        NONE => update_compset u
+      | SOME m => declare m u
+
+val add_funs = update o ADD_THMS
+val add_convs = update o ADD_CONVS
+val add_eval_convs = update o ADD_EVAL_CONVS
+val del_consts = update o DEL_CONSTS
+val del_funs = update o DEL_FUNS
 
 fun EVAL_CONV t = CBV_CONV (the_compset()) t;
 fun EVALn_CONV n t = CBVn_CONV n (the_compset()) t
@@ -382,7 +453,7 @@ local
              | NONE => NONE)
           | _ => NONE)
 in
-   fun add_datatype_info cs tyinfo =
+   fun datatype_updates tyinfo =
     let open TypeBasePure Drule
         val size_opt =
           case size_of0 tyinfo of
@@ -401,14 +472,13 @@ in
            List.partition (fn thm => tmopt_eq (Lib.total get_f thm) case_const)
                           simpls
         val case_thm = List.map lazyfy_thm case_thm
-        val cs' =
-            foldl (fn (c, cset) => add_conv c cset) cs (translate_convs convs)
     in
-        add_thms (size_opt @ boolify_opt @ case_thm @ simpls) cs'
+        [ADD_CONVS (translate_convs convs),
+         ADD_THMS (size_opt @ boolify_opt @ case_thm @ simpls)]
     end
-    fun write_datatype_info tyi =
-        upd_compset (fn cs => add_datatype_info cs tyi)
 end
+fun add_datatype_info cs = foldl apply_update cs o datatype_updates
+val write_datatype_info = List.app update o datatype_updates
 
 val _ = TypeBase.register_update_fn (fn tyi => (write_datatype_info tyi; tyi))
 
@@ -417,11 +487,14 @@ val _ = TypeBase.register_update_fn (fn tyi => (write_datatype_info tyi; tyi))
 (*---------------------------------------------------------------------------*)
 
 open LoadableThyData
+fun add_compute_thm {thy, named_thm = (_, th)} =
+    case Portable.loading_module () of
+        NONE => update_compset (ADD_THMS [th])
+      | SOME _ => declare (thy ^ "Theory") (ADD_THMS [th])
 val {export,...} =
     ThmSetData.new_exporter {
       settype = "compute",
-      efns = {add = (fn {named_thm,...} => add_funs [#2 named_thm]),
-              remove = fn _ => ()}
+      efns = {add = add_compute_thm, remove = fn _ => ()}
     }
 val add_persistent_funs = app export
 
@@ -452,11 +525,10 @@ fun decdelta d =
                 CLD_set_skip) d
     end
 
-fun apply_delta cld () =
-    case cld of
-        CLD_set_skip (t, iopt) =>
-          upd_compset (fn cs => set_skip cs t iopt)
-      | CLD_delconst t => del_consts [t]
+fun delta_update (CLD_set_skip d) = SET_SKIP d
+  | delta_update (CLD_delconst t) = DEL_CONSTS [t]
+fun declare_deltas {thyname} ds =
+    (List.app (declare (thyname ^ "Theory") o delta_update) ds; I)
 
 (* The per-theory values are unit; only the global compset is updated.  The
    per-theory apply_delta must not touch it: ancestry merges re-apply
@@ -468,14 +540,13 @@ val {record_delta,get_deltas=thy_updates,...} =
                 apply_delta = fn _ => fn () => ()},
       uptodate_delta = uptodate_delta,
       sexps = {dec = decdelta, enc = encdelta},
-      globinfo = {apply_to_global = apply_delta,
-                  thy_finaliser = NONE,
+      globinfo = {apply_to_global = fn _ => I,
+                  thy_finaliser = SOME declare_deltas,
                   initial_value = ()}
     }
 
 fun set_EVAL_skip t i = record_delta (CLD_set_skip(t,i))
-fun temp_set_EVAL_skip t i =
-    upd_compset (fn cs => set_skip cs t i)
+fun temp_set_EVAL_skip t i = update (SET_SKIP (t, i))
 fun del_persistent_consts cs = app (fn c => record_delta(CLD_delconst c)) cs
 
 (* ----------------------------------------------------------------------

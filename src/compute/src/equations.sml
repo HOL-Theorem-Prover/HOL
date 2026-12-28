@@ -182,7 +182,7 @@ fun reduce_cst rws (th,{Head, Args, Rws=Try{Hcst,Rws=Rewrite rls,Tail},Skip}) =
       val t = rhs (concl th)
     in
       (let
-         val thm = conv t
+         val thm = conv rws t
          val t' = rhs (concl thm)
          (* A conversion reports no progress by failing, by raising
             UNCHANGED, or by returning |- t = t.  All three move on to the

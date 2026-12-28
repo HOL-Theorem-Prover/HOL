@@ -121,4 +121,10 @@ fun save_heap file =
     PolyML.SaveState.saveChild
       (file, length (PolyML.SaveState.showHierarchy ()))
 
+val tracks_loads = true
+fun running_module () =
+    case HOLLoadTrack.running () of [] => NONE | m :: _ => SOME m
+fun at_module_run f = HOLLoadTrack.at_run := f :: !HOLLoadTrack.at_run
+fun module_deps m = getOpt (Binarymap.peek (!HOLLoadTrack.deps, m), [])
+
 end

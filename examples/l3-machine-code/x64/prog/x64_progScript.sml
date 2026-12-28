@@ -2,7 +2,7 @@ Theory x64_prog
 Ancestors
   set_sep prog pred_set temporal_state x64_step
 Libs
-  numLib stateLib
+  wordsLib numLib stateLib
 
 val _ = ParseExtras.temp_loose_equality()
 val _ = numLib.temp_prefer_num ();

@@ -229,6 +229,9 @@ sig
 
   val ssfrag_names_of : simpset -> string list
   val ++              : simpset * ssfrag -> simpset  (* infix *)
+  (* The same fragment, but its rewrites are compiled once for all the
+     simpsets with ss's rewrite maker that it is added to. *)
+  val prepare_ssfrag  : simpset -> ssfrag -> ssfrag
   val -*              : simpset * string list -> simpset (* infix *)
   val remove_simps    : string list -> simpset -> simpset (* curried version *)
   val &&              : simpset * thm list -> simpset  (* infix *)

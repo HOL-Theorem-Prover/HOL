@@ -2,7 +2,7 @@ Theory regexp_parser
 Ancestors
   regexp peg pegexec
 Libs
-  monadsyntax
+  wordsLib monadsyntax
 
 val _ = temp_add_monadsyntax()
 

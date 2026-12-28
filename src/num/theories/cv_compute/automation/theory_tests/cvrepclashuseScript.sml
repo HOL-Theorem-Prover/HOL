@@ -1,6 +1,6 @@
 Theory cvrepclashuse
 Ancestors
-  cvrepclash1 cvrepclash2
+  cv_std cvrepclash1 cvrepclash2
 Libs
   cv_transLib
 

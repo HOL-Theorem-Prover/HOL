@@ -2,7 +2,7 @@ Theory m0_prog
 Ancestors
   set_sep prog m0_step temporal_state
 Libs
-  blastLib stateLib
+  wordsLib blastLib stateLib
 
 (* ------------------------------------------------------------------------ *)
 

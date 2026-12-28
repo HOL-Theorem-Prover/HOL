@@ -1008,20 +1008,21 @@ val PTREE_DEPTH_ARI_CONV =
 local
    open computeLib
 in
-   fun add_ptree_core compset =
-    compset |> add_conv (peek_tm,         2, PTREE_PEEK_ARI_CONV)
-            |> add_conv (add_tm,          2, PTREE_ARI_CONV)
-            |> add_conv (remove_tm,       2, PTREE_ARI_CONV)
-            |> add_conv (insert_ptree_tm, 2, PTREE_ARI_CONV)
-            |> add_conv (size_tm,         1, PTREE_SIZE_ARI_CONV)
-            |> add_conv (depth_tm,        1, PTREE_DEPTH_ARI_CONV)
-            |> add_conv (every_leaf_tm,   2, PTREE_EVERY_LEAF_ARI_CONV)
-            |> add_conv (exists_leaf_tm,  2, PTREE_EXISTS_LEAF_ARI_CONV)
-            |> add_conv (in_ptree_tm,     2, PTREE_IN_PTREE_ARI_CONV)
-            |> add_conv (is_ptree_tm,     1, PTREE_IS_PTREE_CONV)
-            |> add_conv (ptree_of_numset_tm, 2, PTREE_OF_NUMSET_CONV)
-            |> add_thms [PEEK_TRANSFORM]
-   val () = upd_compset add_ptree_core
+   val ptree_convs =
+      [(peek_tm,         2, PTREE_PEEK_ARI_CONV),
+       (add_tm,          2, PTREE_ARI_CONV),
+       (remove_tm,       2, PTREE_ARI_CONV),
+       (insert_ptree_tm, 2, PTREE_ARI_CONV),
+       (size_tm,         1, PTREE_SIZE_ARI_CONV),
+       (depth_tm,        1, PTREE_DEPTH_ARI_CONV),
+       (every_leaf_tm,   2, PTREE_EVERY_LEAF_ARI_CONV),
+       (exists_leaf_tm,  2, PTREE_EXISTS_LEAF_ARI_CONV),
+       (in_ptree_tm,     2, PTREE_IN_PTREE_ARI_CONV),
+       (is_ptree_tm,     1, PTREE_IS_PTREE_CONV),
+       (ptree_of_numset_tm, 2, PTREE_OF_NUMSET_CONV)]
+   val add_ptree_core =
+      extend_compset [Convs ptree_convs, Defs [PEEK_TRANSFORM]]
+   val () = (add_convs ptree_convs; add_funs [PEEK_TRANSFORM])
 end
 
 

@@ -623,9 +623,11 @@ and expandDec _ (dec as DecSemi _) = DecExpansion {orig = dec, result = []}
   | expandDec _ (dec as HOLFilePragmaWith _) = DecExpansion {orig = dec, result = []}
   | expandDec _ (dec as HOLTheory {theory_, id, attrs, elems, ...}) = let
     val bare = ref false
+    val loadedRules = ref false
     val libBasicProvers = ref false
     val _ = app (fn
         {key = (_, "bare"), bind = NONE} => bare := true
+      | {key = (_, "loaded_rules"), bind = NONE} => loadedRules := true
       | {key = (_, "no_sig_docs"), bind = NONE} => ()  (* considered in HOLTheoryEnd *)
       | {key = (p, s), ...} => parseError (p, p + size s) "unknown theory attribute"
       ) (case attrs of NONE => [] | SOME v => #args (#attrs v))
@@ -650,6 +652,8 @@ and expandDec _ (dec as DecSemi _) = DecExpansion {orig = dec, result = []}
                  ("theory name \"" ^ #2 id ^ "\" does not match file \"" ^
                   base ^ "\"")
     val grammar = ref (if !bare then [] else [mkString (theory_, "hol")])
+    val ancestors = ref []
+    val libs = ref []
     fun finish (NONE, acc) = acc
       | finish (SOME (false, ns), acc) = mkSemi (DecOpen {open_ = theory_, elems = rev ns} :: acc)
       | finish (SOME (true, ns), acc) = let
@@ -691,6 +695,8 @@ and expandDec _ (dec as DecSemi _) = DecExpansion {orig = dec, result = []}
         val acc = push (!qualified) id' acc
         val _ =
           if isThy andalso not (!ignoreGrammar) then grammar := mkString id :: !grammar else ()
+        val declared = if isThy then ancestors else libs
+        val _ = declared := mkString id :: !declared
         val acc = foldl (fn (tgt, acc) => let
           val stop = idStop tgt
           val s = {id = tgt, constraint = NONE, bind = SOME {eq = stop, strexp = StrIdent id'}}
@@ -722,9 +728,15 @@ and expandDec _ (dec as DecSemi _) = DecExpansion {orig = dec, result = []}
     val acc = if not named then acc else
       valWild theory_ (App (mkIdent (theory_, "Theory.new_theory"),
                             mkString id)) :: acc
+    fun call f args = valWild theory_ (mkApp (mkIdent (theory_, f)) args)
+    val declaredAncestors = mkList (theory_, rev (!ancestors))
     val acc = if !bare orelse not named then acc else
-      valWild theory_ (App (mkIdent (theory_, "Parse.set_grammar_ancestry"),
-        mkList (theory_, rev (!grammar)))) :: acc
+      call "DeclaredTables.record_ancestors" [declaredAncestors] ::
+      call "Parse.set_grammar_ancestry" [mkList (theory_, rev (!grammar))] ::
+      acc
+    val acc = if !bare orelse not named orelse !loadedRules then acc else
+      call "DeclaredTables.set_from_declarations"
+        [declaredAncestors, mkList (theory_, rev (!libs))] :: acc
     in DecExpansion {orig = dec, result = rev acc} end
   | expandDec _ (dec as HOLTheoryEnd {theory_, noSigDocs, ...}) = let
     val unit = Unit {left = theory_, right = theory_}

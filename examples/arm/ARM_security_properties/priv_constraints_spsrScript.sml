@@ -3,7 +3,7 @@ Ancestors
   arm_coretypes arm_seq_monad arm_opsem arm_step MMU MMU_Setup
   inference_rules switching_lemma_helper
 Libs
-  proofManagerLib tacticsLib ARM_prover_extLib
+  wordsLib proofManagerLib tacticsLib ARM_prover_extLib
 
 val _ = diminish_srw_ss ["one"]
 val _ = augment_srw_ss [rewrites [oneTheory.FORALL_ONE]]

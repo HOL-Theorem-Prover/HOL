@@ -2,7 +2,7 @@ Theory arm8_prog
 Ancestors
   set_sep prog temporal_state arm8_step
 Libs
-  blastLib stateLib
+  wordsLib blastLib stateLib
 
 val _ = ParseExtras.temp_loose_equality()
 (* ------------------------------------------------------------------------ *)

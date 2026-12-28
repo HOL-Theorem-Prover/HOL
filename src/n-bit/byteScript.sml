@@ -5,7 +5,7 @@ Theory byte
 Ancestors
   arithmetic list[qualified] words rich_list
 Libs
-  dep_rewrite
+  wordsLib dep_rewrite
 
 
 val _ = temp_tight_equality();

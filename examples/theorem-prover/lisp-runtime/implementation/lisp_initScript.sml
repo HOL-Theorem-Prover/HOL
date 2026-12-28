@@ -347,7 +347,8 @@ val mc_full_init_thm = prove(
   THEN1
    (FULL_SIMP_TAC wstd_ss [align_add_blast] \\ EVAL_TAC)
   THEN1
-   (IMP_RES_TAC expand_list \\ FULL_SIMP_TAC std_ss [] \\ EVAL_TAC)
+   (IMP_RES_TAC expand_list \\ FULL_SIMP_TAC std_ss [WORD_SUB_RZERO]
+    \\ EVAL_TAC)
   THEN1
    (IMP_RES_TAC expand_list \\ FULL_SIMP_TAC std_ss [] \\ EVAL_TAC)
   THEN1

@@ -91,24 +91,22 @@ local
        SET_EQ_SUBSET, IN_COMPL, POW_EQNS
       ]
     end
+  val eval_convs = [(in_tm, 2, mk_in_conv), (insert_tm, 2, INSERT_CONV)]
+  val convs = [(card_tm, 1, CARD_CONV),
+               (max_set_tm, 1, MAX_SET_CONV),
+               (sum_image_tm, 2, SUM_IMAGE_CONV)]
 in
   fun add_pred_set_compset compset =
     let
       val eval = computeLib.CBV_CONV compset
-      val convs =
-           [ (in_tm, 2, mk_in_conv eval),
-             (insert_tm, 2, INSERT_CONV eval),
-             (card_tm, 1, CARD_CONV),
-             (max_set_tm, 1, MAX_SET_CONV),
-             (sum_image_tm, 2, SUM_IMAGE_CONV)
-           ]
+      val eval_convs = map (fn (t, n, f) => (t, n, f eval)) eval_convs
     in
-      foldl (uncurry computeLib.add_conv) compset convs
-      |> computeLib.add_thms thms
+      computeLib.extend_compset
+        [computeLib.Convs (eval_convs @ convs), computeLib.Defs thms] compset
     end
+  val () = (computeLib.add_eval_convs eval_convs;
+            computeLib.add_convs convs;
+            computeLib.add_funs thms)
 end
-
-val () = computeLib.upd_compset add_pred_set_compset
-
 
 end

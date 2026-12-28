@@ -115,6 +115,15 @@ sig
      given path.  A no-op under Moscow ML. *)
   val save_heap : string -> unit
 
+  (* The module whose source this thread is loading, if any and if it isn't a
+     script; the modules a loaded module depends on directly; and a function
+     to call with a module's name when its source starts to run, and again if
+     that fails.  Known only where tracks_loads is true (Poly/ML). *)
+  val tracks_loads : bool
+  val loading_module : unit -> string option
+  val module_deps : string -> string list
+  val at_module_run : (string -> unit) -> unit
+
   val assoc1 : ''a -> (''a * 'b) list -> (''a * 'b) option
   val assoc2 : ''a -> ('b * ''a) list -> ('b * ''a) option
 

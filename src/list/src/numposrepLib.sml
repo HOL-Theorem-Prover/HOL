@@ -45,10 +45,9 @@ local
        num_to_hex_list_def] @
       List.map l2n_rule (tl sizes) @ List.map n2l_rule sizes
 in
-   fun add_numposrep_compset cmp = computeLib.add_thms thms cmp
+   val add_numposrep_compset = computeLib.add_thms thms
+   val () = computeLib.add_funs thms
 end
-
-val () = computeLib.upd_compset add_numposrep_compset
 
 (* ------------------------------------------------------------------------- *)
 

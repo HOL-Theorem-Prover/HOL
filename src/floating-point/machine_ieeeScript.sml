@@ -2,7 +2,7 @@ Theory machine_ieee
 Ancestors
   binary_ieee
 Libs
-  machine_ieeeLib
+  wordsLib machine_ieeeLib
 
 (* ------------------------------------------------------------------------
    Bit-vector Encodings

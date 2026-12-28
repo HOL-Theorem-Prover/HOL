@@ -2,7 +2,7 @@ Theory mips_decomp_demo
 Ancestors
   mips_prog
 Libs
-  mips_decompLib
+  wordsLib mips_decompLib
 
 fun mips_decompile_code s =
   mips_decompLib.mips_decompile s o utilsLib.strings_to_quote o

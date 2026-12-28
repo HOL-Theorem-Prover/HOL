@@ -17,7 +17,7 @@ Ancestors
   integer option pair string arithmetic pred_set list finite_map alist
   sorting comparison pred_set number fibonacci
 Libs
-  BasicProvers hurdUtils
+  intLib BasicProvers hurdUtils
 
 
 val _ = numLib.prefer_num ();

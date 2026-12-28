@@ -1207,6 +1207,7 @@ fun mkstate (sset, initp, upds) : srw_state =
        else Symtab.empty}
 
 val state0 : srw_state = mkstate (initial_simpset, false, [])
+
 fun apply_delta d ({sset,...} : srw_state) : srw_state =
     case d of
         ThmSetData.ADD nth =>
@@ -1215,6 +1216,18 @@ fun apply_delta d ({sset,...} : srw_state) : srw_state =
 
 fun apply_srw_update (ADD_SSFRAG ssf, ss) = ss ++ ssf
   | apply_srw_update (REMOVE_RWT n, ss) = ss -* [n]
+
+(* What modules change as they load, for simpset_of_modules to do again. *)
+datatype load_update = UPDATE of srw_update | REMOVE_SSFRAGS of string list
+val load_log : load_update LoadLog.t = LoadLog.new "BasicProvers.load_log"
+
+fun apply_load_update (UPDATE upd, ss) = apply_srw_update (upd, ss)
+  | apply_load_update (REMOVE_SSFRAGS names, ss) =
+      simpLib.remove_ssfrags names ss handle Conv.UNCHANGED => ss
+fun log_updates upds = List.app (LoadLog.loading load_log o UPDATE) upds
+
+(* The global simpset and simpset_of_modules share one compilation. *)
+val prepare = simpLib.prepare_ssfrag initial_simpset
 
 (* `derivers` grows as libraries load, and AncestryData caches a value
    per theory, so a value built before a registration has no entry for
@@ -1297,7 +1310,7 @@ fun apply_to_global d (st as {sset,initp,upds,...}:srw_state) : srw_state =
         | ThmSetData.REMOVE s => mkstate (sset, initp, REMOVE_RWT s :: upds)
     else apply_delta d st
 
-fun finaliser {thyname} deltas ({sset,initp,upds,...} : srw_state) =
+fun finaliser {thyname} deltas =
     let
       fun toNamedAdd (ThmSetData.ADD p) = SOME p | toNamedAdd _ = NONE
       fun toRM (ThmSetData.REMOVE s) = SOME s | toRM _ = NONE
@@ -1306,11 +1319,13 @@ fun finaliser {thyname} deltas ({sset,initp,upds,...} : srw_state) =
         (* List.rev here preserves old behaviour wrt to the way theorems were
            added to the global simpset; it will only make a difference when
            overall rewrite system is not confluent *)
-      val new_upds = ADD_SSFRAG ssfrag :: map REMOVE_RWT rms
+      val new_upds = ADD_SSFRAG (prepare ssfrag) :: map REMOVE_RWT rms
     in
-      if initp then
-        mkstate (List.foldl apply_srw_update sset new_upds, true, [])
-      else mkstate (sset, false, List.revAppend(new_upds, upds))
+      List.app (LoadLog.add load_log (thyname ^ "Theory") o UPDATE) new_upds;
+      fn {sset,initp,upds,...} : srw_state =>
+         if initp then
+           mkstate (List.foldl apply_srw_update sset new_upds, true, [])
+         else mkstate (sset, false, List.revAppend(new_upds, upds))
     end
 
 val adresult as {DB,get_global_value,get_global_value_of,record_delta,
@@ -1330,26 +1345,35 @@ fun merge_simpsets ps =
         NONE => simpLib.empty_ss
       | SOME sset => sset
 
-fun augment_srw_ss0 ssdl ({sset, initp, upds, ...}:srw_state):srw_state =
+fun augment_srw_ss0 new_upds ({sset, initp, upds, ...}:srw_state):srw_state =
     if initp then
-      mkstate (foldl (fn (ssd,ss) => ss ++ ssd) sset ssdl, true, [])
+      mkstate (List.foldl apply_srw_update sset new_upds, true, [])
     else
-      mkstate (sset, false, List.revAppend(map ADD_SSFRAG ssdl, upds))
+      mkstate (sset, false, List.revAppend(new_upds, upds))
 
-val augment_srw_ss = update_global_value o augment_srw_ss0
+fun augment_srw_ss ssdl =
+    let val upds = map (ADD_SSFRAG o prepare) ssdl
+    in
+      update_global_value (augment_srw_ss0 upds);
+      log_updates upds
+    end
 
 fun diminish_srw_ss0 names st0 =
     let val {sset, ...} = init_state st0
     in
       mkstate (simpLib.remove_ssfrags names sset, true, [])
     end
-val diminish_srw_ss = update_global_value o diminish_srw_ss0
+fun diminish_srw_ss names =
+    (update_global_value (diminish_srw_ss0 names);
+     LoadLog.loading load_log (REMOVE_SSFRAGS names))
 
 fun temp_delsimps0 names ({sset, initp, upds, ...}:srw_state) =
     if initp then mkstate (sset -* names, true, [])
     else
       mkstate (sset, false, List.revAppend (map REMOVE_RWT names, upds))
-val temp_delsimps = update_global_value o temp_delsimps0;
+fun temp_delsimps names =
+    (update_global_value (temp_delsimps0 names);
+     log_updates (map REMOVE_RWT names))
 
 fun tyi_update tyi sset = sset ++ simpLib.tyi_to_ssdata tyi
 fun update_fn tyi =
@@ -1358,6 +1382,17 @@ fun augment_with_typebase tyb =
     rev_itlist tyi_update $ TypeBasePure.listItems tyb
 
 val () = TypeBase.register_update_fn (fn tyi => (update_fn tyi; tyi))
+
+(* The hook above doesn't see the datatypes registered before it. *)
+val () =
+    List.app (fn tyi =>
+                 let val f = prepare (simpLib.tyi_to_ssdata tyi)
+                 in
+                   LoadLog.add load_log
+                     (#1 (TypeBasePure.ty_name_of tyi) ^ "Theory")
+                     (UPDATE (ADD_SSFRAG f))
+                 end)
+             (TypeBasePure.listItems (TypeBase.theTypeBase ()))
 
 (* `init_state' is pure, so the context-taking read is free to publish
    its answer to the live cell, and has to: the memo holds one entry,
@@ -1473,7 +1508,11 @@ fun logged_update {thyname} f =
      upd_update_log (Symtab.cons_list (thyname,f)))
 
 fun logged_addfrags thy fgs =
-    List.app (fn f => logged_update thy (fn s => s ++ f)) fgs
+    let val fgs = map prepare fgs
+    in
+      List.app (fn f => logged_update thy (fn s => s ++ f)) fgs;
+      log_updates (map ADD_SSFRAG fgs)
+    end
 
 fun apply_logged_updates {theories} simpset =
     let
@@ -1554,6 +1593,8 @@ fun set_simpset_ancestry sl =
                             \nothing done"
       | SOME _ => update_global_value renorm
 
+fun simpset_of_modules ms =
+    List.foldl apply_load_update initial_simpset (LoadLog.entries load_log ms)
 fun temp_setsimpset ss = update_global_value (K (mkstate (ss, true, [])))
 fun simpset_state () =
     let val {sset,initp,upds,...} = get_global_value()

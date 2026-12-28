@@ -298,6 +298,10 @@ and ssfrag = SSFRAG_CON of {
     convs          : tagged_convdata list,
     rewrs          : (thname option * thm) source_slot list,
     ac             : (thm * thm) source_slot list,
+    (* What rewrs and ac compile to with one rewrite maker. *)
+    compiled       : {maker : controlled_thm -> controlled_thm list,
+                      rules : (tagged_convdata * rewrite_source) list
+                                Susp.susp} option,
     (* Cache successful and rejected view matchers after installation.
        Replay checks the source statement and rebinds its actual control. *)
     views          : (rewrite_source * thm *
@@ -369,12 +373,14 @@ fun ordinary_looper (name,apply) =
   LooperEntry {kind=OrdinaryLooper,name=name,apply=apply}
 
 (* Each setter rebuilds a fragment with one field replaced and every other
-   field kept as the same value. *)
+   field kept as the same value.  New rewrites are not compiled yet. *)
 fun setfrag_name name
-      (SSFRAG_CON {convs,rewrs,ac,views,filter,dprocs,congs,threaded_congs,
-                   relsimps,loopers,unsafe_solvers,safe_solvers,...}) =
+      (SSFRAG_CON {convs,rewrs,ac,compiled,views,filter,dprocs,congs,
+                   threaded_congs,relsimps,loopers,unsafe_solvers,
+                   safe_solvers,...}) =
   SSFRAG_CON
-    {name=name, convs=convs, rewrs=rewrs, ac=ac, views=views, filter=filter,
+    {name=name, convs=convs, rewrs=rewrs, ac=ac,
+     compiled=compiled, views=views, filter=filter,
      dprocs=dprocs, congs=congs, threaded_congs=threaded_congs,
      relsimps=relsimps, loopers=loopers,
      unsafe_solvers=unsafe_solvers, safe_solvers=safe_solvers}
@@ -383,22 +389,37 @@ fun setfrag_rewrs rewrs
       (SSFRAG_CON {name,convs,ac,views,filter,dprocs,congs,threaded_congs,
                    relsimps,loopers,unsafe_solvers,safe_solvers,...}) =
   SSFRAG_CON
-    {name=name, convs=convs, rewrs=rewrs, ac=ac, views=views, filter=filter,
+    {name=name, convs=convs, rewrs=rewrs, ac=ac,
+     compiled=NONE, views=views, filter=filter,
      dprocs=dprocs, congs=congs, threaded_congs=threaded_congs,
      relsimps=relsimps, loopers=loopers,
      unsafe_solvers=unsafe_solvers, safe_solvers=safe_solvers}
 
 fun setfrag_views views
-      (SSFRAG_CON {name,convs,rewrs,ac,filter,dprocs,congs,threaded_congs,
-                   relsimps,loopers,unsafe_solvers,safe_solvers,...}) =
+      (SSFRAG_CON {name,convs,rewrs,ac,compiled,filter,dprocs,congs,
+                   threaded_congs,relsimps,loopers,unsafe_solvers,
+                   safe_solvers,...}) =
   SSFRAG_CON
-    {name=name, convs=convs, rewrs=rewrs, ac=ac, views=views, filter=filter,
+    {name=name, convs=convs, rewrs=rewrs, ac=ac,
+     compiled=compiled, views=views, filter=filter,
+     dprocs=dprocs, congs=congs, threaded_congs=threaded_congs,
+     relsimps=relsimps, loopers=loopers,
+     unsafe_solvers=unsafe_solvers, safe_solvers=safe_solvers}
+
+fun setfrag_compiled compiled
+      (SSFRAG_CON {name,convs,rewrs,ac,views,filter,dprocs,congs,
+                   threaded_congs,relsimps,loopers,unsafe_solvers,
+                   safe_solvers,...}) =
+  SSFRAG_CON
+    {name=name, convs=convs, rewrs=rewrs, ac=ac,
+     compiled=compiled, views=views, filter=filter,
      dprocs=dprocs, congs=congs, threaded_congs=threaded_congs,
      relsimps=relsimps, loopers=loopers,
      unsafe_solvers=unsafe_solvers, safe_solvers=safe_solvers}
 
 val empty_frag_data =
-  {name=NONE, convs=[], rewrs=[], ac=[], views=[], filter=NONE,
+  {name=NONE, convs=[], rewrs=[], ac=[], compiled=NONE, views=[],
+   filter=NONE,
    dprocs=[], congs=[], threaded_congs=[],
    relsimps=[], loopers=[], unsafe_solvers=[], safe_solvers=[]}
 val empty_ssfrag = SSFRAG_CON empty_frag_data
@@ -415,7 +436,8 @@ fun SSFRAG {name,convs,rewrs,ac,filter,dprocs,congs} =
     val congs = map normCong congs
   in
     SSFRAG_CON
-      {name=name, convs=convs, rewrs=rewrs, ac=ac, views=[], filter=filter,
+      {name=name, convs=convs, rewrs=rewrs, ac=ac,
+       compiled=NONE, views=[], filter=filter,
        dprocs=dprocs, congs=congs, threaded_congs=[], relsimps=[],
        loopers=[], unsafe_solvers=[], safe_solvers=[]}
   end
@@ -463,26 +485,30 @@ fun rewrite_views views =
 
 fun threaded_cong_ss congs =
   SSFRAG_CON
-    {name=NONE, convs=[], rewrs=[], ac=[], views=[], filter=NONE,
+    {name=NONE, convs=[], rewrs=[], ac=[], compiled=NONE,
+     views=[], filter=NONE,
      dprocs=[], congs=[], threaded_congs=map normCong congs, relsimps=[],
      loopers=[], unsafe_solvers=[], safe_solvers=[]}
 
 fun dproc_ss dproc =
   SSFRAG_CON
-    {name=NONE, convs=[], rewrs=[], ac=[], views=[], filter=NONE,
+    {name=NONE, convs=[], rewrs=[], ac=[], compiled=NONE,
+     views=[], filter=NONE,
      dprocs=[dproc], congs=[], threaded_congs=[], relsimps=[],
      loopers=[], unsafe_solvers=[], safe_solvers=[]}
 
 fun ac_ss aclist =
   SSFRAG_CON
-    {name=NONE, convs=[], rewrs=[], ac=map source_slot aclist, views=[],
+    {name=NONE, convs=[], rewrs=[], ac=map source_slot aclist,
+     compiled=NONE, views=[],
      filter=NONE, dprocs=[], congs=[], threaded_congs=[], relsimps=[],
      loopers=[], unsafe_solvers=[], safe_solvers=[]}
 
 fun conv_fragment convs =
   SSFRAG_CON
     {name=NONE, convs=convs,
-     rewrs=[], ac=[], views=[], filter=NONE, dprocs=[], congs=[],
+     rewrs=[], ac=[], compiled=NONE,
+     views=[], filter=NONE, dprocs=[], congs=[],
      threaded_congs=[], relsimps=[], loopers=[],
      unsafe_solvers=[], safe_solvers=[]}
 
@@ -490,25 +516,29 @@ fun conv_ss conv = conv_fragment [tag_legacy_conv conv]
 
 fun relsimp_ss rsdata =
   SSFRAG_CON
-    {name=NONE, convs=[], rewrs=[], ac=[], views=[], filter=NONE,
+    {name=NONE, convs=[], rewrs=[], ac=[], compiled=NONE,
+     views=[], filter=NONE,
      dprocs=[], congs=[], threaded_congs=[], relsimps=[rsdata],
      loopers=[], unsafe_solvers=[], safe_solvers=[]}
 
 fun looper_ss looper =
   SSFRAG_CON
-    {name=NONE, convs=[], rewrs=[], ac=[], views=[], filter=NONE,
+    {name=NONE, convs=[], rewrs=[], ac=[], compiled=NONE,
+     views=[], filter=NONE,
      dprocs=[], congs=[], threaded_congs=[], relsimps=[],
      loopers=[ordinary_looper looper], unsafe_solvers=[], safe_solvers=[]}
 
 fun solver_ss solver =
   SSFRAG_CON
-    {name=NONE, convs=[], rewrs=[], ac=[], views=[], filter=NONE,
+    {name=NONE, convs=[], rewrs=[], ac=[], compiled=NONE,
+     views=[], filter=NONE,
      dprocs=[], congs=[], threaded_congs=[], relsimps=[],
      loopers=[], unsafe_solvers=[solver], safe_solvers=[]}
 
 fun safe_solver_ss solver =
   SSFRAG_CON
-    {name=NONE, convs=[], rewrs=[], ac=[], views=[], filter=NONE,
+    {name=NONE, convs=[], rewrs=[], ac=[], compiled=NONE,
+     views=[], filter=NONE,
      dprocs=[], congs=[], threaded_congs=[], relsimps=[],
      loopers=[], unsafe_solvers=[], safe_solvers=[solver]}
 
@@ -516,7 +546,7 @@ fun D (SSFRAG_CON s) = s;
 
 fun dest_ssfrag (SSFRAG_CON
       {name,convs,rewrs,ac,filter,dprocs,congs,threaded_congs,relsimps,
-       views,loopers,unsafe_solvers,safe_solvers}) =
+       views,loopers,unsafe_solvers,safe_solvers,...}) =
   let
     fun inspect_conv ({thypart,cd={name,key,trace,...},legacy,...}
                       : tagged_convdata) =
@@ -564,6 +594,7 @@ fun merge_ss (s:ssfrag list) =
       rewrs    = map (source_slot o #item) (collect #rewrs),
       filter   = merge_filters s,
       ac       = map (source_slot o #item) (collect #ac),
+      compiled = NONE,
       views    = collect #views,
       dprocs   = collect #dprocs,
       congs    = collect #congs,
@@ -1914,6 +1945,76 @@ fun mk_tactic_solver (name,tac) =
         {parts=parts,rules=List.concat (map #rules data),
          context=List.concat (map #context data)} end
 
+ (* Ordinary replay resets declared quotas, including a quota shared by
+    several compiled conjuncts. Prepared shapes need no rewrite-maker call. *)
+ fun freshen_prepared_native (native as {rules,slot_local}) =
+   if not (List.exists (source_is_bounded o #2) rules) then native
+   else let
+     val fresh =
+       if slot_local then
+         (* Each slot has its own counter and its rules remain contiguous. *)
+         let
+           val last = ref NONE
+           fun next slot declared =
+             let val current = ref declared
+             in last := SOME (slot,current); current end
+         in fn slot => fn _ => fn declared =>
+           case !last of
+               SOME (previous,current) =>
+                 if slot = previous then current
+                 else next slot declared
+             | NONE => next slot declared
+         end
+       else
+         (* A custom maker may have shared a counter across distinct slots. *)
+         let val counters = ref []
+         in fn _ => fn counter => fn declared =>
+           case List.find (fn (old,_) => Portable.pointer_eq (old,counter))
+                          (!counters) of
+               SOME (_,current) => current
+             | NONE =>
+                 let val current = ref declared
+                 in counters := (counter,current) :: !counters; current end
+         end
+     fun reset (pair as (data,RewriteSource {origin,rewrite,bound})) =
+       case bound of
+           NONE => pair
+         | SOME (counter,declared) =>
+             let
+               val current = fresh (#slot origin) counter declared
+               val data = rebind_convdata data (current,declared)
+             in (data,RewriteSource
+                  {origin=origin,rewrite=rewrite,bound=SOME (current,declared)})
+             end
+   in {rules=map reset rules,slot_local=slot_local} end
+
+ (* A prepared fragment's rules are used by the simpsets with the maker they
+    were compiled with, each with counters and an identity of its own. *)
+ fun frag_rules event mk_rewrs (SSFRAG_CON {ac,rewrs,compiled,...}) =
+   let
+     fun compile () = compile_frag_native event mk_rewrs ac rewrs
+     fun installed (data,RewriteSource {origin,rewrite,bound}) =
+       let val {slot,component,conjunct,...} = origin
+       in (data,RewriteSource
+             {origin={event=event,slot=slot,component=component,
+                      conjunct=conjunct},
+              rewrite=rewrite,bound=bound})
+       end
+   in
+     case compiled of
+         NONE => compile ()
+       | SOME {maker,rules} =>
+           if Portable.pointer_eq (maker,mk_rewrs) then
+             map installed (#rules (freshen_prepared_native
+               {rules=Susp.force rules,slot_local=false}))
+           else compile ()
+   end
+
+ fun prepare_ssfrag (SS {mk_rewrs,...}) (f as SSFRAG_CON {ac,rewrs,...}) =
+   setfrag_compiled
+     (SOME {maker=mk_rewrs, rules=Susp.delay (fn () =>
+              compile_frag_native (source_token ()) mk_rewrs ac rewrs)}) f
+
  datatype view_sources = BundleSources | AvailableSources
 
  fun add_frag_native view_sources native_override suspended
@@ -1926,14 +2027,14 @@ fun mk_tactic_solver (name,tac) =
    val travrules = #travrules sset
    val initial_net = #initial_net sset
    val dprocs' = #dprocs sset
-   val {convs,rewrs,filter,ac,views,dprocs,congs,threaded_congs,
+   val {convs,rewrs,filter,views,dprocs,congs,threaded_congs,
         relsimps,...} = ssf
    val mk_rewrs = case filter of
                     SOME f => f oo mk_rewrs'
                   | _ => mk_rewrs'
    val all_native = case native_override of
        SOME {rules,...} => rules
-     | NONE => compile_frag_native event mk_rewrs' ac rewrs
+     | NONE => frag_rules event mk_rewrs' f
    val (retained,removed_native) =
      if null suspended then (all_native,[])
      else
@@ -2174,49 +2275,6 @@ fun set_mk_rewrs mk_rewrs (SS s) =
       native_sources = #native_sources s, dprocs = #dprocs s,
       travrules = #travrules s, limit = #limit s,
       excluded = #excluded s, strategy = #strategy s}
-
-(* Ordinary replay resets declared quotas, including a quota shared by
-   several compiled conjuncts. Prepared shapes need no rewrite-maker call. *)
-fun freshen_prepared_native (native as {rules,slot_local}) =
-  if not (List.exists (source_is_bounded o #2) rules) then native
-  else let
-    val fresh =
-      if slot_local then
-        (* Each slot has its own counter and its rules remain contiguous. *)
-        let
-          val last = ref NONE
-          fun next slot declared =
-            let val current = ref declared
-            in last := SOME (slot,current); current end
-        in fn slot => fn _ => fn declared =>
-          case !last of
-              SOME (previous,current) =>
-                if slot = previous then current
-                else next slot declared
-            | NONE => next slot declared
-        end
-      else
-        (* A custom maker may have shared a counter across distinct slots. *)
-        let val counters = ref []
-        in fn _ => fn counter => fn declared =>
-          case List.find (fn (old,_) => Portable.pointer_eq (old,counter))
-                         (!counters) of
-              SOME (_,current) => current
-            | NONE =>
-                let val current = ref declared
-                in counters := (counter,current) :: !counters; current end
-        end
-    fun reset (pair as (data,RewriteSource {origin,rewrite,bound})) =
-      case bound of
-          NONE => pair
-        | SOME (counter,declared) =>
-            let
-              val current = fresh (#slot origin) counter declared
-              val data = rebind_convdata data (current,declared)
-            in (data,RewriteSource
-                 {origin=origin,rewrite=rewrite,bound=SOME (current,declared)})
-            end
-  in {rules=map reset rules,slot_local=slot_local} end
 
 fun build_from_history_with rebind h0 =
     let
@@ -3009,7 +3067,7 @@ fun process_tags0 {report,preserve} ss thl =
           val cong_ac =
             SSFRAG_CON
               {name=SOME "Cong and/or AC", convs=[], rewrs=[],
-               ac=map source_slot acs, views=[], filter=NONE,
+               ac=map source_slot acs, compiled=NONE, views=[], filter=NONE,
                dprocs=[], congs=congs, threaded_congs=[], relsimps=[],
                loopers=[], unsafe_solvers=[], safe_solvers=[]}
           (* Cong/AC is named but never user-excludable; SF-derived frags
@@ -3945,8 +4003,9 @@ fun tyi_to_ssdata tyinfo =
     in
       SSFRAG_CON
         {name=SOME ("Datatype "^tyname), convs=convs, rewrs=rewrs, ac=[],
-         views=[], filter=NONE, dprocs=[], congs=[], threaded_congs=[],
-         relsimps=[], loopers=[], unsafe_solvers=[], safe_solvers=[]}
+         compiled=NONE, views=[], filter=NONE, dprocs=[], congs=[],
+         threaded_congs=[], relsimps=[], loopers=[], unsafe_solvers=[],
+         safe_solvers=[]}
     end
 
 fun type_ssfrag ty =

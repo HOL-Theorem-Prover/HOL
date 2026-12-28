@@ -369,9 +369,8 @@ in
         end handle HOL_ERR _ => raise ERR "print_arm_state" "cannot print state"
 end;
 
-val () = computeLib.upd_compset
-          (computeLib.add_conv
-             (``arm_eval$ptree_arm_next``,5,PTREE_ARM_NEXT_CONV));
+val () = computeLib.add_convs
+           [(``arm_eval$ptree_arm_next``,5,PTREE_ARM_NEXT_CONV)];
 
 local
   fun decode_psr n = Term.mk_comb(``arm_coretypes$decode_psr``, n) |> eval

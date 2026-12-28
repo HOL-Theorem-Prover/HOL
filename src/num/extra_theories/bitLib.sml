@@ -51,10 +51,9 @@ local
       (mrw TIMES_2EXP1 o mrw (GSYM bitTheory.TIMES_2EXP_def) o
        mrw (GSYM bitTheory.MOD_2EXP_def)) thms
 in
-   fun add_bit_compset cmp = computeLib.add_thms thms cmp
+   val add_bit_compset = computeLib.add_thms thms
+   val () = computeLib.add_funs thms
 end
-
-val () = computeLib.upd_compset add_bit_compset
 
 (* ------------------------------------------------------------------------- *)
 

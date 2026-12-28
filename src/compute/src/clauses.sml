@@ -134,9 +134,21 @@ fun inst_type_dterm ([],v) = v
             | tyi_dt v           = v
       in tyi_dt v end;
 
+fun lex_string_comp ((s1, s2), (s3, s4)) =
+  case String.compare (s1, s3) of
+    EQUAL => String.compare (s2, s4)
+  | x => x
+
+structure SSPairTab = Table(struct
+  type key = string * string
+  val ord = lex_string_comp
+  fun pp (s1,s2) = HOLPP.add_string (s1 ^ "$" ^ s2)
+end)
+
+(* A conversion is given the compset that is being evaluated with. *)
 datatype action =
     Rewrite of rewrite list
-  | Conv of (term -> Thm.thm)
+  | Conv of compset -> term -> Thm.thm
 
 (*
    Database of actions for a single constant. There is a linked list through the
@@ -159,28 +171,7 @@ and rewrite =
             lhs: pattern list,   (* patterns = constant args in lhs of thm *)
             npv: int,            (* number of distinct pat vars in lhs *)
             rhs: db dterm,
-            thm: Thm.thm };      (* thm we use for rewriting *)
-
-(*
-   The key of an individual rewrite used in the compset map.
-
-   `key_of rw --> ((const_name, theory_name), arg_count, head_const)`
- *)
-fun key_of (RW{cst, lhs, ...}) =
-  let val {Name,Thy,...} = dest_thy_const cst in
-  ((Name,Thy), length lhs, cst)
-  end;
-
-fun is_skip (_, CST {Skip=SOME n,Args,...}) = (n <= List.length Args)
-  | is_skip _ = false;
-
-fun partition_skip (SOME n) Args =
-  let val len = List.length Args in
-     if n <= len
-     then Lib.split_after (len - n) Args
-     else ([], Args)
-  end
-   | partition_skip NONE Args = ([], Args);
+            thm: Thm.thm }       (* thm we use for rewriting *)
 
 (*
    Compsets are databases of actions where each action is (1) an equation used
@@ -204,20 +195,30 @@ fun partition_skip (SOME n) Args =
    Use `copy` to create an unsealed copy if you need to extend existing
    constants.
 *)
-fun lex_string_comp ((s1, s2), (s3, s4)) =
-  case String.compare (s1, s3) of
-    EQUAL => String.compare (s2, s4)
-  | x => x
+and compset =
+    Compset of { sealed: bool,
+                 dict: (db * int option) ref SSPairTab.table };
 
-structure SSPairTab = Table(struct
-  type key = string * string
-  val ord = lex_string_comp
-  fun pp (s1,s2) = HOLPP.add_string (s1 ^ "$" ^ s2)
-end)
+(*
+   The key of an individual rewrite used in the compset map.
 
-datatype compset
-   = Compset of { sealed: bool,
-                  dict: (db * int option) ref SSPairTab.table };
+   `key_of rw --> ((const_name, theory_name), arg_count, head_const)`
+ *)
+fun key_of (RW{cst, lhs, ...}) =
+  let val {Name,Thy,...} = dest_thy_const cst in
+  ((Name,Thy), length lhs, cst)
+  end;
+
+fun is_skip (_, CST {Skip=SOME n,Args,...}) = (n <= List.length Args)
+  | is_skip _ = false;
+
+fun partition_skip (SOME n) Args =
+  let val len = List.length Args in
+     if n <= len
+     then Lib.split_after (len - n) Args
+     else ([], Args)
+  end
+   | partition_skip NONE Args = ([], Args);
 
 val empty_rws = Compset { sealed = true, dict = SSPairTab.empty };
 
@@ -552,7 +553,7 @@ datatype transform
 (* Otherwise, one would have to do a transitive closure sort of construction *)
 (* to make all the dependencies explicit.                                    *)
 (*---------------------------------------------------------------------------*)
-fun deplist (Compset {dict, ...}) =
+fun deplist (compset as Compset {dict, ...}) =
  let val thinglist = SSPairTab.dest dict
      fun db_of_entry (ss, r) = let val (db,opt) = !r in (ss,db) end
      val dblist = List.map db_of_entry thinglist
@@ -564,7 +565,7 @@ fun deplist (Compset {dict, ...}) =
      val actionlist = List.map (I##get_actions) dblist
      fun dest (RW{thm, ...}) = thm
      fun dest_action (Rewrite rws) = RRules (map dest rws)
-       | dest_action (Conv ecnv) = Conversion ecnv
+       | dest_action (Conv ecnv) = Conversion (fn tm => ecnv compset tm)
      val rwlist = List.map (I##(map dest_action)) actionlist
  in
    rwlist

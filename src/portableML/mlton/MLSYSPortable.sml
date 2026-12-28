@@ -63,4 +63,9 @@ fun unique_tmp_suffix () =
 
 fun save_heap (_:string) = ()
 
+val tracks_loads = false
+fun running_module () : string option = NONE
+fun at_module_run (_:string -> unit) = ()
+fun module_deps (_:string) : string list = []
+
 end

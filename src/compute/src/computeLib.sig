@@ -33,12 +33,21 @@ sig
 
   val the_compset     : unit -> compset
   val put_compset     : compset -> unit
+  (* Not for a library to call as it loads: what it does then is done again for
+     each script that declares it, so it uses the functions below. *)
   val upd_compset     : (compset -> compset) -> unit
   val add_funs        : thm list -> unit
   val add_convs       : (term * int * conv) list -> unit
+  (* conversions that are given the evaluator of the compset they are in, which
+     they must not call on the term they are given *)
+  val add_eval_convs  : (term * int * (conv -> conv)) list -> unit
 
   val del_consts      : term list -> unit
   val del_funs        : thm list -> unit
+
+  (* set the global compset to what the named modules changed as they loaded,
+     in that order; it is built when it is first read *)
+  val set_compset_from_modules : string list -> unit
 
   val EVAL_CONV       : conv
   val EVALn_CONV      : int -> conv

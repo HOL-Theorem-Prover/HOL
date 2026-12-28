@@ -3,7 +3,7 @@ Ancestors
   arm_coretypes arm_seq_monad arm_opsem arm_step MMU MMU_Setup
   inference_rules switching_lemma_helper
 Libs
-  proofManagerLib tacticsLib ARM_prover_extLib
+  wordsLib proofManagerLib tacticsLib ARM_prover_extLib
 
 (****************************************************************)
 (*         CONSTRAINTS ON LINK REGISTER IN PRIVILEGED MODE       *)

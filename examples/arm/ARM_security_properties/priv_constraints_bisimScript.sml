@@ -4,7 +4,7 @@ Ancestors
   inference_rules switching_lemma_helper priv_constraints_lr
   priv_constraints_spsr
 Libs
-  proofManagerLib tacticsLib ARM_prover_extLib
+  wordsLib proofManagerLib tacticsLib ARM_prover_extLib
 
 (*********************************************************************************)
 (*         checking bisimulation for take exceptions in privileged mode          *)

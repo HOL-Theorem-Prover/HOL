@@ -59,15 +59,13 @@ fun cbv_MOD_CONV tm =
  ---------------------------------------------------------------------------*)
 
 local
-  fun add_compset compset =
-    let open computeLib
-    in compset |> add_thms numeral_redns
-               |> add_conv (numSyntax.div_tm, 2, cbv_DIV_CONV)
-               |> add_conv (numSyntax.mod_tm, 2, cbv_MOD_CONV)
-    end
+  open computeLib
+  val convs = [(numSyntax.div_tm, 2, cbv_DIV_CONV),
+               (numSyntax.mod_tm, 2, cbv_MOD_CONV)]
 in
-  val num_compset = computeLib.seal (add_compset computeLib.bool_compset)
-  val () = computeLib.upd_compset add_compset
+  val num_compset =
+      seal (extend_compset [Defs numeral_redns, Convs convs] bool_compset)
+  val () = (add_funs numeral_redns; add_convs convs)
 end
 
 (*-----------------------------------------------------------------------*)

@@ -1,10 +1,10 @@
 
 Theory divide
 Ancestors
-  tailrec words address arithmetic set_sep lisp_gc
+  integer_word tailrec words address arithmetic set_sep lisp_gc
 Libs
-  mc_tailrecLib compilerLib codegen_x86Lib wordsLib decompilerLib
-  prog_x86Lib
+  intLib arm_stepLib mc_tailrecLib compilerLib codegen_x86Lib wordsLib
+  decompilerLib prog_x86Lib
 
 val _ = set_x86_regs
   [(3,"eax"),(4,"ecx"),(5,"edx"),(6,"ebx"),(7,"edi"),(8,"esi"),(10,"ebp")]

@@ -26,9 +26,11 @@ sig
   val inst_type_dterm : (hol_type,hol_type) subst * 'a dterm -> 'a dterm
 
 
+  type compset
+
   datatype action =
            Rewrite of rewrite list
-         | Conv of (term -> Thm.thm)
+         | Conv of compset -> term -> Thm.thm
 
   and db =
       EndDb
@@ -43,12 +45,11 @@ sig
               rhs: db dterm,
               thm: Thm.thm };      (* thm we use for rewriting *)
 
-  type compset
   val empty_rws : compset
   val seal : compset -> compset
   val copy : compset -> compset
   val from_list : thm list -> compset
-  val add_extern : term * int * (term -> thm) -> compset -> compset
+  val add_extern : term * int * (compset -> term -> thm) -> compset -> compset
   val add_thms : thm list -> compset -> compset
   val add_thmset : string -> compset -> compset
 
