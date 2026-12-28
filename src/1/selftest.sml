@@ -58,6 +58,44 @@ val _ = require_msg
           term_to_string
           list_mk_forall ([P,x],mk_comb(P,x))
 
+(* with no leading binder to take off, the term must come back as it is and
+   not as a copy *)
+local
+  val R = mk_var("R", alpha --> alpha --> Type.bool)
+  val Rxy = list_mk_comb(R, [x,y])
+  fun same (nm, strip) t =
+      (tprint (nm ^ " doesn't copy " ^ term_to_string t);
+       require_msg (check_result (fn (vs,b) => null vs andalso
+                                               Portable.pointer_eq (b,t)))
+                   (pairp (listp term_to_string, term_to_string))
+                   strip t)
+  val forall = ("strip_forall", strip_forall)
+  val exists = ("strip_exists", strip_exists)
+  val abs = ("strip_abs", strip_abs)
+  (* Beta leaves the substitution to be done when the term is looked at *)
+  fun betarhs body =
+      rhs (concl (Thm.Beta (REFL (mk_comb(mk_abs(y, body), x)))))
+  fun stripbeta (body, expected as (vs,b)) =
+      (tprint ("strip_forall after Beta: " ^ term_to_string body);
+       require_msg (check_result (fn (vs',b') => list_eq aconv vs vs' andalso
+                                                 aconv b b'))
+                   (pairp (listp term_to_string, term_to_string))
+                   (strip_forall o betarhs) body)
+  val x' = mk_var("x'", Type.alpha)
+in
+val _ = List.app (fn s => same s Rxy) [forall, exists, abs]
+val _ = same forall (mk_exists(x, Rxy))
+val _ = same forall (mk_abs(x, Rxy))
+val _ = same forall (mk_comb(universal, P))
+val _ = same exists (mk_forall(x, Rxy))
+val _ = same abs (mk_forall(x, Rxy))
+val _ = List.app stripbeta [
+      (Rxy, ([], list_mk_comb(R, [x,x]))),
+      (mk_exists(x, Rxy), ([], mk_exists(x', list_mk_comb(R, [x',x])))),
+      (mk_forall(x, Rxy), ([x'], list_mk_comb(R, [x',x])))
+    ]
+end
+
 
 (* tests that substitutions work, deferred until this point so that we get
    access to the parser (which is implicitly a test of the parser too) *)
