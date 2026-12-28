@@ -1996,8 +1996,10 @@ the standard way to build up such databases.  Another quite
 useful `compset` is `reduceLib.num_compset`, which may be
 used for evaluating terms with numbers and booleans.  Given a
 `compset`, the function `CBV_CONV` generates an
-evaluator: it is used to implement `EVAL`.  See REFERENCE
-for more details.
+evaluator: it is used to implement `EVAL`.  A conversion for
+`EVAL` that itself needs to evaluate is added with
+`add_eval_convs`, which passes it the evaluator in use.  See
+REFERENCE for more details.
 
 #### Dealing with Functions over Peano Numbers
 

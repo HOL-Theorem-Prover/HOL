@@ -121,9 +121,13 @@ it should only be used after individual theory or library names to establish ali
 \index{EVAL@\ml{EVAL}!in script files}
 The `Ancestors` and `Libs` lists also decide which rules a script starts with: the rewrites and other tools in `srw_ss()`, used by tactics such as `simp`, and the definitions and conversions that `EVAL` uses.
 A script starts with the rules of `bossLib`, of the ancestors that it lists and those that they list in turn, and of the libraries that it lists.
+It also has the rules of any library that one of those theories names with `Theory.add_ML_dependency`, and of any library that a library passes on, as described below.
 The rules of any other theory or library are absent, even if something the script lists happens to load it.
 In particular, the libraries that an ancestor's script listed must be listed again if their rules are wanted.
 The rules are added in an order that depends only on what is listed, never on the order in which files were loaded.
+Of two rewrites with the same left-hand side, the one added later is used.
+This does not hold for the conversions that `EVAL` uses: one added later does not replace an earlier one for the same constant.
+Nor does `del_consts` affect the use of a constant inside rules that were added before the deletion.
 
 A proof that relies on the rules of a theory or library that is not listed can fail, or can run for a very long time as `EVAL` or `simp` expands a term that it would otherwise have reduced at once.
 The remedy is to add the missing name.

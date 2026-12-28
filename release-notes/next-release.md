@@ -447,7 +447,7 @@ New examples
 Incompatibilities
 -----------------
 
--   Under Poly/ML, a script with a `Theory` line now starts with only the `simp` and `EVAL` rules of `bossLib` and of the theories and libraries that it lists under `Ancestors` and `Libs`.
+-   Under Poly/ML, a script with a `Theory` line (unless marked `bare`) now starts with only the `simp` and `EVAL` rules that follow from its header: those of `bossLib`, of the theories that it lists under `Ancestors` and their own ancestors, of the libraries that it lists under `Libs`, and of the libraries that any of these pass on.
     Previously it had the rules of every theory and library that happened to be loaded, added in the order in which they were loaded.
     If a proof fails, or `EVAL` or `simp` no longer finishes, add the theory or library whose rules it needs to the header: most often this is `wordsLib`, `intLib`, `realLib` or `cv_std`.
     `Theory foo[loaded_rules]` gives a script the old behaviour.
