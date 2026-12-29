@@ -426,6 +426,10 @@ val _ =
     FileSys.chDir "../core";
     compile ["-I", "..", "-I", "../hfs"] "HM_TheoryDat.sig";
     compile ["-I", "..", "-I", "../hfs", "-I", "../../../src/portableML"] "HM_TheoryDat.sml";
+    compile ["-I", "..", "-I", "../toml", "-I", "../hfs"] "HMProject.sig";
+    compile ["-I", "..", "-I", "../toml", "-I", "../hfs"] "HMProject.sml";
+    compile ["-I", "../hfs"] "HM_LoadOrder.sig";
+    compile ["-I", "../hfs"] "HM_LoadOrder.sml";
     compile ["-I", "..", "-I", "../deps", "-I", "../hfs", "-I", "../../parsing", "-I", "../../../src/portableML", "-I", "../../../src/portableML/mosml"] "HM_Cachekey.sig";
     compile ["-I", "..", "-I", "../deps", "-I", "../hfs", "-I", "../../parsing", "-I", "../../../src/portableML", "-I", "../../../src/portableML/mosml"] "HM_Cachekey.sml";
     compile ["-I", ".."] "HM_BuildLock.sig";
@@ -436,10 +440,6 @@ val _ =
     compile ["-I", "../deps"] "HM_Progress.sml";
     compile ["-I", "..", "-I", "../deps", "-I", "../util", "-I", "../../parsing", "-I", "../hfs", "-I", "../hmf"] "HM_GraphBuildJ1.sig";
     compile ["-I", "..", "-I", "../deps", "-I", "../util", "-I", "../../parsing", "-I", "../hfs", "-I", "../hmf"] "HM_GraphBuildJ1.sml";
-    compile ["-I", "..", "-I", "../toml", "-I", "../hfs"] "HMProject.sig";
-    compile ["-I", "..", "-I", "../toml", "-I", "../hfs"] "HMProject.sml";
-    compile ["-I", "../hfs"] "HM_LoadOrder.sig";
-    compile ["-I", "../hfs"] "HM_LoadOrder.sml";
     FileSys.chDir "..";
     FileSys.chDir "mosml";
     compile ["-I", "..", "-I", "../core", "-I", "../../util", "-I", "../util"] "HM_Cline.sig";

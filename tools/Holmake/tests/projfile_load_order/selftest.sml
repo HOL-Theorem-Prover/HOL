@@ -23,9 +23,7 @@ datatype mode = Named | Unnamed | Duplicate | Unowned | Undeclared | Classical
 
 fun check swapped mode =
     let
-      val temp = OS.FileSys.tmpName ()
-      val _ = OS.FileSys.remove temp
-      val root = OS.FileSys.fullPath (mkdir temp)
+      val root = HMTestPaths.mk_root ()
       val left = mkdir (root ++ "a")
       val right = mkdir (root ++ "b")
       val amber = if swapped then right else left
@@ -181,6 +179,46 @@ fun check swapped mode =
       val _ = Systeml.systeml ["rm", "-r", root]
     in OK () end
 
+fun check_shadow () =
+    let
+      val root = HMTestPaths.mk_root ()
+      val left = mkdir (root ++ "a")
+      val right = mkdir (root ++ "b")
+      val left_impl = mkdir (root ++ "a-impl")
+      val right_impl = mkdir (root ++ "b-impl")
+      val consumer = mkdir (root ++ "consumer")
+      val _ = project left "name = \"zeta\"\n" "zeta" ""
+      val _ = project right "name = \"alpha\"\n" "alpha" ""
+      val _ = project consumer "name = \"consumer\"\n" "consumer"
+                      (external "left" left ^ external "right" right)
+      val _ = write (left ++ "Holmakefile") ("INCLUDES = " ^ left_impl ^ "\n")
+      val _ = write (right ++ "Holmakefile")
+                    ("INCLUDES = " ^ right_impl ^ "\n")
+      val _ = write (left_impl ++ "Twin.sml")
+                    ("structure Twin = struct val common = 1 " ^
+                     "val mine = 73 end\n")
+      val _ = write (right_impl ++ "Twin.sml")
+                    "structure Twin = struct val common = 2 end\n"
+      val _ = write (left ++ "Left.sml")
+                    "structure Left = struct val mine = Twin.mine end\n"
+      val _ = write (right ++ "Right.sml")
+                    "structure Right = struct val value = Twin.common end\n"
+      val _ = write (consumer ++ "probeScript.sml")
+                    ("Theory probe\nLibs Left Right\n" ^
+                     "val expected = (Left.mine, Right.value) = (73, 1)\n" ^
+                     "val _ = if expected then () else raise Fail \"Twin\"\n")
+      val cwd = OS.FileSys.getDir ()
+      val () = OS.FileSys.chDir consumer
+      val status = Systeml.systeml
+                     [holmake, "--nolmbc", "--no-cache", "--qof", "-j2",
+                      "probeTheory.uo"]
+      val () = OS.FileSys.chDir cwd
+      val _ = Systeml.systeml ["rm", "-r", root]
+    in
+      if OS.Process.isSuccess status then OK ()
+      else die "unexpected provider for Twin"
+    end
+
 val _ = tprint "named project load order (forward checkouts)"
 val _ = check false Named
 val _ = tprint "swapped checkouts, dotted HOLDIR and --dirs traversals"
@@ -195,3 +233,5 @@ val _ = tprint "undeclared registered project preserves path order"
 val _ = check true Undeclared
 val _ = tprint "non-project build preserves path order"
 val _ = check true Classical
+val _ = tprint "transitive module providers preserve path order on ambiguity"
+val _ = check_shadow ()

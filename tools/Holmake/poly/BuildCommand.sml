@@ -320,6 +320,24 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
            bindings = holpathdb.fold (fn entry => fn acc => entry :: acc) []}
         end))
 
+  val preloaded = set_addList PolyBootstrap.modules empty_strset
+
+  fun checked_order (order_deps : HM_LoadOrder.order)
+                    {source, includes, objects, deps} =
+    let
+      fun unambiguous modules =
+          let val {bindings, ...} = load_context (FileSys.getDir ())
+          in
+            holpathdb.with_db bindings (fn () =>
+                HM_LoadOrder.unambiguous
+                  {source = source, modules = modules, preloaded = preloaded})
+          end handle internal_functions.HolmakeError _ => false
+                   | OS.SysErr _ => false
+    in
+      order_deps {source = source, includes = includes, objects = objects,
+                  deps = deps, unambiguous = unambiguous}
+    end
+
   fun script_cachekey order_deps g (thy, ii : include_info, deps) =
     let
       open HM_DepGraph
@@ -402,7 +420,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                 dir, dependencies, ...} =>
             pushdir (hmdir.toAbsPath dir)
               (fn () =>
-                  script_cachekey order_deps g (thy, ii, map #2 dependencies))
+                  script_cachekey (checked_order order_deps) g
+                                  (thy, ii, map #2 dependencies))
               ()
         | _ => (HM_Cachekey.Unavailable "target has no theory build rule", g)
 
@@ -748,6 +767,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
           else ()
 
   fun build_graph order_deps g =
+    let val order_deps = checked_order order_deps
+    in
       if jobs = 1 then
         graphbuildj1 {
           build_command =
@@ -776,6 +797,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                                 quiet = quiet_flag, hmenv = hmenv,
                                 jobs = jobs,
                                 outs = outs } g |> interpret_graph
+    end
 in
   {extra_impl_deps = [], build_graph = build_graph, cachekey = cachekey}
 end

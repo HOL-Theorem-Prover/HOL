@@ -4,36 +4,75 @@ struct
 open Holmake_tools
 
 type order = {source : string, includes : string list option,
-              objects : string list, deps : string list} -> string list
+              objects : string list, deps : string list,
+              unambiguous : string list -> bool} -> string list
 
-fun sorter {projects, owning_root, source_includes, directory_includes,
-            project_dirs, generated_modules, holdir = holdir0} =
+fun read_record path =
+    let
+      open HOLFileSys
+      val stream = openIn path
+      val text = inputAll stream handle e => (closeIn stream; raise e)
+      val () = closeIn stream
+    in
+      String.tokens (fn c => c = #"\n") text
+    end
+
+fun unambiguous {source, modules, preloaded} =
+    let
+      open OS.Path
+      val self = mkCanonical (base source)
+      val providers = ref (Binarymap.mkDict String.compare)
+      fun real path =
+          OS.FileSys.realPath
+            (case HFS_NameMunge.HOLtoFS path of
+                 SOME {fullfile, ...} => fullfile
+               | NONE => path)
+      val resolve = memoise String.compare (fn path =>
+          let val ui = path ^ ".ui" and uo = path ^ ".uo"
+          in
+            SOME (real ui, real uo) handle e as OS.SysErr _ =>
+              if HOLFileSys.access (ui, []) andalso
+                 HOLFileSys.access (uo, []) then raise e else NONE
+          end)
+      fun visit raw =
+          let
+            val path = mkCanonical (holpathdb.subst_pathvars raw)
+            val name = file path
+          in
+            if path = self orelse set_member preloaded name then true
+            else if name = file self orelse not (isAbsolute path) then false
+            else
+              (case (Binarymap.peek (!providers, name), resolve path) of
+                   (SOME prior, SOME records) => records = prior
+                 (* An explicit operand can name an absent local record
+                    whose basename an earlier prerequisite already loaded. *)
+                 | (SOME _, NONE) => true
+                 | (NONE, NONE) => false
+                 | (NONE, SOME records) =>
+                    (providers := Binarymap.insert (!providers, name, records);
+                     List.all entry (read_record (path ^ ".ui")) andalso
+                     List.all entry (read_record (path ^ ".uo"))))
+          end
+      and entry path =
+          case ext path of
+              SOME "sig" => true
+            | SOME "sml" => true
+            | _ => visit path
+    in
+      List.all visit modules
+    end handle IO.Io _ => false
+             | OS.SysErr _ => false
+             | OS.Path.InvalidArc => false
+             | OS.Path.Path => false
+
+fun sorter {projects, owning_root, source_includes, holdir = holdir0} =
     let
       val holdir = OS.Path.mkCanonical holdir0
-      val sigobj = OS.Path.concat (holdir, "sigobj")
       fun is_hol_dir dir owner =
           HMProject.is_path_under holdir dir andalso
           (case owner of
                NONE => true
              | SOME root => HMProject.is_path_under root holdir)
-      fun source_names f =
-          case toFile f of
-              SML (Script s) => [s ^ "Script", s ^ "Theory"]
-            | SIG (Script s) => [s ^ "Script", s ^ "Theory"]
-            | _ => [OS.Path.base f]
-      val source_modules = memoise String.compare (fn dir =>
-          List.concat (map source_names (HMProject.source_files dir)) @
-          generated_modules dir)
-      val hol_modules = memoise String.compare (fn dir =>
-          let
-            fun object f =
-                OS.Path.ext f = SOME "ui" orelse OS.Path.ext f = SOME "uo"
-            fun add {base, physdir = _} = set_add (OS.Path.base base)
-            val sources = set_addList (source_modules dir) empty_strset
-          in
-            HOLFileSys.read_files_with_objs {dirname = dir} object add sources
-            handle HOLFileSys.DirNotFound => sources
-          end)
       fun find root = List.find (fn (p : HMProject.config) => #root p = root)
                                 projects
       fun closure [] seen configs = SOME configs
@@ -61,29 +100,6 @@ fun sorter {projects, owning_root, source_includes, directory_includes,
                       (map (tier (root :: visiting) o #path) (#externals p))
       fun project_key (p : HMProject.config) =
           (#root p, (tier [] (#root p), valOf (#name p)))
-      (* Follow include edges for the shadow check only. Eligibility
-         still uses the module's own includes and direct dependencies. *)
-      fun reachable [] seen = seen
-        | reachable (dir0 :: rest) seen =
-            let val dir = OS.Path.mkCanonical dir0
-            in
-              if set_member seen dir then reachable rest seen
-              else reachable (directory_includes dir @ rest) (set_add dir seen)
-            end
-      val has_shadow =
-          let
-            val compare = lex_compare String.compare
-          in
-            memoise (pair_compare (compare, compare)) (fn (projects, hol) =>
-              let
-                fun add (dir, names) = set_addList (source_modules dir) names
-                val modules = List.foldl add empty_strset projects
-              in
-                List.exists
-                  (fn dir => set_exists (set_member modules) (hol_modules dir))
-                  hol
-              end)
-          end
       fun project_keys root =
           case closure [root] empty_strset [] of
               NONE => NONE
@@ -94,16 +110,7 @@ fun sorter {projects, owning_root, source_includes, directory_includes,
                 if length names = Binaryset.numItems
                                     (Binaryset.addList (empty_strset, names))
                 then
-                  let
-                    val dirs = List.concat (map (project_dirs o #root) configs)
-                    val incs = List.concat
-                          (map #external_includes configs @
-                           List.mapPartial source_includes dirs)
-                    val reached = reachable (sigobj :: (dirs @ incs))
-                                            empty_strset
-                  in
-                    SOME (map project_key configs, reached)
-                  end
+                  SOME (map project_key configs)
                 else NONE
               end
       val keys_by_root = memoise String.compare project_keys
@@ -129,13 +136,13 @@ fun sorter {projects, owning_root, source_includes, directory_includes,
           pair_compare (Int.compare,
             pair_compare (String.compare,
               pair_compare (String.compare, String.compare)))
-      fun order {source, includes, objects, deps} =
+      fun order {source, includes, objects, deps, unambiguous} =
           if not (null objects) then deps else
           case owning_root (OS.Path.dir source) of
               NONE => deps
             | SOME root =>
               case keys_by_root root of
-                  SOME (keys, reached) =>
+                  SOME keys =>
                   let
                     val dirkey = directory_key keys
                     fun key path =
@@ -149,28 +156,19 @@ fun sorter {projects, owning_root, source_includes, directory_includes,
                         case includes of
                             SOME _ => includes
                           | NONE => source_includes (OS.Path.dir source)
-                    fun overlaps incs =
-                        let
-                          val dirs = reachable (incs @ map OS.Path.dir deps)
-                                               reached
-                          fun add (dir, (projects, hol)) =
-                              case dirkey dir of
-                                  SOME (0, _) => (projects, dir :: hol)
-                                | SOME _ => (dir :: projects, hol)
-                                | NONE => (projects, hol)
-                        in
-                          has_shadow (Binaryset.foldr add ([], []) dirs)
-                        end
                     val eligible_incs =
-                        Option.map (fn incs => List.all (isSome o dirkey) incs
-                                              andalso not (overlaps incs))
-                                   includes
+                        Option.map (List.all (isSome o dirkey)) includes
                     val keyed = List.mapPartial key deps
                   in
                     if not (is_hol_dir (OS.Path.dir source) (SOME root))
                        andalso eligible_incs = SOME true
                        andalso length keyed = length deps then
-                      map #2 (Listsort.sort (inv_img_cmp #1 cmp) keyed)
+                      let val sorted =
+                              map #2 (Listsort.sort (inv_img_cmp #1 cmp) keyed)
+                      in
+                        if deps = sorted orelse unambiguous sorted then sorted
+                        else deps
+                      end
                     else deps
                   end
                 | _ => deps

@@ -123,14 +123,7 @@ fun load_inputs {interface, modules, script, load_path, preloaded} =
                             name = OS.Path.file p, path = path} :: !inputs
           end
       fun read_manifest path =
-          let
-            val stream = FileSys.openIn path
-            val contents = FileSys.inputAll stream
-                           handle e => (FileSys.closeIn stream; raise e)
-          in
-            FileSys.closeIn stream;
-            String.tokens (fn c => c = #"\n") contents
-          end handle IO.Io _ =>
+          HM_LoadOrder.read_record path handle IO.Io _ =>
             raise Unreadable {name = OS.Path.file path, path = path}
       fun record path entries =
           (emit "record"; List.app (entry path) entries; emit "end")

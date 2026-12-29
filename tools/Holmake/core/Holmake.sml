@@ -737,9 +737,15 @@ fun getnewincs dir =
           end
       val () = Binaryset.app check_one raw_incs
       val () = Binaryset.app check_one raw_pres
-      val own = map hmdir.toAbsPath (listItems (set_union raw_incs raw_pres))
       val () =
-          direct_includes := Binarymap.insert (!direct_includes, abs_dir, own)
+          if modep_for abs_dir then
+            let val own =
+                    map hmdir.toAbsPath
+                        (listItems (set_union raw_incs raw_pres))
+            in direct_includes :=
+                 Binarymap.insert (!direct_includes, abs_dir, own)
+            end
+          else ()
     in
       {includes = raw_incs, preincludes = raw_pres}
     end
@@ -1955,14 +1961,10 @@ fun extend_graph_in_dir incinfo warn dir graph =
         dir_targets
     end
 
-fun manifest_order graph =
+fun manifest_order () =
     let
       val contexts = all_projects ()
       val projects = map #cfg contexts
-      fun project_dirs root =
-          case List.find (fn c => #root (#cfg c) = root) contexts of
-              SOME c => #dirs c
-            | NONE => []
       val owners = ref (Binarymap.mkDict String.compare)
       (* An unregistered nested project is still a project boundary. *)
       fun owner dir =
@@ -1985,37 +1987,9 @@ fun manifest_order graph =
     in
       if Systeml.ML_SYSNAME <> "poly" orelse
          not (List.exists #holmake projects) then #deps
-      else
-        let
-          fun add_module (_, {target, ...} : GraphExtra.t nodeInfo) names =
-              let
-                val dir = hmdir.toAbsPath (hm_target.dirpart target)
-                val f = hm_target.filepart target
-                fun add () =
-                    Binarymap.insert
-                      (names, dir, fromFileNoSuf f ::
-                                   getOpt (Binarymap.peek (names, dir), []))
-              in
-                case f of
-                    SML _ => add ()
-                  | SIG _ => add ()
-                  | _ => names
-              end
-          val generated =
-              HM_DepGraph.fold add_module graph
-                (Binarymap.mkDict String.compare)
-          fun generated_modules dir =
-              getOpt (Binarymap.peek (generated, dir), [])
-        in
-          HM_LoadOrder.sorter {projects = projects, owning_root = owner,
-                               source_includes = source_includes,
-                               directory_includes = fn dir =>
-                                 getOpt (Binarymap.peek (!direct_includes, dir),
-                                         []),
-                               project_dirs = project_dirs,
-                               generated_modules = generated_modules,
-                               holdir = absolute HOLDIR}
-        end
+      else HM_LoadOrder.sorter {projects = projects, owning_root = owner,
+                                source_includes = source_includes,
+                                holdir = absolute HOLDIR}
     end
 
 fun create_complete_graph cline_incs idm =
@@ -2042,7 +2016,7 @@ fun create_complete_graph cline_incs idm =
       (* Statuses are settled only now, over the finished graph: while
          the walk is in progress a cross-directory target may still be a
          placeholder judged on its own existence alone. *)
-      val order = manifest_order g
+      val order = manifest_order ()
       val g = HM_DepGraph.assign_statuses (decide_status order) g
     in
       diag (fn _ => "Finished building complete dep graph (has " ^
@@ -2461,7 +2435,7 @@ fun create_complete_graph_for_roots roots dirmode_roots idm =
       (* See create_complete_graph: the walk decides no statuses, so
          that no verdict can be taken against a placeholder a later
          directory is going to replace. *)
-      val order = manifest_order graph
+      val order = manifest_order ()
       val graph = HM_DepGraph.assign_statuses (decide_status order) graph
     in
       diag (fn _ => "Finished building complete dep graph (has " ^

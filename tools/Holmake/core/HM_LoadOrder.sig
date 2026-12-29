@@ -4,12 +4,17 @@ sig
      module paths have no suffix. NONE uses the source directory's own
      include inputs. Only the dependencies are reordered. *)
   type order = {source : string, includes : string list option,
-                objects : string list, deps : string list} -> string list
+                objects : string list, deps : string list,
+                unambiguous : string list -> bool} -> string list
   val sorter : {projects : HMProject.config list,
                 owning_root : string -> string option,
                 source_includes : string -> string list option,
-                directory_includes : string -> string list,
-                project_dirs : string -> string list,
-                generated_modules : string -> string list,
                 holdir : string} -> order
+
+  val read_record : string -> string list
+
+  (* Check for multiple providers of one loaded basename. Interpret path
+     variables in the caller's loader path database. *)
+  val unambiguous : {source : string, modules : string list,
+                     preloaded : string Binaryset.set} -> bool
 end

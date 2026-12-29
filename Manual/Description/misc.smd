@@ -775,11 +775,11 @@ ordinary compilation these inputs are the source directory's own
 `INCLUDES` and `PRE_INCLUDES`, implicit project directories and
 command-line includes. Explicit compiler commands use their own
 include flags and retain absolute path ordering when they name
-`.ui` or `.uo` operands. Absolute path ordering also applies when
-a source module in the declared project closure could shadow a HOL
-module visible to the build, or if the other conditions above fail. An unrelated project in a `--dirs` build
-does not affect the ordering. Module resolution and build scheduling
-are unchanged.
+`.ui` or `.uo` operands. Absolute path ordering also applies if
+the transitive module records refer to different providers of the
+same module name or do not establish an unambiguous load order.
+An unrelated project in a `--dirs` build does not affect the
+ordering. Module resolution and build scheduling are unchanged.
 
 When upgrading an existing named project build, run
 `Holmake -r cleanAll` with project mode enabled from every

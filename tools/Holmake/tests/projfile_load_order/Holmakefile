@@ -1,4 +1,6 @@
 ifdef POLY
+INCLUDES = ../testsupport
+
 projfile_load_order-selftest.log: selftest.exe
 	$(tee ./selftest.exe,$@)
 
