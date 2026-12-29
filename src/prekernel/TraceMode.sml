@@ -13,6 +13,5 @@ val initial =
   | _             => TraceAndExport
 
 val mode : trace_mode ref = ref initial
-val full_sequents = ref (OS.Process.getEnv "HOL_TRACE_FULL_SEQUENTS" = SOME "1")
 
 end

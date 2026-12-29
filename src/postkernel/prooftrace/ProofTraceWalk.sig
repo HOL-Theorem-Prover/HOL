@@ -8,7 +8,6 @@ signature ProofTraceWalk = sig
       const_name : ProofTraceParser.ident ptr -> string * string,
       type_name : ProofTraceParser.ident ptr -> string * string,
       roles : (string * Term.term) list ptr,
-      require_full : bool,
       named_thms : (string * Thm.thm * 'thminfo) list ptr,
       anon_thms : Thm.thm list ptr,
       incr : unit ptr -> unit,

@@ -93,7 +93,7 @@ let
     ProofTraceWalk.walk
       {heap = heap, thyname = thyname,
        const_name=const_name, type_name=type_name,
-       roles = roles, require_full = false,
+       roles = roles,
        named_thms = all_thms, anon_thms = anon_thms,
        incr = incr, on_def_thm = on_def_thm, on_fv = on_fv}
 

@@ -33,13 +33,8 @@ The seven-field version-3 envelope below is required. It includes the
 registered logical-role constants used by rules with implicit operands.
 Inference nodes link directly to premise proofs, with extra operands
 where conversion needs them. Full theorem statements remain at exported
-roots and axiom, disk and side-file boundaries. Set
-`TraceMode.full_sequents := true` before inference to retain intermediate
-statements for diagnostic EXPECT emission. The environment variable
-`HOL_TRACE_FULL_SEQUENTS=1` also sets the initial value when the structure
-is loaded. A saved HOL heap preserves that value, so set the reference
-explicitly when using an existing heap. Earlier raw traces must be regenerated.
-The portable PFT format is unchanged.
+roots and axiom, disk and side-file boundaries. Earlier raw traces must
+be regenerated. The portable PFT format is unchanged.
 
 ## 64-bit file structure: bit level
 

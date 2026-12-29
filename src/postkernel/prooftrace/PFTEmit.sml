@@ -4,8 +4,6 @@ open Lib Redblackset Redblackmap ProofTraceParser
 
 datatype ruleset = HOL4 | Candle
 
-val emit_expect : bool ref = ref false
-
 (* ========================================================================= *)
 (* Utilities                                                                 *)
 (* ========================================================================= *)
@@ -155,7 +153,7 @@ fun emit_theory {trace, output, ruleset} = let
     ProofTraceWalk.walk
       {heap = heap, thyname = thyname,
        const_name=const_name, type_name=type_name,
-       roles = roles, require_full = !emit_expect,
+       roles = roles,
        named_thms = all_thms, anon_thms = anon_thms,
        incr = K (), on_def_thm = K (),
        on_fv = on_fv}
@@ -2247,8 +2245,7 @@ in let
              val cached = th_memo_get k
     in if cached >= 0 then cached
        else let
-         val statement = shSequent heap proof_ptr
-         fun statement_data () = valOf statement
+         fun statement_data () = valOf (shSequent heap proof_ptr)
          val proof = shProof heap proof_ptr
          val identity_th = case proof of
              save_dep_prf th => SOME th
@@ -2264,7 +2261,7 @@ in let
            | SUBST_prf (subst, _, (th,_)) =>
                if not (isPtr subst) then SOME th else NONE
            | _ => NONE
-       val actual_id = case identity_th of
+       in case identity_th of
             SOME th => let
               val inner_id = emit_thm th
             in th_memo_set k inner_id; inner_id end
@@ -2480,15 +2477,7 @@ in let
           | Axiom_prf => raise Fail "unreachable: handled above"
           | Disk_prf _ => raise Fail "unreachable: handled above"
        ; id end
-       val () = if !emit_expect then
-           Option.app (fn (hyps_ptr,concl_ptr) => let
-             val concl_id = emit_term concl_ptr
-             val hyp_ids = ref []
-             val () = appSet heap
-               (fn p => hyp_ids := emit_term p :: !hyp_ids) hyps_ptr
-           in PFTWriter.expect out actual_id (!hyp_ids) concl_id end) statement
-         else ()
-       in actual_id end
+       end
     end
 
   (* ======================================================================= *)

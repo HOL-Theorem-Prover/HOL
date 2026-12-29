@@ -5,7 +5,7 @@ open Lib ProofTraceParser
 fun update_at (tab, k, f) =
     Symtab.update (k, f (Symtab.lookup tab k)) tab
 
-fun walk {heap, thyname, const_name, type_name, roles, require_full,
+fun walk {heap, thyname, const_name, type_name, roles,
           named_thms, anon_thms,
           incr, on_def_thm, on_fv} = let
 
@@ -229,11 +229,7 @@ fun walk {heap, thyname, const_name, type_name, roles, require_full,
              | Disk_prf _ => raise Fail "ProofTraceWalk: missing disk sequent"
              | Exported_prf _ =>
                  raise Fail "ProofTraceWalk: missing export sequent"
-             | save_dep_prf _ => ()
-             | Mark_prf _ => ()
-             | _ => if require_full then raise Fail
-                 "ProofTraceWalk: EXPECT requires full-sequent capture"
-                 else ())
+             | _ => ())
       val () = check_roles proof
       fun check_thy defthy =
         if defthy = thyname then () else raise Fail

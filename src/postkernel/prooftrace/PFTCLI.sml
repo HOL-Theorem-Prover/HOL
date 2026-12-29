@@ -75,8 +75,7 @@ fun emit args =
     val rs = ruleset (required "--ruleset" (!rs))
     val trace = required "--trace" (!trace)
     val output = required "--output" (!output)
-  in PFTEmit.emit_expect := false;
-     PFTEmit.emit_theory
+  in PFTEmit.emit_theory
        {trace=trace, output=output, ruleset=rs}
   end
 

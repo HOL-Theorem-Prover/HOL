@@ -152,12 +152,11 @@ fun delete_proof (THM(_,_,_,p)) =
     ProofLink.set p deleted_prf
   end
 
-(* Full statements are needed at leaves, and optionally for debugging. *)
+(* Full statements are needed at proof boundaries. *)
 fun record_proof (t,h,c,p) =
   ProofLink.with_statement
-    (fn () => !TraceMode.full_sequents orelse
-      (case p of Axiom_prf => true | Disk_prf _ => true
-               | Exported_prf _ => true | _ => false))
+    (fn () => case p of Axiom_prf => true | Disk_prf _ => true
+                     | Exported_prf _ => true | _ => false)
     (fn inner => Sequent_prf (t,h,c,inner)) p
 
 fun export_stub (THM(t,h,c,_)) (file, id) =
