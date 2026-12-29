@@ -330,7 +330,7 @@ local
       handle HOL_ERR _ => 1
 
   (* two functions below derived from RJB's Sub_and_cond.sml *)
-  fun op_of_app tm = op_of_app (rator tm) handle _ => tm
+  val op_of_app = repeat rator
 in
   fun COND_ABS_CONV tm = let
     open Rsyntax

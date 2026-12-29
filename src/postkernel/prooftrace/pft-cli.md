@@ -10,7 +10,7 @@ identities receive distinct private names, avoiding collisions with live
 declarations. Imported public identities are recognized from recorded origin
 metadata rather than their process-local epochs. Portable PFT uses semantic version 0.1.0.
 
-Build the modules from the HOL root before using the driver:
+Build the modules with Poly/ML from the HOL root before using the driver:
 
 ```sh
 bin/Holmake --poly_not_hol -C src/postkernel/prooftrace PFTCLI.uo
@@ -77,20 +77,15 @@ and proof steps unreachable from the selected targets, eliminates
 cross-file SAVE/LOAD pairs, and reuses output IDs after their final use,
 with fresh deletion commands. Exports remain live until their final SAVE,
 including uses through imported aliases. It preserves the two consecutive
-results of a Candle type definition. Input IDs must not be reused, even
-after deletion. Sparse and nonmonotonic input IDs are supported. Because
-merged outputs reuse IDs, they cannot be used as inputs to another merge.
-An output that aliases an input is rejected before opening
-it.
+results of a Candle type definition. Input IDs may be sparse, nonmonotonic
+and reused, so a merged output can be merged again. An output that aliases an
+input is rejected before opening it.
 
-The reader inspects each immutable input's header and footer once, then
-reuses that information across passes. Footer lookup reads bounded chunks
-and decodes one final window of at most 65,537 bytes. Reachability processes
-one input graph at a time in reverse dependency order, then emission rebuilds
-one graph at a time in forward order. File-local type and term emission
-tables are released at EOF. Theorem mappings remain for later LOAD aliases
-and final SAVEs. Emission tables use bounded dense storage plus sparse maps
-so large input ID gaps do not determine their allocation.
+The merger seeks to each input's footer for its ID limits, then reads blocks of
+whole commands. It indexes names and block offsets in a forward pass, recovers
+command lengths one block at a time in a backward pass, and writes the needed
+commands in a final forward pass. Tables indexed by input ID last for one input
+and use dense storage bounded by its size plus sparse maps.
 
 ## Limits
 

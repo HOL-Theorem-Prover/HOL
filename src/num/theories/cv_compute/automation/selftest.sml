@@ -42,6 +42,24 @@ val _ = testutils.convtest
    “((254w : word8) << 1, (1w : word8) << 1267650600228229401496703205376)”,
    “(252w : word8, 0w : word8)”)
 
+val _ = List.app testutils.convtest
+  [("cv_eval: bitwise operations on partial chunks", cv_eval,
+    “((23w : word5) && 13w, (23w : word5) || 13w,
+      (23w : word5) ?? 13w, ~(23w : word5))”,
+    “(5w : word5, 31w : word5, 26w : word5, 8w : word5)”),
+   ("cv_eval: bitwise operations on unequal word64 inputs", cv_eval,
+    “((0x800000000000000Dw : word64) && 15w,
+      (0w : word64) || 0x800000000000000Dw,
+      (0x800000000000000Dw : word64) ?? 0x8000000000000000w,
+      ~(0x800000000000000Dw : word64))”,
+    “(13w : word64, 0x800000000000000Dw : word64,
+      13w : word64, 0x7FFFFFFFFFFFFFF2w : word64)”)]
+
+val _ =
+  let val tm = “cv_prim$cv_word_and_loop (cv$Num 0) (cv$Num 0)”
+  in testutils.convtest ("EVAL: raw CV word loop", EVAL, tm, tm)
+  end
+
 (*---------------------------------------------------------------------------*
   Testing only cv_type
  *---------------------------------------------------------------------------*)

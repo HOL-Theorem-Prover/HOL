@@ -773,17 +773,29 @@ local
                      else REWR_CONV REAL_NEG_MINUS1 t
   fun diag s c t = (print (s t ^ "\n"); c t)
 
-  fun pow_inv_nonnumeral_out t =
-      case total dest_pow t of
-          SOME (b,e) => if numSyntax.is_numeral e then ALL_CONV t
-                        else TRY_CONV (LAND_CONV pow_inv_nonnumeral_out THENC
-                                       REWR_CONV REAL_POW_INV) t
-        | NONE => ALL_CONV t
+  fun pow_inv_out allow_exp t =
+      if is_inv t then ALL_CONV t
+      else
+        let val (_,e) = dest_pow t
+        in
+          if allow_exp e then
+            (LAND_CONV (pow_inv_out allow_exp) THENC REWR_CONV REAL_POW_INV) t
+          else NO_CONV t
+        end
+  val cancel_pow_inv =
+      RAND_CONV (pow_inv_out (K true)) THENC REWR_CONV REAL_INV_INV
+  fun cancel_inverse_power t =
+      if is_inv t andalso is_pow (rand t) then cancel_pow_inv t
+      else if is_div t andalso is_pow (rand t) then
+        (REWR_CONV real_div THENC RAND_CONV cancel_pow_inv) t
+      else raise UNCHANGED
+  val cancel_inverse_powers = DEPTH_CONV cancel_inverse_power
+
   val mulpre =
       REAL_LITCANON ORELSEC
       (REWRITE_CONV [REAL_POW_INV_NUMERAL', REAL_INV_INV,
                      REAL_POW_POW_NUMERAL] THENC
-       pow_inv_nonnumeral_out THENC
+       TRY_CONV (pow_inv_out (not o numSyntax.is_numeral)) THENC
        neg_nonnum_conv)
 
   val mulsort = {
@@ -845,11 +857,12 @@ in
            length ts > 1 andalso List.exists is_negated (tl ts)
         then
           elimdivs THENC REWRITE_CONV [REAL_INV_MUL'] THENC
+          cancel_inverse_powers THENC
           AC_Sort.sort mulsort THENC
           TRY_CONV (REWR_CONV REAL_MUL_LID) THENC
           AC_Sort.sort mulsort THENC
           REWRITE_CONV[POW_1, nonzerop_NUMERAL, POW_ONE, REAL_MUL_LID,
-                       REAL_MUL_RID, nonzerop_pow] THENC
+                       REAL_MUL_RID, nonzerop_pow, REAL_OVER1] THENC
           leading_coeff_norm leaveneg1
         else if not leaveneg1 then
           TRY_CONV (REWR_CONV REAL_NEG_MINUS1' THENC
@@ -869,23 +882,32 @@ in
                      else raise UNCHANGED
 
   fun REALMULCANON0 leaveneg1 =
-      PURE_REWRITE_CONV [REAL_NEGNEG, pow0, POW_1] THENC
+      PURE_REWRITE_CONV [REAL_NEGNEG, pow0, POW_1, REAL_OVER1] THENC
+      cancel_inverse_powers THENC
       interesting_negation THENC
       REALMULCANON00 leaveneg1 THENC
       PURE_REWRITE_CONV [REAL_MUL_LID]
   val REALMULCANON = REALMULCANON0 false
-end (* local *)
 
-val RMULCANON_ss = SSFRAG {
+  val RMULCANON_ss =
+    let
+      val x = mk_var("x", real_ty)
+      val y = mk_var("y", real_ty)
+      val p = mk_pow(y, mk_var("n", numSyntax.num))
+    in SSFRAG {
       ac = [], congs = [], dprocs = [], filter = NONE,
       name = SOME "RMULCANON",
       rewrs = [],
       convs = [
         {conv = K (K REALMULCANON), trace = 2,
-         key = SOME ([], mk_mult(mk_var("x",real_ty), mk_var("y",real_ty))),
-         name = "REALMULCANON"}
-      ]
-}
+         key = SOME ([], mk_mult(x,y)), name = "REALMULCANON"},
+        {conv = K (K cancel_inverse_power), trace = 2,
+         key = SOME ([], mk_inv p), name = "REAL_INV_POW_INV"},
+        {conv = K (K cancel_inverse_power), trace = 2,
+         key = SOME ([], mk_div(x,p)), name = "REAL_DIV_POW_INV"}
+      ] }
+    end
+end (* local *)
 
 val _ = addfrags [RMULCANON_ss]
 
@@ -1015,8 +1037,13 @@ fun mulrelnorm0 R Rthms solver0 stk t =
       val mkERR = mk_HOL_ERR "realSimps" "mulrelnorm"
       val mkERRm = mk_HOL_ERRm "realSimps" "mulrelnorm"
       val (l,r) = dest_binop R (mkERRm (Msg.txt "Not a " ^^ Msg.tm R)) t
+      (* Moving only one denominator factor of a literal power can loop. *)
+      fun movable (b,e) =
+          Arbint.abs e = Arbint.one orelse
+          not ((is_div b andalso is_literalish b) orelse
+               (is_real_literal b andalso Arbint.<(e,Arbint.zero)))
       val sorted_cbases = Listsort.sort (inv_img_cmp #1 litcompare) o
-                          map mul_termbase o strip_mult
+                          List.filter movable o map mul_termbase o strip_mult
       val ls = sorted_cbases l
       val rs = sorted_cbases r
       fun solver stk t =
@@ -1053,6 +1080,8 @@ fun mulrelnorm0 R Rthms solver0 stk t =
                 val toN = Arbint.toNat o Arbint.abs
                 val ln = toN li and rn = toN ri
                 val dn = Arbnum.gcd (ln,rn)
+                val _ = dn <> Arbnum.zero orelse
+                        raise mkERR "Both literals are zero"
                 val _ = dn <> Arbnum.one orelse
                         (Arbint.<(li,Arbint.zero) andalso
                          (Arbint.<(ri,Arbint.zero) orelse same_const equality R)) orelse

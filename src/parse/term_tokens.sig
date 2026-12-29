@@ -10,6 +10,8 @@ sig
   | StrLit of {ldelim : string, contents : string}
   | QIdent of (string * string)
 
+  val is_special_token : string -> bool
+
   val lex : string list -> 'a qbuf.qbuf -> 'a term_token locn.located option
       (* NONE indicates end of input; this function *always* advances over
          what it pulls out of the qbuf.   *)

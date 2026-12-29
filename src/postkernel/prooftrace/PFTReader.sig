@@ -59,6 +59,9 @@ signature PFTReader = sig
      handle is used. read_input still decodes all command bytes. *)
   type input
   val inspect : {file: string, binary: bool} -> input
+  val command_size : input -> int
+  (* Read (offset, length) relative to the command area during the callback. *)
+  val with_commands : input -> ((int * int -> Word8Vector.vector) -> 'a) -> 'a
   val input_info : input -> {version: string, ruleset: string,
                               n_ty: int, n_tm: int, n_th: int}
   val read_input : {input: input, format_handler: format_handler,
@@ -68,7 +71,7 @@ signature PFTReader = sig
 
   (* Read just the limits (namespace array bounds) from a PFT file
      without processing commands. Useful for pre-allocating arrays
-     before a full read. Reads the file in bounded chunks to find the footer. *)
+     before a full read. Seeks to the footer. *)
   val read_limits : {file: string, binary: bool}
                     -> {n_ty: int, n_tm: int, n_th: int}
 

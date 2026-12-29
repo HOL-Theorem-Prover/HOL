@@ -33,17 +33,11 @@ signature PFTWriter = sig
   val save      : pft_out -> string -> int -> unit
   val load      : pft_out -> int -> string -> unit
 
-  (* Generic ruleset-command write, driven by the opcode descriptor.
-     The args list length and per-element shape must match desc.args.
-     If desc.results is non-empty, result is the primary result ID
-     (Candle new_type_definition's second result ID is implicitly result + 1).
-     If desc.results is empty, no result ID is written and result is ignored.
-
-     Shared across rulesets. *)
-  val write_raw : pft_out
-                  -> {opcode: int, desc: PFTOpcodes.opcode_desc,
-                      result: int, args: PFTOpcodes.arg_val list}
-                  -> unit
+  (* The pieces of a command, for writing it field by field: its opcode, a
+     number or ID, and bytes that are already encoded. *)
+  val opcode : pft_out -> int -> unit
+  val varint : pft_out -> int -> unit
+  val bytes  : pft_out -> Word8VectorSlice.slice -> unit
 
   (* Debug command: record the expected hypset (as term ids,
      set semantics under alpha) and conclusion term id for

@@ -73,9 +73,7 @@ fun is_congruence tm =
     end
    handle HOL_ERR _ => false
 
-fun congrule_body th =
-  let val tm = concl th
-  in if is_forall tm then #2 (strip_forall tm) else tm end
+fun congrule_body th = #2 (strip_forall (concl th))
 
 fun rel_of_congrule thm = let
   fun aux tm = if is_congruence tm then #1 (dest_binop tm)

@@ -16,6 +16,8 @@ signature PFTOpcodes = sig
     | RNewType                    (* string that introduces a type op *)
     | RNewConst                   (* string that introduces a constant *)
     | RNewConsts                  (* strings that introduce constants *)
+    | RType                       (* string that refers to a type op *)
+    | RConst                      (* string that refers to a constant *)
 
   type arg_spec = {
     label : string,               (* argument name for diagnostics *)
@@ -41,6 +43,8 @@ signature PFTOpcodes = sig
     | VName       of string
     | VNameList   of string list
 
+  (* The commands common to all rulesets, except DEL and DEL_RANGE. *)
+  val format_descs : (int * opcode_desc) list
   val hol4_descs : (int * opcode_desc) list
   val candle_descs : (int * opcode_desc) list
 

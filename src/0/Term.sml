@@ -805,9 +805,11 @@ fun strip_binder opt =
                                        else NONE
                                     end handle HOL_ERR _ => NONE)
  in fn tm =>
+   case peel f tm [] of
+     ([], body) => ([], body) (* nothing to unbind: don't traverse the body *)
+   | (prefixl, body) =>
    let
      open Uref
-     val (prefixl,body) = peel f tm []
      val AV = Uref.new (Redblackmap.mkDict String.compare)
               : ((string,occtype)Redblackmap.dict) Uref.t
      fun peekInsert (key,data) =

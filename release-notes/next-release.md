@@ -184,6 +184,15 @@ New features
 
 Bugs fixed
 ----------
+-   The real simplifier now terminates on comparisons such as
+    `a / (1/3) <= x` and `(1/3) pow 2 * a <= x`.
+
+
+-   Finding the current theory's parents and walking theory ancestry are
+    much faster in large theory graphs.
+
+-   The term lexer and pretty-printer rebuild their token splitters after
+    grammar changes without scanning every known constant name.
 
 -   Theory export now rejects out-of-date theorems stored in theory data
     and reports which kind of theory data contains them.
@@ -297,6 +306,9 @@ Bugs fixed
     TFL registers the support definitions it makes on the way (the `_tupled` one, for example) as user definitions and then deletes their constants once the real definition is made, so the table of user definitions kept entries for constants that no longer existed.
     Such entries are now skipped.
 
+-   `Term.strip_binder`, and so `strip_abs`, `strip_forall` and `strip_exists`, traversed and copied the whole of a term with no leading binder to take off.
+    Such a term is now returned as it is.
+
 -   `global_simp_tac` (behind `gvs` and `gs`) did a lot of work again on every round.
     Each round simplifies every assumption in the context of the others, and it re-simplified assumptions that had come out unchanged under exactly the same context the round before, and turned every context assumption into rewrites again for every assumption it simplified.
     It now skips the first and reuses the second; and the contextual decision-procedure cache behind `ARITH_ss` and its kin summarises each context once rather than on every lookup.
@@ -317,6 +329,10 @@ Bugs fixed
 
 -   In related work, a number of `handle _ => ...` occurrences (*e.g.*, in `ARITH_CONV`, `congLib`, and the dependent rewriting tactics in `dep_rewrite`) 
     were replaced with `handle HOL_ERR _ => ...`, making sure that `Interrupt` exceptions would not get caught inappropriately. 
+
+-   HolSat and the integer conditional preprocessor now propagate
+    `Interrupt`. On Unix with Poly/ML, interrupting a HolSat proof also
+    stops the external SAT solver and removes its temporary files.
 
 -   An interrupt could leave the reader-writer lock that guards the shared logical context (`RWLock`) blocked for good, so that every later update of the context through the lock (`Context.restore`, `update`, `gen_update`, `Data.write` and `Data.modify`) waited forever.
     This happened when the interrupt reached a thread waiting to write (for example in `Context.restore`) while another thread was reading, or when it arrived just as a thread took or released the lock.

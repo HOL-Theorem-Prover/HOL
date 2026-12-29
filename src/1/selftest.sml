@@ -58,6 +58,44 @@ val _ = require_msg
           term_to_string
           list_mk_forall ([P,x],mk_comb(P,x))
 
+(* with no leading binder to take off, the term must come back as it is and
+   not as a copy *)
+local
+  val R = mk_var("R", alpha --> alpha --> Type.bool)
+  val Rxy = list_mk_comb(R, [x,y])
+  fun same (nm, strip) t =
+      (tprint (nm ^ " doesn't copy " ^ term_to_string t);
+       require_msg (check_result (fn (vs,b) => null vs andalso
+                                               Portable.pointer_eq (b,t)))
+                   (pairp (listp term_to_string, term_to_string))
+                   strip t)
+  val forall = ("strip_forall", strip_forall)
+  val exists = ("strip_exists", strip_exists)
+  val abs = ("strip_abs", strip_abs)
+  (* Beta leaves the substitution to be done when the term is looked at *)
+  fun betarhs body =
+      rhs (concl (Thm.Beta (REFL (mk_comb(mk_abs(y, body), x)))))
+  fun stripbeta (body, expected as (vs,b)) =
+      (tprint ("strip_forall after Beta: " ^ term_to_string body);
+       require_msg (check_result (fn (vs',b') => list_eq aconv vs vs' andalso
+                                                 aconv b b'))
+                   (pairp (listp term_to_string, term_to_string))
+                   (strip_forall o betarhs) body)
+  val x' = mk_var("x'", Type.alpha)
+in
+val _ = List.app (fn s => same s Rxy) [forall, exists, abs]
+val _ = same forall (mk_exists(x, Rxy))
+val _ = same forall (mk_abs(x, Rxy))
+val _ = same forall (mk_comb(universal, P))
+val _ = same exists (mk_forall(x, Rxy))
+val _ = same abs (mk_forall(x, Rxy))
+val _ = List.app stripbeta [
+      (Rxy, ([], list_mk_comb(R, [x,x]))),
+      (mk_exists(x, Rxy), ([], mk_exists(x', list_mk_comb(R, [x',x])))),
+      (mk_forall(x, Rxy), ([x'], list_mk_comb(R, [x',x])))
+    ]
+end
+
 
 (* tests that substitutions work, deferred until this point so that we get
    access to the parser (which is implicitly a test of the parser too) *)
@@ -1917,4 +1955,29 @@ in
                    [“~p”, “~q”, “p /\ q”] andalso
           Ho_Net.lookup “p /\ q” elsewhere = [3]
         end) ()
+end
+
+val _ = let
+  val ctxt = Context.snapshot ()
+  val old_parents = map (fn n => (n, Theory.hash n)) (Theory.parents "-")
+  val old_ancestry = Theory.ancestry "-"
+  val shared = ("graph_shared", "a")
+  val v1 = ("graph_version", "a")
+  val v2 = ("graph_version", "b")
+  val left = ("graph_left", "a")
+  val () = Theory.link_parents shared old_parents
+  val () = Theory.link_parents v1 [shared]
+  val () = Theory.link_parents left [v1]
+  val () = Theory.link_parents v2 [shared]
+  val parents = Theory.parents "-"
+  val ancestry = Theory.ancestry "-"
+  val () = Context.restore ctxt
+in
+  tprint "Theory graph: fringe and ancestry order with distinct hashes";
+  if parents = ["graph_version", "graph_left"] andalso
+     ancestry = ["graph_version", "graph_left"] @ old_ancestry @
+                ["graph_shared", "graph_version"]
+  then OK()
+  else die ("FAILED: parents = " ^ listp I parents ^
+            ", ancestry = " ^ listp I ancestry)
 end

@@ -194,6 +194,9 @@ local
   fun read () = read_of (Context.snapshot())
   fun named ({by_name, ...} : indexed) n =
       Symtab.lookup_list by_name (thyid_name n)
+  fun compare_id (a, b) =
+      pair_compare (String.compare, String.compare) (dest_thyid a, dest_thyid b)
+  val empty_ids = HOLset.empty compare_id
 in
    fun add p = Context.Data.modify graph_slot
                  (fn {list, by_name} => {list = p :: list,
@@ -217,15 +220,19 @@ in
     let val g = read ()
         fun local_parents_of n = thyid_assoc n (named g n)
         fun Anc P Q = rev_itlist
-           (fn nde => fn A => if op_mem thyid_eq nde A then A
-             else Anc (local_parents_of nde handle HOL_ERR _ => []) (nde::A))
+           (fn nde => fn (A, seen) =>
+             if HOLset.member (seen, nde) then (A, seen)
+             else Anc (local_parents_of nde handle HOL_ERR _ => [])
+                      (nde::A, HOLset.add (seen, nde)))
            P Q
-    in Anc L []
+    in #1 (Anc L ([], empty_ids))
     end;
    fun fringe () =
      let val g = #list (read ())
-         val all_parents = List.map #2 g
-         fun is_parent y = Lib.exists (Lib.op_mem thyid_eq y) all_parents
+         val all_parents =
+             List.foldl (fn ((_, ps), acc) => HOLset.addList (acc, ps))
+                        empty_ids g
+         fun is_parent y = HOLset.member (all_parents, y)
      in List.filter (not o is_parent) (List.map #1 g)
      end;
    (* the newest node of the theory named [s] *)

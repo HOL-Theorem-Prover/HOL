@@ -771,7 +771,8 @@ fun parse_term (G : grammar) (typeparser : term qbuf -> Pretype.pretype) = let
   fun term_name_for_binder s = valOf (Symtab.lookup binder_table s)
   val grammar_tokens = term_grammar.grammar_tokens G
   val lex  = let
-    val specials = endbinding::grammar_tokens @ term_grammar.known_constants G
+    val specials = endbinding::grammar_tokens @
+                   Overload.lexer_names overload_info
     val ttlex = term_tokens.lex specials
   in
     fn (qb, ps) =>

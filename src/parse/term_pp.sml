@@ -216,8 +216,7 @@ in
 end
 
 
-(* Building the splitter walks all of the grammar's tokens and constants,
-   so keep the one built for the last grammar printed with *)
+(* Reuse the splitter's token trie when the grammar has not changed. *)
 local
   val last : (term_grammar.grammar * bool * (string -> string * string))
                option ref = ref NONE
@@ -227,7 +226,7 @@ fun grammar_splitter G = let
   val octal = !base_tokens.allow_octal_input
   fun build () = let
     val keywords = #endbinding (specials G) :: grammar_tokens G @
-                   known_constants G
+                   Overload.lexer_names (overload_info G)
     val split = term_tokens.user_split_ident keywords
   in
     last := SOME (G, octal, split);

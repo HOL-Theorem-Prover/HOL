@@ -118,7 +118,11 @@ local
    (* a literal's state: m, n = L DIV 2 ** m, the theorem
       !k. BIT (k + m) L = BIT k n, and the bits below m *)
    type state = {m : term, n : term, s : thm, bits : thm list}
-   val memo = ref ([] : (Arbnum.num * (term * state ref)) list)
+   (* per thread, as reset_bit_lits forgets it at each BBLAST_CONV call:
+      a BBLAST_CONV on another thread must not empty it under this one *)
+   val memo : (Arbnum.num * (term * state ref)) list ThreadLocal.t =
+      ThreadLocal.new ()
+   fun remembered () = Option.getOpt (ThreadLocal.get memo, [])
    fun start l =
       let
          val s = Thm.AP_THM
@@ -149,20 +153,23 @@ local
          {m = rhsc suc, n = rhsc d, s = Thm.GEN k s', bits = r :: bits}
       end
    fun get l =
-      let val v = numSyntax.dest_numeral l in
-      case List.find (fn (u, _) => u = v) (!memo) of
+      let
+         val v = numSyntax.dest_numeral l
+         val known = remembered ()
+      in
+      case List.find (fn (u, _) => u = v) known of
          SOME (_, lst) => lst
        | NONE =>
            let
               val lst = (l, start l)
            in
-              memo := (v, lst) ::
-                      List.take (!memo, Int.min (7, length (!memo)));
+              ThreadLocal.set (memo, (v, lst) ::
+                      List.take (known, Int.min (7, length known)));
               lst
            end
       end
 in
-   fun reset_bit_lits () = memo := []
+   fun reset_bit_lits () = ThreadLocal.set (memo, [])
    fun BIT_LIT_CONV tm =
       let
          val (i, l) = bitSyntax.dest_bit tm

@@ -1192,40 +1192,47 @@ Theorem cv_word_concat_thm[cv_rep] =
    word or, and, xor
  *----------------------------------------------------------*)
 
-Definition cv_word_or_loop_def:
-  cv_word_or_loop x y =
-    if c2b (cv_lt (Num 0) x) then
-      cv_add (cv_mul (Num 2)
-                     (cv_word_or_loop (cv_div x (Num 2)) (cv_div y (Num 2))))
-             (cv_max (cv_mod x (Num 2)) (cv_mod y (Num 2)))
-    else y
-Termination
-  WF_REL_TAC ‘measure (c2n o FST)’ \\ Cases \\ fs [] \\ rw []
+val cv_and_chunk_body =
+  let
+    val x = “x:cv”
+    val y = “y:cv”
+    val cv_num = cvSyntax.mk_cv_num o numSyntax.term_of_int
+    fun tree key leaf lo hi =
+      if hi = lo + 1 then leaf lo else
+        let
+          val mid = (lo + hi) div 2
+          val below = tree key leaf lo mid
+          val above = tree key leaf mid hi
+        in
+          if aconv below above then below
+          else cvSyntax.mk_cv_if
+            (cvSyntax.mk_cv_lt (key, cv_num mid), below, above)
+        end
+    fun row 0 = cv_num 0
+      | row 15 = x
+      | row b = tree x
+          (fn a => cv_num (Word.toInt (Word.andb (Word.fromInt a,
+                                                  Word.fromInt b)))) 0 16
+  in
+    tree y row 0 16
+  end
+
+Definition cv_word_and_chunk_def[nocompute]:
+  cv_word_and_chunk x y = ^cv_and_chunk_body
 End
 
-Theorem cv_word_or_loop_def[allow_rebind] = cv_word_or_loop_def
-  |> REWRITE_RULE [GSYM cvTheory.cv_if]
-
-Definition cv_word_or_def:
-  cv_word_or x y =
-    cv_if (cv_lt x y)
-      (cv_word_or_loop x y)
-      (cv_word_or_loop y x)
-End
-
-Definition cv_word_and_loop_def:
+Definition cv_word_and_loop_def[nocompute]:
   cv_word_and_loop x y =
-    if c2b (cv_lt (Num 0) x) then
-      cv_add (cv_mul (Num 2)
-                     (cv_word_and_loop (cv_div x (Num 2)) (cv_div y (Num 2))))
-             (cv_div (cv_add (cv_mod x (Num 2)) (cv_mod y (Num 2))) (Num 2))
-    else (Num 0)
+    cv_if (cv_lt (Num 0) x)
+      (cv_add (cv_mul (Num 16)
+                      (cv_word_and_loop (cv_div x (Num 16))
+                                        (cv_div y (Num 16))))
+              (cv_word_and_chunk (cv_mod x (Num 16)) (cv_mod y (Num 16))))
+      (Num 0)
 Termination
-  WF_REL_TAC ‘measure (c2n o FST)’ \\ Cases \\ fs [] \\ rw []
+  WF_REL_TAC ‘measure (c2n o FST)’ \\ Cases \\ rw []
+  \\ irule arithmeticTheory.DIV_LESS \\ simp []
 End
-
-Theorem cv_word_and_loop_def[allow_rebind] = cv_word_and_loop_def
-  |> REWRITE_RULE [GSYM cvTheory.cv_if]
 
 Definition cv_word_and_def:
   cv_word_and x y =
@@ -1234,19 +1241,26 @@ Definition cv_word_and_def:
       (cv_word_and_loop y x)
 End
 
-Definition cv_word_xor_loop_def:
-  cv_word_xor_loop x y =
-    if c2b (cv_lt (Num 0) x) then
-      cv_add (cv_mul (Num 2)
-                     (cv_word_xor_loop (cv_div x (Num 2)) (cv_div y (Num 2))))
-             (cv_mod (cv_add (cv_mod x (Num 2)) (cv_mod y (Num 2))) (Num 2))
-    else y
-Termination
-  WF_REL_TAC ‘measure (c2n o FST)’ \\ Cases \\ fs [] \\ rw []
+Definition cv_word_or_loop_def[nocompute]:
+  cv_word_or_loop x y =
+    cv_if (cv_lt (Num 0) x)
+      (cv_sub (cv_add x y) (cv_word_and_loop x y))
+      y
 End
 
-Theorem cv_word_xor_loop_def[allow_rebind] = cv_word_xor_loop_def
-  |> REWRITE_RULE [GSYM cvTheory.cv_if]
+Definition cv_word_or_def:
+  cv_word_or x y =
+    cv_if (cv_lt x y)
+      (cv_word_or_loop x y)
+      (cv_word_or_loop y x)
+End
+
+Definition cv_word_xor_loop_def[nocompute]:
+  cv_word_xor_loop x y =
+    cv_if (cv_lt (Num 0) x)
+      (cv_sub (cv_add x y) (cv_mul (Num 2) (cv_word_and_loop x y)))
+      y
+End
 
 Definition cv_word_xor_def:
   cv_word_xor x y =
@@ -1286,30 +1300,97 @@ Proof
   \\ gvs [bitTheory.SBIT_def,bitTheory.BIT0_ODD]
 QED
 
+Triviality cv_word_and_chunk_thm:
+  !m. m < 16 ==> !n. n < 16 ==>
+    cv_word_and_chunk (Num m) (Num n) = Num (BITWISE 4 $/\ m n)
+Proof
+  let
+    fun bounded conv = REPEATC (numLib.BOUNDED_FORALL_CONV conv)
+                       THENC REWRITE_CONV [boolTheory.FORALL_SIMP]
+    val width = SYM (EVAL “SUC (SUC (SUC (SUC 0)))”)
+    val bitwise4 = AP_TERM “\k. BITWISE k $/\ m n” width
+                     |> CONV_RULE (BINOP_CONV BETA_CONV)
+                     |> REWRITE_RULE [BITWISE]
+    val eval = SIMP_CONV (srw_ss ()) [cv_word_and_chunk_def, bitwise4]
+                 THENC EVAL
+  in
+    CONV_TAC (bounded (bounded eval))
+  end
+QED
+
+Triviality BITWISE_AND_chunk:
+  BITWISE (k + 4) $/\ m n =
+  BITWISE 4 $/\ (m MOD 16) (n MOD 16) +
+  16 * BITWISE k $/\ (m DIV 16) (n DIV 16)
+Proof
+  once_rewrite_tac [DECIDE “k + 4n = 4 + k”]
+  \\ once_rewrite_tac [BITWISE_ADD]
+  \\ simp [Q.SPEC ‘3’ bitTheory.BITWISE_BITS
+             |> SIMP_RULE (srw_ss ()) [bitTheory.BITS_THM2],
+           Once arithmeticTheory.MULT_COMM]
+QED
+
+Triviality cv_word_and_loop_chunks:
+  !k m n. m < 2 ** (4 * k) /\ n < 2 ** (4 * k) ==>
+    cv_word_and_loop (Num m) (Num n) = Num (BITWISE (4 * k) $/\ m n)
+Proof
+  Induct_on ‘k’
+  >- simp [Once cv_word_and_loop_def, BITWISE, DECIDE “n < 1n <=> n = 0”]
+  \\ rpt strip_tac
+  \\ Cases_on ‘m = 0’ >- simp [Once cv_word_and_loop_def]
+  \\ ‘4 * SUC k = 4 + 4 * k’ by decide_tac
+  \\ ‘2 ** (4 * SUC k) = 2 ** (4 * k) * 16’ by
+    simp [DECIDE “4 * SUC k = 4 * k + 4”, arithmeticTheory.EXP_ADD]
+  \\ ‘m DIV 16 < 2 ** (4 * k) /\ n DIV 16 < 2 ** (4 * k)’ by
+    fs [arithmeticTheory.DIV_LT_X]
+  \\ simp [Once cv_word_and_loop_def, cv_word_and_chunk_thm,
+           arithmeticTheory.MOD_LESS]
+  \\ once_rewrite_tac [BITWISE_AND_chunk] \\ simp []
+QED
+
+Triviality BITWISE_AND_sums:
+  !k m n. m < 2 ** k /\ n < 2 ** k ==>
+    BITWISE k $\/ m n + BITWISE k $/\ m n = m + n /\
+    BITWISE k (\a b. ~(a = b)) m n + 2 * BITWISE k $/\ m n = m + n
+Proof
+  Induct_on ‘k’ >- simp [BITWISE, DECIDE “n < 1n <=> n = 0”]
+  \\ ntac 2 gen_tac \\ strip_tac
+  \\ ‘m DIV 2 < 2 ** k /\ n DIV 2 < 2 ** k’ by
+    fs [arithmeticTheory.DIV_LT_X, arithmeticTheory.EXP,
+        Once arithmeticTheory.MULT_COMM]
+  \\ qpat_x_assum ‘!m n. _’ (qspecl_then [‘m DIV 2’, ‘n DIV 2’] mp_tac)
+  \\ impl_tac >- simp []
+  \\ strip_tac
+  \\ map_every (fn t => qspecl_then [‘1’, t] assume_tac
+                         bitTheory.TWOEXP_DIVISION) [‘m’, ‘n’]
+  \\ Cases_on ‘ODD m’ \\ Cases_on ‘ODD n’
+  \\ gvs [BITWISE, bitTheory.ODD_MOD2_LEM, bitTheory.NOT_MOD2_LEM2]
+  \\ decide_tac
+QED
+
 Theorem cv_word_and_loop_thm:
   !m n.
     m <= n /\ n < dimword (:'a) ==>
     cv_word_and_loop (Num m) (Num n) = Num (w2n (n2w m && n2w n :'a word))
 Proof
-  simp [wordsTheory.word_and_n2w,wordsTheory.dimword_def,
+  simp [wordsTheory.word_and_n2w, wordsTheory.dimword_def,
         bitTheory.BITWISE_LT_2EXP]
-  \\ Q.SPEC_TAC (‘dimindex (:'a)’,‘l’)
-  \\ completeInduct_on ‘m’
-  \\ simp [Once cv_word_and_loop_def]
-  \\ Cases_on ‘m = 0’ \\ fs [wordsTheory.WORD_AND_CLAUSES]
-  \\ gvs [PULL_FORALL,AND_IMP_INTRO] \\ rw []
-  \\ Cases_on ‘l’ \\ gvs []
-  \\ rename [‘n < 2 ** SUC l’]
-  \\ gvs [BITWISE]
-  \\ first_x_assum $ qspecl_then [‘m DIV 2’,‘l’,‘n DIV 2’] mp_tac
-  \\ impl_tac
-  >- (gvs [] \\ irule_at Any arithmeticTheory.DIV_LE_MONOTONE \\ gvs [])
-  \\ strip_tac \\ gvs [bitTheory.BITWISE_LT_2EXP,wordsTheory.dimword_def]
-  \\ Cases_on ‘ODD m’
-  \\ Cases_on ‘ODD n’
-  \\ imp_res_tac bitTheory.ODD_MOD2_LEM
-  \\ gvs [arithmeticTheory.ODD_EVEN]
-  \\ imp_res_tac arithmeticTheory.EVEN_MOD2 \\ gvs []
+  \\ Q.SPEC_TAC (‘dimindex (:'a)’, ‘l’)
+  \\ rpt strip_tac
+  \\ ‘m < 2 ** l’ by decide_tac
+  \\ ‘2 ** l <= 2 ** (4 * l)’ by
+    simp [arithmeticTheory.EXP_BASE_LE_MONO, DECIDE “n <= 4n * n”]
+  \\ ‘m DIV 2 ** l = 0 /\ n DIV 2 ** l = 0’ by
+    simp [arithmeticTheory.DIV_EQ_X, bitTheory.ZERO_LT_TWOEXP]
+  \\ ‘BITWISE (4 * l) $/\ m n = BITWISE l $/\ m n’ by
+    (‘l + (4 * l - l) = 4 * l’ by decide_tac
+     \\ qspecl_then [‘l’, ‘4 * l - l’, ‘m’, ‘n’, ‘$/\’] mp_tac BITWISE_ADD
+     \\ simp [])
+  \\ ‘m < 2 ** (4 * l) /\ n < 2 ** (4 * l)’ by
+    (conj_tac \\ irule arithmeticTheory.LESS_LESS_EQ_TRANS
+     \\ qexists_tac ‘2 ** l’ \\ simp [])
+  \\ qspecl_then [‘l’, ‘m’, ‘n’] mp_tac cv_word_and_loop_chunks
+  \\ simp []
 QED
 
 Theorem cv_word_or_loop_thm:
@@ -1317,41 +1398,16 @@ Theorem cv_word_or_loop_thm:
     m <= n /\ n < dimword (:'a) ==>
     cv_word_or_loop (Num m) (Num n) = Num (w2n (n2w m || n2w n :'a word))
 Proof
-  simp [wordsTheory.word_or_n2w,wordsTheory.dimword_def,
-        bitTheory.BITWISE_LT_2EXP]
-  \\ Q.SPEC_TAC (‘dimindex (:'a)’,‘l’)
-  \\ completeInduct_on ‘m’
-  \\ simp [Once cv_word_or_loop_def]
-  \\ Cases_on ‘m = 0’ \\ fs [wordsTheory.WORD_OR_CLAUSES]
-  >-
-   (Induct \\ fs [BITWISE]
-    \\ rpt strip_tac
-    \\ ‘0 < 2:num’ by fs []
-    \\ drule_then strip_assume_tac arithmeticTheory.DIVISION
-    \\ pop_assum $ qspec_then ‘n’ mp_tac \\ strip_tac
-    \\ pop_assum kall_tac
-    \\ pop_assum (fn th => simp [Once th])
-    \\ first_x_assum $ qspec_then ‘n DIV 2’ mp_tac
-    \\ impl_tac >- gvs []
-    \\ disch_then (fn th => simp [Once th])
-    \\ Cases_on ‘ODD n’
-    \\ imp_res_tac bitTheory.ODD_MOD2_LEM \\ gvs []
-    \\ gvs [arithmeticTheory.ODD_EVEN]
-    \\ imp_res_tac arithmeticTheory.EVEN_MOD2 \\ gvs [])
-  \\ gvs [PULL_FORALL,AND_IMP_INTRO,GSYM cv_max_thm] \\ rw []
-  \\ Cases_on ‘l’ \\ gvs []
-  \\ rename [‘n < 2 ** SUC l’]
-  \\ gvs [BITWISE]
-  \\ first_x_assum $ qspecl_then [‘m DIV 2’,‘l’,‘n DIV 2’] mp_tac
-  \\ impl_tac
-  >- (gvs [] \\ irule_at Any arithmeticTheory.DIV_LE_MONOTONE \\ gvs [])
-  \\ strip_tac \\ gvs [bitTheory.BITWISE_LT_2EXP,wordsTheory.dimword_def]
-  \\ Cases_on ‘ODD m’
-  \\ Cases_on ‘ODD n’
-  \\ imp_res_tac bitTheory.ODD_MOD2_LEM
-  \\ gvs []
-  \\ gvs [arithmeticTheory.ODD_EVEN]
-  \\ imp_res_tac arithmeticTheory.EVEN_MOD2 \\ gvs []
+  rpt strip_tac
+  \\ Cases_on ‘m = 0’ >- simp [cv_word_or_loop_def, WORD_OR_CLAUSES]
+  \\ drule_all_then assume_tac cv_word_and_loop_thm
+  \\ ‘m < 2 ** dimindex (:'a) /\ n < 2 ** dimindex (:'a)’ by
+    fs [wordsTheory.dimword_def, arithmeticTheory.LESS_EQ_LESS_TRANS]
+  \\ qspecl_then [‘dimindex (:'a)’, ‘m’, ‘n’] mp_tac BITWISE_AND_sums
+  \\ simp [cv_word_or_loop_def, wordsTheory.word_and_n2w,
+           wordsTheory.word_or_n2w, wordsTheory.dimword_def,
+           bitTheory.BITWISE_LT_2EXP]
+  \\ decide_tac
 QED
 
 Theorem cv_word_xor_loop_thm:
@@ -1360,43 +1416,16 @@ Theorem cv_word_xor_loop_thm:
     cv_word_xor_loop (Num m) (Num n) =
     Num (w2n (word_xor (n2w m) (n2w n) :'a word))
 Proof
-  simp [wordsTheory.word_xor_n2w,wordsTheory.dimword_def,
-        bitTheory.BITWISE_LT_2EXP]
-  \\ Q.SPEC_TAC (‘dimindex (:'a)’,‘l’)
-  \\ completeInduct_on ‘m’
-  \\ simp [Once cv_word_xor_loop_def]
-  \\ Cases_on ‘m = 0’ \\ fs [wordsTheory.WORD_XOR_CLAUSES]
-  >-
-   (Induct \\ fs [BITWISE]
-    \\ rpt strip_tac
-    \\ ‘0 < 2:num’ by fs []
-    \\ drule_then strip_assume_tac arithmeticTheory.DIVISION
-    \\ pop_assum $ qspec_then ‘n’ mp_tac \\ strip_tac
-    \\ pop_assum kall_tac
-    \\ pop_assum (fn th => simp [Once th])
-    \\ first_x_assum $ qspec_then ‘n DIV 2’ mp_tac
-    \\ impl_tac >- gvs []
-    \\ disch_then (fn th => simp [Once th])
-    \\ Cases_on ‘ODD n’
-    \\ imp_res_tac bitTheory.ODD_MOD2_LEM \\ gvs []
-    \\ gvs [arithmeticTheory.ODD_EVEN]
-    \\ imp_res_tac arithmeticTheory.EVEN_MOD2 \\ gvs [])
-  \\ gvs [PULL_FORALL,AND_IMP_INTRO] \\ rw []
-  \\ Cases_on ‘l’ \\ gvs []
-  \\ rename [‘n < 2 ** SUC l’]
-  \\ gvs [BITWISE]
-  \\ first_x_assum $ qspecl_then [‘m DIV 2’,‘l’,‘n DIV 2’] mp_tac
-  \\ impl_tac
-  >- (gvs [] \\ irule_at Any arithmeticTheory.DIV_LE_MONOTONE \\ gvs [])
-  \\ strip_tac \\ gvs [bitTheory.BITWISE_LT_2EXP,wordsTheory.dimword_def]
-  \\ ‘0 < 2:num’ by fs []
-  \\ simp_tac std_ss [Once (GSYM arithmeticTheory.MOD_PLUS)]
-  \\ Cases_on ‘ODD m’
-  \\ Cases_on ‘ODD n’
-  \\ imp_res_tac bitTheory.ODD_MOD2_LEM
-  \\ full_simp_tac std_ss [arithmeticTheory.ODD_EVEN]
-  \\ imp_res_tac arithmeticTheory.EVEN_MOD2
-  \\ full_simp_tac std_ss [arithmeticTheory.ODD_EVEN]
+  rpt strip_tac
+  \\ Cases_on ‘m = 0’ >- simp [cv_word_xor_loop_def, WORD_XOR_CLAUSES]
+  \\ drule_all_then assume_tac cv_word_and_loop_thm
+  \\ ‘m < 2 ** dimindex (:'a) /\ n < 2 ** dimindex (:'a)’ by
+    fs [wordsTheory.dimword_def, arithmeticTheory.LESS_EQ_LESS_TRANS]
+  \\ qspecl_then [‘dimindex (:'a)’, ‘m’, ‘n’] mp_tac BITWISE_AND_sums
+  \\ simp [cv_word_xor_loop_def, wordsTheory.word_and_n2w,
+           wordsTheory.word_xor_n2w, wordsTheory.dimword_def,
+           bitTheory.BITWISE_LT_2EXP]
+  \\ decide_tac
 QED
 
 Theorem cv_rep_word_and[cv_rep]:

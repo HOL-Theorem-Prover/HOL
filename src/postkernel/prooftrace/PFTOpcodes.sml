@@ -14,6 +14,8 @@ datatype arg_role =
   | RNewType
   | RNewConst
   | RNewConsts
+  | RType
+  | RConst
 
 type arg_spec = {
   label : string,
@@ -40,14 +42,43 @@ datatype arg_val =
 local
   fun mk lbl sh = {label = lbl, shape = sh, role = RNormal}
 in
+  fun value lbl        = mk lbl AVal
+  fun name lbl         = mk lbl AName
   fun id lbl ns        = mk lbl (AId ns)
   fun ids lbl ns       = mk lbl (AIdList ns)
   fun pairs lbl (a, b) = mk lbl (AIdPairs (a, b))
   fun strids lbl ns    = mk lbl (AStrIdPairs ns)
+  fun ty_ref lbl       = {label = lbl, shape = AName, role = RType}
+  fun c_ref lbl        = {label = lbl, shape = AName, role = RConst}
   fun ty_name lbl      = {label = lbl, shape = AName, role = RNewType}
   fun c_name lbl       = {label = lbl, shape = AName, role = RNewConst}
   fun c_names lbl      = {label = lbl, shape = ANameList, role = RNewConsts}
 end
+
+val format_descs : (int * opcode_desc) list = [
+  (0x01, {tag="TYVAR",         results=["ty"],
+          args=[name "name"]}),
+  (0x02, {tag="TYOP",          results=["ty"],
+          args=[ty_ref "name", ids "args" "ty"]}),
+  (0x03, {tag="VAR",           results=["tm"],
+          args=[name "name", id "ty" "ty"]}),
+  (0x04, {tag="CONST",         results=["tm"],
+          args=[c_ref "name", id "ty" "ty"]}),
+  (0x05, {tag="COMB",          results=["tm"],
+          args=[id "rator" "tm", id "rand" "tm"]}),
+  (0x06, {tag="ABS",           results=["tm"],
+          args=[id "var" "tm", id "body" "tm"]}),
+  (0x07, {tag="NEW_CONST",     results=[],
+          args=[c_name "name", id "ty" "ty"]}),
+  (0x08, {tag="NEW_TYPE",      results=[],
+          args=[ty_name "name", value "arity"]}),
+  (0x09, {tag="AXIOM",         results=["th"],
+          args=[id "tm" "tm", name "name"]}),
+  (0x50, {tag="SAVE",          results=[],
+          args=[name "name", id "th" "th"]}),
+  (0x51, {tag="LOAD",          results=["th"],
+          args=[name "name"]})
+]
 
 val hol4_descs : (int * opcode_desc) list = [
   (0x10, {tag="REFL",          results=["th"],

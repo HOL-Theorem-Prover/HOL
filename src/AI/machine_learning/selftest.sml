@@ -12,6 +12,29 @@ val _ =
      ("vyperAST", "expr_induction")
   then testutils.OK () else testutils.die "FAILED";
 
+val _ = testutils.tprint "aiLib.topo_sort and sort_thyl";
+val _ =
+  let
+    val sort = topo_sort Int.compare
+    val graph = [(4,[0,0,3]), (2,[0]), (1,[]), (0,[]), (3,[2]),
+                 (0,[1]), (5,[1])]
+    fun blocked f x = (f x; false)
+      handle HOL_ERR e =>
+        Feedback.top_structure_of e = "aiLib" andalso
+        Feedback.top_function_of e = "topo_sort" andalso
+        Feedback.message_of e = "loop or missing nodes"
+    val thys = "-" :: ancestry "-"
+    val expected = topo_sort String.compare (map (fn t => (t, ancestry t)) thys)
+  in
+    if sort graph = [1,0,2,0,5,3,4] andalso
+       blocked sort [(1,[2]), (2,[1])] andalso
+       blocked sort [(1,[2])] andalso
+       sort_thyl thys = expected andalso
+       sort_thyl ["min"] = ["min"] andalso
+       blocked sort_thyl ["bool"]
+    then testutils.OK () else testutils.die "FAILED"
+  end;
+
 (* operators *)
 val vx = mk_var ("x",alpha);
 val vy = mk_var ("y",alpha);
