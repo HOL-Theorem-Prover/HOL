@@ -20,8 +20,8 @@ fun keeps c tm =
       raise Fail ("an undeclared rule rewrote " ^ term_to_string tm)
     else ()
 val _ = keeps simp “bar”
-val _ = keeps simp “theory1$f n”
-val _ = keeps EVAL “theory1$f n”
+val _ = keeps simp “delsimps1$foo n”
+val _ = keeps EVAL “delsimps1$foo n”
 
 (* the script's own definitions, before the compset is built and after *)
 Definition own1_def:
