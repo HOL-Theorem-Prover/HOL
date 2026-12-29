@@ -9686,7 +9686,7 @@ Theorem is_closure_inter:
   ∀f g a b. is_closure_op f a ∧ is_closure_op g b ∧ rpreserves g a
     ==> is_closure_op (f ∩ g) (a o b)
 Proof
-  SRW_TAC[][is_closure_op_def, SPECIFICATION, rpreserves_def]
+  SRW_TAC[][is_closure_op_def, SPECIFICATION, rpreserves_def, rextensive_def]
   >> METIS_TAC[RSUBSET_TRANS]
 QED
 

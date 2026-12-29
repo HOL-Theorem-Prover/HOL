@@ -867,6 +867,37 @@ Proof
   ASM_MESON_TAC []
 QED
 
+Theorem EQC_INDUCT_LEFT:
+  ∀R P.
+    (∀x. P x x) ∧
+    (∀x y z. R x y ∧ P y z ==> P x z) ∧
+    (∀x y z. R y x ∧ P y z ==> P x z)
+  ==> ∀x y. EQC R x y ==> P x y
+Proof
+  SRW_TAC[][EQC_THM, RC_DEF] >- SRW_TAC[][]
+  >> FIRST_X_ASSUM MP_TAC
+  >> Q.SPEC_TAC (`y`, `y`)
+  >> Q.SPEC_TAC (`x`, `x`)
+  >> HO_MATCH_MP_TAC TC_INDUCT_LEFT1
+  >> SRW_TAC[][SC_DEF]
+  >> METIS_TAC[]
+QED
+
+Theorem EQC_INDUCT_RIGHT:
+  ∀R P.
+    (∀x. P x x) ∧
+    (∀x y z. P x y ∧ R y z ==> P x z) ∧
+    (∀x y z. P x y ∧ R z y ==> P x z)
+  ==> ∀x y. EQC R x y ==> P x y
+Proof
+  SRW_TAC[][EQC_THM, RC_DEF] >- SRW_TAC[][]
+  >> FIRST_X_ASSUM MP_TAC
+  >> Q.SPEC_TAC (`y`, `y`) >> Q.SPEC_TAC (`x`, `x`)
+  >> HO_MATCH_MP_TAC TC_INDUCT_RIGHT1
+  >> SRW_TAC[][SC_DEF]
+  >> METIS_TAC[]
+QED
+
 Theorem EQC_REFL[simp]:
     !R x. EQC R x x
 Proof
@@ -2078,6 +2109,19 @@ val _ = Unicode.unicode_version {u = UnicodeChars.union ^ UnicodeChars.sub_r,
 val _ = TeX_notation { hol = UnicodeChars.union ^ UnicodeChars.sub_r,
                        TeX = ("\\HOLTokenRUnion{}", 1) }
 
+Theorem reflexive_RUNION[simp]:
+  ∀R1 R2. reflexive R1 ∨ reflexive R2 ==> reflexive (R1 ∪ᵣ R2)
+Proof
+  SRW_TAC[][reflexive_def, RUNION] >> METIS_TAC[]
+QED
+
+Theorem symmetric_RUNION[simp]:
+  ∀R1 R2. symmetric R1 ∧ symmetric R2 ==> symmetric (R1 ∪ᵣ R2)
+Proof
+  SRW_TAC[][symmetric_def, RUNION]
+QED
+
+
 (* ----------------------------------------------------------------------
     relational intersection
    ---------------------------------------------------------------------- *)
@@ -2112,10 +2156,34 @@ Proof
   SRW_TAC [][antisymmetric_def,RINTER]
 QED
 
-Theorem transitive_RINTER[simp]:
-   transitive R1 /\ transitive R2 ==> transitive (R1 RINTER R2)
+Theorem reflexive_RINTER[simp]:
+  ∀R1 R2. reflexive R1 ∧ reflexive R2 ==> reflexive (R1 ∩ᵣ R2)
 Proof
-  SRW_TAC [SatisfySimps.SATISFY_ss][transitive_def,RINTER]
+  SRW_TAC[SatisfySimps.SATISFY_ss][reflexive_def, RINTER]
+QED
+
+Theorem symmetric_RINTER[simp]:
+  ∀R1 R2. symmetric R1 ∧ symmetric R2 ==> symmetric (R1 ∩ᵣ R2)
+Proof
+  SRW_TAC[][symmetric_def, RINTER]
+QED
+
+Theorem symmetric_RINTER_INV[simp]:
+  ∀R. symmetric (R ∩ᵣ Rᵀ)
+Proof
+  SRW_TAC[][symmetric_def, RINTER, EQ_IMP_THM]
+QED
+
+Theorem transitive_RINTER[simp]:
+   ∀R1 R2. transitive R1 ∧ transitive R2 ==> transitive (R1 ∩ᵣ R2)
+Proof
+  SRW_TAC[SatisfySimps.SATISFY_ss][transitive_def, RINTER]
+QED
+
+Theorem equivalence_RINTER[simp]:
+  ∀R1 R2. equivalence R1 ∧ equivalence R2 ==> equivalence (R1 ∩ᵣ R2)
+Proof
+  SRW_TAC[][equivalence_def]
 QED
 
 Theorem RTC_RINTER:
@@ -2745,18 +2813,6 @@ Proof
   SRW_TAC[][SC_DEF, FUN_EQ_THM, RUNION]
 QED
 
-Theorem SYMMETRIC_RUNION:
-  ∀R1 R2. symmetric R1 ∧ symmetric R2 ==> symmetric (R1 ∪ᵣ R2)
-Proof
-  SRW_TAC[][symmetric_def, RUNION]
-QED
-
-Theorem SYMMETRIC_RINTER:
-  ∀R1 R2. symmetric R1 ∧ symmetric R2 ==> symmetric (R1 ∩ᵣ R2)
-Proof
-  SRW_TAC[][symmetric_def, RINTER]
-QED
-
 (* b respects the ⊆ᵣ relation: enlarging P never shrinks b P *)
 val rmonotone_def = new_definition(
   "rmonotone_def",
@@ -2771,6 +2827,18 @@ Proof
   SRW_TAC[][rmonotone_def, RSUBSET] >> METIS_TAC[]
 QED
 
+Theorem rmonotone_o:
+  ∀f g. rmonotone f ∧ rmonotone g ==> rmonotone (f o g)
+Proof
+  SRW_TAC[][rmonotone_def] >> METIS_TAC[RSUBSET_TRANS]
+QED
+
+Theorem rmonotone_I[simp]:
+  rmonotone I
+Proof
+  SRW_TAC[][rmonotone_def]
+QED
+
 (* rmonotone RC ∧ rmonotone SC ∧ rmonotone TC ∧ rmonotone RTC ∧ rmonotone EQC *)
 fun rmonotone_from_thm thm = thm |> GEN_ALL |> MATCH_MP (iffRL rmonotone_thm)
 Theorem rmonotone_closures[simp] =
@@ -2780,15 +2848,65 @@ Theorem rmonotone_closures[simp] =
   |> LIST_CONJ;
 
 Theorem rmonotone_RUNION:
-  ∀R. rmonotone ($RUNION R)
+  ∀f g. rmonotone f ∧ rmonotone g ==> rmonotone (λR. f R ∪ᵣ g R)
 Proof
-  SRW_TAC[][rmonotone_def, RUNION_RSUBSET, RSUBSET_RUNION, RSUBSET_REFL]
+  SRW_TAC[][rmonotone_def, RUNION_RSUBSET]
+  >> METIS_TAC[RSUBSET_RUNION]
 QED
 
 Theorem rmonotone_RINTER:
-  ∀R. rmonotone ($RINTER R)
+  ∀f g. rmonotone f ∧ rmonotone g ==> rmonotone (λR. f R ∩ᵣ g R)
 Proof
-  SRW_TAC[][rmonotone_def, RINTER_RSUBSET, RSUBSET_RINTER, RSUBSET_REFL]
+  SRW_TAC[][rmonotone_def, RSUBSET_RINTER]
+  >> METIS_TAC[RINTER_RSUBSET]
+QED
+
+val rextensive_def = new_definition(
+  "rextensive_def",
+  ``rextensive (b: ('a -> 'a -> bool) -> 'a -> 'a -> bool) <=>
+    ∀R. R ⊆ᵣ b R``
+);
+
+Theorem rextensive_o:
+  ∀f g. rextensive f ∧ rextensive g ==> rextensive (f o g)
+Proof
+  SRW_TAC[][rextensive_def] >> METIS_TAC[RSUBSET_TRANS]
+QED
+
+Theorem rextensive_I[simp]:
+  rextensive I
+Proof
+  SRW_TAC[][rextensive_def, RSUBSET_REFL]
+QED
+
+Theorem rextensive_RC[simp]:
+  rextensive RC
+Proof
+  SRW_TAC[][rextensive_def, RC_DEF, RSUBSET]
+QED
+
+Theorem rextensive_SC[simp]:
+  rextensive SC
+Proof
+  SRW_TAC[][rextensive_def, SC_DEF, RSUBSET]
+QED
+
+Theorem rextensive_TC[simp]:
+  rextensive TC
+Proof
+  SRW_TAC[][rextensive_def, TC_DEF, RSUBSET]
+QED
+
+Theorem rextensive_RTC[simp]:
+  rextensive RTC
+Proof
+  SRW_TAC[][RTC_TC_o_RC, rextensive_o]
+QED
+
+Theorem rextensive_EQC[simp]:
+  rextensive EQC
+Proof
+  SRW_TAC[][EQC_THM, rextensive_o]
 QED
 
 (* If you have a relation R with property P, then b R also has property P *)
@@ -2800,6 +2918,12 @@ val rpreserves_def = new_definition(
 
 Theorem rpreserves_o:
   ∀P a b. rpreserves P a ∧ rpreserves P b ==> rpreserves P (a o b)
+Proof
+  SRW_TAC[][rpreserves_def]
+QED
+
+Theorem rpreserves_I[simp]:
+  ∀P. rpreserves P I
 Proof
   SRW_TAC[][rpreserves_def]
 QED
@@ -2848,7 +2972,7 @@ val is_closure_op_def = new_definition(
   "is_closure_op_def",
   ``is_closure_op P C <=>
     (∀R. P (C R)) ∧
-    (∀R. R ⊆ᵣ (C R)) ∧
+    rextensive C ∧
     (∀R1 R2. P R2 ∧ R1 ⊆ᵣ R2 ==> C R1 ⊆ᵣ R2)``
 );
 
@@ -2861,7 +2985,7 @@ QED
 Theorem is_closure_op_rmonotone:
   ∀P C. is_closure_op P C ==> rmonotone C
 Proof
-  SRW_TAC[][is_closure_op_def, rmonotone_def, RSUBSET]
+  SRW_TAC[][is_closure_op_def, rmonotone_def, RSUBSET, rextensive_def]
   >> METIS_TAC[]
 QED
 
@@ -2880,7 +3004,7 @@ QED
 Theorem is_closure_op_transitive_TC[simp]:
   is_closure_op transitive TC
 Proof
-  SRW_TAC[][is_closure_op_def, RSUBSET, Once TC_DEF, transitive_def]
+  SRW_TAC[][is_closure_op_def, RSUBSET, transitive_def]
   >> FIRST_X_ASSUM MP_TAC
   >> Q.ID_SPEC_TAC `y` >> Q.ID_SPEC_TAC `x`
   >> HO_MATCH_MP_TAC TC_INDUCT >> SRW_TAC[][]
@@ -2891,9 +3015,52 @@ Theorem RMONOTONE_IMP_CLOSURE_RSUBSET:
   ∀P C b.
   is_closure_op P C ∧ rmonotone b ∧ rpreserves P b ==> ∀R. C (b R) ⊆ᵣ b (C R)
 Proof
-  SRW_TAC[][] >> drule $ iffLR is_closure_op_def >> STRIP_TAC
-  >> LAST_X_ASSUM $ Q.SPEC_THEN `b R` MP_TAC >> SRW_TAC[][]
+  SRW_TAC[][is_closure_op_def]
   >> FIRST_X_ASSUM irule >> SRW_TAC[][]
-  >- METIS_TAC[rpreserves_def, is_closure_op_closed]
-  >> METIS_TAC[is_closure_op_def, rmonotone_def]
+  >- METIS_TAC[rpreserves_def]
+  >> METIS_TAC[rmonotone_def, rextensive_def]
+QED
+
+(* ==========================================================================
+   Higher order forms of induction theorems for closures
+   ===========================================================================*)
+
+Theorem TC_INDUCT_RSUBSET_LEFT:
+  ∀R P. R ⊆ᵣ P ∧ P ∘ᵣ R ⊆ᵣ P ==> R⁺ ⊆ᵣ P
+Proof
+  SRW_TAC[][RSUBSET, O_DEF]
+  >> FIRST_X_ASSUM MP_TAC
+  >> Q.SPEC_TAC (`y`, `y`) >> Q.SPEC_TAC (`x`, `x`)
+  >> HO_MATCH_MP_TAC TC_INDUCT_LEFT1 >> SRW_TAC[][]
+  >> METIS_TAC[]
+QED
+
+Theorem TC_INDUCT_RSUBSET_RIGHT:
+  ∀R P. R ⊆ᵣ P ∧ R ∘ᵣ P ⊆ᵣ P ==> R⁺ ⊆ᵣ P
+Proof
+  SRW_TAC[][RSUBSET, O_DEF]
+  >> FIRST_X_ASSUM MP_TAC
+  >> Q.SPEC_TAC (`y`, `y`) >> Q.SPEC_TAC (`x`, `x`)
+  >> HO_MATCH_MP_TAC TC_INDUCT_RIGHT1 >> SRW_TAC[][]
+  >> METIS_TAC[]
+QED
+
+Theorem EQC_INDUCT_RSUBSET_LEFT:
+  ∀R P. Id ⊆ᵣ P ∧ P ∘ᵣ SC R ⊆ᵣ P ==> EQC R ⊆ᵣ P
+Proof
+  SRW_TAC[][RSUBSET, O_DEF, SC_THM, RUNION]
+  >> FIRST_X_ASSUM MP_TAC
+  >> Q.SPEC_TAC (`y`, `y`) >> Q.SPEC_TAC (`x`, `x`)
+  >> HO_MATCH_MP_TAC EQC_INDUCT_LEFT >> SRW_TAC[][]
+  >> METIS_TAC[]
+QED
+
+Theorem EQC_INDUCT_RSUBSET_RIGHT:
+  ∀R P. Id ⊆ᵣ P ∧ SC R ∘ᵣ P ⊆ᵣ P ==> EQC R ⊆ᵣ P
+Proof
+  SRW_TAC[][RSUBSET, O_DEF, SC_THM, RUNION]
+  >> FIRST_X_ASSUM MP_TAC
+  >> Q.SPEC_TAC (`y`, `y`) >> Q.SPEC_TAC (`x`, `x`)
+  >> HO_MATCH_MP_TAC EQC_INDUCT_RIGHT >> SRW_TAC[][]
+  >> METIS_TAC[]
 QED

@@ -10,7 +10,7 @@ main {
   import: bisimulation
 }
 bisimulation {
-  article: "../relation/bisimulation.ot.art"
+  article: "bisimulation.ot.art"
 }
 llist {
   article: "llist.ot.art"
