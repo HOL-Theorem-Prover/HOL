@@ -12,6 +12,8 @@ open Parse
 
 val ERR = Feedback.mk_HOL_ERR "bitstringLib"
 
+val () = DeclaredTables.reexport ["wordsLib"]
+
 (* ------------------------------------------------------------------------- *)
 
 fun Cases_on_v2w t =

@@ -139,6 +139,7 @@ What a library does to the rules as it loads is done again for each script that 
 So a function that a library passes to `computeLib.upd_compset` should only add rules to the compset it is given, or remove them, and should not depend on what else is loaded.
 This is not checked.
 Rules that were never registered are not found this way: if a datatype is recorded before `computeLib` is loaded, `EVAL` lacks its rules, whatever a header lists.
+Nor are the rules of a library whose source file was loaded with `use` in an interactive session: compile the library and `load` it instead.
 
 A theory marked `loaded_rules`, as in `Theory foo[loaded_rules]`, starts instead with the rules that the session already has.
 In a build, where every script has a session of its own, those are the rules of everything that has been loaded.

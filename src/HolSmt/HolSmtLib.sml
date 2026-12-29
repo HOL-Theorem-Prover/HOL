@@ -7,6 +7,8 @@ structure HolSmtLib :> HolSmtLib = struct
 
   open Abbrev
 
+  val () = DeclaredTables.reexport ["wordsLib"]
+
   val op THEN = Tactical.THEN
 
   fun GENERIC_SMT_TAC solver goal (_ : Context.t) =

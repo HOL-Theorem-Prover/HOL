@@ -14,6 +14,8 @@ open Parse
 
 val ERR = Feedback.mk_HOL_ERR "machine_ieeeLib"
 
+val () = DeclaredTables.reexport ["wordsLib"]
+
 (* ------------------------------------------------------------------------
    mk_fp_encoding (prefix, significand_width, exponent_width)
 

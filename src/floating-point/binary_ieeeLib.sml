@@ -20,6 +20,8 @@ open Parse
 
 val ERR = Feedback.mk_HOL_ERR "binary_ieeeLib"
 
+val () = DeclaredTables.reexport ["wordsLib", "realSimps"]
+
 val lhsc = boolSyntax.lhs o Thm.concl
 val rhsc = boolSyntax.rhs o Thm.concl
 
