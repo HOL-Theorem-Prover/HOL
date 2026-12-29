@@ -11,7 +11,8 @@ val gives = testutils.convtest
 val _ = gives ("simp, ancestor", simp, “foo”, “3n”)
 val _ = gives ("EVAL, ancestor", EVAL, “foo”, “3n”)
 val _ = gives ("simp, library", simp, “SUC n”, “n + 1”)
-val _ = gives ("EVAL, library", EVAL, “inv R (x:'a) (y:'a)”, “R y x : bool”)
+val _ = gives ("EVAL, library", EVAL,
+               “inv R (x:'a) (y:'a)”, “(R:'a -> 'a -> bool) y x”)
 
 (* loaded by dtReexpLib, but not declared *)
 fun keeps c tm =
