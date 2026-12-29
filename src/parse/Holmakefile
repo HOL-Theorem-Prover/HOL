@@ -46,14 +46,17 @@ term_grammar.uo: term_grammar.sml term_grammar.ui $(TABLE_UID) \
 parse_term.uo: parse_term.sml parse_term.ui $(TABLE_UID) \
                term_tokens.uo term_grammar.ui HOLgrammars.uo \
                GrammarSpecials.uo PrecAnalysis.ui parse_term_dtype.uo \
-               Absyn.ui $(dprot $(SIGOBJ)/HolKernel.ui) \
+               Absyn.ui Overload.ui $(dprot $(SIGOBJ)/HolKernel.ui) \
                $(dprot $(SIGOBJ)/Symtab.ui)
 	$(HOLMOSMLC) Overlay.ui Table.ui -c $<
 
 Overload.ui: Overload.sig LVTermNetFunctor.ui
 	$(HOLMOSMLC) $(protect $(SIGOBJ)/Overlay.ui) LVTermNetFunctor.ui -c $<
 
-Overload.uo: Overload.sml Overload.ui $(dprot $(SIGOBJ)/Lexis.ui) $(dprot $(SIGOBJ)/HOLset.ui) LVTermNetFunctor.ui $(dprot $(SIGOBJ)/stmonad.ui) GrammarSpecials.ui
+Overload.uo: Overload.sml Overload.ui LVTermNetFunctor.ui GrammarSpecials.ui \
+             term_tokens.ui $(dprot $(SIGOBJ)/UTF8.ui) \
+             $(dprot $(SIGOBJ)/Lexis.ui) $(dprot $(SIGOBJ)/HOLset.ui) \
+             $(dprot $(SIGOBJ)/stmonad.ui)
 	$(HOLMOSMLC) $(protect $(SIGOBJ)/Overlay.ui) LVTermNetFunctor.ui -c $<
 
 selftest.exe: selftest.uo $(SELFTEST_DEPS)

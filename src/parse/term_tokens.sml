@@ -492,25 +492,39 @@ in
       )
 end
 
-fun mixed ilist =
-    case ilist of
-        [] => false
-      | cp::rest =>
-        let
-          val P =
-              if UnicodeChars.isDigit_i cp then UnicodeChars.isDigit_i
-              else if UnicodeChars.isAlpha_i cp then UnicodeChars.isMLIdent_i
-              else holsymbol
-        in
-          List.exists (not o P) rest
-        end
+fun token_char_class cp =
+    if UnicodeChars.isDigit_i cp then UnicodeChars.isDigit_i
+    else if UnicodeChars.isAlpha_i cp then UnicodeChars.isMLIdent_i
+    else holsymbol
+
+fun is_special_token s =
+    if UTF8.contains_nonascii s then
+      case UTF8.explodei s of
+          [] => false
+        | cpts as cp::rest =>
+            List.exists (not o token_char_class cp) rest orelse
+            cpts_have_nonagg_char cpts
+    else if s = "" then false
+    else
+      let
+        val cp = Char.ord (String.sub (s, 0))
+        val in_class = token_char_class cp
+        val n = size s
+        fun mixed i =
+            i < n andalso
+            (not (in_class (Char.ord (String.sub (s, i)))) orelse mixed (i + 1))
+      in
+        (* Each ASCII character class excludes non-aggregating characters. *)
+        (not (UnicodeChars.isMLIdent_i cp) andalso cpt_is_nonagg_char cp)
+        orelse mixed 1
+      end
+
+fun special_tokens keywords =
+    UTF8Set.addList (UTF8Set.empty, List.filter is_special_token keywords)
 
 fun lex keywords = let
-  val kwd_is = map (fn s => (s, UTF8.explodei s)) keywords
-  fun test (s, is) = mixed is orelse cpts_have_nonagg_char is
-  val mixedkws = List.filter test kwd_is
-  val mixedset = UTF8Set.addList(UTF8Set.empty, map #1 mixedkws)
-  val split = split_ident mixedset (!base_tokens.allow_octal_input)
+  val split = split_ident (special_tokens keywords)
+                          (!base_tokens.allow_octal_input)
 in
 fn qb => let
    val (bt,locn) = current qb
@@ -564,11 +578,8 @@ fn qb => let
 end
 
 fun user_split_ident keywords = let
-  fun test s = let val is = UTF8.explodei s
-               in mixed is orelse cpts_have_nonagg_char is end
-  val mixedkws = List.filter test keywords
-  val mixedset = UTF8Set.addList(UTF8Set.empty, mixedkws)
-  val split = split_ident mixedset (!base_tokens.allow_octal_input)
+  val split = split_ident (special_tokens keywords)
+                          (!base_tokens.allow_octal_input)
 in
   fn s => let
        open Uref

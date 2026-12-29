@@ -191,6 +191,9 @@ Bugs fixed
 -   Finding the current theory's parents and walking theory ancestry are
     much faster in large theory graphs.
 
+-   The term lexer and pretty-printer rebuild their token splitters after
+    grammar changes without scanning every known constant name.
+
 -   Theory export now rejects out-of-date theorems stored in theory data
     and reports which kind of theory data contains them.
 
