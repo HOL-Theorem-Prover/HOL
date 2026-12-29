@@ -306,6 +306,9 @@ Bugs fixed
     TFL registers the support definitions it makes on the way (the `_tupled` one, for example) as user definitions and then deletes their constants once the real definition is made, so the table of user definitions kept entries for constants that no longer existed.
     Such entries are now skipped.
 
+-   `Term.strip_binder`, and so `strip_abs`, `strip_forall` and `strip_exists`, traversed and copied the whole of a term with no leading binder to take off.
+    Such a term is now returned as it is.
+
 -   `global_simp_tac` (behind `gvs` and `gs`) did a lot of work again on every round.
     Each round simplifies every assumption in the context of the others, and it re-simplified assumptions that had come out unchanged under exactly the same context the round before, and turned every context assumption into rewrites again for every assumption it simplified.
     It now skips the first and reuses the second; and the contextual decision-procedure cache behind `ARITH_ss` and its kin summarises each context once rather than on every lookup.
