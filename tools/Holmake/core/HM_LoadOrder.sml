@@ -62,6 +62,7 @@ fun unambiguous {source, modules, preloaded} =
       List.all visit modules
     end handle IO.Io _ => false
              | OS.SysErr _ => false
+             | Fail _ => false (* An inaccessible HOL object directory. *)
              | OS.Path.InvalidArc => false
              | OS.Path.Path => false
 
