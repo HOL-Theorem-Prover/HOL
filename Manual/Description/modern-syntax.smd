@@ -135,8 +135,10 @@ For example, a script that calculates with words should list `wordsLib` under `L
 
 If a library should pass on the rules of other libraries that it loads, it must say so as it loads.
 For example, `wordsLib` calls `DeclaredTables.reexport ["bitLib", "numposrepLib", "ASCIInumbersLib"]`.
-As it loads, a library changes what `EVAL` uses only through functions such as `computeLib.add_funs`, `add_convs` and `del_consts`;
-`computeLib.upd_compset`, which takes an arbitrary function, is for scripts and raises an error there.
+What a library does to the rules as it loads is done again for each script that lists it.
+So a function that a library passes to `computeLib.upd_compset` should only add rules to the compset it is given, or remove them, and should not depend on what else is loaded.
+This is not checked.
+Rules that were never registered are not found this way: if a datatype is recorded before `computeLib` is loaded, `EVAL` lacks its rules, whatever a header lists.
 
 A theory marked `loaded_rules`, as in `Theory foo[loaded_rules]`, starts instead with the rules that the session already has.
 In a build, where every script has a session of its own, those are the rules of everything that has been loaded.
