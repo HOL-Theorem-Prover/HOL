@@ -18,13 +18,14 @@ sig
      loads; for a visible library, those it re-exports.
 
      Updates are applied in the order just listed, a module's after those
-     of the modules that it makes visible.
+     of the modules that it makes visible.  Only updates that reached the
+     tables' hooks count: a datatype recorded before computeLib was loaded
+     isn't in the compset.
 
      Does nothing where Portable.tracks_loads is false.  A loaded_rules or
      bare theory, or a script without a header, keeps the tables that the
      session has, so in one that ran another script, what that one left. *)
   val set_from_declarations : string list -> string list -> unit
-  val visible_modules       : string list -> string list -> string list
 
   (* Called by a library as it loads: scripts that declare it also see
      the updates of the libraries named, or of all those it loads.  Does

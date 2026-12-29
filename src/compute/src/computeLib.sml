@@ -48,7 +48,11 @@ datatype cbv_stack =
       Proved: thm list,
       Pending: (term * db fterm) list,
       Mk_thm: thm list -> thm,
-      Next: db fterm, (* What to go on with if an antecedent fails *)
+      Const_info:
+        { Head : term,
+          Args : (term * db fterm) list,
+          Rws  : db,
+          Skip : int option },
       Ctx: cbv_stack }
 
 val ERR = mk_HOL_ERR "computeLib"
@@ -140,17 +144,16 @@ fun cbv_wk rws ((th,CLOS{Env, Term=App(a,args)}), stk) =
   (* Combination where the operator is a constant that we can reduce. *)
   | cbv_wk rws ((th,CST cargs), stk) =
       let
-        val (reduced_p, t', cl', ants, mk_thm, next) =
-            reduce_cst rws (th, cargs)
+        val (reduced_p, t', cl', ants, mk_thm) = reduce_cst rws (th, cargs)
       in
         if reduced_p then
-          prove_ants rws (th, cl', [], ants, mk_thm, next, stk)
+          prove_ants rws (th, cl', [], ants, mk_thm, cargs, stk)
         else
           cbv_up rws ((th, cl'), stk)
       end
   | cbv_wk rws (clos, stk) = cbv_up rws (clos,stk)
 
-and prove_ants rws (th, cl, proved_acc, ants_left, mk_thm, next, stk) =
+and prove_ants rws (th, cl, proved_acc, ants_left, mk_thm, cargs, stk) =
   case ants_left of
     (* All antecedents proved. *)
     [] => cbv_wk rws ((mk_thm (rev proved_acc), cl), stk)
@@ -163,7 +166,7 @@ and prove_ants rws (th, cl, proved_acc, ants_left, mk_thm, next, stk) =
                       Proved = proved_acc,
                       Pending = ants_rest,
                       Mk_thm = mk_thm,
-                      Next = next,
+                      Const_info = cargs,
                       Ctx = stk})
 
 (*
@@ -189,10 +192,18 @@ and cbv_up rws (hcl, Cbv_rator{Rand=(mka,clos), Ctx}) =
   | cbv_up rws ((thb,NEUTR), Cbv_rand{Rator=(mka,false,(th,NEUTR)), Ctx=stk}) =
       cbv_up rws ((mka th thb, NEUTR), stk)
   | cbv_up rws ((current_thm, _),
-            Cbv_ant {Thm=thm,Cl,Proved,Pending,Mk_thm,Next,Ctx}) =
+            Cbv_ant {Thm=thm,Cl,Proved,Pending,Mk_thm,Const_info,Ctx}) =
       let
-        (* Note that the following pops the `Cbv_ant` from the stack. *)
-        fun next_rw () = cbv_wk rws ((thm, Next), Ctx)
+        fun next_rw () =
+          (* In this code path `cargs` is a `Try` because `reduce_cst` returned
+          `reduced_p = true`. Note that the following pops the `Cbv_ant` from
+          the stack. *)
+          case Const_info of
+            {Head, Args, Rws=Try{Hcst,Rws=Rewrite rls,Tail},Skip} =>
+              cbv_wk
+                rws
+                ((thm, CST {Head=Head,Args=Args,Rws=Tail,Skip=Skip}),Ctx)
+          | _ => raise DEAD_CODE "cbv_wk"
       in
         case Ctx of
            Cbv_top =>
@@ -201,7 +212,7 @@ and cbv_up rws (hcl, Cbv_rator{Rand=(mka,clos), Ctx}) =
                    prove next antecedent. *)
                 prove_ants
                   rws
-                  (thm,Cl,current_thm::Proved,Pending,Mk_thm,Next,Ctx)
+                  (thm,Cl,current_thm::Proved,Pending,Mk_thm,Const_info,Ctx)
               else
                 (* The current antecedent did not reduce to `T`; abandon this
                 rewrite rule. *)
@@ -283,7 +294,7 @@ fun CBVn_CONV n rws t =
  * and reduce_cst moves on to the constant's remaining rules.
  *---------------------------------------------------------------------------*)
 
-fun add_conv (cst,arity,conv) rws = add_extern (cst,arity,K conv) rws;
+fun add_conv (cst,arity,conv) rws = add_extern (cst,arity,conv) rws;
 
 fun set_skip compset c opt =
  let val {Name,Thy,...} = dest_thy_const c
@@ -308,38 +319,18 @@ val bool_compset =
      branches before the guard is fully true or false *)
   seal (set_skip (from_list bool_redns) boolSyntax.conditional NONE);
 
-(* The changes a library may make to the global compset as it loads.  They are
-   data, so that a script's compset can be made from its header's declarations
-   by making them again. *)
-datatype update =
-    ADD_THMS of thm list
-  | ADD_CONVS of (term * int * conv) list
-  | ADD_EVAL_CONVS of (term * int * (conv -> conv)) list
-  | DEL_CONSTS of term list
-  | DEL_FUNS of thm list
-  | SET_SKIP of term * int option
-
-fun apply_update (u, cs) =
-    case u of
-        ADD_THMS thms => add_thms thms cs
-      | ADD_CONVS convs => foldl (fn (c, cs) => add_conv c cs) cs convs
-      | ADD_EVAL_CONVS convs =>
-        foldl (fn ((t, n, f), cs) => add_extern (t, n, f o CBV_CONV) cs)
-              cs convs
-      | DEL_CONSTS ts => foldl (fn (t, cs) => scrub_const cs t) cs ts
-      | DEL_FUNS thms => scrub_thms thms cs
-      | SET_SKIP (t, n) => set_skip cs t n
-
 (* Most scripts never evaluate, so a script's compset is built from its updates
    (latest first here) when it is first read. *)
 datatype global_compset =
     BUILT of compset
-  | WAITING of {updates : update list, built : compset option ref}
+  | WAITING of {updates : (compset -> compset) list,
+                built : compset option ref}
 
 local
   val build_lock = Lock.new "computeLib.compset"
   fun waiting updates = WAITING {updates = updates, built = ref NONE}
-  fun build updates = List.foldr apply_update (copy bool_compset) updates
+  fun build updates =
+      List.foldr (fn (f, cs) => f cs) (copy bool_compset) updates
   fun read (BUILT cs) = cs
     | read (WAITING {updates, built}) =
       Lock.synchronized build_lock (fn () =>
@@ -353,9 +344,9 @@ local
          pp = fn _ => "<compset>"}
   (* An update that waits is tried on an empty compset, so that one no compset
      takes is refused here. *)
-  fun add_update u (WAITING {updates, built = ref NONE}) =
-      (apply_update (u, new_compset []); waiting (u :: updates))
-    | add_update u g = BUILT (apply_update (u, read g))
+  fun add_update f (WAITING {updates, built = ref NONE}) =
+      (f (new_compset []); waiting (f :: updates))
+    | add_update f g = BUILT (f (read g))
 in
   val the_compset_of = read o Context.Data.get compset_slot
   fun the_compset () = the_compset_of (Context.snapshot())
@@ -365,31 +356,23 @@ in
   val put_updates = Context.Data.write compset_slot o waiting
 end
 
-val load_log : update LoadLog.t = LoadLog.new "computeLib.load_log"
+val load_log : (compset -> compset) LoadLog.t =
+    LoadLog.new "computeLib.load_log"
 fun set_compset_from_modules ms =
     put_updates (List.rev (LoadLog.entries load_log ms))
 
-fun upd_compset f =
-    case Portable.loading_module () of
-        NONE => modify_compset f
-      | SOME m =>
-        raise mk_HOL_ERR "computeLib" "upd_compset"
-              ("not allowed while a library (" ^ m ^ ") loads; use add_funs, \
-               \add_convs, add_eval_convs, del_consts, del_funs or \
-               \temp_set_EVAL_skip")
-
+fun upd_compset f = (modify_compset f; LoadLog.loading load_log f)
+fun update f = (update_compset f; LoadLog.loading load_log f)
 (* what module m declares as it loads *)
-fun declare m u = (update_compset u; LoadLog.add load_log m u)
-fun update u =
-    case Portable.loading_module () of
-        NONE => update_compset u
-      | SOME m => declare m u
+fun declare m f = (update_compset f; LoadLog.add load_log m f)
 
-val add_funs = update o ADD_THMS
-val add_convs = update o ADD_CONVS
-val add_eval_convs = update o ADD_EVAL_CONVS
-val del_consts = update o DEL_CONSTS
-val del_funs = update o DEL_FUNS
+fun add_funs thms = update (add_thms thms)
+fun add_convs convs =
+    update (fn cs => foldl (fn (c, cs) => add_conv c cs) cs convs)
+
+fun del_consts cs =
+    update (fn cset => foldl (fn (c, cset) => scrub_const cset c) cset cs)
+fun del_funs thms = update (scrub_thms thms)
 
 fun EVAL_CONV t = CBV_CONV (the_compset()) t;
 fun EVALn_CONV n t = CBVn_CONV n (the_compset()) t
@@ -433,7 +416,7 @@ local
              | NONE => NONE)
           | _ => NONE)
 in
-   fun datatype_updates tyinfo =
+   fun add_datatype_info cs tyinfo =
     let open TypeBasePure Drule
         val size_opt =
           case size_of0 tyinfo of
@@ -452,13 +435,14 @@ in
            List.partition (fn thm => tmopt_eq (Lib.total get_f thm) case_const)
                           simpls
         val case_thm = List.map lazyfy_thm case_thm
+        val cs' =
+            foldl (fn (c, cset) => add_conv c cset) cs (translate_convs convs)
     in
-        [ADD_CONVS (translate_convs convs),
-         ADD_THMS (size_opt @ boolify_opt @ case_thm @ simpls)]
+        add_thms (size_opt @ boolify_opt @ case_thm @ simpls) cs'
     end
+    fun write_datatype_info tyi =
+        update (fn cs => add_datatype_info cs tyi)
 end
-fun add_datatype_info cs = foldl apply_update cs o datatype_updates
-val write_datatype_info = List.app update o datatype_updates
 
 val _ = TypeBase.register_update_fn (fn tyi => (write_datatype_info tyi; tyi))
 
@@ -469,8 +453,8 @@ val _ = TypeBase.register_update_fn (fn tyi => (write_datatype_info tyi; tyi))
 open LoadableThyData
 fun add_compute_thm {thy, named_thm = (_, th)} =
     case Portable.loading_module () of
-        NONE => update_compset (ADD_THMS [th])
-      | SOME _ => declare (thy ^ "Theory") (ADD_THMS [th])
+        NONE => update_compset (add_thms [th])
+      | SOME _ => declare (thy ^ "Theory") (add_thms [th])
 val {export,...} =
     ThmSetData.new_exporter {
       settype = "compute",
@@ -505,10 +489,10 @@ fun decdelta d =
                 CLD_set_skip) d
     end
 
-fun delta_update (CLD_set_skip d) = SET_SKIP d
-  | delta_update (CLD_delconst t) = DEL_CONSTS [t]
+fun apply_delta (CLD_set_skip (t, iopt)) cs = set_skip cs t iopt
+  | apply_delta (CLD_delconst t) cs = scrub_const cs t
 fun declare_deltas {thyname} ds =
-    (List.app (declare (thyname ^ "Theory") o delta_update) ds; I)
+    (List.app (declare (thyname ^ "Theory") o apply_delta) ds; I)
 
 (* The per-theory values are unit; only the global compset is updated.  The
    per-theory apply_delta must not touch it: ancestry merges re-apply
@@ -526,7 +510,8 @@ val {record_delta,get_deltas=thy_updates,...} =
     }
 
 fun set_EVAL_skip t i = record_delta (CLD_set_skip(t,i))
-fun temp_set_EVAL_skip t i = update (SET_SKIP (t, i))
+fun temp_set_EVAL_skip t i =
+    update (fn cs => set_skip cs t i)
 fun del_persistent_consts cs = app (fn c => record_delta(CLD_delconst c)) cs
 
 (* ----------------------------------------------------------------------

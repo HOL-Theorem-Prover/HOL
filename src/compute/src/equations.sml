@@ -137,7 +137,7 @@ val stoppers = ref NONE : (term -> bool) option ref;
  *---------------------------------------------------------------------------*)
 
 (*
-   `reduce_cst rws (thm, cl) --> (reduced_p, t', cl', ants, mk_thm, next)`
+   `reduce_cst rws (thm, cl) --> (reduced_p, t', cl', ants, mk_thm)`
 
    Reduce an application of a constant in the compset. `thm` must be of the form
    `|- lhs = rhs`. `cl` is information about `rhs`. If `cl` is an application of
@@ -147,9 +147,7 @@ val stoppers = ref NONE : (term -> bool) option ref;
    to be reduced to `T` where each element is of the form `(t'', cl'')`. If
    `reduced_p` is true then `mk_thm` takes a list of theorems of the form
    `ant <=> T` where `ant` is the correponding term of `ants` and returns
-   `lhs = t'`. `next` is `cl` with only the rules after the one used, to go on
-   with if an antecedent fails. `rws` is the compset, needed for wrapping
-   conversion results.
+   `lhs = t'`. `rws` is the compset, needed for wrapping conversion results.
 *)
 fun reduce_cst rws (th,{Head, Args, Rws=Try{Hcst,Rws=Rewrite rls,Tail},Skip}) =
     (let
@@ -174,8 +172,7 @@ fun reduce_cst rws (th,{Head, Args, Rws=Try{Hcst,Rws=Rewrite rls,Tail},Skip}) =
                            spec_thm
                            thml)
      in
-       (true, new_rhs, cl, ants, mk_thm,
-        CST{Head=Head,Args=Args,Rws=Tail,Skip=Skip})
+       (true, new_rhs, cl, ants, mk_thm)
      end
      handle No_match
      => reduce_cst rws (th,{Head=Head,Args=Args,Rws=Tail,Skip=Skip}))
@@ -185,7 +182,7 @@ fun reduce_cst rws (th,{Head, Args, Rws=Try{Hcst,Rws=Rewrite rls,Tail},Skip}) =
       val t = rhs (concl th)
     in
       (let
-         val thm = conv rws t
+         val thm = conv t
          val t' = rhs (concl thm)
          (* A conversion reports no progress by failing, by raising
             UNCHANGED, or by returning |- t = t.  All three move on to the
@@ -196,14 +193,14 @@ fun reduce_cst rws (th,{Head, Args, Rws=Try{Hcst,Rws=Rewrite rls,Tail},Skip}) =
          val cl = mk_clos([], dt)
          val mk_thm = K (TRANS th thm)
        in
-         (true, t', cl, [], mk_thm, CST{Head=Head,Args=Args,Rws=Tail,Skip=Skip})
+         (true, t', cl, [], mk_thm)
        end
        handle HOL_ERR _ => next ()
             | Conv.UNCHANGED => next ()
             | No_match => next ())
     end
   | reduce_cst _ (th,cst) =
-    (false, rhs (concl th), CST cst, [], K th, CST cst)
+    (false, rhs (concl th), CST cst, [], K th)
 
 end;
 

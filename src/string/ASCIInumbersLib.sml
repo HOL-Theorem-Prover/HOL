@@ -22,9 +22,10 @@ local
        num_to_dec_string_def, num_to_hex_string_def,
        fromBinString_def, fromDecString_def, fromHexString_def]
 in
-   val add_ASCIInumbers_compset = computeLib.add_thms thms
-   val () = computeLib.add_funs thms
+   fun add_ASCIInumbers_compset cmp = computeLib.add_thms thms cmp
 end
+
+val () = computeLib.upd_compset add_ASCIInumbers_compset
 
 (* ------------------------------------------------------------------------- *)
 

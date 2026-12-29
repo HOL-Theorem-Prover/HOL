@@ -384,19 +384,10 @@ in
        mrw (GSYM bitTheory.MOD_2EXP_def)) thms
 end
 
-val word_convs =
+fun add_words_compset extras =
  let val word_ty = fcpSyntax.mk_cart_type (bool,alpha)
      val word_equality_tm = Term.inst [alpha |-> word_ty] boolSyntax.equality
  in
-  [(wordsSyntax.bit_set_tm, 2, BIT_SET_CONV),
-   (word_equality_tm, 2, word_EQ_CONV)] @
-  List.map (fn x => (x, 1, SIZES_CONV))
-    [fcpSyntax.dimindex_tm, wordsSyntax.dimword_tm,
-     wordsSyntax.uint_max_tm, wordsSyntax.int_min_tm,
-     wordsSyntax.int_max_tm, pred_setSyntax.finite_tm]
- end
-
-fun add_words_compset extras =
   computeLib.extend_compset
    (computeLib.Extenders
       (if extras then
@@ -404,9 +395,16 @@ fun add_words_compset extras =
            numposrepLib.add_numposrep_compset,
            ASCIInumbersLib.add_ASCIInumbers_compset]
        else []) ::
-    [computeLib.Defs thms, computeLib.Convs word_convs])
+    [computeLib.Defs thms,
+     computeLib.Convs
+        ([(wordsSyntax.bit_set_tm, 2, BIT_SET_CONV),
+          (word_equality_tm, 2, word_EQ_CONV)] @
+         List.map (fn x => (x, 1, SIZES_CONV))
+          [fcpSyntax.dimindex_tm, wordsSyntax.dimword_tm,
+           wordsSyntax.uint_max_tm, wordsSyntax.int_min_tm,
+           wordsSyntax.int_max_tm, pred_setSyntax.finite_tm])]) end
 
-val () = (computeLib.add_funs thms; computeLib.add_convs word_convs)
+val () = computeLib.upd_compset (add_words_compset false)
 
 val words_compset = computeLib.seal (add_words_compset true (computeLib.copy reduceLib.num_compset))
 

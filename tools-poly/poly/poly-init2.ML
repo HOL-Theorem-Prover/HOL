@@ -160,15 +160,14 @@ fun loadUo ps use modName uo =
     fun isSource f =
         OS.Path.ext f = SOME "sml" orelse OS.Path.ext f = SOME "sig"
     (* .ui is read first *)
-    val known = if OS.Path.ext uo = SOME "ui" then []
-                else Binarymap.find (!HOLLoadTrack.deps, modName)
-    fun isNew d = not (List.exists (fn k => k = d) known)
+    val uiDeps = if OS.Path.ext uo = SOME "ui" then []
+                 else Binarymap.find (!HOLLoadTrack.deps, modName)
     val depNames =
         map (OS.Path.file o holpathdb.subst_pathvars)
             (List.filter (not o isSource) files)
     val _ = HOLLoadTrack.deps :=
               Binarymap.insert (!HOLLoadTrack.deps, modName,
-                                known @ List.filter isNew depNames)
+                                uiDeps @ depNames)
     fun str f = ">" ^ f ^ "< -- " ^ String.concatWith " -- " ps
     fun loadOne f =
       (case OS.Path.ext f of

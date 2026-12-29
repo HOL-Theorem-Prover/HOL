@@ -1,9 +1,10 @@
 Theory dtLoaded[loaded_rules]
 Ancestors
-  dtBase
+  localthB
 Libs
-  dtLeakLib dtCheck
+  testutils[qualified] dtReexpLib[qualified]
 
-(* the script gets the tables as dtLeakLib left them, without arithmetic *)
-val _ = dtCheck.eval_stuck “dt_f 3”
-val _ = dtCheck.eval_gives “dtSide$dt_g 3” “3n * 2”
+val _ = testutils.convtest ("simp, loaded only", SIMP_CONV (srw_ss()) [],
+                            “theory1$f n”, “n + 1n”)
+val _ = testutils.convtest ("EVAL, loaded only", EVAL,
+                            “theory1$f 2”, “3n”)

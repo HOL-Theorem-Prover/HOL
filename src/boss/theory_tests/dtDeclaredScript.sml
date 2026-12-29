@@ -1,21 +1,33 @@
 Theory dtDeclared
 Ancestors
-  dtBase
+  localthB
 Libs
-  dtLeakLib dtCheck
+  testutils[qualified] dtReexpLib[qualified]
 
-(* the declared theory's rules, though dtLeakLib emptied the session's tables *)
-val _ = dtCheck.simp_gives “dt_f 0” “1n”
-val _ = dtCheck.eval_gives “dt_f 3” “4n”
-val _ = dtCheck.eval_gives “Red = Blue” “F”
+val simp = SIMP_CONV (srw_ss()) []
+val gives = testutils.convtest
 
-(* what the declared library added and removed *)
-val _ = dtCheck.simp_gives “dt_f y” “y + 1”
-val _ = dtCheck.eval_gives “dtSide$dt_g 3” “6n”
-val _ = dtCheck.eval_stuck “dt_h 3”
+(* an ancestor's ancestor, and a library that dtReexpLib re-exports *)
+val _ = gives ("simp, ancestor", simp, “foo”, “3n”)
+val _ = gives ("EVAL, ancestor", EVAL, “foo”, “3n”)
+val _ = gives ("simp, library", simp, “SUC n”, “n + 1”)
+val _ = gives ("EVAL, library", EVAL, “inv R (x:'a) (y:'a)”, “R y x : bool”)
 
-(* dtLeakLib loads dtSide, which loads dtExtraLib: neither is declared *)
-val _ = dtCheck.simp_stuck “dtSide$dt_g 0”
-val _ = dtCheck.simp_stuck “dt_h y”
+(* loaded by dtReexpLib, but not declared *)
+fun keeps c tm =
+    if Portable.tracks_loads andalso can (CHANGED_CONV c) tm then
+      raise Fail ("an undeclared rule rewrote " ^ term_to_string tm)
+    else ()
+val _ = keeps simp “bar”
+val _ = keeps simp “theory1$f n”
+val _ = keeps EVAL “theory1$f n”
 
-val _ = dtCheck.holds "a library called upd_compset" dtLeakLib.upd_refused
+(* the script's own definitions, before the compset is built and after *)
+Definition own1_def:
+  own1 n = n + 5n
+End
+val _ = gives ("EVAL, first definition", EVAL, “own1 4”, “9n”)
+Definition own2_def:
+  own2 n = own1 n + 1
+End
+val _ = gives ("EVAL, second definition", EVAL, “own2 4”, “10n”)

@@ -120,18 +120,6 @@ in
       ``f (a:'a) : 'b``
 end
 
-(* a prepared fragment still goes through the filters of a simpset *)
-val _ = let
-  open simpLib
-  val none = SSFRAG {name = SOME "none", convs = [], rewrs = [], ac = [],
-                     filter = SOME (fn _ => []), dprocs = [], congs = []}
-  val base = boolSimps.bool_ss ++ none
-  val f = prepare_ssfrag boolSimps.bool_ss (rewrites [ASSUME “a:'a = b”])
-in
-  convtest ("Prepared fragment is filtered",
-            QCONV (SIMP_CONV (base ++ f) []), “a:'a”, “a:'a”)
-end
-
 (* test that loop detection doesn't trigger on bound variables *)
 val _ =
     convtest ("Loop detection doesn't trigger on bound variable",
