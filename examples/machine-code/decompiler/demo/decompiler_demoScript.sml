@@ -4,7 +4,7 @@ Ancestors
   words list pred_set arithmetic
   prog_x64 prog_x86 prog_ppc prog_arm
 Libs
-  decompilerLib mc_tailrecLib
+  wordsLib arm_stepLib decompilerLib mc_tailrecLib
 
 val decompile_arm = decompile prog_armLib.arm_tools;
 val decompile_ppc = decompile prog_ppcLib.ppc_tools;

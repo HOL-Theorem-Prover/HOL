@@ -1,6 +1,8 @@
 Theory state
 Ancestors
   set_sep prog
+Libs
+  wordsLib
 
 val _ = ParseExtras.temp_loose_equality()
 

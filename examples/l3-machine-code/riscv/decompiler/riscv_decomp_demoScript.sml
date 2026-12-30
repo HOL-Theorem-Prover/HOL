@@ -2,7 +2,7 @@ Theory riscv_decomp_demo
 Ancestors
   riscv_prog
 Libs
-  riscv_decompLib
+  wordsLib riscv_decompLib
 
 val () =
   utilsLib.add_to_the_compset ([], Import.gen_inventory {thyname="riscv"})

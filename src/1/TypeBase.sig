@@ -25,6 +25,21 @@ sig
    val elts_of            : Context.t -> tyinfo list
    val register_update_fn : (tyinfo -> tyinfo) -> unit
 
+   (* The theorems that define a type's size and encoding. *)
+   val definitions_of     : tyinfo -> thm list
+
+   (* What the running module gives a type by writing this entry, for a log of
+      it: the entry and its definitions.  For use before the entry replaces
+      the present one.  A theory gives all of the entry, a library only what
+      the entry adds to the present one.  So a library should add its rules to
+      the present entry, not write a whole new one, and it gives nothing by
+      setting a size or encoding again to what it is. *)
+   val own_part           : tyinfo -> tyinfo * thm list
+
+   (* the own_part of what modules write as they load, for a table that
+      starts later *)
+   val load_log           : (tyinfo * thm list) LoadLog.t
+
    val axiom_of           : hol_type -> thm
    val induction_of       : hol_type -> thm
 

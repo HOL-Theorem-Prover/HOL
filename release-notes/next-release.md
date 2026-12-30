@@ -458,6 +458,14 @@ New examples
 Incompatibilities
 -----------------
 
+-   Under Poly/ML, a script with a `Theory` line (unless marked `bare`) now starts with only the `simp` and `EVAL` rules that follow from its header: those of `bossLib`, of the theories that it lists under `Ancestors` and their own ancestors, of the libraries that it lists under `Libs`, and of the libraries that any of these pass on.
+    Previously it had the rules of every theory and library that happened to be loaded, added in the order in which they were loaded.
+    If a proof fails, or `EVAL` or `simp` no longer finishes, add the theory or library whose rules it needs to the header: most often this is `wordsLib`, `intLib`, `realLib` or `cv_std`.
+    `Theory foo[loaded_rules]` gives a script the old behaviour.
+    A library that should pass on the rules of libraries it loads must call `DeclaredTables.reexport`.
+    A function that a library passes to `computeLib.upd_compset` as it loads is called again for each script that lists the library, so it should only add or remove rules.
+    See the section on script files in the DESCRIPTION manual.
+
 -   The `holyHammer.prover` datatype has gained a `Zipperposition` constructor, so exhaustive matches on it need a new case.
     The evaluation helpers `holyHammer.hh_pb_eval_thm` and `hh_pb_eval_thy` have been removed in favor of `hhEval`.
     The file-based `hhReconstruct.get_lemmas` API and its status/output-file protocol have also been removed.

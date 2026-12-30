@@ -11,6 +11,8 @@ Theory arm_step
 Ancestors
   arithmetic bit words combin arm_coretypes arm_seq_monad
   arm_opsem arm
+Libs
+  wordsLib
 
 
 val _ = ParseExtras.temp_loose_equality()

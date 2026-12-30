@@ -13,6 +13,8 @@ end
 
 open Parse;
 
+val () = DeclaredTables.reexport ["intReduce"]
+
 val () =
     Literal.add_literal
       (fn tm =>

@@ -11,6 +11,8 @@ structure Parse = struct
 end
 open Parse
 
+val () = DeclaredTables.reexport ["bitLib"]
+
 (* ------------------------------------------------------------------------- *)
 
 local

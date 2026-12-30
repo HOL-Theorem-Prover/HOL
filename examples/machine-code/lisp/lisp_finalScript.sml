@@ -1,9 +1,9 @@
 Theory lisp_final
 Ancestors
-  lisp_eval lisp_parse lisp_print lisp_proof lisp_inv list
+  integer_word lisp_eval lisp_parse lisp_print lisp_proof lisp_inv list
   pred_set prog address set_sep finite_map set_sep words
 Libs
-  pairSyntax helperLib export_codeLib
+  wordsLib intLib arm_stepLib pairSyntax helperLib export_codeLib
 
 val aLISP_def = lisp_opsTheory.aLISP_def;
 val pLISP_def = lisp_opsTheory.pLISP_def;

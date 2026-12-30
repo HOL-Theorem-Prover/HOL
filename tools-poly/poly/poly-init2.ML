@@ -90,13 +90,28 @@ end handle
     maybeWriteStderr("error in quse " ^ s ^ " : " ^ General.exnMessage e);
     PolyML.Exception.reraise e)
 
+(* use f, with the module it holds recorded as running *)
+fun useModuleWith sourceUse f =
+  let val module = OS.Path.base (OS.Path.file f)
+      val running = HOLLoadTrack.running ()
+      fun run restore_attributes () =
+        (HOLLoadTrack.announce module;
+         HOLLoadTrack.set_running (module :: running);
+         restore_attributes sourceUse f
+           handle e => (HOLLoadTrack.set_running running;
+                        PolyML.Exception.reraise e);
+         HOLLoadTrack.set_running running)
+  in
+    Thread_Attributes.uninterruptible run ()
+  end
+
 fun myuseWith sourceUse f =
   let val op ++ = OS.Path.concat
       val file = OS.Path.file f
       val pd = !PolyML.Compiler.printDepth
   in
     PolyML.print_depth 0;
-    (quseWith sourceUse f
+    (useModuleWith (quseWith sourceUse) f
        handle e => (PolyML.print_depth pd; PolyML.Exception.reraise e));
     PolyML.print_depth pd
   end handle OS.Path.Path => die ("Path exception in myuse "^f)
@@ -150,6 +165,17 @@ fun loadUo ps use modName uo =
       String.tokens (fn c => c = #"\n") (HFS.inputAll i)
     val _ = HFS.closeIn i
     val _ = checkLoadCase modName files
+    fun isSource f =
+        OS.Path.ext f = SOME "sml" orelse OS.Path.ext f = SOME "sig"
+    (* .ui is read first *)
+    val uiDeps = if OS.Path.ext uo = SOME "ui" then []
+                 else Binarymap.find (!HOLLoadTrack.deps, modName)
+    val depNames =
+        map (OS.Path.file o holpathdb.subst_pathvars)
+            (List.filter (not o isSource) files)
+    val _ = HOLLoadTrack.deps :=
+              Binarymap.insert (!HOLLoadTrack.deps, modName,
+                                uiDeps @ depNames)
     fun str f = ">" ^ f ^ "< -- " ^ String.concatWith " -- " ps
     fun loadOne f =
       (case OS.Path.ext f of
@@ -191,6 +217,7 @@ in
     val quiet_load = quiet_load
     val loadPlan = load []
     val qquse = myuseWith QUse.use o holpathdb.subst_pathvars
+    val useModule = useModuleWith QUse.use
     val load = loadPlan
       (myuseWith (fn path => (!moduleSourceLoader) QUse.use path) o
        holpathdb.subst_pathvars)
@@ -251,13 +278,15 @@ in
     fun loaded () = Binaryset.listItems (!loadedMods);
     fun fakeload s =
         loadedMods := Binaryset.add(!loadedMods,s)
-    (* Snapshot / restore of the load-tracking set.  Used by the LSP
+    (* Snapshot / restore of what the loader tracks.  Used by the LSP
        to keep loadedMods in sync with Context: on Context.restore
        ancestor theory data disappears from the graph, so their entries
        must also come out of loadedMods or subsequent `load`s see them
        as already-loaded and skip re-populating the graph.  *)
-    fun snapshotLoaded () = let val s = !loadedMods
-                            in fn () => loadedMods := s end
+    fun snapshotLoaded () =
+      let val s = !loadedMods
+          val deps = !HOLLoadTrack.deps
+      in fn () => (loadedMods := s; HOLLoadTrack.deps := deps) end
     fun findMod modname = findUo (modname ^ ".uo") ("." :: !loadPath)
     fun fileDirMap () = !loadpathdb
   end;

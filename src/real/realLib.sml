@@ -12,6 +12,7 @@
 structure realLib :> realLib =
 struct
   open HolKernel realSimps RealArith RealField isqrtLib Tactical;
+  val () = DeclaredTables.reexport ["realSimps", "isqrtLib"]
   val deprecate_real = realSyntax.deprecate_real
   val prefer_real = realSyntax.prefer_real
 

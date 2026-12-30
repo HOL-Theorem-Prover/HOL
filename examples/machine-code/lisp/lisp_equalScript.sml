@@ -1,9 +1,9 @@
 Theory lisp_equal
 Ancestors
-  words arithmetic list pred_set pair combin finite_map address
+  integer_word words arithmetic list pred_set pair combin finite_map address
   tailrec cheney_gc cheney_alloc lisp_gc lisp_type lisp_inv
 Libs
-  wordsLib decompilerLib compilerLib mc_tailrecLib
+  intLib arm_stepLib wordsLib decompilerLib compilerLib mc_tailrecLib
 
 val _ = ParseExtras.temp_loose_equality()
 

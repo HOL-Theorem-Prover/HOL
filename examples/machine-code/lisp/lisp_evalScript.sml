@@ -1,8 +1,8 @@
 Theory lisp_eval
 Ancestors
-  lisp_ops
+  integer_word lisp_ops
 Libs
-  compilerLib codegenLib decompilerLib
+  wordsLib intLib arm_stepLib compilerLib codegenLib decompilerLib
 
 val _ = let
   val thms = DB.match [] ``SPEC ARM_MODEL``

@@ -2,7 +2,7 @@ Theory switching_lemma_helper
 Ancestors
   arm_opsem arm_seq_monad arm_coretypes arm_step inference_rules
 Libs
-  proofManagerLib tacticsLib ARM_prover_extLib
+  wordsLib proofManagerLib tacticsLib ARM_prover_extLib
 
 val _ = ParseExtras.temp_loose_equality()
 

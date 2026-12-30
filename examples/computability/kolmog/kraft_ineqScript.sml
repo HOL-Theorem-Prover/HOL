@@ -4,6 +4,8 @@ Ancestors
   finite_map recursivefns prnlist primrecfns list arithmetic
   numpair pred_set recfuns extNat prterm pred_set real real_sigma
   transc boolLists numposrep[qualified]
+Libs
+  realLib
 
 val _ = hide "lg" (* transc$lg is now log base 2 *)
 

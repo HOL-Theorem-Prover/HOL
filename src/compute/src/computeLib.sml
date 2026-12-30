@@ -319,26 +319,60 @@ val bool_compset =
      branches before the guard is fully true or false *)
   seal (set_skip (from_list bool_redns) boolSyntax.conditional NONE);
 
+(* Most scripts never evaluate, so a script's compset is built from its updates
+   (latest first here) when it is first read. *)
+datatype global_compset =
+    BUILT of compset
+  | WAITING of {updates : (compset -> compset) list,
+                built : compset option ref}
+
 local
-  val compset_slot : compset Context.Data.slot =
+  val build_lock = Lock.new "computeLib.compset"
+  fun waiting updates = WAITING {updates = updates, built = ref NONE}
+  fun build updates =
+      List.foldr (fn (f, cs) => f cs) (copy bool_compset) updates
+  fun read (BUILT cs) = cs
+    | read (WAITING {updates, built}) =
+      Lock.synchronized build_lock (fn () =>
+        case !built of
+            SOME cs => cs
+          | NONE => let val cs = build updates in built := SOME cs; cs end)
+  val compset_slot : global_compset Context.Data.slot =
       Context.Data.new
         {name = "computeLib.compset",
-         empty = copy bool_compset,
+         empty = BUILT (copy bool_compset),
          pp = fn _ => "<compset>"}
+  (* An update that waits is tried on an empty compset, so that one no compset
+     takes is refused here. *)
+  fun add_update f (WAITING {updates, built = ref NONE}) =
+      (f (new_compset []); waiting (f :: updates))
+    | add_update f g = BUILT (f (read g))
 in
-  fun the_compset_of ctxt = Context.Data.get compset_slot ctxt
+  val the_compset_of = read o Context.Data.get compset_slot
   fun the_compset () = the_compset_of (Context.snapshot())
-  val put_compset = Context.Data.write compset_slot
-  val upd_compset = Context.Data.modify compset_slot
+  val put_compset = Context.Data.write compset_slot o BUILT
+  fun modify_compset f = Context.Data.modify compset_slot (BUILT o f o read)
+  val update_compset = Context.Data.modify compset_slot o add_update
+  val put_updates = Context.Data.write compset_slot o waiting
 end
 
-fun add_funs thms = upd_compset (add_thms thms)
+val load_log : (compset -> compset) LoadLog.t =
+    LoadLog.new "computeLib.load_log"
+fun set_compset_from_modules ms =
+    put_updates (List.rev (LoadLog.entries load_log ms))
+
+fun upd_compset f = (modify_compset f; LoadLog.loading load_log f)
+fun update f = (update_compset f; LoadLog.loading load_log f)
+(* what module m declares as it loads *)
+fun declare m f = (update_compset f; LoadLog.add load_log m f)
+
+fun add_funs thms = update (add_thms thms)
 fun add_convs convs =
-    upd_compset (fn cs => foldl (fn (c, cs) => add_conv c cs) cs convs)
+    update (fn cs => foldl (fn (c, cs) => add_conv c cs) cs convs)
 
 fun del_consts cs =
-    upd_compset (fn cset => foldl (fn (c, cset) => scrub_const cset c) cset cs)
-fun del_funs thms = upd_compset (scrub_thms thms)
+    update (fn cset => foldl (fn (c, cset) => scrub_const cset c) cset cs)
+fun del_funs thms = update (scrub_thms thms)
 
 fun EVAL_CONV t = CBV_CONV (the_compset()) t;
 fun EVALn_CONV n t = CBVn_CONV n (the_compset()) t
@@ -382,16 +416,8 @@ local
              | NONE => NONE)
           | _ => NONE)
 in
-   fun add_datatype_info cs tyinfo =
+   fun add_datatype (tyinfo, defs) cs =
     let open TypeBasePure Drule
-        val size_opt =
-          case size_of0 tyinfo of
-             SOME (_, ORIG def) => [def]
-           | _ => []
-        val boolify_opt =
-          case encode_of0 tyinfo of
-             SOME (_, ORIG def) => [def]
-           | _ => []
         val case_const = Lib.total case_const_of tyinfo
         val {rewrs = simpls, convs} = simpls_of tyinfo
         fun tmopt_eq NONE NONE = true
@@ -404,24 +430,36 @@ in
         val cs' =
             foldl (fn (c, cset) => add_conv c cset) cs (translate_convs convs)
     in
-        add_thms (size_opt @ boolify_opt @ case_thm @ simpls) cs'
+        add_thms (defs @ case_thm @ simpls) cs'
     end
+    fun add_datatype_info cs tyi =
+        add_datatype (tyi, TypeBase.definitions_of tyi) cs
     fun write_datatype_info tyi =
-        upd_compset (fn cs => add_datatype_info cs tyi)
+        (update_compset (fn cs => add_datatype_info cs tyi);
+         LoadLog.loading load_log (add_datatype (TypeBase.own_part tyi)))
 end
 
 val _ = TypeBase.register_update_fn (fn tyi => (write_datatype_info tyi; tyi))
+
+(* The hook above doesn't see the datatypes registered before it. *)
+val _ =
+    List.app (fn (m, entries) =>
+                 List.app (LoadLog.add load_log m o add_datatype) entries)
+             (LoadLog.dest TypeBase.load_log)
 
 (*---------------------------------------------------------------------------*)
 (* Usage note: call this before export_theory().                             *)
 (*---------------------------------------------------------------------------*)
 
 open LoadableThyData
+fun add_compute_thm {thy, named_thm = (_, th)} =
+    case Portable.loading_module () of
+        NONE => update_compset (add_thms [th])
+      | SOME _ => declare (thy ^ "Theory") (add_thms [th])
 val {export,...} =
     ThmSetData.new_exporter {
       settype = "compute",
-      efns = {add = (fn {named_thm,...} => add_funs [#2 named_thm]),
-              remove = fn _ => ()}
+      efns = {add = add_compute_thm, remove = fn _ => ()}
     }
 val add_persistent_funs = app export
 
@@ -452,11 +490,10 @@ fun decdelta d =
                 CLD_set_skip) d
     end
 
-fun apply_delta cld () =
-    case cld of
-        CLD_set_skip (t, iopt) =>
-          upd_compset (fn cs => set_skip cs t iopt)
-      | CLD_delconst t => del_consts [t]
+fun apply_delta (CLD_set_skip (t, iopt)) cs = set_skip cs t iopt
+  | apply_delta (CLD_delconst t) cs = scrub_const cs t
+fun declare_deltas {thyname} ds =
+    (List.app (declare (thyname ^ "Theory") o apply_delta) ds; I)
 
 (* The per-theory values are unit; only the global compset is updated.  The
    per-theory apply_delta must not touch it: ancestry merges re-apply
@@ -468,14 +505,14 @@ val {record_delta,get_deltas=thy_updates,...} =
                 apply_delta = fn _ => fn () => ()},
       uptodate_delta = uptodate_delta,
       sexps = {dec = decdelta, enc = encdelta},
-      globinfo = {apply_to_global = apply_delta,
-                  thy_finaliser = NONE,
+      globinfo = {apply_to_global = fn _ => I,
+                  thy_finaliser = SOME declare_deltas,
                   initial_value = ()}
     }
 
 fun set_EVAL_skip t i = record_delta (CLD_set_skip(t,i))
 fun temp_set_EVAL_skip t i =
-    upd_compset (fn cs => set_skip cs t i)
+    update (fn cs => set_skip cs t i)
 fun del_persistent_consts cs = app (fn c => record_delta(CLD_delconst c)) cs
 
 (* ----------------------------------------------------------------------

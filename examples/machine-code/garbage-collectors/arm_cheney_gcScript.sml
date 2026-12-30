@@ -1,11 +1,11 @@
 
 Theory arm_cheney_gc
 Ancestors
-  words arithmetic list pred_set pair combin finite_map address
+  prog_arm words arithmetic list pred_set pair combin finite_map address
   tailrec
   cheney_gc  (* an abstract implementation is imported *)
 Libs
-  decompilerLib prog_armLib wordsLib mc_tailrecLib
+  arm_stepLib decompilerLib prog_armLib wordsLib mc_tailrecLib
 
 val _ = ParseExtras.temp_loose_equality()
 

@@ -3,7 +3,7 @@ Ancestors
   words arithmetic list pred_set pair combin finite_map address
   prog set_sep lisp_type lisp_inv lisp_gc lisp_equal divide
 Libs
-  wordsLib decompilerLib helperLib ppc_encodeLib x86_encodeLib
+  arm_stepLib wordsLib decompilerLib helperLib ppc_encodeLib x86_encodeLib
   prog_armLib prog_ppcLib prog_x86Lib
 
 val decompile_arm = decompile prog_armLib.arm_tools;

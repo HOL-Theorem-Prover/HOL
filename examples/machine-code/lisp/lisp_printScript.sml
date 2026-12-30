@@ -1,9 +1,9 @@
 Theory lisp_print
 Ancestors
-  words arithmetic list pred_set pair combin finite_map address
+  integer_word words arithmetic list pred_set pair combin finite_map address
   string lisp_gc lisp_type lisp_inv set_sep divide lisp_parse
 Libs
-  wordsLib compilerLib helperLib decompilerLib prog_armLib
+  intLib arm_stepLib wordsLib compilerLib helperLib decompilerLib prog_armLib
   prog_ppcLib prog_x86Lib
 
 val _ = ParseExtras.temp_loose_equality();

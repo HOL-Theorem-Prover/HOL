@@ -1,10 +1,10 @@
 
 Theory arm_improved_gc
 Ancestors
-  words arithmetic list pred_set pair combin finite_map address
+  integer_word words arithmetic list pred_set pair combin finite_map address
   set_sep bit prog_arm improved_gc
 Libs
-  wordsLib helperLib compilerLib
+  intLib arm_stepLib wordsLib helperLib compilerLib
 
 val _ = ParseExtras.temp_loose_equality()
 

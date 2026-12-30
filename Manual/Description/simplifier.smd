@@ -536,6 +536,7 @@ is loaded, when a new type is defined, the value behind
 applied to `(srw_ss())` changes with it.  The design philosophy
 behind `srw_ss` is that it should always be a reasonable first
 choice in all situations where the simplifier is used.
+A script file starts with the rules of the theories and libraries that it lists in its header, as described in the section on script files.
 
 This versatility is illustrated in the following example:
 

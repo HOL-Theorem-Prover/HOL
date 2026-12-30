@@ -1,5 +1,7 @@
 (* Primality proofs copied from hol4_algebra/elliptic/instances/prime_field/bls12381CardinalityScript.sml. *)
 Theory bls12381CofactorPrimes
+Ancestors
+  cv_std
 Libs
   primeCertificateLib
 

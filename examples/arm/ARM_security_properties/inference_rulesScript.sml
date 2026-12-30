@@ -2,7 +2,7 @@ Theory inference_rules
 Ancestors
   MMU_Setup MMU arm_opsem arm_seq_monad arm_coretypes arm_step
 Libs
-  tacticsLib
+  wordsLib tacticsLib
 
 val _ = ParseExtras.temp_loose_equality()
 

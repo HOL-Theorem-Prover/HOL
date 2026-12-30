@@ -1,6 +1,8 @@
 (* Optional real Quickcheck, model display and arithmetic replay support. *)
 structure Refute_Real :> Refute_Real = struct
   local open Refute in end
+  val () = DeclaredTables.reexport ["realLib"]
+
   structure MFH = Refute_ModelFinder_HOL
   structure MFN = Refute_ModelFinder_Names
   structure Util = Refute_ModelFinder_Util

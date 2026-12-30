@@ -3,7 +3,7 @@ Theory bit_list
 Ancestors
   words string list fcp arithmetic rich_list
 Libs
-  stringLib stringSimps listLib
+  wordsLib stringLib stringSimps listLib
 
 (* conversions between ``:bool list`` and ``:num`` *)
 

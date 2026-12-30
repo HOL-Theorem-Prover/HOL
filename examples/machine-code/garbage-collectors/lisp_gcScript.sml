@@ -6,7 +6,7 @@ Ancestors
   cheney_gc cheney_alloc  (* an abstract implementation is imported *)
   prog_x86 prog_ppc prog_arm
 Libs
-  decompilerLib compilerLib prog_armLib wordsLib mc_tailrecLib
+  arm_stepLib decompilerLib compilerLib prog_armLib wordsLib mc_tailrecLib
 
 val _ = ParseExtras.temp_loose_equality()
 

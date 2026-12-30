@@ -74,6 +74,9 @@ end
       Quote id [= e]: q End  ~>  val id = e q
       Theory foo[bare] [HOLAncestors / HOLLibs ...]
           ~> Theory.new_theory "foo"; Parse.set_grammar_ancestry [...];
+             DeclaredTables.record_ancestors [...];
+             DeclaredTables.set_from_declarations [...] [...]
+             (this last not when [loaded_rules] was set on Theory);
              a sequence of `open`s grouped by qualified-vs-unqualified,
              with structure aliases for each [alias=...] entry, and
              optional HOL_Interactive open-bracketing

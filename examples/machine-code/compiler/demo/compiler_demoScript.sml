@@ -1,9 +1,9 @@
 
 Theory compiler_demo
 Ancestors
-  prog_x64 prog_x86 prog_ppc prog_arm
+  integer_word prog_x64 prog_x86 prog_ppc prog_arm
 Libs
-  codegen_x86Lib compilerLib codegen_x86Lib
+  wordsLib intLib arm_stepLib codegen_x86Lib compilerLib codegen_x86Lib
 
 (* basic loop: mod 10 *)
 

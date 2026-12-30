@@ -1,5 +1,7 @@
 (* Primality proofs copied from hol4_algebra/elliptic/instances/pairing/bn254TwistCardinalityScript.sml. *)
 Theory bn254CofactorPrimes
+Ancestors
+  cv_std
 Libs
   primeCertificateLib
 

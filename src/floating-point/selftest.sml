@@ -17,6 +17,10 @@ val f3 =
 val f6 =
   “<| Sign := 0w; Exponent := 129w; Significand := 0x400000w |> : (23,8)float”
 
+(* The checks below use the rules of a script that lists only these *)
+val _ = DeclaredTables.set_from_declarations
+          ["machine_ieee"] ["binary_ieeeLib"]
+
 val _ = tprint "float_add 14 + 3"
 val _ = require_msg (check_result (aconv “17r”))
                     term_to_string

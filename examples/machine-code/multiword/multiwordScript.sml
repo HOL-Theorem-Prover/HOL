@@ -4,7 +4,7 @@ Ancestors
   pred_set res_quan arithmetic words bit pair list rich_list
   relation pair integer fcp ASCIInumbers int_bitwise
 Libs
-  wordsLib dep_rewrite
+  intLib wordsLib dep_rewrite
 
 val _ = HOLFlags.set_bflag (Parse.avoid_unicode, true);
 

@@ -1,6 +1,6 @@
 Theory someplaceguy
 Ancestors[qualified]
-  arithmetic
+  cv_std[ignore_grammar] arithmetic
 Libs
   cv_transLib
 

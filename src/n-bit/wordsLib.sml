@@ -15,6 +15,9 @@ val _ = Parse.temp_set_grammars $ valOf $ grammarDB {thyname = "words"}
 
 val ERR = mk_HOL_ERR "wordsLib"
 
+(* add_words_compset leaves these libraries' rules to them *)
+val () = DeclaredTables.reexport ["bitLib", "numposrepLib", "ASCIInumbersLib"]
+
 fun SRW_TAC xs ys = PRIM_SRW_TAC arith_ss xs ys
 (* ------------------------------------------------------------------------- *)
 

@@ -899,4 +899,9 @@ structure HOLSusp = MLSYSPortable.HOLSusp
 
 exception Interrupt = MLSYSPortable.Interrupt
 
+fun loading_module () =
+    case running_module () of
+        SOME m => if String.isSuffix "Script" m then NONE else SOME m
+      | NONE => NONE
+
 end (* Portable *)

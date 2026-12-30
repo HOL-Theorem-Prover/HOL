@@ -33,12 +33,21 @@ sig
 
   val the_compset     : unit -> compset
   val put_compset     : compset -> unit
+  (* A library's calls of upd_compset, add_funs and the like as it loads are
+     done again for each script that declares it.  So a function that a library
+     gives to upd_compset should only change the rules and skips of the compset
+     that it is passed, and in the same way whatever else is loaded.  This isn't
+     checked. *)
   val upd_compset     : (compset -> compset) -> unit
   val add_funs        : thm list -> unit
   val add_convs       : (term * int * conv) list -> unit
 
   val del_consts      : term list -> unit
   val del_funs        : thm list -> unit
+
+  (* set the global compset to what the named modules changed as they loaded,
+     in that order; it is built when it is first read *)
+  val set_compset_from_modules : string list -> unit
 
   val EVAL_CONV       : conv
   val EVALn_CONV      : int -> conv

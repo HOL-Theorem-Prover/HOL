@@ -29,6 +29,10 @@ in end;
 
 val ERR = mk_HOL_ERR "bossLib";
 
+(* bossLib is the standard environment: what the modules it loads add to
+   the simpset and compset is visible to scripts that declare it *)
+val () = DeclaredTables.reexport_loaded ()
+
 val new_specification = pairLib.new_specification;
 
 (*---------------------------------------------------------------------------*
