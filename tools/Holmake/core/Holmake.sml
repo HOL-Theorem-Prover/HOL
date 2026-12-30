@@ -413,38 +413,63 @@ local
           NONE (!projects)
       end
 
-  fun named_project (p : pctxt) =
-      if #holmake (#cfg p) then #name (#cfg p) else NONE
+  fun project_name root =
+      Option.mapPartial
+        (fn (p : pctxt) => if #holmake (#cfg p) then #name (#cfg p) else NONE)
+        (Binarymap.peek (!projects, root))
+
+  val nearest_project_root =
+      memoise String.compare (fn dir => HMProject.find_root {start = dir})
+
+  val declared_project_roots =
+      memoise String.compare (fn source_root =>
+        let
+          fun visit (root, seen) =
+              if set_member seen root then seen
+              else
+                case Binarymap.peek (!projects, root) of
+                    NONE => seen
+                  | SOME p =>
+                    List.foldl visit (set_add root seen)
+                               (map #path (#externals (#cfg p)))
+        in
+          visit (source_root, empty_strset)
+        end)
 
   fun order_module_deps holdir source deps =
+      if Binarymap.numItems (!projects) = 0 then deps else
       let
         val source_dir =
             HMProject.abs_relative_to (cwd_abs ()) (Path.dir source)
-        fun root_key dir =
+        fun named_root root =
+            Option.map (fn name => (name, root)) (project_name root)
+        fun root_key allowed dir =
             let
-              val owner = owner_of dir
+              val owner = nearest_project_root dir
               val in_hol =
                   HMProject.is_path_under holdir dir andalso
                   (case owner of
                        NONE => true
-                     | SOME p => HMProject.is_path_under (proj_root p) holdir)
+                     | SOME root => HMProject.is_path_under root holdir)
             in
               if in_hol then SOME (0, ("", holdir))
               else
                 Option.mapPartial
-                  (fn p => Option.map (fn n => (1, (n, proj_root p)))
-                                      (named_project p))
+                  (fn root =>
+                      if set_member allowed root then
+                        Option.map (fn key => (1, key)) (named_root root)
+                      else NONE)
                   owner
             end
         val cmp =
             pair_compare (Int.compare, pair_compare (String.compare,
               pair_compare (String.compare,
                 pair_compare (String.compare, Int.compare))))
-        fun keys [] _ acc = SOME acc
-          | keys (dep :: rest) index acc =
+        fun keys _ [] _ acc = SOME acc
+          | keys allowed (dep :: rest) index acc =
             let val {dir,file} = Path.splitDirFile (fromFile dep)
             in
-              case root_key dir of
+              case root_key allowed dir of
                   NONE => NONE
                 | SOME (group, (name, root)) =>
                   let
@@ -455,14 +480,14 @@ local
                               else relative
                     val key = (group, (name, (dir, (file, index))))
                   in
-                    keys rest (index + 1) ((key, dep) :: acc)
+                    keys allowed rest (index + 1) ((key, dep) :: acc)
                   end
             end
       in
-        case Option.mapPartial named_project (owner_of source_dir) of
+        case Option.mapPartial named_root (nearest_project_root source_dir) of
             NONE => deps
-          | SOME _ =>
-            case keys deps 0 [] of
+          | SOME (_, root) =>
+            case keys (declared_project_roots root) deps 0 [] of
                 NONE => deps
               | SOME ds => map #2 (Listsort.sort (inv_img_cmp #1 cmp) ds)
       end
