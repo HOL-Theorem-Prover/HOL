@@ -442,7 +442,7 @@ local
                 pair_compare (String.compare, Int.compare))))
         fun keys [] _ acc = SOME acc
           | keys (dep :: rest) index acc =
-            let val {dir,file} = Path.splitDirFile dep
+            let val {dir,file} = Path.splitDirFile (fromFile dep)
             in
               case root_key dir of
                   NONE => NONE

@@ -156,11 +156,11 @@ fun poly_compile warn diag quietp order_deps file I
     "Depfiles are " ^
     String.concatWith ", " (map HOLFS_dtype.fileToString depfiles))
   val objfiles = map toFile objs
-  fun mapthis (Unhandled _) = NONE
-    | mapthis (DAT _) = NONE
-    | mapthis f = SOME (fromFileNoSuf f)
-  val depMods = order_deps (List.mapPartial mapthis depfiles)
-  val objMods = List.map (addPath I) (List.mapPartial mapthis objfiles)
+  fun isModule (Unhandled _) = false
+    | isModule (DAT _) = false
+    | isModule _ = true
+  val depMods = map fromFileNoSuf (order_deps (List.filter isModule depfiles))
+  val objMods = map (addPath I o fromFileNoSuf) (List.filter isModule objfiles)
   fun usePathVars p = holpathdb.reverse_lookup {path = p}
   val depMods = List.map usePathVars (depMods @ map tgt_toString objMods)
   val say = if quietp then (fn s => ())
