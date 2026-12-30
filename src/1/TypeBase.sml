@@ -137,11 +137,17 @@ fun part_added present tyi =
                                ty_name_of tyi' = ty andalso
                                List.exists (same x) (parts e)) o #2)
                         log
-                  fun copies x = length o List.filter (same x)
-                  fun read_back x =
-                      has others x andalso copies x now <= copies x old
+                  (* writes append, so the first copies are the present ones *)
+                  fun own [] _ = []
+                    | own (x :: xs) old =
+                        case total (pluck (same x)) old of
+                            NONE => x :: own xs old
+                          | SOME (_, old') =>
+                              if has home x orelse not (has others x) then
+                                x :: own xs old'
+                              else own xs old'
                 in
-                  List.filter (fn x => has home x orelse not (read_back x)) now
+                  own now old
                 end
             fun same_thm th1 th2 = aconv (concl th1) (concl th2)
             fun same_conv (c1 : simpfrag.convdata) (c2 : simpfrag.convdata) =
