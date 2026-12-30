@@ -30,11 +30,12 @@ sig
 
    (* What the running module gives a type by writing this entry, for a log of
       it: the entry and its definitions.  For use before the entry replaces
-      the present one.  A library builds an entry from the present one, so what
-      other modules put there is left out, unless the type's own theory did.  If
-      the entry has more copies of a rule than the present one, only the first
-      ones, as many as the present one has, are left out.  A size or encoding
-      that is set again to what it is counts as left alone. *)
+      the present one.  A library builds an entry from the present one, so the
+      rules that are there are left out, and only the copies that it adds count
+      as its own.  Two exceptions: its first entry for the type has the rules of
+      the type's own theory, and a size or encoding is left out only if it has
+      been logged before.  So a library that is loaded again should add its
+      rules to the present entry, not write a whole new one. *)
    val own_part           : tyinfo -> tyinfo * thm list
 
    (* the own_part of what modules write as they load, for a table that

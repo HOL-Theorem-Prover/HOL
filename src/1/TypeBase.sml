@@ -117,52 +117,55 @@ fun part_added present tyi =
     let
       val ty = ty_name_of tyi
       fun with_defs tyi = (tyi, definitions_of tyi)
-      fun is_home m = m = #1 ty ^ "Theory"
-      fun remove_others m =
+      fun added_by m =
           let
-            val (home, others) =
-                LoadLog.dest load_log
-                  |> List.filter (fn (m', _) => m' <> m)
-                  |> List.partition (is_home o #1)
-            fun keep same parts =
+            val log = LoadLog.dest load_log
+            fun is_home m' = m' = #1 ty ^ "Theory"
+            (* What was present is left out, unless the type's own theory gave
+               it and m hasn't logged it yet.  Writes append, so the first
+               copies are the present ones. *)
+            fun added keep_unlogged same parts =
                 let
-                  val now = parts (with_defs tyi)
-                  val old = case present of
-                                NONE => []
-                              | SOME tyi0 => parts (with_defs tyi0)
-                  fun has log x =
+                  fun logged who x =
                       List.exists
-                        (List.exists
-                           (fn e as (tyi', _) =>
-                               ty_name_of tyi' = ty andalso
-                               List.exists (same x) (parts e)) o #2)
-                        log
-                  (* writes append, so the first copies are the present ones *)
+                        (fn e as (tyi', _) =>
+                            ty_name_of tyi' = ty andalso
+                            List.exists (same x) (parts e))
+                        (List.concat (map #2 (List.filter (who o #1) log)))
+                  fun kept x =
+                      not (logged (equal m) x) andalso
+                      (logged is_home x orelse
+                       keep_unlogged andalso not (logged (K true) x))
                   fun own [] _ = []
                     | own (x :: xs) old =
                         case total (pluck (same x)) old of
                             NONE => x :: own xs old
                           | SOME (_, old') =>
-                              if has home x orelse not (has others x) then
-                                x :: own xs old'
+                              if kept x then x :: own xs old'
                               else own xs old'
                 in
-                  own now old
+                  own (parts (with_defs tyi))
+                      (case present of
+                           NONE => []
+                         | SOME tyi0 => parts (with_defs tyi0))
                 end
             fun same_thm th1 th2 = aconv (concl th1) (concl th2)
             fun same_conv (c1 : simpfrag.convdata) (c2 : simpfrag.convdata) =
                 #name c1 = #name c2
           in
             (put_simpls
-               {rewrs = keep same_thm (#rewrs o simpls_of o #1),
-                convs = keep same_conv (#convs o simpls_of o #1)} tyi,
-             keep same_thm #2)
+               {rewrs = added false same_thm (#rewrs o simpls_of o #1),
+                convs = added false same_conv (#convs o simpls_of o #1)}
+               tyi,
+             (* a module that is loaded again sets a definition, which makes no
+                second copy *)
+             added true same_thm #2)
           end
     in
       case Portable.loading_module () of
           NONE => with_defs tyi
         | SOME m => if String.isSuffix "Theory" m then with_defs tyi
-                    else remove_others m
+                    else added_by m
     end
 
 fun apply_to_global tyi0 tyb =
