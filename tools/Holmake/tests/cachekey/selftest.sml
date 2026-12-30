@@ -28,8 +28,8 @@ val baseScript_v2 =
 
 val _ = HOLFileSys.chDir "subdir"
 
-(* Test 1: --cachekey produces output *)
-val _ = tprint "Checking --cachekey produces a hash"
+(* Test 1: --cachekey uses the ML system's key format. *)
+val _ = tprint "Checking --cachekey format"
 val tmpfile1 = OS.FileSys.tmpName ()
 val result1 =
     Systeml.systeml_out {outfile = tmpfile1}
@@ -45,9 +45,18 @@ fun read_line f =
 
 val line1 = if OS.Process.isSuccess result1 then read_line tmpfile1 else ""
 val _ = OS.FileSys.remove tmpfile1 handle OS.SysErr _ => ()
-val _ = if size line1 = 40 andalso
-           CharVector.all Char.isHexDigit line1 then OK()
-        else die ("Expected 40 hex chars, got: \"" ^ line1 ^ "\"")
+val expected =
+    let
+      (* The dependency hashed for fooTheory is fooScript.sml. *)
+      val script_hash = SHA1.sha1_file {filename = "fooScript.sml"}
+      val prefix = if Systeml.ML_SYSNAME = "poly" then "v2\n" else ""
+      val tmp = OS.FileSys.tmpName ()
+      val _ = write_file tmp (prefix ^ script_hash)
+    in
+      SHA1.sha1_file {filename = tmp} before OS.FileSys.remove tmp
+    end
+val _ = if line1 = expected then OK ()
+        else die ("Expected " ^ expected ^ ", got \"" ^ line1 ^ "\"")
 
 (* Test 2: --cachekey is deterministic *)
 val _ = tprint "Checking --cachekey is deterministic"

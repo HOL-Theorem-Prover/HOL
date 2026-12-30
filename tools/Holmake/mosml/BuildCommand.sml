@@ -34,7 +34,7 @@ fun unquote_to intp file1 file2 =
 
 val failed_script_cache = ref (Binaryset.empty String.compare)
 
-fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
+fun make_build_command _ (buildinfo : HM_Cline.t buildinfo_t) = let
   val {optv,actual_overlay,SIGOBJ,outs,hmenv,...} = buildinfo
   val {warn,tgtfatal,info,chatty,diag,...} = outs
   val debug = #debug (#core optv)

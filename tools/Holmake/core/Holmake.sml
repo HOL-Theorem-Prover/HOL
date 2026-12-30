@@ -413,6 +413,60 @@ local
           NONE (!projects)
       end
 
+  fun named_project (p : pctxt) =
+      if #holmake (#cfg p) then #name (#cfg p) else NONE
+
+  fun order_module_deps holdir source deps =
+      let
+        val source_dir =
+            HMProject.abs_relative_to (cwd_abs ()) (Path.dir source)
+        fun root_key dir =
+            let
+              val owner = owner_of dir
+              val in_hol =
+                  HMProject.is_path_under holdir dir andalso
+                  (case owner of
+                       NONE => true
+                     | SOME p => HMProject.is_path_under (proj_root p) holdir)
+            in
+              if in_hol then SOME (0, ("", holdir))
+              else
+                Option.mapPartial
+                  (fn p => Option.map (fn n => (1, (n, proj_root p)))
+                                      (named_project p))
+                  owner
+            end
+        val cmp =
+            pair_compare (Int.compare, pair_compare (String.compare,
+              pair_compare (String.compare,
+                pair_compare (String.compare, Int.compare))))
+        fun keys [] _ acc = SOME acc
+          | keys (dep :: rest) index acc =
+            let val {dir,file} = Path.splitDirFile dep
+            in
+              case root_key dir of
+                  NONE => NONE
+                | SOME (group, (name, root)) =>
+                  let
+                    val relative =
+                        Path.mkRelative {path = dir, relativeTo = root}
+                    (* Listsort does not preserve ties across merged runs. *)
+                    val dir = if relative = Path.currentArc then ""
+                              else relative
+                    val key = (group, (name, (dir, (file, index))))
+                  in
+                    keys rest (index + 1) ((key, dep) :: acc)
+                  end
+            end
+      in
+        case Option.mapPartial named_project (owner_of source_dir) of
+            NONE => deps
+          | SOME _ =>
+            case keys deps 0 [] of
+                NONE => deps
+              | SOME ds => map #2 (Listsort.sort (inv_img_cmp #1 cmp) ds)
+      end
+
   (* The implicit INCLUDES that `absdir` gets from its owning project:
      the project's directory set plus its external_includes.  Empty
      for a directory no registered project owns, and for one owned by
@@ -675,6 +729,7 @@ val active_dirs_for = active_dirs_for
 val excludes_for = excludes_for
 val modep_for = modep_for
 val owning_root = owning_root
+val order_module_deps = order_module_deps
 
 (* `limit_for_dir' must not trigger a Holmakefile read here: reading a
    stranger Holmakefile speculatively would fire any `$(error ...)' in
@@ -1266,7 +1321,10 @@ val binfo : HM_Cline.t BuildCommand.buildinfo_t =
      hmenv = start_hmenv,
      quit_on_failure = quit_on_failure, outs = outputfns,
      SIGOBJ = SIGOBJ}
-val {extra_impl_deps,build_graph} = BuildCommand.make_build_command binfo
+val order_module_deps = order_module_deps
+    (HMProject.abs_relative_to (hmdir.toAbsPath original_dir) HOLDIR)
+val {extra_impl_deps,build_graph} =
+    BuildCommand.make_build_command order_module_deps binfo
 
 val _ = let
 in
