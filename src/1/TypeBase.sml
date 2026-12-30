@@ -112,11 +112,11 @@ fun definitions_of tyi =
 
 val load_log : (tyinfo * thm list) LoadLog.t = LoadLog.new "TypeBase.load_log"
 
-fun own_part tyi =
+(* present is the entry that tyi replaces, if there is one *)
+fun part_added present tyi =
     let
       val ty = ty_name_of tyi
-      val {rewrs, convs} = simpls_of tyi
-      val defs = definitions_of tyi
+      fun with_defs tyi = (tyi, definitions_of tyi)
       fun is_home m = m = #1 ty ^ "Theory"
       fun remove_others m =
           let
@@ -126,6 +126,10 @@ fun own_part tyi =
                   |> List.partition (is_home o #1)
             fun keep same parts =
                 let
+                  val now = parts (with_defs tyi)
+                  val old = case present of
+                                NONE => []
+                              | SOME tyi0 => parts (with_defs tyi0)
                   fun has log x =
                       List.exists
                         (List.exists
@@ -133,29 +137,36 @@ fun own_part tyi =
                                ty_name_of tyi' = ty andalso
                                List.exists (same x) (parts e)) o #2)
                         log
+                  fun copies x = length o List.filter (same x)
+                  fun read_back x =
+                      has others x andalso copies x now <= copies x old
                 in
-                  List.filter (fn x => has home x orelse not (has others x))
+                  List.filter (fn x => has home x orelse not (read_back x)) now
                 end
             fun same_thm th1 th2 = aconv (concl th1) (concl th2)
             fun same_conv (c1 : simpfrag.convdata) (c2 : simpfrag.convdata) =
                 #name c1 = #name c2
           in
             (put_simpls
-               {rewrs = keep same_thm (#rewrs o simpls_of o #1) rewrs,
-                convs = keep same_conv (#convs o simpls_of o #1) convs} tyi,
-             keep same_thm #2 defs)
+               {rewrs = keep same_thm (#rewrs o simpls_of o #1),
+                convs = keep same_conv (#convs o simpls_of o #1)} tyi,
+             keep same_thm #2)
           end
     in
       case Portable.loading_module () of
-          NONE => (tyi, defs)
-        | SOME m => if String.isSuffix "Theory" m then (tyi, defs)
+          NONE => with_defs tyi
+        | SOME m => if String.isSuffix "Theory" m then with_defs tyi
                     else remove_others m
     end
 
-fun apply_to_global tyi tyb =
-    let val tyi = apply_update_fns (tweak_tyi tyi)
+fun apply_to_global tyi0 tyb =
+    let val tyi = apply_update_fns (tweak_tyi tyi0)
     in
-      LoadLog.loading load_log (own_part tyi); TypeBasePure.insert tyb tyi
+      (* what fullmake replays as this module loads is logged after it *)
+      if Portable.loading_module () = SOME "TypeBase" then ()
+      else LoadLog.loading load_log
+             (part_added (TypeBasePure.fetch tyb (ty_of tyi)) tyi);
+      TypeBasePure.insert tyb tyi
     end
 val initial_tydb = TypeBasePure.empty
                      |> rev_itlist apply_delta [bool_info, itself_info]
@@ -193,6 +204,7 @@ fun export tyis = (write tyis; List.app record_delta tyis)
 fun read {Thy,Tyop} = prim_get (theTypeBase()) (Thy,Tyop);
 fun fetch_of ctxt ty = TypeBasePure.fetch (theTypeBase_of ctxt) ty
 fun fetch ty = fetch_of (Context.snapshot()) ty
+fun own_part tyi = part_added (fetch (ty_of tyi)) tyi
 fun elts_of ctxt = listItems (theTypeBase_of ctxt)
 val elts = listItems o theTypeBase;
 

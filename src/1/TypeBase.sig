@@ -29,9 +29,11 @@ sig
    val definitions_of     : tyinfo -> thm list
 
    (* What the running module gives a type by writing this entry, for a log of
-      it: the entry and its definitions.  A library builds an entry from the
-      present one, so what other modules put there is left out, unless the
-      type's own theory did. *)
+      it: the entry and its definitions.  For use before the entry replaces
+      the present one.  A library builds an entry from the present one, so what
+      other modules put there is left out, unless the type's own theory did or
+      the entry has one more copy of it.  A size or encoding that is set again
+      to what it is counts as left alone. *)
    val own_part           : tyinfo -> tyinfo * thm list
 
    (* the own_part of what modules write as they load, for a table that
