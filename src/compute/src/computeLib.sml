@@ -441,6 +441,12 @@ end
 
 val _ = TypeBase.register_update_fn (fn tyi => (write_datatype_info tyi; tyi))
 
+(* The hook above doesn't see the datatypes registered before it. *)
+val _ =
+    List.app (fn (m, entries) =>
+                 List.app (LoadLog.add load_log m o add_datatype) entries)
+             (LoadLog.dest TypeBase.load_log)
+
 (*---------------------------------------------------------------------------*)
 (* Usage note: call this before export_theory().                             *)
 (*---------------------------------------------------------------------------*)

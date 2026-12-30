@@ -18,11 +18,9 @@ sig
      loads; for a visible library, those it re-exports.
 
      Updates are applied in the order just listed, a module's after those
-     of the modules that it makes visible.  Only updates that reached the
-     tables' hooks count: a datatype recorded before computeLib was loaded
-     isn't in the compset.  A visible theory's updates include all that it
-     saved, such as a TypeBase entry that it read with an undeclared
-     library's rule in it.
+     of the modules that it makes visible.  A visible theory's updates
+     include all that it saved, such as a TypeBase entry that it read with
+     an undeclared library's rule in it.
 
      Does nothing where Portable.tracks_loads is false.  A loaded_rules or
      bare theory, or a script without a header, keeps the tables that the

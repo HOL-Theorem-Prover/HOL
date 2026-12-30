@@ -112,60 +112,28 @@ fun definitions_of tyi =
 
 val load_log : (tyinfo * thm list) LoadLog.t = LoadLog.new "TypeBase.load_log"
 
-(* present is the entry that tyi replaces, if there is one *)
+(* What the running module gives by writing tyi over present, if there is an
+   entry to replace.  For a library it is what the write adds.  Writes append,
+   so of the copies of a rule the first ones were there before. *)
 fun part_added present tyi =
     let
-      val ty = ty_name_of tyi
-      fun with_defs tyi = (tyi, definitions_of tyi)
-      fun added_by m =
-          let
-            val log = LoadLog.dest load_log
-            fun is_home m' = m' = #1 ty ^ "Theory"
-            (* What was present is left out, unless the type's own theory gave
-               it and m hasn't logged it yet.  Writes append, so the first
-               copies are the present ones. *)
-            fun added keep_unlogged same parts =
-                let
-                  fun logged who x =
-                      List.exists
-                        (fn e as (tyi', _) =>
-                            ty_name_of tyi' = ty andalso
-                            List.exists (same x) (parts e))
-                        (List.concat (map #2 (List.filter (who o #1) log)))
-                  fun kept x =
-                      not (logged (equal m) x) andalso
-                      (logged is_home x orelse
-                       keep_unlogged andalso not (logged (K true) x))
-                  fun own [] _ = []
-                    | own (x :: xs) old =
-                        case total (pluck (same x)) old of
-                            NONE => x :: own xs old
-                          | SOME (_, old') =>
-                              if kept x then x :: own xs old'
-                              else own xs old'
-                in
-                  own (parts (with_defs tyi))
-                      (case present of
-                           NONE => []
-                         | SOME tyi0 => parts (with_defs tyi0))
-                end
-            fun same_thm th1 th2 = aconv (concl th1) (concl th2)
-            fun same_conv (c1 : simpfrag.convdata) (c2 : simpfrag.convdata) =
-                #name c1 = #name c2
-          in
-            (put_simpls
-               {rewrs = added false same_thm (#rewrs o simpls_of o #1),
-                convs = added false same_conv (#convs o simpls_of o #1)}
-               tyi,
-             (* a module that is loaded again sets a definition, which makes no
-                second copy *)
-             added true same_thm #2)
-          end
+      fun added same parts =
+          foldl (fn (x, xs) => #2 (pluck (same x) xs) handle HOL_ERR _ => xs)
+                (parts tyi)
+                (case present of NONE => [] | SOME tyi0 => parts tyi0)
+      fun same_thm th1 th2 = aconv (concl th1) (concl th2)
+      fun same_conv (c1 : simpfrag.convdata) (c2 : simpfrag.convdata) =
+          #name c1 = #name c2
+      val in_library =
+          case Portable.loading_module () of
+              NONE => false
+            | SOME m => not (String.isSuffix "Theory" m)
     in
-      case Portable.loading_module () of
-          NONE => with_defs tyi
-        | SOME m => if String.isSuffix "Theory" m then with_defs tyi
-                    else added_by m
+      if in_library then
+        (put_simpls {rewrs = added same_thm (#rewrs o simpls_of),
+                     convs = added same_conv (#convs o simpls_of)} tyi,
+         added same_thm definitions_of)
+      else (tyi, definitions_of tyi)
     end
 
 fun apply_to_global tyi0 tyb =
