@@ -1367,7 +1367,12 @@ fun temp_delsimps names =
 
 fun tyi_update tyi sset = sset ++ simpLib.tyi_to_ssdata tyi
 fun update_fn tyi =
-  augment_srw_ss ([simpLib.tyi_to_ssdata tyi] handle HOL_ERR _ => [])
+    let fun frags tyi = [simpLib.tyi_to_ssdata tyi] handle HOL_ERR _ => []
+    in
+      update_global_value (augment_srw_ss0 (frags tyi));
+      LoadLog.loading load_log
+        (add_ssfrags (frags (#1 (TypeBase.own_part tyi))))
+    end
 fun augment_with_typebase tyb =
     rev_itlist tyi_update $ TypeBasePure.listItems tyb
 
@@ -1375,11 +1380,9 @@ val () = TypeBase.register_update_fn (fn tyi => (update_fn tyi; tyi))
 
 (* The hook above doesn't see the datatypes registered before it. *)
 val () =
-    List.app (fn tyi =>
-                 LoadLog.add load_log
-                   (#1 (TypeBasePure.ty_name_of tyi) ^ "Theory")
-                   (tyi_update tyi))
-             (TypeBasePure.listItems (TypeBase.theTypeBase ()))
+    List.app (fn (m, entries) =>
+                 List.app (LoadLog.add load_log m o tyi_update o #1) entries)
+             (LoadLog.dest TypeBase.load_log)
 
 (* `init_state' is pure, so the context-taking read is free to publish
    its answer to the live cell, and has to: the memo holds one entry,

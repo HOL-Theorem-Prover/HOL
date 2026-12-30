@@ -18,10 +18,11 @@ fun loading log x =
         NONE => ()
       | SOME m => add log m x
 
+fun table log = Context.Data.get log (Context.snapshot())
+
 fun entries log ms =
-    let val table = Context.Data.get log (Context.snapshot())
-    in
-      List.concat (map (List.rev o Symtab.lookup_list table) ms)
-    end
+    List.concat (map (List.rev o Symtab.lookup_list (table log)) ms)
+
+fun dest log = map (fn (m, xs) => (m, List.rev xs)) (Symtab.dest (table log))
 
 end

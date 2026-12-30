@@ -416,16 +416,8 @@ local
              | NONE => NONE)
           | _ => NONE)
 in
-   fun add_datatype_info cs tyinfo =
+   fun add_datatype (tyinfo, defs) cs =
     let open TypeBasePure Drule
-        val size_opt =
-          case size_of0 tyinfo of
-             SOME (_, ORIG def) => [def]
-           | _ => []
-        val boolify_opt =
-          case encode_of0 tyinfo of
-             SOME (_, ORIG def) => [def]
-           | _ => []
         val case_const = Lib.total case_const_of tyinfo
         val {rewrs = simpls, convs} = simpls_of tyinfo
         fun tmopt_eq NONE NONE = true
@@ -438,10 +430,13 @@ in
         val cs' =
             foldl (fn (c, cset) => add_conv c cset) cs (translate_convs convs)
     in
-        add_thms (size_opt @ boolify_opt @ case_thm @ simpls) cs'
+        add_thms (defs @ case_thm @ simpls) cs'
     end
+    fun add_datatype_info cs tyi =
+        add_datatype (tyi, TypeBase.definitions_of tyi) cs
     fun write_datatype_info tyi =
-        update (fn cs => add_datatype_info cs tyi)
+        (update_compset (fn cs => add_datatype_info cs tyi);
+         LoadLog.loading load_log (add_datatype (TypeBase.own_part tyi)))
 end
 
 val _ = TypeBase.register_update_fn (fn tyi => (write_datatype_info tyi; tyi))

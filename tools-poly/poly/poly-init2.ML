@@ -90,22 +90,30 @@ end handle
     maybeWriteStderr("error in quse " ^ s ^ " : " ^ General.exnMessage e);
     PolyML.Exception.reraise e)
 
-fun myuseWith sourceUse f =
-  let val op ++ = OS.Path.concat
-      val module = OS.Path.base (OS.Path.file f)
-      val pd = !PolyML.Compiler.printDepth
+(* use f, with the module it holds recorded as running *)
+fun useModuleWith sourceUse f =
+  let val module = OS.Path.base (OS.Path.file f)
       val running = HOLLoadTrack.running ()
-      fun restore () = (HOLLoadTrack.set_running running;
-                        PolyML.print_depth pd)
       fun run restore_attributes () =
         (HOLLoadTrack.announce module;
          HOLLoadTrack.set_running (module :: running);
-         PolyML.print_depth 0;
-         restore_attributes (quseWith sourceUse) f
-           handle e => (restore (); PolyML.Exception.reraise e);
-         restore ())
+         restore_attributes sourceUse f
+           handle e => (HOLLoadTrack.set_running running;
+                        PolyML.Exception.reraise e);
+         HOLLoadTrack.set_running running)
   in
     Thread_Attributes.uninterruptible run ()
+  end
+
+fun myuseWith sourceUse f =
+  let val op ++ = OS.Path.concat
+      val file = OS.Path.file f
+      val pd = !PolyML.Compiler.printDepth
+  in
+    PolyML.print_depth 0;
+    (useModuleWith (quseWith sourceUse) f
+       handle e => (PolyML.print_depth pd; PolyML.Exception.reraise e));
+    PolyML.print_depth pd
   end handle OS.Path.Path => die ("Path exception in myuse "^f)
 
 val loadPath : string list ref = ref [OS.Path.concat(HOLDIR, "sigobj")];
@@ -209,6 +217,7 @@ in
     val quiet_load = quiet_load
     val loadPlan = load []
     val qquse = myuseWith QUse.use o holpathdb.subst_pathvars
+    val useModule = useModuleWith QUse.use
     val load = loadPlan
       (myuseWith (fn path => (!moduleSourceLoader) QUse.use path) o
        holpathdb.subst_pathvars)

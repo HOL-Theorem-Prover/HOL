@@ -105,8 +105,58 @@ in
 end;
 
 fun apply_delta tyi tyb = TypeBasePure.insert tyb (tweak_tyi tyi)
+
+fun definitions_of tyi =
+    List.mapPartial (fn SOME (_, ORIG def) => SOME def | _ => NONE)
+                    [size_of0 tyi, encode_of0 tyi]
+
+val load_log : (tyinfo * thm list) LoadLog.t = LoadLog.new "TypeBase.load_log"
+
+fun own_part tyi =
+    let
+      val ty = ty_name_of tyi
+      val {rewrs, convs} = simpls_of tyi
+      val defs = definitions_of tyi
+      fun is_home m = m = #1 ty ^ "Theory"
+      fun remove_others m =
+          let
+            val (home, others) =
+                LoadLog.dest load_log
+                  |> List.filter (fn (m', _) => m' <> m)
+                  |> List.partition (is_home o #1)
+            fun keep same parts =
+                let
+                  fun has log x =
+                      List.exists
+                        (List.exists
+                           (fn e as (tyi', _) =>
+                               ty_name_of tyi' = ty andalso
+                               List.exists (same x) (parts e)) o #2)
+                        log
+                in
+                  List.filter (fn x => has home x orelse not (has others x))
+                end
+            fun same_thm th1 th2 = aconv (concl th1) (concl th2)
+            fun same_conv (c1 : simpfrag.convdata) (c2 : simpfrag.convdata) =
+                #name c1 = #name c2
+          in
+            (put_simpls
+               {rewrs = keep same_thm (#rewrs o simpls_of o #1) rewrs,
+                convs = keep same_conv (#convs o simpls_of o #1) convs} tyi,
+             keep same_thm #2 defs)
+          end
+    in
+      case Portable.loading_module () of
+          NONE => (tyi, defs)
+        | SOME m => if String.isSuffix "Theory" m then (tyi, defs)
+                    else remove_others m
+    end
+
 fun apply_to_global tyi tyb =
-    TypeBasePure.insert tyb (apply_update_fns $ tweak_tyi tyi)
+    let val tyi = apply_update_fns (tweak_tyi tyi)
+    in
+      LoadLog.loading load_log (own_part tyi); TypeBasePure.insert tyb tyi
+    end
 val initial_tydb = TypeBasePure.empty
                      |> rev_itlist apply_delta [bool_info, itself_info]
 
@@ -127,6 +177,14 @@ val fullresult as {DB = thy_typebase, get_global_value = theTypeBase,
                     initial_value = initial_tydb}
       }
     end
+
+(* the datatypes of the theories loaded before this module *)
+fun log_theory thy =
+    List.app (LoadLog.add load_log (thy ^ "Theory") o
+              (fn tyi => (tyi, definitions_of tyi)) o tweak_tyi)
+val () = (log_theory "min" [bool_info]; log_theory "bool" [itself_info])
+val () = List.app (fn thy => log_theory thy (thy_updates {thyname = thy}))
+                  (ancestry "-")
 
 fun write tyis = update_global_value (rev_itlist apply_to_global tyis)
 fun export tyis = (write tyis; List.app record_delta tyis)

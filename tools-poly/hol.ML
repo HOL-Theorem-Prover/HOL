@@ -354,7 +354,7 @@ fun maybe_check_load diag (obj,_) =
     val {base,ext} = splitBaseExt obj
   in
     case ext of
-        SOME "sml" => (diag ("Using "^obj); Meta.qquse obj)
+        SOME "sml" => (diag ("Using "^obj); Meta.useModule obj)
       | SOME "sig" => (diag ("Using "^obj); QUse.use obj)
       | SOME "ML" => (diag ("Using "^obj); QUse.use obj)
       | SOME "uo" => (diag ("Loading "^obj); load (fix obj))

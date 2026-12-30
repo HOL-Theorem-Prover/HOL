@@ -18,4 +18,7 @@ sig
      in the order it made them *)
   val entries : 'a t -> string list -> 'a list
 
+  (* every module's entries, in the order it made them *)
+  val dest    : 'a t -> (string * 'a list) list
+
 end
