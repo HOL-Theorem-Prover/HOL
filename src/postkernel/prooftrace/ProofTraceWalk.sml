@@ -5,7 +5,8 @@ open Lib ProofTraceParser
 fun update_at (tab, k, f) =
     Symtab.update (k, f (Symtab.lookup tab k)) tab
 
-fun walk {heap, thyname, const_name, type_name, named_thms, anon_thms,
+fun walk {heap, thyname, const_name, type_name, roles,
+          named_thms, anon_thms,
           incr, on_def_thm, on_fv} = let
 
   (* ID cache for constant/type operator identifiers *)
@@ -91,47 +92,46 @@ fun walk {heap, thyname, const_name, type_name, named_thms, anon_thms,
     end
   fun rand t = case role_view t of
       RComb (_,a) => a | _ => role_error ()
-  fun body t = case role_view t of
-      RAbs b => b | _ => role_error ()
-  fun conclusion p = Raw (#2 (shThm heap p))
-  fun check_roles thm_ptr proof concl = let val concl = Raw concl in
+  val registered = list heap (tuple2 heap (str heap, I)) roles
+  fun registered_role name =
+    case List.find (fn (nm,_) => nm = name) registered of
+      SOME (_,p) =>
+        (case shTerm heap p of
+           Const _ => (require_role name (Raw p); check_symbols p)
+         | _ => role_error ())
+    | NONE => raise Fail ("ProofTraceWalk: missing registered role " ^ name)
+  fun input_role name (_, c) =
+    (registered_role name; require_role name (Raw c))
+  fun check_roles proof =
     case proof of
-      CONJ_prf _ => require_role "/\\" concl
-    | CONJUNCT1_prf a => require_role "/\\" (conclusion a)
-    | CONJUNCT2_prf a => require_role "/\\" (conclusion a)
-    | DISJ1_prf _ => require_role "\\/" concl
-    | DISJ2_prf _ => require_role "\\/" concl
-    | DISJ_CASES_prf (a,_,_) => require_role "\\/" (conclusion a)
-    | GEN_prf _ => require_role "!" concl
+      CONJ_prf _ => registered_role "/\\"
+    | CONJUNCT1_prf a => input_role "/\\" a
+    | CONJUNCT2_prf a => input_role "/\\" a
+    | DISJ1_prf _ => registered_role "\\/"
+    | DISJ2_prf _ => registered_role "\\/"
+    | DISJ_CASES_prf (a,_,_) => input_role "\\/" a
+    | GEN_prf _ => registered_role "!"
     | GENL_prf (vs,_) =>
-        if null (list heap I vs) then () else require_role "!" concl
-    | SPEC_prf (_,a) => require_role "!" (conclusion a)
-    | Specialize_prf (_,a) => require_role "!" (conclusion a)
-    | EXISTS_prf _ => require_role "?" concl
-    | CHOOSE_prf (_,a,_) => require_role "?" (conclusion a)
+        if null (list heap I vs) then () else registered_role "!"
+    | SPEC_prf (_,a) => input_role "!" a
+    | Specialize_prf (_,a) => input_role "!" a
+    | EXISTS_prf (a,_,_) =>
+        (registered_role "?"; require_role "?" (Raw a))
+    | CHOOSE_prf (_,a,_) => input_role "?" a
     | Def_spec_prf (a,cs) =>
-        if null (list heap I cs) then ()
-        else require_role "?" (conclusion a)
+        if null (list heap I cs) then () else input_role "?" a
     | Def_tyop_prf (_,a,_) =>
-        (require_role "?" (conclusion a); require_role "?" concl;
-         require_role "TYPE_DEFINITION" (body (rand concl)))
+        (input_role "?" a; registered_role "TYPE_DEFINITION")
+    | MP_prf (a,_) =>
+        if head (Raw (#2 a)) = ("min","==>") then ()
+        else (input_role "~" a; registered_role "F")
     | NOT_INTRO_prf a =>
-        (require_role "~" concl;
-         (* Kernel dest_imp also accepts an already-negated conclusion. *)
-         if head (conclusion a) = ("bool","~") then ()
-         else require_role "F" (rand (conclusion a)))
-    | NOT_ELIM_prf a =>
-        (require_role "~" (conclusion a); require_role "F" (rand concl))
-    | CCONTR_prf (_,a) => let
-        val (source_hyps,_,_) = shThm heap a
-        val (target_hyps,_,_) = shThm heap thm_ptr
-        val retained = ref []
-        val () = appSet heap (fn p => retained := p :: !retained) target_hyps
-        fun removed p = if List.exists (fn q => ptr p = ptr q) (!retained) then ()
-                        else require_role "~" (Raw p)
-      in require_role "F" (conclusion a); appSet heap removed source_hyps end
+        (registered_role "~"; registered_role "F";
+         if head (Raw (#2 a)) = ("bool","~") then input_role "~" a
+         else require_role "F" (rand (Raw (#2 a))))
+    | NOT_ELIM_prf a => (input_role "~" a; registered_role "F")
+    | CCONTR_prf _ => (registered_role "~"; registered_role "F")
     | _ => ()
-  end
 
   (* Closedness pre-pass: compute max free Bv index for each term pointer.
      ~1 means closed (no free Bv's), n >= 0 means max free Bv index.
@@ -176,8 +176,8 @@ fun walk {heap, thyname, const_name, type_name, named_thms, anon_thms,
   fun is_closed tm_ptr = isPtr tm_ptr andalso compute_closedness tm_ptr < 0
 
   (* Walk state *)
-  val tm_defs : thm ptr list Symtab.table ref = ref Symtab.empty
-  val ty_defs : thm ptr list Symtab.table ref = ref Symtab.empty
+  val tm_defs : proof ptr list Symtab.table ref = ref Symtab.empty
+  val ty_defs : proof ptr list Symtab.table ref = ref Symtab.empty
   val seen = BoolArray.array(heapSize heap, false)
 
   fun first_seen p =
@@ -189,7 +189,7 @@ fun walk {heap, thyname, const_name, type_name, named_thms, anon_thms,
     if not (first_seen ty_ptr) then () else
     case shType heap ty_ptr of
       Tyv _ => ()
-    | Tyapp (_, args_ptr) => appList heap ty args_ptr
+    | Tyapp (id, args_ptr) => (ignore (type_name id); appList heap ty args_ptr)
   and ty p = (incr (castPtr p); walk_type p)
 
   fun walk_term (tm_ptr: term ptr) =
@@ -211,23 +211,33 @@ fun walk {heap, thyname, const_name, type_name, named_thms, anon_thms,
     | Lift (_, sbp') => walk_subs sbp'
     | Shift (_, sbp') => walk_subs sbp'
 
-  fun walk_thm (thm_ptr: thm ptr) =
-    if not (isPtr thm_ptr) then ()
-    else if BoolArray.sub(seen, ptr thm_ptr) then ()
+  fun check_statement (hyps, concl) =
+    (check_symbols concl; appSet heap check_symbols hyps)
+
+  fun walk_proof (proof_ptr: proof ptr) =
+    if not (isPtr proof_ptr) then
+      raise Fail "ProofTraceWalk: non-pointer proof"
+    else if BoolArray.sub(seen, ptr proof_ptr) then ()
     else let
-      val () = BoolArray.update(seen, ptr thm_ptr, true)
-      val (hyps, concl, proof_ptr) = shThm heap thm_ptr
-      val () = check_symbols concl
-      val () = appSet heap check_symbols hyps
+      val () = BoolArray.update(seen, ptr proof_ptr, true)
       val proof = shProof heap proof_ptr
-      val () = check_roles thm_ptr proof concl
+      val () = case shSequent heap proof_ptr of
+          SOME (h,c) => (appSet heap tm h; tm c)
+        | NONE =>
+            (case proof of
+               Axiom_prf => raise Fail "ProofTraceWalk: missing axiom sequent"
+             | Disk_prf _ => raise Fail "ProofTraceWalk: missing disk sequent"
+             | Exported_prf _ =>
+                 raise Fail "ProofTraceWalk: missing export sequent"
+             | _ => ())
+      val () = check_roles proof
       fun check_thy defthy =
         if defthy = thyname then () else raise Fail
           ("ProofTraceWalk: foreign definition from " ^ defthy ^ " unsupported")
       fun add_gen tab nm =
-        (on_def_thm thm_ptr;
-         tab := update_at (!tab, nm, fn NONE => [thm_ptr]
-                                      | SOME l => thm_ptr :: l))
+        (on_def_thm proof_ptr;
+         tab := update_at (!tab, nm, fn NONE => [proof_ptr]
+                                      | SOME l => proof_ptr :: l))
       fun add_const x = add_gen tm_defs x
       fun add_type x = add_gen ty_defs x
       fun add_def_const p = let
@@ -242,76 +252,84 @@ fun walk {heap, thyname, const_name, type_name, named_thms, anon_thms,
       | ASSUME_prf a => tm a
       | Axiom_prf => ()
       | BETA_CONV_prf a => tm a
-      | Beta_prf a => th a
+      | Beta_prf a => operand a
       | CCONTR_prf (a, b) => (tm a; th b)
-      | CHOOSE_prf (a, b, c) => (tm a; th b; th c)
-      | CONJUNCT1_prf a => th a
-      | CONJUNCT2_prf a => th a
-      | CONJ_prf (a, b) => (th a; th b)
-      | DISCH_prf (a, b) => (tm a; th b)
-      | DISJ1_prf (a, b) => (th a; tm b)
-      | DISJ2_prf (a, b) => (tm a; th b)
-      | DISJ_CASES_prf (a, b, c) => (th a; th b; th c)
+      | CHOOSE_prf ((a,h), b, c) =>
+          (tm a; operand b; operand c; appSet heap tm h)
+      | CONJUNCT1_prf a => operand a
+      | CONJUNCT2_prf a => operand a
+      | CONJ_prf (a, b) => (operand a; operand b)
+      | DISCH_prf (a, b) => (tm a; operand b)
+      | DISJ1_prf (a, b) => (operand a; tm b)
+      | DISJ2_prf (a, b) => (tm a; operand b)
+      | DISJ_CASES_prf (a, b, (c,h)) =>
+          (operand a; operand b; th c; appSet heap tm h)
       | Def_const_list_prf (a, b) => let
-          val () = th a
+          val () = stated_operand a
           val ids = list heap cid b
         in List.app (fn (thy,nm) => (check_thy thy; add_const nm)) ids
         end
       | Def_const_prf (a, b) => (tm a; add_def_const b)
       | Def_spec_prf (a, b) => let
-          val () = th a
+          val () = operand a
           val ids = list heap cid b
         in List.app (fn (thy,nm) => (check_thy thy; add_const nm)) ids
         end
       | Def_tyop_prf (a, b, c) => let
           val () = appList heap ty a
-          val () = th b
+          val () = operand b
           val (thy,tyop) = tid c
           val () = check_thy thy
         in add_type tyop end
       | Disk_prf _ => ()
-      | EQ_IMP_RULE1_prf a => th a
-      | EQ_IMP_RULE2_prf a => th a
+      | EQ_IMP_RULE1_prf a => operand a
+      | EQ_IMP_RULE2_prf a => operand a
       | EQ_MP_prf (a, b) => (th a; th b)
       | EXISTS_prf (a, b, c) => (tm a; tm b; th c)
-      | GENL_prf (a, b) => (appList heap tm a; th b)
-      | GEN_ABS_prf (a, b, c) => (option heap tm a; appList heap tm b; th c)
-      | GEN_prf (a, b) => (tm a; th b)
+      | GENL_prf (a, b) => (appList heap tm a; operand b)
+      | GEN_ABS_prf ((a,lhs), b, c) =>
+          (option heap tm a; option heap tm lhs; appList heap tm b; th c)
+      | GEN_prf (a, b) => (tm a; operand b)
       | INST_TYPE_prf (a, b) =>  (appList heap (tuple2 heap (ty,ty)) a; th b)
       | INST_prf (a, b) => (appList heap (tuple2 heap (tm,tm)) a; th b)
       | MK_COMB_prf (a, b) => (th a; th b)
-      | MP_prf (a, b) => (th a; th b)
-      | Mk_abs_prf (a, b, c) => (th a; tm b; th c)
+      | MP_prf (a, b) => (operand a; th b)
+      | Mk_abs_prf (a, b, c) => (operand a; tm b; th c)
       | Mk_comb_prf (a, b, c) => (th a; th b; th c)
-      | NOT_ELIM_prf a => th a
-      | NOT_INTRO_prf a => th a
+      | NOT_ELIM_prf a => operand a
+      | NOT_INTRO_prf a => operand a
       | REFL_prf a => tm a
-      | SPEC_prf (a, b) => (tm a; th b)
-      | SUBST_prf (a, b, c) => (appList heap (tuple2 heap (tm,th)) a; tm b; th c)
+      | SPEC_prf (a, b) => (tm a; operand b)
+      | SUBST_prf (a, (b,result), c) =>
+          (appList heap (tuple2 heap (tm,th)) a; tm b; tm result; operand c)
       | SYM_prf a => th a
-      | Specialize_prf (a, b) => (tm a; th b)
+      | Specialize_prf (a, b) => (tm a; operand b)
       | TRANS_prf (a, b) => (th a; th b)
-      | compute_prf (a, b) => let
+      | compute_prf (a, (b,result)) => let
           val (args_p, extra_p) = tuple2 heap (I, I) a
           val {cval_terms, cval_type, num_type, char_eqns} = shComputeArgs heap args_p
           val () = ty num_type
           val () = appList heap (tuple2 heap (K(), th)) char_eqns
           val () = ty cval_type
           val () = appList heap (tuple2 heap (K(), tm)) cval_terms
-          val () = appList heap th extra_p
-        in tm b end
+          val () = appList heap (tuple2 heap (th,tm)) extra_p
+        in tm b; tm result end
       | deductAntisym_prf (a, b) => (th a; th b)
       | deleted_prf => ()
       | save_dep_prf a => th a
       | Mark_prf (_, a) => th a
       | Exported_prf _ => ()
     end
-  and th p = (incr (castPtr p); walk_thm p)
+  and th p = (incr (castPtr p); walk_proof p)
+  and operand (p,c) = (th p; tm c)
+  and stated_operand (p,(h,c)) = (th p; appSet heap tm h; tm c)
 
+  fun pre_anon p = let
+    val (h,c,proof) = shThm heap p
+  in check_statement (h,c); th proof end
   fun pre_named p = let
     val (_, (thp, _)) = tuple3 heap (I, I, I) p
-  in incr (castPtr thp); walk_thm thp end
-  fun pre_anon p = (incr (castPtr p); walk_thm p)
+  in pre_anon thp end
 
   val () = appList heap pre_named named_thms
   val () = appList heap pre_anon anon_thms

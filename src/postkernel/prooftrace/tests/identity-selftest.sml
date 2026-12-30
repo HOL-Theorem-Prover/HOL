@@ -8,6 +8,18 @@ fun write file text = let val out = TextIO.openOut file
 val () = (use (source ^ "ProofTraceReplay.sig");
           use (source ^ "ProofTraceReplay.sml"));
 
+fun raw_replay_terms () = let
+  val b = Type.bool
+  fun arr a c = Type.--> (a,c)
+  fun c ty = Term.mk_thy_const {Thy="identity_raw_replay",Name="c",Ty=ty}
+  val poly = Term.mk_comb(c (arr (arr b b) (arr b b)), c (arr b b))
+  val y = Term.mk_var("y",b)
+  val vs = List.tabulate (8,fn i =>
+    Term.mk_var("%%genvar%%" ^ Int.toString i,b))
+  val f = Term.mk_var("f",List.foldl (fn (_,ty) => arr b ty) b (y::vs))
+  val lam = Term.mk_abs(y,Term.list_mk_comb(f,y::vs))
+in [("POLY",poly),("BINDER",lam)] end;
+
 (* Replay and check before loading the libraries used to produce the traces. *)
 val () = if phase <> "raw" andalso phase <> "convert" andalso
     phase <> "separate" andalso phase <> "merged" then () else let
@@ -23,7 +35,31 @@ val () = if phase <> "raw" andalso phase <> "convert" andalso
   fun trace "bool" = bootstrap
     | trace thy = ".hol/objs/" ^ thy ^ "Theory.tr.gz"
   fun output thy = "hol4/" ^ thy ^ ".pft.bin"
+  val () = if phase <> "raw" then () else let
+    val thy = "identity_raw_replay"
+    val () = ProofTraceReplay.replay (trace thy)
+    val (named,_) = ProofTraceReplay.replayed_thms thy
+    val generic = Term.prim_mk_const {Thy=thy,Name="c"}
+    val expected_type = Type.--> (Type.alpha,Type.alpha)
+    val () = require "polymorphic declaration"
+      (Term.type_of generic = expected_type)
+  in List.app (fn (name,tm) =>
+       check_sequent name [] (mk_test_eq tm tm)
+         (valOf (Symtab.lookup named name))) (raw_replay_terms ()) end
   val () = if phase = "raw" then ProofTraceReplay.replay bootstrap else ()
+  val () = if phase <> "raw" then () else let
+    val thy = "identity_reentrant_good"
+    val () = ProofTraceReplay.replay (trace thy)
+    val (named,_) = ProofTraceReplay.replayed_thms thy
+    val t = Term.prim_mk_const {Thy="bool",Name="T"}
+    val () = check_sequent "reentrant declaration" [] (mk_test_eq t t)
+      (valOf (Symtab.lookup named "RESULT"))
+    val rejected =
+      (ProofTraceReplay.replay (trace "identity_reentrant_bad"); false)
+      handle Feedback.HOL_ERR e =>
+        Feedback.top_structure_of e = "Term" andalso
+        Feedback.top_function_of e = "create_const"
+  in require "incompatible retired constant accepted" rejected end
   val () = if phase <> "convert" then () else
     (List.app (fn thy => PFTEmit.emit_theory
        {trace=trace thy,output=output thy,ruleset=PFTEmit.HOL4}) theories;
@@ -194,4 +230,33 @@ val _ = Term.prim_new_const {Thy="unused",Name="x"} bool;
 val () = check_type_names_result result;
 val _ = save_thm("RESULT",result);
 val () = export_theory ();
+(* Raw replay must preserve declaration types and avoid generated binders
+   colliding with free variables in a fresh replay process. *)
+val () = identity_start "identity_raw_replay";
+val () = new_constant("c",alpha --> alpha);
+val () = List.app (fn (name,tm) => ignore (save_thm(name,REFL tm)))
+  (raw_replay_terms ());
+val () = export_theory ();
+
+(* Rebuilding the first instance's type can replay a proof that already
+   declares the same retired constant. *)
+fun reentrant thy good = let
+  val () = identity_start thy
+  val () = new_constant("c",alpha)
+  fun c ty = Term.mk_thy_const {Thy=thy,Name="c",Ty=ty}
+  val x = mk_var("x",alpha)
+  val pred = mk_abs(x,T)
+  val w = if good then c alpha else x
+  val wit = EQ_MP (SYM (BETA_CONV (mk_comb(pred,w))))
+    boolTheory.TRUTH
+  val wit = if good then wit else identity_keep (REFL(c bool)) wit
+  val td = Thm.prim_type_definition
+    ("U",EXISTS (mk_exists(x,mk_comb(pred,x)),w) wit)
+  val u = Type.mk_thy_type {Thy=thy,Tyop="U",Args=[alpha]}
+  val proof = identity_keep (REFL(c u)) (identity_keep (REFL(c bool)) td)
+  val result = identity_keep proof (REFL T)
+  val () = Term.prim_delete_const {Thy=thy,Name="c"}
+in identity_export result end;
+val () = reentrant "identity_reentrant_good" true;
+val () = reentrant "identity_reentrant_bad" false;
 val () = pass ();

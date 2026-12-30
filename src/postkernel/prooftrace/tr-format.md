@@ -29,9 +29,12 @@ theories built in that process; these records survive context restores.
 An identity can have several origin entries when its theory is re-exported
 with additional theorems. Each observed hash remains valid for that identity.
 
-The six-field version-2 envelope below is required. Earlier raw traces,
-including the experimental four-field envelope, must be regenerated. This
-raw envelope version is independent of the portable PFT version.
+The seven-field version-3 envelope below is required. It includes the
+registered logical-role constants used by rules with implicit operands.
+Inference nodes link directly to premise proofs, with extra operands
+where conversion needs them. Full theorem statements remain at exported
+roots and axiom, disk and side-file boundaries. Earlier raw traces must
+be regenerated. The portable PFT format is unchanged.
 
 ## 64-bit file structure: bit level
 
@@ -220,59 +223,61 @@ datatype thm_id
   | SavedName of string
 
 datatype proof
-  = ABS_prf of term * thm
+  = ABS_prf of term * proof
   | ALPHA_prf of term * term
-  | AP_TERM_prf of term * thm
-  | AP_THM_prf of thm * term
+  | AP_TERM_prf of term * proof
+  | AP_THM_prf of proof * term
   | ASSUME_prf of term
   | Axiom_prf
   | BETA_CONV_prf of term
-  | Beta_prf of thm
-  | CCONTR_prf of term * thm
-  | CHOOSE_prf of term * thm * thm
-  | CONJUNCT1_prf of thm
-  | CONJUNCT2_prf of thm
-  | CONJ_prf of thm * thm
-  | DISCH_prf of term * thm
-  | DISJ1_prf of thm * term
-  | DISJ2_prf of term * thm
-  | DISJ_CASES_prf of thm * thm * thm
-  | Def_const_list_prf of thm * term list
+  | Beta_prf of concluded
+  | CCONTR_prf of term * proof
+  | CHOOSE_prf of (term * term set) * concluded * concluded
+  | CONJUNCT1_prf of concluded
+  | CONJUNCT2_prf of concluded
+  | CONJ_prf of concluded * concluded
+  | DISCH_prf of term * concluded
+  | DISJ1_prf of concluded * term
+  | DISJ2_prf of term * concluded
+  | DISJ_CASES_prf of concluded * concluded * (proof * term set)
+  | Def_const_list_prf of stated * term list
   | Def_const_prf of term * term
-  | Def_spec_prf of thm * term list
-  | Def_tyop_prf of hol_type list * thm * hol_type
+  | Def_spec_prf of concluded * term list
+  | Def_tyop_prf of hol_type list * concluded * hol_type
   | Disk_prf of string * thm_id
-  | EQ_IMP_RULE1_prf of thm
-  | EQ_IMP_RULE2_prf of thm
-  | EQ_MP_prf of thm * thm
-  | EXISTS_prf of term * term * thm
+  | EQ_IMP_RULE1_prf of concluded
+  | EQ_IMP_RULE2_prf of concluded
+  | EQ_MP_prf of proof * proof
+  | EXISTS_prf of term * term * proof
   | Exported_prf of string * thm_id
-  | GENL_prf of term list * thm
-  | GEN_ABS_prf of term option * term list * thm
-  | GEN_prf of term * thm
-  | INST_TYPE_prf of (hol_type * hol_type) list * thm
-  | INST_prf of (term * term) list * thm
-  | MK_COMB_prf of thm * thm
-  | MP_prf of thm * thm
-  | Mark_prf of string * thm
-  | Mk_abs_prf of thm * term * thm
-  | Mk_comb_prf of thm * thm * thm
-  | NOT_ELIM_prf of thm
-  | NOT_INTRO_prf of thm
+  | GENL_prf of term list * concluded
+  | GEN_ABS_prf of (term option * term option) * term list * proof
+  | GEN_prf of term * concluded
+  | INST_TYPE_prf of (hol_type * hol_type) list * proof
+  | INST_prf of (term * term) list * proof
+  | MK_COMB_prf of proof * proof
+  | MP_prf of concluded * proof
+  | Mark_prf of string * proof
+  | Mk_abs_prf of concluded * term * proof
+  | Mk_comb_prf of proof * proof * proof
+  | NOT_ELIM_prf of concluded
+  | NOT_INTRO_prf of concluded
   | REFL_prf of term
-  | SPEC_prf of term * thm
-  | SUBST_prf of (term * thm) list * term * thm
-  | SYM_prf of thm
-  | Specialize_prf of term * thm
-  | TRANS_prf of thm * thm
-  | compute_prf of (compute_args * thm list) * term
-  | deductAntisym_prf of thm * thm
+  | SPEC_prf of term * concluded
+  | SUBST_prf of (term * proof) list * (term * term) * concluded
+  | SYM_prf of proof
+  | Sequent_prf of tag * term set * term * proof
+  | Specialize_prf of term * concluded
+  | TRANS_prf of proof * proof
+  | compute_prf of (compute_args * concluded list) * (term * term)
+  | deductAntisym_prf of proof * proof
   | deleted_prf
-  | save_dep_prf of thm
-
-type compute_args =
+  | save_dep_prf of proof
+withtype concluded = proof * term
+and stated = proof * (term set * term)
+and compute_args =
   { num_type   : hol_type,
-    char_eqns  : (string * thm) list,
+    char_eqns  : (string * proof) list,
     cval_type  : hol_type,
     cval_terms : (string * term) list }
 
@@ -295,9 +300,10 @@ type theory_trace =
 
 type identity_origin = id * (string * string) (* owner theory, hash *)
 type trace_file = int * id list * id list *
-                 identity_origin list * identity_origin list * theory_trace
-(* (2, live constant IDs, live type IDs, constant origins, type origins,
-    theory payload) *)
+                 identity_origin list * identity_origin list *
+                 (string * term) list * theory_trace
+(* (3, live constant IDs, live type IDs, constant origins, type origins,
+    registered logical roles, theory payload) *)
 ```
 
 ## Checking identity capture and replay

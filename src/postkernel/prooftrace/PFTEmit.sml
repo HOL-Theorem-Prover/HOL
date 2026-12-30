@@ -4,8 +4,6 @@ open Lib Redblackset Redblackmap ProofTraceParser
 
 datatype ruleset = HOL4 | Candle
 
-val emit_expect : bool ref = ref false
-
 (* ========================================================================= *)
 (* Utilities                                                                 *)
 (* ========================================================================= *)
@@ -123,7 +121,7 @@ fun emit_theory {trace, output, ruleset} = let
       else ()
   in id end
   val {theory = thyname, all_thms, anon_thms, constants, types,
-       const_ids, ...} =
+       const_ids, roles, ...} =
     shRoot heap root_ptr
   val declared_const_types = Redblackmap.fromList String.compare
     (list heap (tuple2 heap (str heap, I)) constants)
@@ -155,6 +153,7 @@ fun emit_theory {trace, output, ruleset} = let
     ProofTraceWalk.walk
       {heap = heap, thyname = thyname,
        const_name=const_name, type_name=type_name,
+       roles = roles,
        named_thms = all_thms, anon_thms = anon_thms,
        incr = K (), on_def_thm = K (),
        on_fv = on_fv}
@@ -262,17 +261,15 @@ fun emit_theory {trace, output, ruleset} = let
      without deferred writes. *)
   val axiom_name_map : string PIntMap.t = let
     val m = ref PIntMap.empty
-    fun chase thp =
-      let val (_, _, proof_ptr) = shThm heap thp
-      in case shProof heap proof_ptr of
-           save_dep_prf inner => chase inner
-         | Mark_prf (_, inner) => chase inner
-         | Axiom_prf => SOME thp
-         | _ => NONE
-      end
+    fun chase p =
+      case shProof heap p of
+        save_dep_prf inner => chase inner
+      | Mark_prf (_,inner) => chase inner
+      | Axiom_prf => SOME p
+      | _ => NONE
   in appList heap (fn p => let
        val (nm, (thp, _)) = tuple3 heap (str heap, I, I) p
-     in case chase thp of
+     in case chase (#3 (shThm heap thp)) of
           SOME ax => m := PIntMap.add (ptr ax) nm (!m)
         | NONE => ()
      end) all_thms;
@@ -282,12 +279,12 @@ fun emit_theory {trace, output, ruleset} = let
   (* Build a map from export name to theorem heap pointer.  Only needed
      for boolTheory in Candle mode, where Def_tyop_prf must reference
      TYPE_DEFINITION_THM from within the same theory without LOAD/SAVE. *)
-  val named_thm_map : (string, Thm.thm ptr) Redblackmap.dict =
+  val named_thm_map : (string, proof ptr) Redblackmap.dict =
     if is_candle andalso thyname = "bool" then let
       val m = ref (Redblackmap.mkDict String.compare)
     in appList heap (fn p => let
          val (nm, (thp, _)) = tuple3 heap (str heap, I, I) p
-       in m := Redblackmap.insert(!m, nm, thp) end) all_thms;
+       in m := Redblackmap.insert(!m, nm, #3 (shThm heap thp)) end) all_thms;
        !m
     end
     else Redblackmap.mkDict String.compare
@@ -789,23 +786,16 @@ in let
     else ()
 
   (* ======================================================================= *)
-  (* Candle: heap helper                                                     *)
-  (* ======================================================================= *)
-
-  (* Get the conclusion pointer of a theorem from the heap *)
-  and heap_concl (thm_ptr : Thm.thm ptr) =
-    let val (_, concl, _) = shThm heap thm_ptr in concl end
-
-  (* ======================================================================= *)
   (* Candle theorem dispatch                                                 *)
   (* Emits Candle-ruleset commands for each HOL4 proof constructor.          *)
   (* For derived rules, uses pro-formas from the preamble via                *)
   (* INST + PROVE_HYP.                                                      *)
   (* ======================================================================= *)
 
-  and emit_thm_candle result_id hyps_ptr concl_ptr proof = let
+  and emit_thm_candle result_id proof = let
     val tm = emit_term
     val th = emit_thm
+    fun dep (p,_) = th p
     val ty = emit_type
 
     (* --- Per-rule Candle wrappers ---------------------------------------- *)
@@ -838,7 +828,7 @@ in let
 
     (* Sequential cuts may remove an earlier premise's hypothesis, or
        skip a later premise when its conclusion is no longer assumed. *)
-    fun restore_hyps th = let
+    fun restore_hyps hyps_ptr th = let
       val result = ref th
       val () = appSet heap (fn p => result := add_hyp (tm p) (!result))
         hyps_ptr
@@ -1029,21 +1019,21 @@ in let
 
     (* === Pro-forma based: conjunction === *)
     | CONJ_prf (a, b) => let
-        val a_th = th a val b_th = th b
-        val a_tm = tm (heap_concl a) val b_tm = tm (heap_concl b)
+        val a_th = dep a val b_th = dep b
+        val a_tm = tm (#2 a) val b_tm = tm (#2 b)
       in do_CONJ a_tm b_tm a_th b_th end
 
     | CONJUNCT1_prf a => let
-        val a_th = th a
-        val concl_id = tm (heap_concl a)
+        val a_th = dep a
+        val concl_id = tm (#2 a)
         val (and_l_id, r_tm) = pft_dest_comb concl_id
         val (_, l_tm) = pft_dest_comb and_l_id
       in r_prove_hyp a_th (c_inst (candle_load_pth "candle$CONJUNCT1")
                         [(pvar_p, l_tm), (pvar_q, r_tm)]) end
 
     | CONJUNCT2_prf a => let
-        val a_th = th a
-        val concl_id = tm (heap_concl a)
+        val a_th = dep a
+        val concl_id = tm (#2 a)
         val (and_l_id, r_tm) = pft_dest_comb concl_id
         val (_, l_tm) = pft_dest_comb and_l_id
       in r_prove_hyp a_th (c_inst (candle_load_pth "candle$CONJUNCT2")
@@ -1051,8 +1041,8 @@ in let
 
     (* === Pro-forma based: implication === *)
     | MP_prf (a, b) => let
-        val a_th = th a val b_th = th b
-        val concl_a_id = tm (heap_concl a)
+        val a_th = dep a val b_th = th b
+        val concl_a_id = tm (#2 a)
         val (imp_p_id, rhs_tm) = pft_dest_comb concl_a_id
         (* HOL4's MP treats ~p as p ==> F via dest_imp/dest_neg.
            When the conclusion is ~p rather than p ==> q, unfold
@@ -1069,30 +1059,30 @@ in let
       in r_eq_mp (c_prove_hyp b_th pth) a_th end
 
     | EQ_IMP_RULE1_prf a => let
-        val a_th = th a
-        val concl_id = tm (heap_concl a)
+        val a_th = dep a
+        val concl_id = tm (#2 a)
         val (eq_l_id, q_tm) = pft_dest_comb concl_id
         val (_, p_tm) = pft_dest_comb eq_l_id
       in r_prove_hyp a_th (c_inst (candle_load_pth "candle$EQ_IMP_RULE1")
                         [(pvar_p, p_tm), (pvar_q, q_tm)]) end
 
     | EQ_IMP_RULE2_prf a => let
-        val a_th = th a
-        val concl_id = tm (heap_concl a)
+        val a_th = dep a
+        val concl_id = tm (#2 a)
         val (eq_l_id, q_tm) = pft_dest_comb concl_id
         val (_, p_tm) = pft_dest_comb eq_l_id
       in r_prove_hyp a_th (c_inst (candle_load_pth "candle$EQ_IMP_RULE2")
                         [(pvar_p, p_tm), (pvar_q, q_tm)]) end
 
     | NOT_ELIM_prf a => let
-        val a_th = th a
-        val (_, p_tm) = pft_dest_comb (tm (heap_concl a))
+        val a_th = dep a
+        val (_, p_tm) = pft_dest_comb (tm (#2 a))
       in r_prove_hyp a_th (c_inst (candle_load_pth "candle$NOT_ELIM")
                         [(pvar_p, p_tm)]) end
 
     | NOT_INTRO_prf a => let
-        val a_th = th a
-        val concl_id = tm (heap_concl a)
+        val a_th = dep a
+        val concl_id = tm (#2 a)
         val (imp_p_id, _) = pft_dest_comb concl_id
       in
         (* Kernel dest_imp also accepts ~p as p ==> F. *)
@@ -1104,15 +1094,15 @@ in let
       end
 
     | DISJ1_prf (a, b) => let
-        val a_th = th a val q_tm = tm b
-        val p_tm = tm (heap_concl a)
+        val a_th = dep a val q_tm = tm b
+        val p_tm = tm (#2 a)
         val pth = c_inst (candle_load_pth "candle$DISJ1")
                     [(pvar_p, p_tm), (pvar_q, q_tm)]
       in r_prove_hyp a_th pth end
 
     | DISJ2_prf (a, b) => let
-        val p_tm = tm a val b_th = th b
-        val q_tm = tm (heap_concl b)
+        val p_tm = tm a val b_th = dep b
+        val q_tm = tm (#2 b)
         val pth = c_inst (candle_load_pth "candle$DISJ2")
                     [(pvar_p, p_tm), (pvar_q, q_tm)]
       in r_prove_hyp b_th pth end
@@ -1124,14 +1114,13 @@ in let
            over the fresh binder that emit_term allocated inside a_th's
            lambda: Bvar's free occurrences in c_th use the former, so only
            that choice makes TRANS's mid-terms alpha-equivalent. *)
-        val a_th = th a val c_th = th c
+        val a_th = dep a val c_th = th c
         val bv_id = tm b
       in r_trans a_th (c_abs bv_id c_th) end
 
     | Beta_prf a => let
-        val a_th = th a
-        val concl_id = tm (heap_concl a)
-        val (_, rhs_id) = pft_dest_comb concl_id
+        val a_th = dep a
+        val rhs_id = tm (#2 a)
         val (lam_tm, arg_tm) = pft_dest_comb rhs_id
         val (actual_bv, _) = pft_dest_abs lam_tm
         val beta_th = c_beta (emit_comb lam_tm actual_bv)
@@ -1151,59 +1140,48 @@ in let
         c_refl (tm t1)
 
     | DISCH_prf (a, b) => let
-        val p_tm = tm a val b_th = th b val q_tm = tm (heap_concl b)
+        val p_tm = tm a val b_th = dep b val q_tm = tm (#2 b)
       in do_DISCH p_tm q_tm b_th end
 
     | GEN_prf (a, b) => let
-        val v_tm = tm a val b_th = th b
-        val s_tm = tm (heap_concl b)
+        val v_tm = tm a val b_th = dep b
+        val s_tm = tm (#2 b)
         val v_ty = pft_type_of v_tm
       in do_GEN v_tm v_ty s_tm b_th end
 
     | GENL_prf (a, b) => let
-        val var_ids = list heap tm a
-        val inner_th = th b
-        fun get_abs_body id = let
-          val (_, lam_id) = pft_dest_comb id
-          val (_, body_id) = pft_dest_abs lam_id
-        in body_id end
-        val n = length var_ids
-        val concl_id = tm concl_ptr
-        fun build_concls 0 _ = []
-          | build_concls k c = c :: build_concls (k-1) (get_abs_body c)
-        val outer_concls = build_concls n concl_id
-        val inner_concl_id = tm (heap_concl b)
-        val rev_vars = List.rev var_ids
-        val rev_s_ids = inner_concl_id :: List.rev outer_concls
-        val gen_pairs = ListPair.zip (rev_vars, List.take (rev_s_ids, n))
-
-        fun fold_gens [] th_acc = th_acc
-          | fold_gens ((v_tm, s_tm) :: rest) th_acc = let
-              val v_ty = pft_type_of v_tm
-            in fold_gens rest (do_GEN v_tm v_ty s_tm th_acc) end
-      in fold_gens gen_pairs inner_th end
+        val vars = list heap tm a
+        val inner_th = dep b
+        fun step (v_tm,(s_tm,th_acc)) = let
+          val v_ty = pft_type_of v_tm
+          val th = do_GEN v_tm v_ty s_tm th_acc
+          val Ab = emit_tyop "fun" [v_ty, bool_tyid]
+          val forall = emit_const "!" (emit_tyop "fun" [Ab, bool_tyid])
+          val s = emit_comb forall (emit_abs v_tm s_tm)
+        in (s,th) end
+      in #2 (List.foldr step (tm (#2 b),inner_th) vars) end
 
     | SPEC_prf (a, b) =>
-        emit_thm_candle result_id hyps_ptr concl_ptr (Specialize_prf (a, b))
+        emit_thm_candle result_id (Specialize_prf (a, b))
 
     | Specialize_prf (a, b) => let
-        val t_tm = tm a val b_th = th b
-        val forall_P_tm = tm (heap_concl b)
+        val t_tm = tm a val b_th = dep b
+        val forall_P_tm = tm (#2 b)
         val (_, pred_tm) = pft_dest_comb forall_P_tm
         val v_ty = pft_type_of t_tm
       in do_SPEC t_tm pred_tm forall_P_tm v_ty b_th end
 
-    | DISJ_CASES_prf (a, b, c) => let
-        val a_th = th a val b_th = th b val c_th = th c
-        val concl_a_id = tm (heap_concl a)
+    | DISJ_CASES_prf (a, b, (c,h)) => let
+        val a_th = dep a val b_th = dep b val c_th = th c
+        val concl_a_id = tm (#2 a)
         val (or_p_id, q_tm) = pft_dest_comb concl_a_id
         val (_, p_tm) = pft_dest_comb or_p_id
-        val r_tm = tm (heap_concl b)
+        val r_tm = tm (#2 b)
         val pth = c_inst (candle_load_pth "candle$DISJ_CASES")
                     [(pvar_p, p_tm), (pvar_q, q_tm), (pvar_r, r_tm)]
         val th3 = c_prove_hyp a_th pth
         val th4 = c_prove_hyp (do_DISCH p_tm r_tm b_th) th3
-      in restore_hyps (r_prove_hyp (do_DISCH q_tm r_tm c_th) th4) end
+      in restore_hyps h (r_prove_hyp (do_DISCH q_tm r_tm c_th) th4) end
 
     | CCONTR_prf (a, b) => let
         val p_tm = tm a val b_th = th b
@@ -1223,10 +1201,10 @@ in let
         val v_ty = pft_type_of var_tm
       in do_EXISTS pred_tm var_tm witness_tm v_ty c_th end
 
-    | CHOOSE_prf (a, b, c) => let
-        val v_tm = tm a val b_th = th b val c_th = th c
-        val q_tm = tm (heap_concl c)
-        val exists_P_tm = tm (heap_concl b)
+    | CHOOSE_prf ((a,h), b, c) => let
+        val v_tm = tm a val b_th = dep b val c_th = dep c
+        val q_tm = tm (#2 c)
+        val exists_P_tm = tm (#2 b)
         val (_, pred_tm) = pft_dest_comb exists_P_tm
         val (bv_tm, _) = pft_dest_abs pred_tm
         val v_ty = pft_type_of bv_tm
@@ -1241,12 +1219,12 @@ in let
                             [(emit_var "P" Ab_v, pred_tm), (pvar_Q, q_tm)]
         val forall_v_imp = emit_comb
           (emit_const "!" (emit_tyop "fun" [Ab_v, bool_tyid])) (emit_abs v_tm imp_cmb_q)
-      in restore_hyps (c_prove_hyp gen_v (c_prove_hyp b_th choose_inst)) end
+      in restore_hyps h (c_prove_hyp gen_v (c_prove_hyp b_th choose_inst)) end
 
-    | SUBST_prf (a, b, c) => let
+    | SUBST_prf (a, (b,result), c) => let
         val pairs = list heap (tuple2 heap (fn p => p, fn p => p)) a
         val template_ptr = b
-        val c_th = th c
+        val c_th = dep c
         val subst_map : (int * int) list =
           List.map (fn (var_ptr, thm_ptr) =>
             (tm var_ptr, th thm_ptr)) pairs
@@ -1254,7 +1232,7 @@ in let
           case List.find (fn (v, _) => v = var_id) subst_map of
             SOME (_, th_id) => SOME th_id
           | NONE => NONE
-        val source_id = tm (heap_concl c)
+        val source_id = tm (#2 c)
         val template_id = tm template_ptr
         (* Do NOT short-circuit on src_id = tmpl_id at compound
            templates: HOL4's SUBST allows the redex to be any free
@@ -1304,18 +1282,17 @@ in let
            Its RHS is the substituted result with freshened bound names.
            Bridge back to this SUBST proof node's actual conclusion, whose
            bound names are the names expected by downstream proof steps. *)
-        val result_id = tm concl_ptr
+        val result_id = tm result
         val conv_to_result = c_trans conv_th (c_refl result_id)
       in r_eq_mp conv_to_result c_th end
 
-    | GEN_ABS_prf (a, b, c) => let
+    | GEN_ABS_prf ((a,lhs_ptr), b, c) => let
         val vars = list heap tm b
         val c_th = th c
       in case option heap (fn p => p) a of
            NONE => List.foldr (fn (v, th) => c_abs v th) c_th vars
          | SOME _ => let
-             val (eq_lhs, _) = pft_dest_comb (tm concl_ptr)
-             val (_, lhs) = pft_dest_comb eq_lhs
+             val lhs = tm (valOf (option heap I lhs_ptr))
              (* list_mk_binder matches both the variable and body types.
                 Its conclusion already contains each full binder instance. *)
              fun binders [] _ = []
@@ -1388,7 +1365,7 @@ in let
            SOME (_, load_name) =>
              (mark_const (tr_name (thyname ^ "$" ^ #2 (hd ids))); candle_load_pth load_name)
          | NONE => let
-             val a_th = th a
+             val a_th = dep a
 
              (* For each constant pointer, build the bare-named and
                 prefix-named variables at the constant's type.  By
@@ -1407,7 +1384,7 @@ in let
                    val old_name = case shTerm heap cp of
                        Const (idp, _) => #2 (ident heap idp)
                      | _ => raise Fail "Def_const_list_prf: not a const"
-                   val (hyps, concl, _) = shThm heap a
+                   val (hyps, concl) = #2 a
                    fun check tm =
                      if old_name = cname orelse
                         not (would_capture (cname, v_ty) Subst.id tm) then ()
@@ -1448,8 +1425,8 @@ in let
            is exactly what new_specification accepts. *)
 
         val const_ptrs = list heap (fn p => p) b
-        val input_th = th a
-        val input_concl_id = tm (heap_concl a)
+        val input_th = dep a
+        val input_concl_id = tm (#2 a)
         val n = List.length const_ptrs
         val () = if n = 0
                  then raise Fail "Def_spec_prf: empty constants list"
@@ -1571,12 +1548,12 @@ in let
         val _ = list heap ty a
         val () = if thyname = "bool"
                  then check_def tm_defs thyname "TYPE_DEFINITION" else ()
-        val b_th = th b
+        val b_th = dep b
         val (Thy, Tyop) = get_type_id c
         val () = mark_type Tyop
         val tyname = tr_name (Thy ^ "$" ^ Tyop)
         val (th_pw, pred_id, pred_body_id, Ab, rep_ty) =
-          exist_to_witness b_th (tm (heap_concl b))
+          exist_to_witness b_th (tm (#2 b))
 
         val absname = fresh_const_name (tyname ^ "_abs")
         val repname = fresh_const_name (tyname ^ "_rep")
@@ -1787,7 +1764,7 @@ in let
          (* λrep. TYPE_DEFINITION P rep *)
       in do_EXISTS exist_pred_rep_uneta bv_rep_v rep_c rep_fn_ty tydef_uneta end
 
-    | compute_prf (a, b) =>
+    | compute_prf (a, (b,expected_result_ptr)) =>
         let
           (* The compute preamble installs Candle initialization. *)
           (* Parse compute_prf arguments *)
@@ -1796,13 +1773,9 @@ in let
           (* Emit and translate code equations.
              Each code equation is ⊢ lhs = rhs where rhs may contain
              HOL4-form numerals that need translation to Candle form. *)
-          val code_eqn_ths = list heap (fn th_ptr => let
+          val code_eqn_ths = list heap (fn p => let
+            val (th_ptr,rhs_ptr) = tuple2 heap (I,I) p
             val th_id = emit_thm th_ptr
-            (* Get the conclusion of this theorem to find its RHS *)
-            val (_, concl_p, _) = shThm heap th_ptr
-            val rhs_ptr = case shTerm heap concl_p of
-                Comb (eq_lhs_ptr, rhs_ptr) => rhs_ptr
-              | _ => raise Fail "compute_prf: code equation not an equation"
             val rhs_id = emit_term rhs_ptr
             val (candle_rhs_id, rhs_xlate_th) =
               translate_term_numerals_hol4_to_candle rhs_id
@@ -1816,15 +1789,6 @@ in let
 
           (* The input term from the trace *)
           val input_tm_ptr = b
-
-          (* Get the expected result from the conclusion.
-             concl_ptr points to "input_tm = expected_result" *)
-          val (expected_result_ptr, _) = case shTerm heap concl_ptr of
-              Comb (eq_lhs_ptr, rhs_ptr) =>
-                (case shTerm heap eq_lhs_ptr of
-                   Comb (_, lhs_ptr) => (rhs_ptr, lhs_ptr)
-                 | _ => raise Fail "compute_prf: malformed conclusion")
-            | _ => raise Fail "compute_prf: conclusion not an equation"
 
           (* Emit the input term (which may contain HOL4-form numerals) *)
           val input_tm_id = emit_term input_tm_ptr
@@ -2272,21 +2236,21 @@ in let
              in apply rest result end
        in apply steps ax end
   in
-    if !emit_expect then PFTWriter.expect out id (!hyps) concl else ()
+    ()
   end
 
-  and emit_thm (thm_ptr : Thm.thm ptr) : int =
-    if not (isPtr thm_ptr) then raise Fail "emit_thm: not a ptr"
-    else let val k = ptr thm_ptr
+  and emit_thm (proof_ptr : proof ptr) : int =
+    if not (isPtr proof_ptr) then raise Fail "emit_thm: not a ptr"
+    else let val k = ptr proof_ptr
              val cached = th_memo_get k
     in if cached >= 0 then cached
        else let
-         val (hyps_ptr, concl_ptr, proof_ptr) = shThm heap thm_ptr
+         fun statement_data () = valOf (shSequent heap proof_ptr)
          val proof = shProof heap proof_ptr
          val identity_th = case proof of
              save_dep_prf th => SOME th
            | Mark_prf (_, th) => SOME th
-           | GENL_prf (vars, th) =>
+           | GENL_prf (vars, (th,_)) =>
                if not (isPtr vars) then SOME th else NONE
            | GEN_ABS_prf (_, vars, th) =>
                if not (isPtr vars) then SOME th else NONE
@@ -2294,7 +2258,7 @@ in let
                if not (isPtr subst) then SOME th else NONE
            | INST_TYPE_prf (subst, th) =>
                if not (isPtr subst) then SOME th else NONE
-           | SUBST_prf (subst, _, th) =>
+           | SUBST_prf (subst, _, (th,_)) =>
                if not (isPtr subst) then SOME th else NONE
            | _ => NONE
        in case identity_th of
@@ -2308,6 +2272,7 @@ in let
          val () = th_memo_set k id
        in case proof of
            Axiom_prf => let
+             val (hyps_ptr,concl_ptr) = statement_data ()
              val name = (SOME (PIntMap.find k axiom_name_map))
                         handle PIntMap.NotFound => NONE
              val has_hyps = ref false
@@ -2330,16 +2295,8 @@ in let
              val save_name = disk_save_name dep_thy dep_id
            in PFTWriter.load out id save_name; id end
          | _ => let
-             val actual_id = emit_thm_candle id hyps_ptr concl_ptr proof
+             val actual_id = emit_thm_candle id proof
              val () = th_memo_set k actual_id
-             val () =
-               if !emit_expect then let
-                 val concl_id = emit_term concl_ptr
-                 val hyp_ids = ref []
-                 val () = appSet heap
-                   (fn p => hyp_ids := emit_term p :: !hyp_ids) hyps_ptr
-               in PFTWriter.expect out actual_id (!hyp_ids) concl_id end
-               else ()
            in actual_id end
        end
        else let
@@ -2348,6 +2305,7 @@ in let
        in
          case proof of
            Axiom_prf => let
+             val (hyps_ptr,concl_ptr) = statement_data ()
              val name = (SOME (PIntMap.find k axiom_name_map))
                         handle PIntMap.NotFound => NONE
            in emit_axiom id hyps_ptr concl_ptr name end
@@ -2369,31 +2327,34 @@ in let
               in PFTWriter.HOL4.assume out id a end
           | BETA_CONV_prf a => let val a = emit_term a
               in PFTWriter.HOL4.beta_conv out id a end
-          | Beta_prf a => let val a = emit_thm a
+          | Beta_prf a => let val a = emit_thm (#1 a)
               in PFTWriter.HOL4.beta_thm out id a end
           | CCONTR_prf (a, b) => let val a = emit_term a val b = emit_thm b
               in PFTWriter.HOL4.ccontr out id a b end
-          | CHOOSE_prf (a, b, c) => let
-              val a = emit_term a val b = emit_thm b val c = emit_thm c
+          | CHOOSE_prf ((a,_), b, c) => let
+              val a = emit_term a
+              val b = emit_thm (#1 b) val c = emit_thm (#1 c)
               in PFTWriter.HOL4.choose out id a b c end
-          | CONJUNCT1_prf a => let val a = emit_thm a
+          | CONJUNCT1_prf a => let val a = emit_thm (#1 a)
               in PFTWriter.HOL4.conjunct1 out id a end
-          | CONJUNCT2_prf a => let val a = emit_thm a
+          | CONJUNCT2_prf a => let val a = emit_thm (#1 a)
               in PFTWriter.HOL4.conjunct2 out id a end
-          | CONJ_prf (a, b) => let val a = emit_thm a val b = emit_thm b
+          | CONJ_prf (a, b) => let
+              val a = emit_thm (#1 a) val b = emit_thm (#1 b)
               in PFTWriter.HOL4.conj out id a b end
-          | DISCH_prf (a, b) => let val a = emit_term a val b = emit_thm b
+          | DISCH_prf (a, b) => let val a = emit_term a val b = emit_thm (#1 b)
               in PFTWriter.HOL4.disch out id a b end
-          | DISJ1_prf (a, b) => let val a = emit_thm a val b = emit_term b
+          | DISJ1_prf (a, b) => let val a = emit_thm (#1 a) val b = emit_term b
               in PFTWriter.HOL4.disj1 out id a b end
-          | DISJ2_prf (a, b) => let val a = emit_term a val b = emit_thm b
+          | DISJ2_prf (a, b) => let val a = emit_term a val b = emit_thm (#1 b)
               in PFTWriter.HOL4.disj2 out id a b end
           | DISJ_CASES_prf (a, b, c) => let
-              val a = emit_thm a val b = emit_thm b val c = emit_thm c
+              val a = emit_thm (#1 a)
+              val b = emit_thm (#1 b) val c = emit_thm (#1 c)
               in PFTWriter.HOL4.disj_cases out id a b c end
           | Def_const_list_prf (a, b) => let
-              val (hyps, concl, _) = shThm heap a
-              val a = emit_thm a
+              val (hyps, concl) = #2 a
+              val a = emit_thm (#1 a)
               val cps = list heap I b
               val ids = List.map get_const_id cps
               fun rename cp = case shTerm heap cp of
@@ -2418,7 +2379,7 @@ in let
             in PFTWriter.HOL4.def_spec_gen out id a names end
           | Def_const_prf (a, b) => emit_def_const id (a, b)
           | Def_spec_prf (a, b) => let
-              val a = emit_thm a
+              val a = emit_thm (#1 a)
               val ids = list heap get_const_id b
               val names = List.map (fn (Thy,nm) => tr_name (Thy ^ "$" ^ nm)) ids
               val () = List.app (fn (Thy,nm) => mark_const (tr_name (Thy ^ "$" ^ nm))) ids
@@ -2428,13 +2389,13 @@ in let
               val () = if thyname = "bool"
                        then check_def tm_defs thyname "TYPE_DEFINITION"
                        else ()
-              val b = emit_thm b
+              val b = emit_thm (#1 b)
               val (Thy, Tyop) = get_type_id c
               val () = mark_type Tyop
             in PFTWriter.HOL4.def_tyop out id b (tr_name (Thy ^ "$" ^ Tyop)) end
-          | EQ_IMP_RULE1_prf a => let val a = emit_thm a
+          | EQ_IMP_RULE1_prf a => let val a = emit_thm (#1 a)
               in PFTWriter.HOL4.eq_imp_rule1 out id a end
-          | EQ_IMP_RULE2_prf a => let val a = emit_thm a
+          | EQ_IMP_RULE2_prf a => let val a = emit_thm (#1 a)
               in PFTWriter.HOL4.eq_imp_rule2 out id a end
           | EQ_MP_prf (a, b) => let val a = emit_thm a val b = emit_thm b
               in PFTWriter.HOL4.eq_mp out id a b end
@@ -2443,9 +2404,9 @@ in let
               in PFTWriter.HOL4.exists out id a b c end
           | GENL_prf (a, b) => let
               val tms = list heap emit_term a
-              val b = emit_thm b
+              val b = emit_thm (#1 b)
             in PFTWriter.HOL4.genl out id b tms end
-          | GEN_ABS_prf (a, b, c) => let
+          | GEN_ABS_prf ((a,_), b, c) => let
               val opt = option heap emit_term a
               val tms = list heap emit_term b
               val c = emit_thm c
@@ -2453,7 +2414,7 @@ in let
                  SOME c_id => PFTWriter.HOL4.gen_abs out id c c_id tms
                | NONE => PFTWriter.HOL4.absl out id c tms
             end
-          | GEN_prf (a, b) => let val a = emit_term a val b = emit_thm b
+          | GEN_prf (a, b) => let val a = emit_term a val b = emit_thm (#1 b)
               in PFTWriter.HOL4.gen out id a b end
           | INST_TYPE_prf (a, b) => let
               val pairs = list heap (tuple2 heap (emit_type, emit_type)) a
@@ -2465,12 +2426,12 @@ in let
             in PFTWriter.HOL4.inst out id b pairs end
           | MK_COMB_prf (a, b) => let val a = emit_thm a val b = emit_thm b
               in PFTWriter.HOL4.mk_comb out id a b end
-          | MP_prf (a, b) => let val a = emit_thm a val b = emit_thm b
+          | MP_prf (a, b) => let val a = emit_thm (#1 a) val b = emit_thm b
               in PFTWriter.HOL4.mp out id a b end
           | Mk_abs_prf (a, b, c) => let
-              val a_th = emit_thm a
+              val a_th = emit_thm (#1 a)
               val c_th = emit_thm c
-              val (_, rhs) = pft_dest_comb (emit_term (heap_concl a))
+              val rhs = emit_term (#2 a)
               val (binder, _) = pft_dest_abs rhs
               val bv = emit_term b
             in if binder = bv then
@@ -2485,27 +2446,27 @@ in let
           | Mk_comb_prf (a, b, c) => let
               val a = emit_thm a val b = emit_thm b val c = emit_thm c
             in PFTWriter.HOL4.mk_comb_thm out id a b c end
-          | NOT_ELIM_prf a => let val a = emit_thm a
+          | NOT_ELIM_prf a => let val a = emit_thm (#1 a)
               in PFTWriter.HOL4.not_elim out id a end
-          | NOT_INTRO_prf a => let val a = emit_thm a
+          | NOT_INTRO_prf a => let val a = emit_thm (#1 a)
               in PFTWriter.HOL4.not_intro out id a end
           | REFL_prf a => let val a = emit_term a
               in PFTWriter.HOL4.refl out id a end
-          | SPEC_prf (a, b) => let val a = emit_term a val b = emit_thm b
+          | SPEC_prf (a, b) => let val a = emit_term a val b = emit_thm (#1 b)
               in PFTWriter.HOL4.spec out id a b end
-          | SUBST_prf (a, b, c) => let
+          | SUBST_prf (a, (b,_), c) => let
               val pairs = list heap (tuple2 heap (emit_term, emit_thm)) a
               val b = emit_term b
-              val c = emit_thm c
+              val c = emit_thm (#1 c)
             in PFTWriter.HOL4.subst out id b c pairs end
           | SYM_prf a => let val a = emit_thm a
               in PFTWriter.HOL4.sym out id a end
           | Specialize_prf (a, b) => let
-              val a = emit_term a val b = emit_thm b
+              val a = emit_term a val b = emit_thm (#1 b)
             in PFTWriter.HOL4.specialize out id a b end
           | TRANS_prf (a, b) => let val a = emit_thm a val b = emit_thm b
               in PFTWriter.HOL4.trans out id a b end
-          | compute_prf (a, b) => emit_compute id (tuple2 heap (I, I) a, b)
+          | compute_prf (a, (b,_)) => emit_compute id (tuple2 heap (I, I) a, b)
           | deductAntisym_prf _ =>
               raise Fail "PFTEmit: HOL4 deductAntisym replay unsupported"
           | deleted_prf => raise Fail "emit_thm: deleted"
@@ -2515,7 +2476,8 @@ in let
           | save_dep_prf _ => raise Fail "unreachable"
           | Axiom_prf => raise Fail "unreachable: handled above"
           | Disk_prf _ => raise Fail "unreachable: handled above"
-       ; id end end
+       ; id end
+       end
     end
 
   (* ======================================================================= *)
@@ -2656,7 +2618,7 @@ in let
   (* ======================================================================= *)
 
   and emit_compute thm_id ((compute_args_ptr, ths_ptr), tm_p) = let
-    val th_id_list = list heap emit_thm ths_ptr
+    val th_id_list = list heap (emit_thm o #1 o tuple2 heap (I,I)) ths_ptr
     val tm_id = emit_term tm_p
     (* Dependencies may themselves compute with another initialization. *)
     val () = emit_compute_init compute_args_ptr
@@ -2683,14 +2645,14 @@ in let
 
   val () = appList heap (fn p => let
     val (nm, (thp, _)) = tuple3 heap (str heap, I, I) p
-    val thm_id = emit_thm thp
+    val thm_id = emit_thm (#3 (shThm heap thp))
   in PFTWriter.save out (thyname ^ "$" ^ nm) thm_id end) all_thms
 
   val anon_idx = ref 0
   val () = appList heap (fn p => let
     val i = !anon_idx
     val () = anon_idx := i + 1
-    val thm_id = emit_thm p
+    val thm_id = emit_thm (#3 (shThm heap p))
   in PFTWriter.save out (thyname ^ "#" ^ Int.toString i) thm_id end) anon_thms
 
   (* Ensure all theory constants/types are introduced *)

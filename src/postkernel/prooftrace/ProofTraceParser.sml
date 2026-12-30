@@ -323,15 +323,16 @@ fun shThm c w = case arg c w of f => (f 1, f 2, f 3)
 fun shRoot c w = let
   val (_, n) = obj c w
   val envelope = arg c w
-  val () = if n = 6 andalso envelope 0 = 0w5 then () else
-    raise Fail ("ProofTraceParser: expected six-field identity-aware raw " ^
-                "trace version 2; regenerate raw traces with this producer")
-  val f = arg c (envelope 5)
+  val () = if n = 7 andalso envelope 0 = 0w7 then () else
+    raise Fail ("ProofTraceParser: expected seven-field identity-aware raw " ^
+                "trace version 3; regenerate raw traces with this producer")
+  val f = arg c (envelope 6)
 in
   { const_ids = envelope 1,
     type_ids = envelope 2,
     const_origins = envelope 3,
     type_origins = envelope 4,
+    roles = envelope 5,
     types = f 0,
     mldeps = f 1,
     theory = str c (f 2),
@@ -409,59 +410,74 @@ in {const_name=resolver true const_ids const_origins,
 
 fun shThmInfo c w = {private = arg c w 2 = 0w3}
 
+type hyps = term HOLset.set ptr
+type concluded = proof ptr * term ptr
+type stated = proof ptr * (hyps * term ptr)
+
 datatype sh_proof =
-  ABS_prf of term ptr * thm ptr
+  ABS_prf of term ptr * proof ptr
 | ALPHA_prf of term ptr * term ptr
-| AP_TERM_prf of term ptr * thm ptr
-| AP_THM_prf of thm ptr * term ptr
+| AP_TERM_prf of term ptr * proof ptr
+| AP_THM_prf of proof ptr * term ptr
 | ASSUME_prf of term ptr
 | Axiom_prf
 | BETA_CONV_prf of term ptr
-| Beta_prf of thm ptr
-| CCONTR_prf of term ptr * thm ptr
-| CHOOSE_prf of term ptr * thm ptr * thm ptr
-| CONJUNCT1_prf of thm ptr
-| CONJUNCT2_prf of thm ptr
-| CONJ_prf of thm ptr * thm ptr
-| DISCH_prf of term ptr * thm ptr
-| DISJ1_prf of thm ptr * term ptr
-| DISJ2_prf of term ptr * thm ptr
-| DISJ_CASES_prf of thm ptr * thm ptr * thm ptr
-| Def_const_list_prf of thm ptr * term list ptr
+| Beta_prf of concluded
+| CCONTR_prf of term ptr * proof ptr
+| CHOOSE_prf of (term ptr * hyps) * concluded * concluded
+| CONJUNCT1_prf of concluded
+| CONJUNCT2_prf of concluded
+| CONJ_prf of concluded * concluded
+| DISCH_prf of term ptr * concluded
+| DISJ1_prf of concluded * term ptr
+| DISJ2_prf of term ptr * concluded
+| DISJ_CASES_prf of concluded * concluded * (proof ptr * hyps)
+| Def_const_list_prf of stated * term list ptr
 | Def_const_prf of term ptr * term ptr
-| Def_spec_prf of thm ptr * term list ptr
-| Def_tyop_prf of hol_type list ptr * thm ptr * hol_type ptr
+| Def_spec_prf of concluded * term list ptr
+| Def_tyop_prf of hol_type list ptr * concluded * hol_type ptr
 | Disk_prf of string * thm_id ptr
-| EQ_IMP_RULE1_prf of thm ptr
-| EQ_IMP_RULE2_prf of thm ptr
-| EQ_MP_prf of thm ptr * thm ptr
-| EXISTS_prf of term ptr * term ptr * thm ptr
+| EQ_IMP_RULE1_prf of concluded
+| EQ_IMP_RULE2_prf of concluded
+| EQ_MP_prf of proof ptr * proof ptr
+| EXISTS_prf of term ptr * term ptr * proof ptr
 | Exported_prf of string * thm_id ptr
-| GENL_prf of term list ptr * thm ptr
-| GEN_ABS_prf of term option ptr * term list ptr * thm ptr
-| GEN_prf of term ptr * thm ptr
-| INST_TYPE_prf of (hol_type,hol_type)Lib.subst ptr * thm ptr
-| INST_prf of (term,term)Lib.subst ptr * thm ptr
-| MK_COMB_prf of thm ptr * thm ptr
-| MP_prf of thm ptr * thm ptr
-| Mark_prf of string * thm ptr
-| Mk_abs_prf of thm ptr * term ptr * thm ptr
-| Mk_comb_prf of thm ptr * thm ptr * thm ptr
-| NOT_ELIM_prf of thm ptr
-| NOT_INTRO_prf of thm ptr
+| GENL_prf of term list ptr * concluded
+| GEN_ABS_prf of (term option ptr * term option ptr) *
+    term list ptr * proof ptr
+| GEN_prf of term ptr * concluded
+| INST_TYPE_prf of (hol_type,hol_type)Lib.subst ptr * proof ptr
+| INST_prf of (term,term)Lib.subst ptr * proof ptr
+| MK_COMB_prf of proof ptr * proof ptr
+| MP_prf of concluded * proof ptr
+| Mark_prf of string * proof ptr
+| Mk_abs_prf of concluded * term ptr * proof ptr
+| Mk_comb_prf of proof ptr * proof ptr * proof ptr
+| NOT_ELIM_prf of concluded
+| NOT_INTRO_prf of concluded
 | REFL_prf of term ptr
-| SPEC_prf of term ptr * thm ptr
-| SUBST_prf of (term,thm)Lib.subst ptr * term ptr * thm ptr
-| SYM_prf of thm ptr
-| Specialize_prf of term ptr * thm ptr
-| TRANS_prf of thm ptr * thm ptr
-| compute_prf of (compute_args * thm list) ptr * term ptr
-| deductAntisym_prf of thm ptr * thm ptr
+| SPEC_prf of term ptr * concluded
+| SUBST_prf of (term,proof)Lib.subst ptr * (term ptr * term ptr) * concluded
+| SYM_prf of proof ptr
+| Specialize_prf of term ptr * concluded
+| TRANS_prf of proof ptr * proof ptr
+| compute_prf of (compute_args * (proof * term) list) ptr *
+    (term ptr * term ptr)
+| deductAntisym_prf of proof ptr * proof ptr
 | deleted_prf
-| save_dep_prf of thm ptr
+| save_dep_prf of proof ptr
 
-fun shProof c w = case arg c w of f =>
-  case f 0 of
+fun shSequent c w =
+  if isPtr w andalso arg c w 0 = 0w87 then
+    let val f = arg c w in SOME (f 2, f 3) end
+  else NONE
+
+fun shProof c w = let
+  val f = arg c w
+  val f = if f 0 = 0w87 then arg c (f 4) else f
+  fun pair p = (arg c p 0, arg c p 1)
+  fun stated p = let val (a,b) = pair p in (a,pair b) end
+in case f 0 of
     0w01 => ABS_prf            (f 1, f 2)
   | 0w03 => ALPHA_prf          (f 1, f 2)
   | 0w05 => AP_TERM_prf        (f 1, f 2)
@@ -469,49 +485,50 @@ fun shProof c w = case arg c w of f =>
   | 0w09 => ASSUME_prf         (f 1)
   | 0w11 => Axiom_prf
   | 0w13 => BETA_CONV_prf      (f 1)
-  | 0w15 => Beta_prf           (f 1)
+  | 0w15 => Beta_prf           (f 1, f 2)
   | 0w17 => CCONTR_prf         (f 1, f 2)
-  | 0w19 => CHOOSE_prf         (f 1, f 2, f 3)
-  | 0w21 => CONJUNCT1_prf      (f 1)
-  | 0w23 => CONJUNCT2_prf      (f 1)
-  | 0w25 => CONJ_prf           (f 1, f 2)
-  | 0w27 => DISCH_prf          (f 1, f 2)
-  | 0w29 => DISJ1_prf          (f 1, f 2)
-  | 0w31 => DISJ2_prf          (f 1, f 2)
-  | 0w33 => DISJ_CASES_prf     (f 1, f 2, f 3)
-  | 0w35 => Def_const_list_prf (f 1, f 2)
+  | 0w19 => CHOOSE_prf         (pair (f 1), pair (f 2), pair (f 3))
+  | 0w21 => CONJUNCT1_prf      (f 1, f 2)
+  | 0w23 => CONJUNCT2_prf      (f 1, f 2)
+  | 0w25 => CONJ_prf           (pair (f 1), pair (f 2))
+  | 0w27 => DISCH_prf          (f 1, pair (f 2))
+  | 0w29 => DISJ1_prf          (pair (f 1), f 2)
+  | 0w31 => DISJ2_prf          (f 1, pair (f 2))
+  | 0w33 => DISJ_CASES_prf     (pair (f 1), pair (f 2), pair (f 3))
+  | 0w35 => Def_const_list_prf (stated (f 1), f 2)
   | 0w37 => Def_const_prf      (f 1, f 2)
-  | 0w39 => Def_spec_prf       (f 1, f 2)
-  | 0w41 => Def_tyop_prf       (f 1, f 2, f 3)
+  | 0w39 => Def_spec_prf       (pair (f 1), f 2)
+  | 0w41 => Def_tyop_prf       (f 1, pair (f 2), f 3)
   | 0w43 => Disk_prf           (str c (f 1), f 2)
-  | 0w45 => EQ_IMP_RULE1_prf   (f 1)
-  | 0w47 => EQ_IMP_RULE2_prf   (f 1)
+  | 0w45 => EQ_IMP_RULE1_prf   (f 1, f 2)
+  | 0w47 => EQ_IMP_RULE2_prf   (f 1, f 2)
   | 0w49 => EQ_MP_prf          (f 1, f 2)
   | 0w51 => EXISTS_prf         (f 1, f 2, f 3)
   | 0w53 => Exported_prf       (str c (f 1), f 2)
-  | 0w55 => GENL_prf           (f 1, f 2)
-  | 0w57 => GEN_ABS_prf        (f 1, f 2, f 3)
-  | 0w59 => GEN_prf            (f 1, f 2)
+  | 0w55 => GENL_prf           (f 1, pair (f 2))
+  | 0w57 => GEN_ABS_prf        (pair (f 1), f 2, f 3)
+  | 0w59 => GEN_prf            (f 1, pair (f 2))
   | 0w61 => INST_TYPE_prf      (f 1, f 2)
   | 0w63 => INST_prf           (f 1, f 2)
   | 0w65 => MK_COMB_prf        (f 1, f 2)
-  | 0w67 => MP_prf             (f 1, f 2)
+  | 0w67 => MP_prf             (pair (f 1), f 2)
   | 0w69 => Mark_prf           (str c (f 1), f 2)
-  | 0w71 => Mk_abs_prf         (f 1, f 2, f 3)
+  | 0w71 => Mk_abs_prf         (pair (f 1), f 2, f 3)
   | 0w73 => Mk_comb_prf        (f 1, f 2, f 3)
-  | 0w75 => NOT_ELIM_prf       (f 1)
-  | 0w77 => NOT_INTRO_prf      (f 1)
+  | 0w75 => NOT_ELIM_prf       (f 1, f 2)
+  | 0w77 => NOT_INTRO_prf      (f 1, f 2)
   | 0w79 => REFL_prf           (f 1)
-  | 0w81 => SPEC_prf           (f 1, f 2)
-  | 0w83 => SUBST_prf          (f 1, f 2, f 3)
+  | 0w81 => SPEC_prf           (f 1, pair (f 2))
+  | 0w83 => SUBST_prf          (f 1, pair (f 2), pair (f 3))
   | 0w85 => SYM_prf            (f 1)
-  | 0w87 => Specialize_prf     (f 1, f 2)
-  | 0w89 => TRANS_prf          (f 1, f 2)
-  | 0w91 => compute_prf        (f 1, f 2)
-  | 0w93 => deductAntisym_prf  (f 1, f 2)
-  | 0w95 => deleted_prf
-  | 0w97 => save_dep_prf       (f 1)
+  | 0w89 => Specialize_prf     (f 1, pair (f 2))
+  | 0w91 => TRANS_prf          (f 1, f 2)
+  | 0w93 => compute_prf        (f 1, pair (f 2))
+  | 0w95 => deductAntisym_prf  (f 1, f 2)
+  | 0w97 => deleted_prf
+  | 0w99 => save_dep_prf       (f 1)
   | _ => raise Fail "shProof: parse error"
+end
 
 fun shComputeArgs c w = case arg c w of f =>
   { num_type = f 0,

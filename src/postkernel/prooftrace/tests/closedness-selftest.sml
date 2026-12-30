@@ -9,14 +9,14 @@ val () = ignore (Theory.save_thm ("RESULT",
 val () = Theory.export_theory ();
 open ProofTraceParser;
 val (root,heap) = parse ".hol/objs/pft_closednessTheory.tr.gz";
-val {all_thms,anon_thms,theory,...} = shRoot heap root;
+val {all_thms,anon_thms,theory,roles,...} = shRoot heap root;
 val {const_name,type_name} = names heap root;
 val (_, (thp,_)) = hd (list heap (tuple3 heap (str heap,Lib.I,Lib.I)) all_thms);
 val (_,conclusion,proof) = shThm heap thp;
 fun refl_term p = case shProof heap p of
     REFL_prf tm => tm
-  | save_dep_prf th => refl_term (#3 (shThm heap th))
-  | Mark_prf (_,th) => refl_term (#3 (shThm heap th))
+  | save_dep_prf th => refl_term th
+  | Mark_prf (_,th) => refl_term th
   | _ => raise Fail "closedness fixture is not REFL";
 val composite = refl_term proof;
 val outer = case shTerm heap composite of Comb (_,tm) => tm
@@ -25,7 +25,8 @@ val inner = case shTerm heap outer of Abs (_,tm) => tm
   | _ => raise Fail "closedness fixture is not ABS";
 val {is_closed,...} = ProofTraceWalk.walk
   {heap=heap,thyname=theory,const_name=const_name,type_name=type_name,
-   named_thms=all_thms,anon_thms=anon_thms,incr=fn _ => (),
+   roles=roles,named_thms=all_thms,anon_thms=anon_thms,
+   incr=fn _ => (),
    on_def_thm=fn _ => (),on_fv=fn _ => ()};
 val () = print ("CLOSEDNESS inner=" ^ Bool.toString (is_closed inner) ^
   " outer=" ^ Bool.toString (is_closed outer) ^

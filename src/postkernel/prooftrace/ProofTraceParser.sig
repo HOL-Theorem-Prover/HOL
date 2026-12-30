@@ -77,69 +77,79 @@ val shSubs: heap -> 'a Subst.subs ptr -> 'a sh_subs
 type proof
 val shThm: heap -> thm ptr -> term HOLset.set ptr * term ptr * proof ptr
 
+type hyps = term HOLset.set ptr
+type concluded = proof ptr * term ptr
+type stated = proof ptr * (hyps * term ptr)
+
 datatype sh_proof =
-  ABS_prf of term ptr * thm ptr
+  ABS_prf of term ptr * proof ptr
 | ALPHA_prf of term ptr * term ptr
-| AP_TERM_prf of term ptr * thm ptr
-| AP_THM_prf of thm ptr * term ptr
+| AP_TERM_prf of term ptr * proof ptr
+| AP_THM_prf of proof ptr * term ptr
 | ASSUME_prf of term ptr
 | Axiom_prf
 | BETA_CONV_prf of term ptr
-| Beta_prf of thm ptr
-| CCONTR_prf of term ptr * thm ptr
-| CHOOSE_prf of term ptr * thm ptr * thm ptr
-| CONJUNCT1_prf of thm ptr
-| CONJUNCT2_prf of thm ptr
-| CONJ_prf of thm ptr * thm ptr
-| DISCH_prf of term ptr * thm ptr
-| DISJ1_prf of thm ptr * term ptr
-| DISJ2_prf of term ptr * thm ptr
-| DISJ_CASES_prf of thm ptr * thm ptr * thm ptr
-| Def_const_list_prf of thm ptr * term list ptr
+| Beta_prf of concluded
+| CCONTR_prf of term ptr * proof ptr
+| CHOOSE_prf of (term ptr * hyps) * concluded * concluded
+| CONJUNCT1_prf of concluded
+| CONJUNCT2_prf of concluded
+| CONJ_prf of concluded * concluded
+| DISCH_prf of term ptr * concluded
+| DISJ1_prf of concluded * term ptr
+| DISJ2_prf of term ptr * concluded
+| DISJ_CASES_prf of concluded * concluded * (proof ptr * hyps)
+| Def_const_list_prf of stated * term list ptr
 | Def_const_prf of term ptr * term ptr
-| Def_spec_prf of thm ptr * term list ptr
-| Def_tyop_prf of hol_type list ptr * thm ptr * hol_type ptr
+| Def_spec_prf of concluded * term list ptr
+| Def_tyop_prf of hol_type list ptr * concluded * hol_type ptr
 | Disk_prf of string * thm_id ptr
-| EQ_IMP_RULE1_prf of thm ptr
-| EQ_IMP_RULE2_prf of thm ptr
-| EQ_MP_prf of thm ptr * thm ptr
-| EXISTS_prf of term ptr * term ptr * thm ptr
+| EQ_IMP_RULE1_prf of concluded
+| EQ_IMP_RULE2_prf of concluded
+| EQ_MP_prf of proof ptr * proof ptr
+| EXISTS_prf of term ptr * term ptr * proof ptr
 | Exported_prf of string * thm_id ptr
-| GENL_prf of term list ptr * thm ptr
-| GEN_ABS_prf of term option ptr * term list ptr * thm ptr
-| GEN_prf of term ptr * thm ptr
-| INST_TYPE_prf of (hol_type * hol_type) list ptr * thm ptr
-| INST_prf of (term * term) list ptr * thm ptr
-| MK_COMB_prf of thm ptr * thm ptr
-| MP_prf of thm ptr * thm ptr
-| Mark_prf of string * thm ptr
-| Mk_abs_prf of thm ptr * term ptr * thm ptr
-| Mk_comb_prf of thm ptr * thm ptr * thm ptr
-| NOT_ELIM_prf of thm ptr
-| NOT_INTRO_prf of thm ptr
+| GENL_prf of term list ptr * concluded
+| GEN_ABS_prf of (term option ptr * term option ptr) *
+    term list ptr * proof ptr
+| GEN_prf of term ptr * concluded
+| INST_TYPE_prf of (hol_type * hol_type) list ptr * proof ptr
+| INST_prf of (term * term) list ptr * proof ptr
+| MK_COMB_prf of proof ptr * proof ptr
+| MP_prf of concluded * proof ptr
+| Mark_prf of string * proof ptr
+| Mk_abs_prf of concluded * term ptr * proof ptr
+| Mk_comb_prf of proof ptr * proof ptr * proof ptr
+| NOT_ELIM_prf of concluded
+| NOT_INTRO_prf of concluded
 | REFL_prf of term ptr
-| SPEC_prf of term ptr * thm ptr
-| SUBST_prf of (term * thm) list ptr * term ptr * thm ptr
-| SYM_prf of thm ptr
-| Specialize_prf of term ptr * thm ptr
-| TRANS_prf of thm ptr * thm ptr
-| compute_prf of (compute_args * thm list) ptr * term ptr
-| deductAntisym_prf of thm ptr * thm ptr
+| SPEC_prf of term ptr * concluded
+| SUBST_prf of (term * proof) list ptr * (term ptr * term ptr) * concluded
+| SYM_prf of proof ptr
+| Specialize_prf of term ptr * concluded
+| TRANS_prf of proof ptr * proof ptr
+| compute_prf of (compute_args * (proof * term) list) ptr *
+    (term ptr * term ptr)
+| deductAntisym_prf of proof ptr * proof ptr
 | deleted_prf
-| save_dep_prf of thm ptr
+| save_dep_prf of proof ptr
+(* The statement wrapper is the proof node's identity. shProof reads
+   its underlying inference, shSequent returns its recorded statement. *)
 val shProof: heap -> proof ptr -> sh_proof
+val shSequent: heap -> proof ptr -> (hyps * term ptr) option
 
 val shComputeArgs: heap -> compute_args ptr ->
   { cval_terms : (string * term) list ptr,
     cval_type  : hol_type ptr,
     num_type   : hol_type ptr,
-    char_eqns  : (string * thm) list ptr }
+    char_eqns  : (string * proof) list ptr }
 
 val shRoot: heap -> root ptr ->
   { const_ids: ident list ptr,
     type_ids: ident list ptr,
     const_origins: (ident * (string * string)) list ptr,
     type_origins: (ident * (string * string)) list ptr,
+    roles: (string * term) list ptr,
     theory: string,
     parents: (string * string) list ptr,
     types: (string * int) list ptr,

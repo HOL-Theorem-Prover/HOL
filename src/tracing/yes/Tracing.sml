@@ -79,13 +79,20 @@ fun trace_theory name args = let
       (Redblackmap.listItems (!origins)))
 in
   export (HFS_NameMunge.product_file (name ^ ".tr.gz"),
-          (2, const_ids, type_ids,
-           entries const_origins, entries type_origins, args))
+          (3, const_ids, type_ids,
+           entries const_origins, entries type_origins,
+           Thm.registered_roles (), args))
 end
 
 fun export_proof {file, tag} th =
   case !TraceMode.mode of
     TraceMode.NoTrace => th
-  | _ => (export (file, Thm.proof th); Thm.export_stub th (file, tag))
+  | _ => let
+      val inner = case Thm.proof th of
+          Thm.Sequent_prf (_,_,_,p) => p
+        | p => p
+      val root = Thm.Sequent_prf
+        (Thm.tag th, Thm.hypset th, Thm.concl th, inner)
+    in export (file, root); Thm.export_stub th (file, tag) end
 
 end

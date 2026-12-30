@@ -40,7 +40,7 @@ ProofLink.sml: otknl-prooflink.ML $(dprot $(HOLDIR)/.kernelidstr)
 	$(CP) $< $@
 
 all: ProofLink.uo
-Thm.uo: ProofLink.uo
+Thm.uo Thm-sig.uo: ProofLink.uo
 
 else ifeq ($(KERNELID),trknl)
 
@@ -54,7 +54,7 @@ ProofLink.sml: trknl-prooflink.ML $(dprot $(HOLDIR)/.kernelidstr)
 	$(CP) $< $@
 
 all: ProofLink.uo
-Thm.uo: ProofLink.uo
+Thm.uo Thm-sig.uo: ProofLink.uo
 
 else
 Thm.sml: std-thm.ML

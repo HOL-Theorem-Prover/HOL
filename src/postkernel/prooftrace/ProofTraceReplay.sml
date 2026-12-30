@@ -70,7 +70,10 @@ fun replay path =
 let
   val (root_ptr, heap) = parse path
   val {const_name, type_name} = names heap root_ptr
-  val {all_thms, anon_thms, constants, types, ...} = shRoot heap root_ptr;
+  val {all_thms, anon_thms, constants, types, roles, ...} =
+    shRoot heap root_ptr;
+  val declared_const_types = Redblackmap.fromList String.compare
+    (list heap (tuple2 heap (str heap, I)) constants)
 
   val register_def = if thyname = "bool" then register_bool_def
                      else K (K (K ()))
@@ -83,13 +86,23 @@ let
   in if c < 0wxFF then Word8Array.update(refcounts, k, c + 0w1) else ()
   end else ()
   fun on_def_thm thm_ptr = BoolArray.update(pinned, ptr thm_ptr, true)
+  val fv_names = ref (HOLset.empty String.compare)
+  fun on_fv s = fv_names := HOLset.add (!fv_names, s)
 
   val {tm_defs, ty_defs, is_closed, get_const_id, get_type_id} =
     ProofTraceWalk.walk
       {heap = heap, thyname = thyname,
        const_name=const_name, type_name=type_name,
+       roles = roles,
        named_thms = all_thms, anon_thms = anon_thms,
-       incr = incr, on_def_thm = on_def_thm, on_fv = fn _ => ()}
+       incr = incr, on_def_thm = on_def_thm, on_fv = on_fv}
+
+  fun fresh_binder ty = let
+    val v = genvar ty
+  in
+    if HOLset.member (!fv_names, #1 (dest_var v)) then fresh_binder ty
+    else v
+  end
 
   val replayed_heap = Array.array(heapSize heap, Unknown);
 
@@ -97,7 +110,7 @@ let
   val cached_compute : (thm list -> term -> thm) ref
     = ref (fn _ => raise Bind)
 
-  fun cache (mk_obj, dest_obj) mk_x p =
+  fun cache_checked (mk_obj, dest_obj) mk_x check p =
   if isPtr p then let
     val key = ptr p
     fun maybe_evict () =
@@ -113,10 +126,13 @@ let
        Unknown => let
          val x = mk_x p
          val () = Array.update(replayed_heap, key, mk_obj x)
+         val () = check p x
          val () = maybe_evict ()
        in x end
      | obj => (maybe_evict (); dest_obj obj)
-  end else mk_x p
+  end else let val x = mk_x p in check p x; x end
+
+  fun cache repr mk_x = cache_checked repr mk_x (fn _ => fn _ => ())
 
   fun get_thm_id (id_ptr: thm_id ptr) = thmId heap id_ptr
 
@@ -158,7 +174,7 @@ let
       Abs (t1,t2) => let
         val x = replay_term_sub env t1
         val (s,ty) = dest_var x
-        val g = genvar ty
+        val g = fresh_binder ty
         val b = replay_term_sub (Subst.cons(env,g)) t2
       in rename_bvar s (mk_abs(g,b)) end
     | Comb (t1,t2) => let
@@ -168,14 +184,9 @@ let
     | Const (_,typ) => let
         val (Thy,Name) = get_const_id tm_ptr
         val () = check_def tm_defs Thy Name
+        val () = if Thy = thyname then ensure_const Name typ else ()
         val ty = replay_type typ
-      in mk_thy_const {Thy=Thy, Name=Name, Ty=ty}
-         handle e as (HOL_ERR _) =>
-           if Thy = thyname then
-             (msg_print("WARNING: prim_new_const "^Thy^"$"^Name^"\n");
-              prim_new_const {Thy=Thy, Name=Name} ty)
-           else raise e
-      end
+      in mk_thy_const {Thy=Thy, Name=Name, Ty=ty} end
     | Fv (s,typ) => mk_var(s, replay_type typ)
     | Bv n => (case Subst.exp_rel(env, n) of
                  (0, SOME t) => t
@@ -187,44 +198,92 @@ let
   and replay_term tm_ptr =
   cache (Tm,destTm) (replay_term_core Subst.id) tm_ptr
 
-  and replay_thm (thm_ptr: thm ptr) =
-  cache (Th,destTh) (fn thm_ptr => let
-    val (hyp_ptr, concl_ptr, proof_ptr) = shThm heap thm_ptr
+  and ensure_const Name fallback = let
+    val name = {Thy=thyname, Name=Name}
+    fun present () = (ignore (prim_mk_const name); true)
+      handle HOL_ERR _ => false
+  in
+    if present () then () else let
+      val declared = case Redblackmap.peek(declared_const_types, Name) of
+          SOME ty => ty
+        | NONE => fallback
+      val ty = replay_type declared
+    in
+      (* Replaying a type definition may already have declared this name. *)
+      if present () then () else
+        (msg_print("WARNING: prim_new_const "^thyname^"$"^Name^"\n");
+         ignore (prim_new_const name ty))
+    end
+  end
+
+  and check_concl expected actual =
+    if aconv (replay_term expected) actual then ()
+    else raise Fail "ProofTraceReplay: conclusion mismatch"
+
+  and read_hyps p = let
+    val hs = ref (HOLset.empty Term.compare)
+    val () = appSet heap (fn t => hs := HOLset.add (!hs,replay_term t)) p
+  in !hs end
+
+  and check_hyps expected th =
+    if HOLset.equal (read_hyps expected, Thm.hypset th) then ()
+    else raise Fail "ProofTraceReplay: hypothesis set mismatch"
+
+  and check_statement (h,c) th =
+    (check_hyps h th; check_concl c (concl th); th)
+
+  and replay_operand (p,c) = let
+    val th = replay_thm p
+    val () = check_concl c (concl th)
+  in th end
+
+  and replay_rhs (p,rhs) = let
+    val th = replay_thm p
+    val () = check_concl rhs (#2 (Term.dest_eq (concl th)))
+  in th end
+
+  and replay_stated (p,stmt) = check_statement stmt (replay_thm p)
+
+  and replay_thm (proof_ptr: proof ptr) =
+  cache_checked (Th,destTh) (fn proof_ptr => let
+    val statement = shSequent heap proof_ptr
     val tm = replay_term
     val th = replay_thm
+    val operand = replay_operand
     val ty = replay_type
-  in case shProof heap proof_ptr of
+    val result = case shProof heap proof_ptr of
       ABS_prf (a, b) =>        ABS (tm a) (th b)
     | ALPHA_prf (a, b) =>      ALPHA (tm a) (tm b)
     | AP_TERM_prf (a, b) =>    AP_TERM (tm a) (th b)
     | AP_THM_prf (a, b) =>     AP_THM (th a) (tm b)
     | ASSUME_prf a =>          ASSUME (tm a)
     | Axiom_prf => let
-        val h = ref (HOLset.empty Term.compare)
-        fun add t = h := HOLset.add(!h, t)
-        val () = appSet heap (add o replay_term) hyp_ptr
-        val h = !h
-        val c = replay_term concl_ptr
-        val () = if HOLset.isEmpty h then () else raise Fail "Axiom hyps"
-      in mk_axiom_thm(Nonce.mk(next_axiom_name()), c) end
+        val (hyp_ptr,concl_ptr) = valOf statement
+        val () = if HOLset.isEmpty (read_hyps hyp_ptr) then ()
+                 else raise Fail "Axiom hyps"
+      in mk_axiom_thm(Nonce.mk(next_axiom_name()), tm concl_ptr) end
     | BETA_CONV_prf a =>       BETA_CONV (tm a)
-    | Beta_prf a =>            Beta (th a)
+    | Beta_prf a =>            Beta (replay_rhs a)
     | CCONTR_prf (a, b) =>     CCONTR (tm a) (th b)
-    | CHOOSE_prf (a, b, c) =>  CHOOSE (tm a, th b) (th c)
-    | CONJUNCT1_prf a =>       CONJUNCT1 (th a)
-    | CONJUNCT2_prf a =>       CONJUNCT2 (th a)
-    | CONJ_prf (a, b) =>       CONJ (th a) (th b)
-    | DISCH_prf (a, b) =>      DISCH (tm a) (th b)
-    | DISJ1_prf (a, b) =>      DISJ1 (th a) (tm b)
-    | DISJ2_prf (a, b) =>      DISJ2 (tm a) (th b)
-    | DISJ_CASES_prf (a, b, c) => DISJ_CASES (th a) (th b) (th c)
+    | CHOOSE_prf ((a,h), b, c) => let
+        val result = CHOOSE (tm a, operand b) (operand c)
+      in check_hyps h result; result end
+    | CONJUNCT1_prf a =>       CONJUNCT1 (operand a)
+    | CONJUNCT2_prf a =>       CONJUNCT2 (operand a)
+    | CONJ_prf (a, b) =>       CONJ (operand a) (operand b)
+    | DISCH_prf (a, b) =>      DISCH (tm a) (operand b)
+    | DISJ1_prf (a, b) =>      DISJ1 (operand a) (tm b)
+    | DISJ2_prf (a, b) =>      DISJ2 (tm a) (operand b)
+    | DISJ_CASES_prf (a, b, (c,h)) => let
+        val result = DISJ_CASES (operand a) (operand b) (th c)
+      in check_hyps h result; result end
     | Def_const_list_prf (a, b) => let
         val ids = list heap get_const_id b
         val () = if List.all (equal thyname) (List.map #1 ids) then ()
                  else raise Fail "Def_const_list thy"
         val () = if Thm.getCT () = SOME thyname then ()
                  else Thm.setCT thyname
-        val input = th a
+        val input = replay_stated a
         fun rename cp = case shTerm heap cp of
             Const (idp, typ) => let
               val old = #2 (ident heap idp)
@@ -254,10 +313,10 @@ let
         val cnames = List.map #2 ids
         val () = if Thm.getCT () = SOME thyname then ()
                  else Thm.setCT thyname
-      in prim_specification cnames (th a) end
+      in prim_specification cnames (operand a) end
     | Def_tyop_prf (_, b, c) => let
         val (Thy,Tyop) = get_type_id c
-        val thm = th b
+        val thm = operand b
         val () = if thyname = "bool"
                  then check_def tm_defs thyname "TYPE_DEFINITION"
                  else ()
@@ -276,16 +335,19 @@ let
                 NONE => raise Fail ("Disk thy "^thy^"$"^s)
               | SOME th => th))
       end
-    | EQ_IMP_RULE1_prf a => #1 (EQ_IMP_RULE (th a))
-    | EQ_IMP_RULE2_prf a => #2 (EQ_IMP_RULE (th a))
+    | EQ_IMP_RULE1_prf a => #1 (EQ_IMP_RULE (operand a))
+    | EQ_IMP_RULE2_prf a => #2 (EQ_IMP_RULE (operand a))
     | EQ_MP_prf (a, b) =>      EQ_MP (th a) (th b)
     | EXISTS_prf (a, b, c) =>  EXISTS (tm a, tm b) (th c)
-    | GENL_prf (a, b) =>       GENL (list heap replay_term a) (th b)
-    | GEN_ABS_prf (a, b, c) => let
+    | GENL_prf (a, b) =>       GENL (list heap replay_term a) (operand b)
+    | GEN_ABS_prf ((a,lhs), b, c) => let
         val opt_tm = option heap replay_term a
         val tms = list heap replay_term b
-      in GEN_ABS opt_tm tms (th c) end
-    | GEN_prf (a, b) =>        GEN (tm a) (th b)
+        val result = GEN_ABS opt_tm tms (th c)
+        val () = Option.app (fn p => check_concl p
+          (#1 (Term.dest_eq (concl result)))) (option heap I lhs)
+      in result end
+    | GEN_prf (a, b) =>        GEN (tm a) (operand b)
     | INST_TYPE_prf (a, b) => let
         val s = list heap (fn p => let
           val (a,b) = tuple2 heap (replay_type, replay_type) p
@@ -297,27 +359,29 @@ let
         in a |-> b end) a
       in INST s (th b) end
     | MK_COMB_prf (a, b) =>    MK_COMB (th a, th b)
-    | MP_prf (a, b) =>         MP (th a) (th b)
+    | MP_prf (a, b) =>         MP (operand a) (th b)
     | Mk_abs_prf (a, _, c) => let
-        val (_,_,mka) = Mk_abs (th a)
+        val (_,_,mka) = Mk_abs (replay_rhs a)
       in mka (th c) end
     | Mk_comb_prf (a, b, c) => let
         val (_,_,mkc) = Mk_comb (th a)
       in mkc (th b) (th c) end
-    | NOT_ELIM_prf a =>        NOT_ELIM (th a)
-    | NOT_INTRO_prf a =>       NOT_INTRO (th a)
+    | NOT_ELIM_prf a =>        NOT_ELIM (operand a)
+    | NOT_INTRO_prf a =>       NOT_INTRO (operand a)
     | REFL_prf a =>            REFL (tm a)
-    | SPEC_prf (a, b) =>       SPEC (tm a) (th b)
-    | SUBST_prf (a, b, c) => let
+    | SPEC_prf (a, b) =>       SPEC (tm a) (operand b)
+    | SUBST_prf (a, (b,expected), c) => let
         val s = list heap (fn p => let
           val (a,b) = tuple2 heap (replay_term, replay_thm) p
         in a |-> b end) a
-      in SUBST s (tm b) (th c) end
+        val result = SUBST s (tm b) (operand c)
+      in check_concl expected (concl result); result end
     | SYM_prf a =>        SYM (th a)
-    | Specialize_prf (a, b) => Specialize (tm a) (th b)
+    | Specialize_prf (a, b) => Specialize (tm a) (operand b)
     | TRANS_prf (a, b) =>      TRANS (th a) (th b)
-    | compute_prf (a, b) => let
-        val (compute_args_ptr, ths) = tuple2 heap (I, list heap replay_thm) a
+    | compute_prf (a, (b,expected)) => let
+        val (compute_args_ptr, ths) =
+          tuple2 heap (I, list heap (replay_rhs o tuple2 heap (I,I))) a
         val t = tm b
         val () = if castPtr (!cached_compute_ptr) = castPtr compute_args_ptr then ()
           else let
@@ -333,35 +397,38 @@ let
               {num_type = num_type, char_eqns = char_eqns,
                cval_type = cval_type, cval_terms = cval_terms}
           end
-      in (!cached_compute) ths t end
+        val result = (!cached_compute) ths t
+      in check_concl expected (#2 (Term.dest_eq (concl result))); result end
     | deductAntisym_prf (a, b) => raise Fail "replay_thm: deductAntisym not yet implemented"
     | deleted_prf =>              raise Fail "replay_thm: deleted not yet implemented"
     | save_dep_prf a => th a
     | Mark_prf (_, a) => th a
     | Exported_prf _ => raise Fail "replay_thm: Exported not yet implemented"
-  end) thm_ptr
+  in result end)
+    (fn p => fn result => Option.app
+      (fn stmt => ignore (check_statement stmt result)) (shSequent heap p))
+    proof_ptr
+
+  fun replay_root p = let
+    val (h,c,prf) = shThm heap p
+  in check_statement (h,c) (replay_thm prf) end
 
   fun export p = let
     val (nm, (thp, _)) = tuple3 heap (str heap, I, I) p
     val () = dbg_print ("Replaying "^nm^"...")
-    val th = replay_thm thp
+    val th = replay_root thp
     val () = dbg_print " done\n"
   in (nm, th) end
 
   val named = List.foldl (fn ((k,v),m) => Symtab.update (k,v) m)
                          Symtab.empty
                          (list heap export all_thms)
-  val anons = list heap replay_thm anon_thms
+  val anons = list heap replay_root anon_thms
 
-  fun ensure_const p = let
-    val (Name, ty) = tuple2 heap (str heap, replay_type) p
+  fun ensure_declared_const p = let
+    val (Name, ty) = tuple2 heap (str heap, I) p
     val () = check_def tm_defs thyname Name
-  in
-    prim_mk_const {Thy=thyname, Name=Name}
-    handle HOL_ERR _ =>
-      (msg_print("WARNING: prim_new_const "^thyname^"$"^Name^"\n");
-       prim_new_const {Thy=thyname, Name=Name} ty)
-  end
+  in ensure_const Name ty end
 
   fun ensure_type p = let
     val (Tyop, ar) = tuple2 heap (str heap, int) p
@@ -373,7 +440,7 @@ let
                  prim_new_type {Thy=thyname, Tyop=Tyop} ar)
   end
 
-  val () = appList heap ensure_const constants
+  val () = appList heap ensure_declared_const constants
   val () = appList heap ensure_type types
 
   val () = if !print_statistics then let

@@ -63,71 +63,104 @@ and proof =
 | ASSUME_prf of term
 | REFL_prf of term
 | BETA_CONV_prf of term
-| ABS_prf of term * thm
-| DISCH_prf of term * thm
-| MP_prf of thm * thm
-| SUBST_prf of (term,thm)Lib.subst * term * thm
-| INST_TYPE_prf of (hol_type,hol_type)Lib.subst * thm
-| INST_prf of (term,term)Lib.subst * thm
+| ABS_prf of term * premise
+| DISCH_prf of term * concluded
+| MP_prf of concluded * premise
+| SUBST_prf of (term,premise)Lib.subst *
+      (term, term) ProofLink.with_payload * concluded
+| INST_TYPE_prf of (hol_type,hol_type)Lib.subst * premise
+| INST_prf of (term,term)Lib.subst * premise
 | ALPHA_prf of term * term
-| GEN_ABS_prf of term option * term list * thm
-| SYM_prf of thm
-| TRANS_prf of thm * thm
-| MK_COMB_prf of thm * thm
-| AP_TERM_prf of term * thm
-| AP_THM_prf of thm * term
-| EQ_MP_prf of thm * thm
-| EQ_IMP_RULE1_prf of thm
-| EQ_IMP_RULE2_prf of thm
-| SPEC_prf of term * thm
-| GEN_prf of term * thm
-| GENL_prf of term list * thm
-| EXISTS_prf of term * term * thm
-| CHOOSE_prf of term * thm * thm
-| CONJ_prf of thm * thm
-| CONJUNCT1_prf of thm
-| CONJUNCT2_prf of thm
-| DISJ1_prf of thm * term
-| DISJ2_prf of term * thm
-| DISJ_CASES_prf of thm * thm * thm
-| NOT_INTRO_prf of thm
-| NOT_ELIM_prf of thm
-| CCONTR_prf of term * thm
-| Beta_prf of thm
-| Mk_comb_prf of thm * thm * thm
-| Mk_abs_prf of thm * term * thm
-| Specialize_prf of term * thm
-| Def_tyop_prf of hol_type list * thm * hol_type
+| GEN_ABS_prf of (term option, term option) ProofLink.with_payload *
+      term list * premise
+| SYM_prf of premise
+| TRANS_prf of premise * premise
+| MK_COMB_prf of premise * premise
+| AP_TERM_prf of term * premise
+| AP_THM_prf of premise * term
+| EQ_MP_prf of premise * premise
+| EQ_IMP_RULE1_prf of concluded
+| EQ_IMP_RULE2_prf of concluded
+| SPEC_prf of term * concluded
+| GEN_prf of term * concluded
+| GENL_prf of term list * concluded
+| EXISTS_prf of term * term * premise
+| CHOOSE_prf of (term, term HOLset.set) ProofLink.with_payload *
+      concluded * concluded
+| CONJ_prf of concluded * concluded
+| CONJUNCT1_prf of concluded
+| CONJUNCT2_prf of concluded
+| DISJ1_prf of concluded * term
+| DISJ2_prf of term * concluded
+| DISJ_CASES_prf of concluded * concluded *
+      (premise, term HOLset.set) ProofLink.with_payload
+| NOT_INTRO_prf of concluded
+| NOT_ELIM_prf of concluded
+| CCONTR_prf of term * premise
+| Beta_prf of concluded
+| Mk_comb_prf of premise * premise * premise
+| Mk_abs_prf of concluded * term * premise
+| Specialize_prf of term * concluded
+| Def_tyop_prf of hol_type list * concluded * hol_type
 | Def_const_prf of term * term
-| Def_const_list_prf of thm * term list
-| Def_spec_prf of thm * term list
-| deductAntisym_prf of thm * thm
-| compute_prf of (compute_args * thm list) * term
-| save_dep_prf of thm
+| Def_const_list_prf of stated * term list
+| Def_spec_prf of concluded * term list
+| deductAntisym_prf of premise * premise
+| compute_prf of (proof_compute_args * concluded list) *
+      (term, term) ProofLink.with_payload
+| save_dep_prf of premise
 | Exported_prf of string * thm_id
   (* Stub left behind by export_proof: the full inference tree lives in an
      external .tr.gz file (first field) under the saved name (second). *)
-| Mark_prf of string * thm
+| Mark_prf of string * premise
   (* No-op wrapper inserted by the `mark` rule (below); identical at the
      logical level to its argument, but visible in the trace as a named
      boundary for source-level instrumentation. *)
-
-withtype compute_args =
+| Sequent_prf of Tag.tag * term HOLset.set * term * premise
+withtype premise = (thm, proof) ProofLink.premise
+and concluded = (thm, proof, term) ProofLink.premise_with
+and stated = (thm, proof, term HOLset.set * term) ProofLink.premise_with
+and proof_compute_args =
   { cval_terms : (string * term) list,
-    cval_type  : hol_type,
-    num_type   : hol_type,
-    char_eqns  : (string * thm) list }
+    cval_type : hol_type,
+    num_type : hol_type,
+    char_eqns : (string * (thm, proof) ProofLink.premise) list }
+
+type compute_args =
+  { cval_terms : (string * term) list,
+    cval_type : hol_type,
+    num_type : hol_type,
+    char_eqns : (string * thm) list }
 
 fun proof (THM(_,_,_,p)) = ProofLink.get p
+fun premise th = ProofLink.premise th (proof th)
+fun concluded (th as THM(_,_,c,p)) =
+    ProofLink.premise_with th (ProofLink.get p) (fn () => c)
+fun stated (th as THM(_,h,c,p)) =
+    ProofLink.premise_with th (ProofLink.get p) (fn () => (h,c))
+fun rhs_premise th rhs =
+    ProofLink.premise_with th (proof th) (fn () => rhs)
+
 fun delete_proof (THM(_,_,_,p)) =
-  (case ProofLink.get p of
-     save_dep_prf (THM(_,_,_,inner))   => ProofLink.set inner deleted_prf
-   | Mark_prf (_, THM(_,_,_,inner))    => ProofLink.set inner deleted_prf
-   | _ => ();
-   ProofLink.set p deleted_prf)
+  let fun delete_inner (THM(_,_,_,inner)) =
+        ProofLink.set inner deleted_prf
+  in
+    (case ProofLink.get p of
+       save_dep_prf inner => ProofLink.delete_premise delete_inner inner
+     | Mark_prf (_,inner) => ProofLink.delete_premise delete_inner inner
+     | _ => ());
+    ProofLink.set p deleted_prf
+  end
+
+(* Full statements are needed at proof boundaries. *)
+fun record_proof (t,h,c,p) =
+  ProofLink.with_statement
+    (fn () => case p of Axiom_prf => true | Disk_prf _ => true
+                     | Exported_prf _ => true | _ => false)
+    (fn inner => Sequent_prf (t,h,c,inner)) p
 
 fun export_stub (THM(t,h,c,_)) (file, id) =
-  THM(t, h, c, ProofLink.make (Exported_prf (file, id)))
+  THM(t, h, c, ProofLink.make (record_proof (t,h,c,Exported_prf (file,id))))
 
 fun single_hyp tm = HOLset.singleton Term.compare tm
 val empty_hyp = Term.empty_tmset
@@ -158,6 +191,12 @@ val neg_const   : term option ref = ref NONE
 val conj_const  : term option ref = ref NONE
 val disj_const  : term option ref = ref NONE
 val tydef_const : term option ref = ref NONE
+
+fun registered_roles () =
+  List.mapPartial (fn (name, r) => Option.map (fn tm => (name,tm)) (!r))
+    [("T", T_const), ("!", forall_const), ("?", exists_const),
+     ("F", F_const), ("~", neg_const), ("/\\", conj_const),
+     ("\\/", disj_const), ("TYPE_DEFINITION", tydef_const)]
 
 fun force_const r name =
   case !r of SOME c => c | NONE => ERR name "bool constant not yet registered"
@@ -363,7 +402,7 @@ fun make_thm R (x,y,z,p) = (
   THM (x,y,z,
        ProofLink.make (case !TraceMode.mode of
                          TraceMode.NoTrace => deleted_prf
-                       | _                 => p)))
+                       | _ => record_proof (x,y,z,p))))
 
 fun thm_frees (t as THM(_,asl,c,_)) = free_varsl (c::hyplist t);
 
@@ -465,12 +504,14 @@ fun SUBST replacements template (th as THM(O,asl,c,_)) =
                 replacements ([],[],asl,O)
  in
    if aconv (subst ltheta template) c then
-     make_thm Count.Subst (
-       oracles,
-       hyps,
-       subst rtheta template,
-       SUBST_prf(replacements,template,th)
-     )
+     let val result = subst rtheta template
+         val repl = ProofLink.map_premises
+           (fn {redex,residue} => redex |-> premise residue) replacements
+     in make_thm Count.Subst (
+          oracles, hyps, result,
+          SUBST_prf(repl, ProofLink.with_payload template (fn () => result),
+                    concluded th))
+     end
    else th
  end;
 
@@ -490,7 +531,7 @@ fun ABS v (th as THM(ocl,asl,c,_)) =
      else make_thm Count.Abs
             (ocl, asl, mk_eq_nocheck (vty --> ty)
                                      (mk_abs(v,lhs))
-                                     (mk_abs(v,rhs)),ABS_prf(v,th))
+                                     (mk_abs(v,rhs)),ABS_prf(v,premise th))
  end;
 
 (*---------------------------------------------------------------------------*
@@ -513,7 +554,9 @@ fun GEN_ABS opt vlist (th as THM(ocl,asl,c,_)) =
           ocl,
           asl,
           mk_eq_nocheck (Term.type_of lhs') lhs' rhs',
-          GEN_ABS_prf(opt,vlist,th)
+          GEN_ABS_prf(ProofLink.with_payload opt
+                        (fn () => Option.map (fn _ => lhs') opt),
+                      vlist,premise th)
         )
       end
     else ERR "GEN_ABS" "variable(s) free in the assumptions"
@@ -532,7 +575,7 @@ fun INST_TYPE [] th = th
        ocl,
        hypset_map (inst theta) asl,
        inst theta c,
-       INST_TYPE_prf(theta,th)
+       INST_TYPE_prf(theta,premise th)
      )
 
 (*---------------------------------------------------------------------------
@@ -550,7 +593,7 @@ fun DISCH w (th as THM(ocl,asl,c,_)) =
       (ocl,
        HOLset.delete(asl, w) handle HOLset.NotFound => asl,
        Term.prim_mk_imp w c,
-       DISCH_prf(w,th)));
+       DISCH_prf(w,concluded th)));
 
 
 (*---------------------------------------------------------------------------
@@ -566,7 +609,8 @@ fun MP (th1 as THM(o1,asl1,c1,_)) (th2 as THM(o2,asl2,c2,_)) =
  in Assert (aconv ant c2) "MP"
       "antecedent of first thm not alpha-convertible to concl. of second";
     make_thm Count.Mp
-             (Tag.merge o1 o2, union_hyp asl1 asl2, conseq, MP_prf(th1,th2))
+             (Tag.merge o1 o2, union_hyp asl1 asl2, conseq,
+              MP_prf(concluded th1,premise th2))
  end;
 
 
@@ -616,7 +660,7 @@ fun ALPHA t1 t2 =
 fun SYM th =
  let val (lhs,rhs,ty) = Term.dest_eq_ty (concl th)
   in make_thm Count.Sym
-        (tag th, hypset th, mk_eq_nocheck ty rhs lhs, SYM_prf(th))
+        (tag th, hypset th, mk_eq_nocheck ty rhs lhs, SYM_prf(premise th))
  end
  handle HOL_ERR _ => ERR "SYM" "";
 
@@ -646,7 +690,8 @@ fun TRANS th1 th2 =
        val ocls = Tag.merge (tag th1) (tag th2)
    in
      make_thm Count.Trans
-              (ocls, hyps, mk_eq_nocheck ty lhs1 rhs2, TRANS_prf(th1,th2))
+              (ocls, hyps, mk_eq_nocheck ty lhs1 rhs2,
+               TRANS_prf(premise th1,premise th2))
    end
    handle HOL_ERR _ => ERR "TRANS" "";
 
@@ -672,7 +717,7 @@ fun MK_COMB (funth,argth) =
        Tag.merge (tag funth) (tag argth),
        union_hyp (hypset funth) (hypset argth),
        mk_eq_nocheck (rng ty) (mk_comb(f,x)) (mk_comb(g,y)),
-       MK_COMB_prf(funth,argth)
+       MK_COMB_prf(premise funth,premise argth)
      )
    end
    handle HOL_ERR _ => ERR "MK_COMB" "";
@@ -701,7 +746,7 @@ fun AP_TERM f th =
    make_thm Count.ApTerm (
      tag th, hypset th,
      mk_eq_nocheck (rng (type_of f)) (mk_comb(f,lhs)) (mk_comb(f,rhs)),
-     AP_TERM_prf(f,th)
+     AP_TERM_prf(f,premise th)
    )
  end
  handle HOL_ERR _ => ERR "AP_TERM" "";
@@ -732,7 +777,7 @@ fun AP_THM th tm =
      tag th,
      hypset th,
      mk_eq_nocheck (rng ty) (mk_comb(lhs,tm)) (mk_comb(rhs,tm)),
-     AP_THM_prf(th,tm)
+     AP_THM_prf(premise th,tm)
    )
  end
  handle HOL_ERR _ => ERR "AP_THM" "";
@@ -760,7 +805,7 @@ fun EQ_MP th1 th2 =
       Tag.merge (tag th1) (tag th2),
       union_hyp (hypset th1) (hypset th2),
       rhs,
-      EQ_MP_prf(th1,th2)
+      EQ_MP_prf(premise th1,premise th2)
     )
    end handle HOL_ERR _ => ERR "EQ_MP" "";
 
@@ -784,9 +829,11 @@ fun EQ_IMP_RULE th =
      and O = tag th
  in if ty = Type.bool then
       (make_thm Count.EqImpRule
-                (O, A, Term.prim_mk_imp lhs rhs, EQ_IMP_RULE1_prf th),
+                (O, A, Term.prim_mk_imp lhs rhs,
+                 EQ_IMP_RULE1_prf (concluded th)),
        make_thm Count.EqImpRule
-                (O, A, Term.prim_mk_imp rhs lhs, EQ_IMP_RULE2_prf th)
+                (O, A, Term.prim_mk_imp rhs lhs,
+                 EQ_IMP_RULE2_prf (concluded th))
       )
     else ERR "" ""
  end
@@ -845,7 +892,8 @@ fun SPEC t th =
    Assert (same_const Rator fc)
           "SPEC" "Theorem not universally quantified";
    make_thm Count.Spec
-       (tag th, hypset th, beta_conv(mk_comb(Rand, t)), SPEC_prf(t,th))
+       (tag th, hypset th, beta_conv(mk_comb(Rand, t)),
+        SPEC_prf(t,concluded th))
        handle HOL_ERR _ =>
               raise thm_err "SPEC"
                     "Term argument's type not equal to bound variable's"
@@ -882,7 +930,8 @@ fun GEN x th =
   let val (asl,c) = sdest_thm th
   in if var_occursl x asl
      then ERR  "GEN" "variable occurs free in hypotheses"
-     else make_thm Count.Gen(tag th, asl, mk_forall x c, GEN_prf(x,th))
+     else make_thm Count.Gen
+            (tag th, asl, mk_forall x c, GEN_prf(x,concluded th))
           handle HOL_ERR _ => ERR "GEN" ""
   end;
 
@@ -896,7 +945,7 @@ in
       Count.Gen(tag th, asl,
                 list_mk_binder (SOME (force_const forall_const "GENL"))
                                (vs,c),
-                GENL_prf(vs,th))
+                GENL_prf(vs,concluded th))
     handle HOL_ERR _ => ERR "GENL" ""
 end
 
@@ -942,7 +991,7 @@ fun EXISTS (w,t) th =
      val _ = Assert (same_const ex ec) "EXISTS" mesg1
      val _ = Assert (aconv (beta_conv(mk_comb(Rand,t))) (concl th))
                     "EXISTS" mesg2
-   in make_thm Count.Exists (tag th, hypset th, w, EXISTS_prf(w,t,th))
+   in make_thm Count.Exists (tag th, hypset th, w, EXISTS_prf(w,t,premise th))
    end
 end;
 
@@ -994,7 +1043,9 @@ fun CHOOSE (v,xth) bth =
        Credit for pointing out this optimisation to Jim Grundy and
        Tom Melham. *)
   in make_thm Count.Choose
-       (Tag.merge (tag xth) (tag bth), newhyps,  b_c, CHOOSE_prf(v,xth,bth))
+       (Tag.merge (tag xth) (tag bth), newhyps, b_c,
+        CHOOSE_prf(ProofLink.with_payload v (fn () => newhyps),
+                   concluded xth,concluded bth))
   end
   handle HOL_ERR _ => ERR "CHOOSE" "";
 
@@ -1016,7 +1067,7 @@ fun CONJ th1 th2 =
    make_thm Count.Conj
         (Tag.merge (tag th1) (tag th2),
          union_hyp (hypset th1) (hypset th2),
-         mk_conj(concl th1, concl th2), CONJ_prf(th1,th2))
+         mk_conj(concl th1, concl th2), CONJ_prf(concluded th1,concluded th2))
    handle HOL_ERR _ => ERR "CONJ" "";
 
 
@@ -1046,7 +1097,7 @@ fun conj1 tm =
 
 fun CONJUNCT1 th =
   make_thm Count.Conjunct1
-           (tag th, hypset th, conj1 (concl th), CONJUNCT1_prf th)
+           (tag th, hypset th, conj1 (concl th), CONJUNCT1_prf (concluded th))
   handle HOL_ERR _ => ERR "CONJUNCT1" "";
 
 
@@ -1074,7 +1125,7 @@ fun conj2 tm =
 
 fun CONJUNCT2 th =
     make_thm Count.Conjunct2
-             (tag th, hypset th, conj2 (concl th), CONJUNCT2_prf th)
+             (tag th, hypset th, conj2 (concl th), CONJUNCT2_prf (concluded th))
   handle HOL_ERR _ => ERR "CONJUNCT2" "";
 
 
@@ -1090,7 +1141,7 @@ fun CONJUNCT2 th =
  *---------------------------------------------------------------------------*)
 
 fun DISJ1 th w = make_thm Count.Disj1
- (tag th, hypset th, mk_disj (concl th, w), DISJ1_prf(th,w))
+ (tag th, hypset th, mk_disj (concl th, w), DISJ1_prf(concluded th,w))
  handle HOL_ERR _ => ERR "DISJ1" "";
 
 
@@ -1106,7 +1157,7 @@ fun DISJ1 th w = make_thm Count.Disj1
  *---------------------------------------------------------------------------*)
 
 fun DISJ2 w th = make_thm Count.Disj2
- (tag th, hypset th, mk_disj(w,concl th), DISJ2_prf(w,th))
+ (tag th, hypset th, mk_disj(w,concl th), DISJ2_prf(w,concluded th))
  handle HOL_ERR _ => ERR "DISJ2" "";
 
 
@@ -1139,12 +1190,14 @@ fun dest_disj tm =
 fun DISJ_CASES dth ath bth =
   let val _ = Assert (aconv (concl ath) (concl bth)) "" ""
       val (disj1,disj2) = dest_disj (concl dth)
+      val hyps = union_hyp (hypset dth)
+        (union_hyp (disch(disj1, hypset ath)) (disch(disj2, hypset bth)))
   in
    make_thm Count.DisjCases
        (itlist Tag.merge [tag dth, tag ath, tag bth] empty_tag,
-        union_hyp (hypset dth) (union_hyp (disch(disj1, hypset ath))
-                                       (disch(disj2, hypset bth))),
-        concl ath, DISJ_CASES_prf(dth,ath,bth))
+        hyps, concl ath,
+        DISJ_CASES_prf(concluded dth, concluded ath,
+          ProofLink.with_payload (premise bth) (fn () => hyps)))
   end
   handle HOL_ERR _ => ERR "DISJ_CASES" "";
 
@@ -1166,7 +1219,8 @@ fun DISJ_CASES dth ath bth =
 fun NOT_INTRO th =
   let val (ant,c) = dest_imp(concl th)
   in Assert (c = get_F ()) "" "";
-     make_thm Count.NotIntro  (tag th, hypset th, mk_neg ant, NOT_INTRO_prf th)
+     make_thm Count.NotIntro
+       (tag th, hypset th, mk_neg ant, NOT_INTRO_prf (concluded th))
   end
   handle HOL_ERR _ => ERR "NOT_INTRO" "";
 
@@ -1193,7 +1247,7 @@ fun NOT_ELIM th =
          tag th,
          hypset th,
          Term.prim_mk_imp Rand (get_F ()),
-         NOT_ELIM_prf th
+         NOT_ELIM_prf (concluded th)
        )
      else ERR "NOT_ELIM" ""
   end;
@@ -1222,7 +1276,7 @@ fun NOT_ELIM th =
 fun CCONTR w fth =
   (Assert (concl fth = get_F ()) "CCONTR" "";
    make_thm Count.Ccontr
-       (tag fth, disch(mk_neg w, hypset fth), w, CCONTR_prf(w,fth))
+       (tag fth, disch(mk_neg w, hypset fth), w, CCONTR_prf(w,premise fth))
      handle HOL_ERR _ => ERR "CCONTR" "");
 
 
@@ -1238,7 +1292,7 @@ fun INST [] th = th
         in
           make_thm Count.Inst
             (tag th, hypset_map substf (hypset th), substf (concl th),
-             INST_prf(theta,th))
+             INST_prf(theta,premise th))
           handle HOL_ERR _ => ERR "INST" ""
         end
       else
@@ -1263,7 +1317,7 @@ fun Beta th =
    let val (lhs, rhs, ty) = Term.dest_eq_ty (concl th)
    in make_thm Count.Beta
         (tag th, hypset th, mk_eq_nocheck ty lhs (Term.lazy_beta_conv rhs),
-         Beta_prf th)
+         Beta_prf (rhs_premise th rhs))
    end
    handle HOL_ERR _ => ERR "Beta" "";
 
@@ -1310,7 +1364,7 @@ fun Mk_comb thm =
              ocls,
              hyps,
              mk_eq_nocheck ty lhs (mk_comb(rhs1,rhs2)),
-             Mk_comb_prf (thm,th1',th2')
+             Mk_comb_prf (premise thm,premise th1',premise th2')
            )
          end
          handle HOL_ERR _ => ERR "Mk_comb" "";
@@ -1351,7 +1405,7 @@ fun Mk_abs thm =
              ocls,
              hyps,
              mk_eq_nocheck ty lhs (mk_abs(Bvar, rhs1)),
-             Mk_abs_prf (thm,Bvar,th1')
+             Mk_abs_prf (rhs_premise thm rhs,Bvar,premise th1')
            )
          end
          handle HOL_ERR _ => ERR "Mk_abs" ""
@@ -1371,7 +1425,7 @@ fun Specialize t th =
      Assert (same_const Rator fc) "" "";
      make_thm Count.Spec
         (tag th, hypset th, Term.lazy_beta_conv(mk_comb(Rand,t)),
-         Specialize_prf(t,th))
+         Specialize_prf(t,concluded th))
    end
    handle HOL_ERR _ => ERR "Specialize" "";
 
@@ -1516,7 +1570,7 @@ in
   mk_defn_thm(
     tag thm,
     mk_exists(rep, list_mk_comb(TYDEF,[P,rep])),
-    Def_tyop_prf(tyvars,thm,newty)
+    Def_tyop_prf(tyvars,concluded thm,newty)
   )
 end
 
@@ -1568,7 +1622,8 @@ fun prim_specification cnames th = let
   fun addc v s  = v |-> bind thyname s (snd(dest_var v))
   val sigma     = map2 addc V cnames
 in
-  mk_defn_thm (tag th, subst sigma body, Def_spec_prf(th,map #residue sigma))
+  mk_defn_thm (tag th, subst sigma body,
+               Def_spec_prf(concluded th,map #residue sigma))
 end
 
 fun gen_prim_specification th = let
@@ -1606,7 +1661,7 @@ fun gen_prim_specification th = let
   val checked     = check_vars body (List.map mk_var stys) SPEC_ERR
   fun addc (s,ty) = (mk_var (s,ty)) |-> bind thyname s ty
   val sigma = List.map addc stys
-  val prf = Def_const_list_prf(th,map #residue sigma)
+  val prf = Def_const_list_prf(stated th,map #residue sigma)
   val prf =
     case sigma of [{residue, ...}] => if HOLset.member(hyps,body) then
       Def_const_prf(Term.rand body, residue)
@@ -1651,14 +1706,14 @@ fun save_dep thy (th as (THM(t,h,c,p))) =
     val dep = DEP_SAVED(did,dl)
   in
     thm_order := (!thm_order) + 1;
-    THM(Tag.set_dep dep t,h,c,ProofLink.make (save_dep_prf th))
+    THM(Tag.set_dep dep t,h,c,ProofLink.make (save_dep_prf (premise th)))
   end
 
 (* mark: no-op inference wrapper. Preserves tag/hyps/concl; leaves a named
    Mark_prf as the proof so the marker is visible in the trace. Does
    not touch the Count counters because it is logically an identity rule. *)
 fun mark label (th as THM(t,h,c,_)) =
-  THM(t, h, c, ProofLink.make (Mark_prf (label, th)))
+  THM(t, h, c, ProofLink.make (Mark_prf (label, premise th)))
 
 (* Some OpenTheory kernel rules *)
 fun deductAntisym (th1 as THM(o1,a1,c1,p1)) (th2 as THM(o2,a2,c2,p2)) = let
@@ -1668,7 +1723,7 @@ in make_thm Count.Axiom (
     Tag.merge o1 o2,
     union_hyp a1' a2',
     mk_eq_nocheck bool c1 c2,
-    deductAntisym_prf(th1,th2)
+    deductAntisym_prf(premise th1,premise th2)
   )
 end
 
@@ -1693,9 +1748,13 @@ local
     end;
   val merge_tags = foldr (uncurry Tag.merge)
 in
-  fun compute (args as {cval_terms, cval_type, num_type, char_eqns}) =
+  fun compute {cval_terms, cval_type, num_type, char_eqns} =
     let
       val tag0 = merge_tags empty_tag (List.map (tag o snd) char_eqns)
+      val proof_args = {cval_terms = cval_terms, cval_type = cval_type,
+        num_type = num_type,
+        char_eqns = ProofLink.map_premises (fn (name,th) =>
+          (name,premise th)) char_eqns}
       val char_eqns = List.map (I ## dest_thm) char_eqns
       val _ = List.all (List.null o fst o snd) char_eqns orelse
               raise ERR "compute" "Characteristic equation with hypotheses"
@@ -1710,7 +1769,10 @@ in
           val tag1 = merge_tags tag0 (List.map tag code_eqs)
           val eqs = List.map dest_code_eqn code_eqs
           val tc1 = tc0 eqs
-          val args = (args, code_eqs)
+          val code_proofs = ProofLink.map_premises (fn th =>
+            ProofLink.premise_with th (proof th)
+              (fn () => #2 (Term.dest_eq (concl th)))) code_eqs
+          val args = (proof_args, code_proofs)
         in
           fn tm =>
             let
@@ -1721,7 +1783,7 @@ in
                 tag1,
                 empty_hyp,
                 eqn,
-                compute_prf (args, tm)
+                compute_prf (args, ProofLink.with_payload tm (fn () => tm'))
               )
             end
         end
