@@ -133,12 +133,15 @@ fun finish_compilation warn depMods0 filename tgt =
              Systeml.build_after_reloc_envvar ^ " environment variable");
        OS.Process.success)
 
-fun poly_compile warn diag quietp file I (deps : dep list) objs = let
+fun load_module (Unhandled _) = NONE
+  | load_module (DAT _) = NONE
+  | load_module f = SOME (fromFileNoSuf f)
+
+fun compile_inputs diag file I (deps : dep list) objs = let
   open hm_target
   val _ = diag (fn _ => "poly-compiling " ^ fromFile file ^ "\n  deps = [" ^
                         concatWithf tgt_toString ", " deps ^ "]\n  objs = [" ^
                         String.concatWith ", " objs ^ "]")
-  val modName = fromFileNoSuf file
   val deps : hm_target.t list = let
     open Binaryset
     val dep_set0 = addList (empty_tgtset, deps)
@@ -155,13 +158,113 @@ fun poly_compile warn diag quietp file I (deps : dep list) objs = let
     "Depfiles are " ^
     String.concatWith ", " (map HOLFS_dtype.fileToString depfiles))
   val objfiles = map toFile objs
-  fun mapthis (Unhandled _) = NONE
-    | mapthis (DAT _) = NONE
-    | mapthis f = SOME (fromFileNoSuf f)
-  val depMods = List.mapPartial mapthis depfiles
-  val objMods = List.map (addPath I) (List.mapPartial mapthis objfiles)
+  val depMods = List.mapPartial load_module depfiles
+  val objMods = List.map (addPath I) (List.mapPartial load_module objfiles)
+in
+  (deps, depMods @ map tgt_toString objMods)
+end
+
+fun has_interface ct deps =
+    let val ui = UI (HOLFileSys.map_CodeType OS.Path.file ct)
+    in List.exists (fn d => hm_target.filepart d = ui) deps end
+
+(* Starred rules use an absolute script name and can write the same stamp
+   as the ordinary producers. Compare their declared inputs together. *)
+fun sibling_cache_deps g thy =
+    let
+      open HM_DepGraph
+      val dir = hmdir.curdir ()
+      val name = OS.Path.file thy
+      fun producers s = find_nodes_by_command g
+            (dir, BuiltInCmd (BIC_BuildScript s, empty_incinfo))
+      val siblings = producers name @
+                     producers (hmdir.toAbsPath dir ++ name)
+      fun node_set ds =
+          Binaryset.addList (Binaryset.empty node_compare, map #1 ds)
+      fun inputs node =
+          let
+            val {dependencies, command, ...} = valOf (peeknode g node)
+            val (inside, outside) =
+                List.partition
+                  (fn (n, _) => List.exists (fn m => n = m) siblings)
+                  dependencies
+            val internal_loads =
+                List.filter (isSome o load_module o hm_target.filepart o #2)
+                            inside
+            val paths =
+                case command of
+                    BuiltInCmd (_, {preincludes, includes}) =>
+                      remove_duplicates (preincludes @ includes)
+                  | _ => raise Fail "sibling_cache_deps: expected script"
+          in
+            {external = node_set outside, internal = node_set internal_loads,
+             paths = paths, deps = map #2 outside}
+          end
+      fun same_inputs
+            ({external, internal, paths, deps = _},
+             {external = ext', internal = int', paths = paths', deps = _}) =
+          Binaryset.equal (external, ext') andalso
+          Binaryset.equal (internal, int') andalso paths = paths'
+    in
+      case map inputs siblings of
+          [] => NONE
+        | first :: rest =>
+          if List.all (fn other => same_inputs (first, other)) rest
+          then SOME (#deps first)
+          else NONE
+    end
+
+fun script_cachekey g thy inputs =
+    case sibling_cache_deps g thy of
+        NONE =>
+          ((HM_Cachekey.Unavailable
+              (OS.Path.file thy ^ "Theory outputs have different build inputs"),
+            fn _ => NONE),
+           g)
+      | SOME deps =>
+          let
+            val (compile_deps, modules) = inputs ()
+            val script = thy ^ "Script"
+            val interface =
+                if has_interface (Script thy) compile_deps
+                then SOME (script ^ ".ui") else NONE
+            val cwd = FileSys.getDir ()
+            val load_path =
+                let
+                  val paths = ref [SIGOBJ]
+                  val _ = ReadHMF.extend_path_with_includes_quietly paths
+                  val project_dirs =
+                      case HMProject.find_root {start = cwd} of
+                          NONE => []
+                        | SOME root =>
+                            (let val cfg = HMProject.load {root = root}
+                             in (if #holmake cfg
+                                 then HMProject.discover_dirs cfg
+                                 else []) @ #external_includes cfg
+                             end handle Fail _ => [])
+                in cwd :: (project_dirs @ !paths) end
+          in
+            HM_Cachekey.compute_for_loads g deps
+              {script = OS.Path.file script, interface = interface,
+               modules = modules, load_path = load_path,
+               preloaded = polyBootstrapModules}
+          end
+
+fun cachekey g {preincludes, includes} thy deps =
+    let
+      val ((key, _), g') =
+          script_cachekey g thy
+            (fn () => compile_inputs (fn _ => ()) (SML (Script thy))
+                                     (preincludes @ includes) deps [])
+    in
+      (key, g')
+    end
+
+fun poly_compile warn diag quietp file (deps, modules) = let
+  open hm_target
+  val modName = fromFileNoSuf file
   fun usePathVars p = holpathdb.reverse_lookup {path = p}
-  val depMods = List.map usePathVars (depMods @ map tgt_toString objMods)
+  val depMods = map usePathVars modules
   val say = if quietp then (fn s => ())
             else (fn s => FileSys.output(FileSys.stdOut, s ^ "\n"))
   val _ = say ("HOLMOSMLC -c " ^ fromFile file)
@@ -169,11 +272,6 @@ fun poly_compile warn diag quietp file I (deps : dep list) objs = let
   val _ = diag (fn _ => "Compiling " ^ HOLFS_dtype.fileToString file ^
                         "; writing target with dependencies: " ^
                         String.concatWith ", " depMods)
-  fun uiOfCodeIsDep ct =
-      let val file_ct = UI (HOLFileSys.map_CodeType OS.Path.file ct)
-      in
-        List.exists (fn tgt => filepart tgt = file_ct) deps
-      end
 in
 case file of
   SIG _ =>
@@ -197,7 +295,7 @@ case file of
        FileSys.output (outUo, "\n");
        FileSys.output (outUo, usePathVars filename ^ "\n");
        FileSys.closeOut outUo;
-       if uiOfCodeIsDep ct then ()
+       if has_interface ct deps then ()
        else
          let
            val _ = diag (fn _ => "Creating empty " ^ modName ^
@@ -286,7 +384,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     OS.Process.success
   end handle IO.Io _ => OS.Process.failure
 
-  fun build_command g (ii as {preincludes,includes}) c arg = let
+  fun build_command g {preincludes,includes} c arg = let
     val diag = diag "build_command"
     val _ = diag (fn _ => "build_command on "^fromFile arg)
     val include_flags = preincludes @ includes
@@ -294,19 +392,25 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     exception CompileFailed
     exception FileNotFound
     val isSuccess = OS.Process.isSuccess
-    fun setup_script s depinfo extras = let
-      val scriptsml_file = SML (Script s)
-      val scriptsml = fromFile scriptsml_file
-      val script   = s^"Script"
+    fun compile file deps =
+      let
+        val name = fromFile file
+        val _ = exists_readable name orelse
+                (warn ("Wanted to compile "^name^", but it wasn't there\n");
+                 raise FileNotFound)
+        val inputs = compile_inputs diag file include_flags deps []
+      in
+        (poly_compile warn diag true file inputs, inputs)
+      end
+    fun setup_script s deps extras = let
+      val script = s^"Script"
       val scriptuo = script^".uo"
-      val scriptui = script^".ui"
-      (* first thing to do is to create the Script.uo file *)
-      val b =
-          case build_command g ii (Compile depinfo) scriptsml_file of
-              BR_OK => true
-            | BR_Failed => false
-            | BR_ClineK _ => raise Fail "Compilation resulted in commandline"
-      val _ = b orelse raise CompileFailed
+      val (status, inputs) = compile (SML (Script s)) deps
+      (* Keep the compiled signature for subsequent cache-key queries. *)
+      val intermediates =
+          if has_interface (Script s) (#1 inputs) then [scriptuo]
+          else [scriptuo, script ^ ".ui"]
+      val _ = isSuccess status orelse raise CompileFailed
       val _ = info ("Linking "^scriptuo^" to produce theory-builder executable")
       val objectfiles0 =
           if allfast then ["fastbuild.uo", scriptuo]
@@ -320,10 +424,10 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
           (SIGOBJ ++ "holmake_interactive.uo") :: objectfiles0
         else (SIGOBJ ++ "holmake_not_interactive.uo") :: objectfiles0
     in
-        ((script,[scriptuo,scriptui,script]), objectfiles)
+        ((script, intermediates), objectfiles, inputs)
     end
-    fun run_script cache_dir ck g (extra:GraphExtra.t) (script, intermediates) objectfiles
-                   expecteds on_success =
+    fun run_script fetch_cache g (extra:GraphExtra.t) (script, intermediates)
+                   objectfiles expecteds on_success =
       let
         fun safedelete s =
             (diag (fn _ => "cleaning up " ^ s ^ " for script " ^ script);
@@ -403,57 +507,35 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                BuiltInCmd (BIC_BuildScript script_part, empty_incinfo))
               (* incinfos not consulted for comparison so empty value ok here *)
         end
-        (* Directories where parent Theory.dat files might live --
-           every directory that has appeared as a target or dep in the
-           graph.  HM_CacheFetch uses this to find current parents
-           when validating cached .dat files; this lets downstream
-           projects (with their own theory hierarchies outside core
-           HOL's sigobj) benefit from the cache. *)
-        val search_dirs = let
-          open HM_DepGraph
-          val ns = listNodes g
-          fun add_dir (d, acc) =
-              let val s = hmdir.toAbsPath d
-              in if List.exists (fn x => x = s) acc then acc
-                 else s :: acc
-              end
-          fun add_node ((_, nI), acc) =
-              let val acc = add_dir (hm_target.dirpart (#target nI), acc)
-              in
-                List.foldl
-                  (fn ((_,d),acc) => add_dir (hm_target.dirpart d, acc))
-                  acc
-                  (#dependencies nI)
-              end
-        in
-          List.foldl add_node [] ns
-        end
       in
           BR_ClineK { cline = (useScript, cline), job_kont = cont,
-                      other_nodes = other_nodes,
-                      cache_dir = cache_dir,
-                      cachekey = ck,
-                      search_dirs = search_dirs,
+                      other_nodes = other_nodes, fetch_cache = fetch_cache,
                       prep_for_build = prep_for_build }
       end
+    (* Parents outside the load records may live in downstream projects. *)
+    fun parent_search_dirs g = let
+      open HM_DepGraph
+      fun add_dir (d, acc) =
+          let val s = hmdir.toAbsPath d
+          in if List.exists (fn x => x = s) acc then acc else s :: acc end
+      fun add_node ((_, nI), acc) =
+          let val acc = add_dir (hm_target.dirpart (#target nI), acc)
+          in
+            List.foldl (fn ((_,d),acc) => add_dir (hm_target.dirpart d, acc))
+                       acc (#dependencies nI)
+          end
+    in
+      List.foldl add_node [] (listNodes g)
+    end
   in
     let
     in
       case (c : (dep,GraphExtra.t) buildcmds) of
           Compile (deps,_) =>
-          let
-            val file = fromFile arg
-            val _ = exists_readable file orelse
-                    (warn ("Wanted to compile "^file^
-                            ", but it wasn't there\n");
-                     raise FileNotFound)
-            val res = poly_compile warn diag true arg include_flags deps []
-          in
-            if OS.Process.isSuccess res then BR_OK else BR_Failed
-          end
+            if isSuccess (#1 (compile arg deps)) then BR_OK else BR_Failed
         | BuildScript (s, deps, extra : GraphExtra.t) =>
           let
-            val (scriptetc,objectfiles) = setup_script s (deps,extra) []
+            val (scriptetc,objectfiles,inputs) = setup_script s deps []
             (* When the script run succeeds, record the cachekey of its
                inputs to <thy>Theory.cachekey so that a subsequent
                Holmake invocation under --rebuild=cachekey can decide
@@ -467,33 +549,52 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             (* Discard the cache-updated graph: this code runs inside
                a forked child whose graph state isn't visible to
                anyone after the build completes. *)
-            val ck = #1 (HM_Cachekey.compute_for_deps g deps)
+            val ((ck, parent_path), _) =
+                script_cachekey g s (fn () => inputs)
             fun write_stamp () =
                 case ck of
                     HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
                   | HM_Cachekey.Missing _ => ()
+                  | HM_Cachekey.Unavailable _ => ()
             val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
-            val cache_filenames = let
+            val expected = [s^"Theory.sml", s^"Theory.sig", s^"Theory.dat"]
+            val cache_targets = let
               open HM_DepGraph
               val nodes = find_nodes_by_command g
                             (hmdir.curdir(),
                              BuiltInCmd (BIC_BuildScript s, empty_incinfo))
             in
-              List.mapPartial
-                (Option.map (fromFile o hm_target.filepart o #target) o
-                 peeknode g)
-                nodes
+              List.mapPartial (Option.map #target o peeknode g) nodes
             end
+            (* Share cache entries only for complete standard bundles. *)
+            val theory_targets = map hm_target.filestr_to_tgt expected
+            val cache_dir =
+                if null (hm_target.tgtset_diff cache_targets theory_targets)
+                   andalso null (hm_target.tgtset_diff theory_targets
+                                                      cache_targets)
+                then cache_dir else NONE
+            val cache_files =
+                map (fromFile o hm_target.filepart) theory_targets
+            val search_dirs = memoise (fn ((), ()) => EQUAL)
+                                (fn () => parent_search_dirs g)
+            fun resolve_parent thy =
+                case parent_path thy of
+                    SOME path => SOME path
+                  | NONE => HM_TheoryDat.find_parent_dat (search_dirs ()) thy
+            fun fetch_cache () =
+                case cache_dir of
+                    SOME url =>
+                      HM_CacheFetch.fetch url ck cache_files
+                                          resolve_parent outs
+                  | NONE => false
             fun write_cache () =
                 case cache_dir of
                     SOME url =>
-                      ignore (HM_CacheFetch.upload url ck
-                                cache_upload_dir
-                                cache_filenames outs)
+                      ignore (HM_CacheFetch.upload url ck cache_upload_dir
+                                                   cache_files outs)
                   | NONE => ()
           in
-            run_script cache_dir ck g extra scriptetc objectfiles
-                       [s^"Theory.sml", s^"Theory.sig", s^"Theory.dat"]
+            run_script fetch_cache g extra scriptetc objectfiles expected
                        (fn () => (write_stamp(); write_cache()))
           end
         | BuildArticle (s0, deps : dep list, extra) =>
@@ -512,10 +613,10 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                 (Binaryset.delete(dep_set, filestr_to_tgt oldscript_str)
                                  |> Binaryset.listItems) @
                 [filestr_to_tgt fakescript_str]
-            val ((script,inters),objectfiles) =
-                setup_script s (deps,extra) loggingextras
+            val ((script,inters),objectfiles,_) =
+                setup_script s deps loggingextras
           in
-            run_script NONE (HM_Cachekey.Missing []) g extra
+            run_script (fn () => false) g extra
                        (script,fakescript_str :: inters) objectfiles
                        [s] (fn () => ())
           end
@@ -531,9 +632,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                   "opentheory info --article -o " ^ art ^ " " ^ raw_art])
           in
             BR_ClineK {cline = cline, job_kont = (fn _ => OS.Process.isSuccess),
-                       other_nodes = [], cache_dir = NONE,
-                       cachekey = HM_Cachekey.Missing [],
-                       search_dirs = [],
+                       other_nodes = [], fetch_cache = fn () => false,
                        prep_for_build = fn () => ()}
           end
     end handle CompileFailed => BR_Failed
@@ -559,11 +658,11 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       in
         case process_mosml_args outs (if isHolmosmlcc then " -c " ^ c else c) of
             (Mosml_compile (objs, src), I) =>
-            SOME (poly_compile warn diag (noecho orelse quiet_flag)
-                               (toFile src)
-                               I
-                               deps
-                               objs)
+            let val file = toFile src
+                val inputs = compile_inputs diag file I deps objs
+            in SOME (poly_compile warn diag (noecho orelse quiet_flag)
+                                  file inputs)
+            end
           | (Mosml_link (result, objs), I) =>
             let
             in
@@ -595,15 +694,10 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
   fun interpret_bres bres =
     case bres of
         BR_OK => true
-      | BR_ClineK{cline = (_,cl), job_kont = k, cache_dir, cachekey,
-                  search_dirs, prep_for_build, ...} =>
-        let val fetched = case cache_dir of
-                              SOME url => HM_CacheFetch.fetch url cachekey
-                                            search_dirs outs
-                            | NONE => false
-        in if fetched then true
-           else (prep_for_build (); k warn (run_job cl))
-        end
+      | BR_ClineK{cline = (_,cl), job_kont = k, fetch_cache,
+                  prep_for_build, ...} =>
+        if fetch_cache () then k warn OS.Process.success
+        else (prep_for_build (); k warn (run_job cl))
       | BR_Failed => false
 
 

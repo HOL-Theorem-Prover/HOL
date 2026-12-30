@@ -1,5 +1,6 @@
 $(SML_LIB)/basis/basis.mlb
 ../../../tools-poly/poly/polytools-basic.mlb
+../../../tools-poly/poly/poly-load-names.sml
 ../hmcore.mlb
 ../core/HM_Core_Cline.sig
 ../core/HM_Core_Cline.sml

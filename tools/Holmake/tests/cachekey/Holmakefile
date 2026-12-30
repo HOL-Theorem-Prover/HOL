@@ -13,4 +13,4 @@ selftest.exe: selftest.uo
 # trees here so build cleanAll removes them.
 EXTRA_CLEANS = selftest.exe cachekey-selftest.log \
                depdir/.hol/ subdir/.hol/ sigobj_symlink/.hol/ \
-               depdir/baseScript.sml
+               depdir/baseScript.sml subdir/fooScript.sig

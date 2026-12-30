@@ -1,1 +1,3 @@
+$(info gh604 startup info)
+$(warning gh604 startup warning)
 INCLUDES = ../mid

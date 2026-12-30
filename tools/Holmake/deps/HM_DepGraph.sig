@@ -77,8 +77,7 @@ sig
 
        Statuses already decided -- placeholders for targets no
        directory in this build claims -- are left alone.  The
-       theories_built count is reset, since nothing has been built at
-       the point this runs. *)
+       theories_built count and file-hash memo are reset before build. *)
   val updnode_tgtstatus : node * target_status -> 'a t -> 'a t
   val updnode_fully : node * 'a nodeInfo -> 'a t -> 'a t
 
@@ -88,8 +87,8 @@ sig
        record deps discovered during dispatch (see the post-BIC_BuildScript
        rescan of generated `*Theory.sml`). *)
 
-  (* File-hash memo (used by HM_Cachekey to avoid re-hashing shared
-     dependencies during a single Holmake invocation). *)
+  (* File-hash memo used by HM_Cachekey within the status scan or
+     within one producer or query key computation. *)
   val peek_file_hash : 'a t -> dep -> string option
   val set_file_hash  : 'a t -> dep -> string -> 'a t
 

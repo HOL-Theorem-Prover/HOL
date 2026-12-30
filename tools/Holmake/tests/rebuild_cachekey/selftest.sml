@@ -249,6 +249,29 @@ val _ =
     if HOLFileSys.access (dat_path "base", [HOLFileSys.A_READ]) then OK()
     else die "baseTheory.dat was not rebuilt"
 
+val _ =
+    if Systeml.ML_SYSNAME <> "poly" then ()
+    else
+      let
+        val _ = tprint "Asymmetric script outputs bypass the cache key"
+        val _ = write_file "SiblingLib.sml" "structure SiblingLib = struct end\n"
+        val _ = write_file "Holmakefile" "baseTheory.sml: SiblingLib.uo\n"
+        val _ =
+            if OS.Process.isSuccess (run_holmake_out ["SiblingLib.uo"]) then ()
+            else die "could not build the output-specific library"
+        val before_ = mtime_of (dat_path "base")
+        val _ = sleep_for_mtime ()
+        val _ = OS.FileSys.setTime ("baseScript.sml", NONE)
+        val query = run_holmake_out ["-q", "--cachekey", "baseTheory"]
+        val build = run_holmake_out
+                      ["--no-cache", "--rebuild=cachekey", "baseTheory.sml"]
+      in
+        if OS.Process.isSuccess query orelse not (OS.Process.isSuccess build)
+           orelse OS.FileSys.access (stamp_path "base", [])
+        then die "expected an unavailable key and a build without a stamp"
+        else expect_greater_mtime "asymmetric outputs" (dat_path "base") before_
+      end
+
 (* --- cleanup -------------------------------------------------------- *)
 
 val _ = HOLFileSys.chDir testRoot
