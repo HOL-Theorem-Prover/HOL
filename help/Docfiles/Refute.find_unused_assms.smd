@@ -40,7 +40,8 @@ Never fails.  An unknown theory has no theorems.
 ### Comments
 
 A probe that neither finds a counterexample nor covers its space runs
-until the `timeout` field expires, so sweeping a large theory is slow
+until its backends' limits expire (the `timeout` field unless
+`upd_backend_timeout` sets one), so sweeping a large theory is slow
 unless `cfg` has a short timeout.
 
 ### See also

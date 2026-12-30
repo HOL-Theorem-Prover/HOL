@@ -141,6 +141,9 @@ signature Refute_Core = sig
   val normalize_definition : thm -> thm
   (* The rewrites and the unwinding conversions together. *)
   val normal_conv : term -> thm
+  (* A quantifier heading a boolean case's branch lifted out in front of
+     the case, at any depth. *)
+  val lift_case_quantifiers_conv : term -> thm
   val has_bounded_quantifier : term -> bool
   val normalize : term -> term
   val has_unexpanded_binder : term -> bool
@@ -152,6 +155,7 @@ signature Refute_Core = sig
   val constant_key : term -> constant_key
   val executable_keys : computeLib.compset -> constant_key Redblackset.set
   val theory_definitions : term -> thm list
+  val executable_equation_theorems : unit -> thm list
   val theory_definition_group : term -> term list
   val definition_closure : constant_key Redblackset.set -> term list ->
     {defined : term list, definitions : thm list, missing : term list}
@@ -200,12 +204,19 @@ signature Refute_Core = sig
 
   val publish_counterexamples : counterexample list -> unit
   val publish_models : counterexample list -> unit
+  (* A substrate that hands its problem on takes back what it
+     published. *)
+  val withdraw_published : unit -> unit
   (* Retain current backend diagnostics across an outer deadline. *)
   val set_backend_diagnostics :
     (unit -> string list) -> (outcome -> outcome) -> unit
-  val search_context_for : config -> search_context
-  val with_search_context : config -> ('a -> 'b) -> 'a -> 'b
-  val search_expired : config -> bool
+  (* The backend's name gives the limit of the context made when no
+     call is running. *)
+  val search_context_for : config -> string -> search_context
+  val with_search_context : config -> string -> ('a -> 'b) -> 'a -> 'b
+  val search_expired : config -> string -> bool
+  (* The limit of the backend [name] in [config]. *)
+  val backend_timeout : config -> string -> real
   val add_reason : ''a * ''a list -> ''a list
   val instance_is_executable : instance -> bool
   val refute_problem : Context.t -> config -> problem -> outcome

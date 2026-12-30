@@ -475,6 +475,9 @@ structure Refute_Gen :> Refute_Gen = struct
       List.exists (fn c => Term.same_const c constant) (#constructors fam))
       (#families (registrations ()))
 
+  (* Whether a family is registered for the type, such as finite maps' *)
+  fun is_family_type ty = Option.isSome (family_for ty)
+
   fun own_floor (GenDatatype {min_size, ...}) =
         List.foldl Int.min 1073741823
           (List.map (fn row => List.foldl Int.max 0 row) min_size)
@@ -561,11 +564,11 @@ structure Refute_Gen :> Refute_Gen = struct
 
       fun datatype_spec info =
         let
-          (* A TypeBase entry need not describe a datatype: [:'a fset]'s
-             entry, for one, lists no constructors, so there is nothing
-             to build values from.  (The finite-map entry is the same
-             way, but [non_function_spec] below routes it to a
-             registered family before this is ever reached.)  Refuse in
+          (* A TypeBase entry need not describe a datatype: it may list
+             no constructors, so there is nothing to build values from.
+             (The finite-map and finite-set entries are that way, but
+             [non_function_spec] below routes them to their registered
+             families before this is ever reached.)  Refuse in
              the same words as the other missing-generator cases rather
              than returning an empty enumeration, which would make the
              type look uninhabited and the search look exhausted. *)
