@@ -767,6 +767,13 @@ appending numbers to the theorem name:
 >> SIMP_CONV (bool_ss -* ["AND_CLAUSES.1"]) [] “(T ∧ p) ∧ (q ∧ T)”;
 ```
 
+Two further functions edit a *simpset* without rebuilding it:
+`filter_rewrites keep ss` removes the rewrites of `ss` that the
+predicate `keep` rejects, and `clear_rules ss` removes all of its
+rules (rewrites, conversions, congruences, decision procedures and
+loopers) while keeping its settings, such as its solvers, its limit
+and its exclusions (Section \ref{sec:simp-solvers-loopers}).
+
 If using a high-level tactic such as `simp`, there is no
 *simpset* value visible to modify with `-*`.
 \index{Excl (simplification theorem modifier)@\ml{Excl} (simplification theorem modifier)}
@@ -1219,6 +1226,25 @@ termination analysis in defining recursive functions (see
 Section \ref{sec:tfl-congruence}), can also be passed to the
 simplifier.
 
+\index{simplification!threaded congruence rules}
+In the congruence rules above, each variable standing for a
+simplified sub-term (such as $P'$, $x'$ and $y'$) appears in the
+rule’s conclusion.  *Threaded* congruence rules, created with
+`threaded_cong_ss : thm list -> ssfrag`, relax this: such a
+variable may instead be used only by a later antecedent, which
+combines the earlier results into the final one.  For example, in
+$$
+\begin{array}{l}
+\vdash (\forall x. \;P\,x = Q\,x) \Rightarrow
+  (\forall x. \;Q\,x \Rightarrow (f\,x = g\,x)) \Rightarrow
+  (\forall x. \;(Q\,x \land g\,x) = h\,x) \;\Rightarrow\\
+\qquad ((\exists x. \;P\,x \land f\,x) = (\exists x. \;h\,x))
+\end{array}
+$$
+$Q$ and $g$ are the results of the first two simplifications, and
+the third antecedent simplifies their conjunction to the body $h$ of
+the result.
+
 #### AC-normalisation
 
 \index{simplification!AC-normalisation}
@@ -1534,6 +1560,16 @@ also be temporarily excluded in this way:
 >> simp[Excl "BETA_CONV"] ([], “(λx. x + 10) (6 * z)”) c;
 ```
 
+\index{ExclX (simplification theorem modifier)@\ml{ExclX} (simplification theorem modifier)}
+\index{simplification theorem modifiers!ExclX@\ml{ExclX}}
+The `ExclX` form also excludes the solvers, loopers and split rules
+of Section \ref{sec:simp-solvers-loopers}.  Its argument names
+the kind of component as well as the component: `"rule:name"`
+(as `Excl`, but also accepting `Thy$name`), `"looper:name"`,
+`"solver:name"`, `"split:name"` for a split rule, and
+`"case:ty"` for the case splitting of type `ty`.  Unlike `Excl`,
+an `ExclX` that matches nothing makes the simplifier call fail.
+
 ##### Excluding assumptions
 
 \index{NoAsms (simplification theorem modifier)@\ml{NoAsms} (simplification theorem modifier)}
@@ -1817,6 +1853,161 @@ The fields of the record that is the first argument are:
 The application of this function to a *simpset* `ss` will produce
 an augmented `ss` that has all of `ss`’s existing behaviours, as
 well as the ability to rewrite with the given relation.
+
+#### Solvers, loopers and case splits
+
+\label{sec:simp-solvers-loopers}
+\index{simplification!solvers}
+\index{simplification!loopers}
+\index{simplification!case splitting}
+
+Following Isabelle’s simplifier, a *simpset* can also carry
+components that act on whole goals:
+
+-   *solvers*, which try to prove a goal, or a side-condition of a
+    conditional rewrite, outright;
+-   *loopers*, tactics tried when simplification leaves a goal
+    unsolved, with the subgoals they produce simplified again; and
+-   *split rules*, loopers that split a goal on a case expression in
+    it.
+
+A *simpset* with none of these components, and none of the
+settings at the end of this section, simplifies as described in the
+rest of this chapter.  Otherwise, the simplification tactics (`simp`, `fs`,
+`asm_simp_tac` and the others) use the components as the tactic
+
+```
+   simpLib.GEN_SIMP_TAC : simp_mode -> simpset -> thm list -> tactic
+```
+
+does, where `simp_mode` is the record type `{safe : bool}` and the
+ordinary tactics use `{safe = false}`.  `GEN_SIMP_TAC` first
+simplifies the goal as `asm_simp_tac` does.  If the goal remains, it
+tries the *simpset*’s final solvers in order: its *safe* solvers if
+`safe` is true, and its *unsafe* solvers otherwise.  If none proves
+the goal, it applies the first looper that succeeds, and starts
+again on each of the resulting subgoals.  A `limit` on the
+*simpset* (Section \ref{sec:limit-simpl}) also bounds the number of
+looper applications, and bounded rewrites such as `Once th` are
+bounded across the whole call, including the subgoals that loopers
+produce.
+
+##### Solvers
+
+A solver is a named function that proves a term or fails:
+
+```
+   type ssolver = {name : string,
+                   solve : simp_prover_ctxt -> term -> thm}
+   add_unsafe_solver : ssolver -> simpset -> simpset
+   add_safe_solver   : ssolver -> simpset -> simpset
+   mk_tactic_solver  : string * tactic -> ssolver
+```
+
+The context passed to `solve` holds the theorems in the
+simplifier’s context and a function for simplifying further terms.
+The simplest way to make a solver is from a tactic, with
+`mk_tactic_solver`.  Unsafe solvers also prove side-conditions: a
+side-condition of a conditional rewrite is first simplified, and if
+what remains is not `T`, the unsafe solvers are tried on it.  Safe
+solvers are used only as final solvers.  For example, with only
+`bool_ss`, the side-condition $x < x + 1$ of
+`arithmeticTheory.LESS_MOD` ($\vdash n < k \Rightarrow
+n\;\textsf{MOD}\;k = n$) cannot be proved, but a solver built from
+`DECIDE_TAC` proves it:
+
+```repl
+>>__ val c = Context.snapshot();
+>>_ val decide = mk_tactic_solver ("decide", DECIDE_TAC);
+>> SIMP_CONV (add_unsafe_solver decide bool_ss)
+     [arithmeticTheory.LESS_MOD] “x MOD (x + 1)”;
+```
+
+The fragments `solver_ss` and `safe_solver_ss` carry one solver
+each, for use with `++`.
+
+##### Loopers
+
+A looper is a named function from the *simpset* in use to a
+tactic:
+
+```
+   add_looper : string * (simpset -> tactic) -> simpset -> simpset
+   looper_ss  : string * (simpset -> tactic) -> ssfrag
+```
+
+A looper should fail when it does not apply, and make progress when
+it succeeds; otherwise simplification may not terminate.  For
+example, a looper that splits conjunctions leaves one simplified
+subgoal for each conjunct that simplification cannot prove:
+
+```repl
+>> simp_tac (bool_ss ++ looper_ss ("conj", K CONJ_TAC)) []
+     ([], “(p ∧ T) ∧ (T ∧ q)”) c;
+```
+
+##### Case splits
+
+\index{split rules, in simplification}
+A split rule is a theorem of the form
+$\vdash \forall P \ldots.\;P\,(c\,a_1 \ldots a_n) = \mathit{rhs}$,
+with $P$ a boolean-valued variable and $c$ a constant, typically
+the case constant of a datatype.  For example, the rule that
+`splitLib.type_split_of` returns for the `option` type is
+
+```repl
+>>__ load "splitLib";
+>> splitLib.type_split_of “:'a option”;
+```
+
+The fragment `split_ss` adds a looper that splits on the case
+expressions of every datatype in the goal; `add_split th` adds the
+split rule `th` alone to a *simpset*; and the special theorem form
+`Split th` does the same for a single simplifier call.  For
+example, `simp` alone cannot prove the goal below, but it can once
+the case expression is split:
+
+```repl
+>>_ val g = “x <> NONE ==> 0 < (case x of NONE => 0 | SOME n => n + 1)”;
+>> simp[] ([], g) c;
+>> simp[Split (splitLib.type_split_of “:'a option”)] ([], g) c;
+```
+
+Loopers belong to the tactics, so conversions such as `SIMP_CONV`
+ignore `Split`.  The tactic `splitLib.SPLIT_TAC` performs one split
+with given rules, outside the simplifier.  After
+`splitLib.enable_split_attribute()`, which loading the library
+`splitPersistLib` calls, theorems declared with the `[split]`
+attribute are recorded as split rules, exported with their theory,
+and used by `split_ss`; `splitLib.exclude_split` retracts one.
+
+##### Side-conditions and permutative rewrites
+
+Three settings change how a *simpset* treats conditional and
+permutative rewrites:
+
+-   `set_subgoaler` sets the function that simplifies
+    side-conditions before the unsafe solvers are tried (by
+    default, the *simpset* itself);
+-   `set_cond_depth n` limits the number of nested side-conditions
+    to `n`, in place of the global `Cond_rewr.stack_limit`
+    (Section \ref{sec:simplifier-rewriting}); and
+-   `set_term_ord ord` sets the order that guards *permutative*
+    rewrites, such as commutativity, whose two sides are equal up
+    to a renaming of variables.  Such a rewrite is applied only
+    when `ord` puts the instantiated left-hand side above the
+    right-hand side; the default order is `Cond_rewr.ac_term_ord`.
+
+##### Other entry points
+
+\index{simplification!global}
+`GEN_GLOBAL_SIMP_TAC` simplifies the assumptions with each other
+until nothing changes, and then the conclusion, as `GEN_SIMP_TAC`
+does; flags select, for example, whether the conclusion is part of
+the fixpoint.  `SIMP_CONV_CHILD_FIRST` and the `_CHILD_FIRST`
+forms of both tactics simplify a term’s sub-terms before the term
+itself, and take a policy that is called before each step, for
+example to count steps or to stop simplification.
 
 #### Tracing the Simplifier
 
