@@ -7,5 +7,6 @@ sig
   val printing       : HOLFlags.flag
   val cast_printing  : HOLFlags.bflag
   val pp_as_2s_comp  : HOLFlags.bflag
+  val oversized_literals : HOLFlags.flag
 
 end

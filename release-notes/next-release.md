@@ -21,6 +21,11 @@ Contents
 New features
 ------------
 
+-   HOL warns when a word literal exceeds the range of its concrete numeric
+    width. The literal still wraps modulo the word size. Set the
+    `words.oversized_literals` trace to `0` to suppress the warning or `2` to
+    treat it as an error.
+
 -   `sptree$size_upto t k` counts entries in a sparse tree up to a cutoff.
     It returns the exact size if it is at most `k`, or a value above `k`.
 

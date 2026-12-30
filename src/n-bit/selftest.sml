@@ -35,6 +35,57 @@ val _ = parse_n_eval "(2w : word4) + 11w" “13w : word4”
 val _ = parse_n_eval "LOG 2 x" “LOG 2 x”
 val _ = parse_n_eval "LOG 2 1023" “9n”
 
+local
+  fun check_warnings expected count_ok f q = let
+    val seen = ref 0
+    fun record s =
+      if String.isSubstring "Oversized word literal" s then
+        seen := !seen + 1
+      else ()
+    val _ = Lib.with_flag (Feedback.WARNING_outstream, record) f q
+  in
+    if count_ok (!seen) then OK()
+    else die ("Expected " ^ expected ^ " warnings, got " ^
+              Int.toString (!seen))
+  end
+  fun warnings n f q =
+    check_warnings (Int.toString n) (fn seen => seen = n) f q
+  fun warns f q = check_warnings "at least 1" (fn seen => seen > 0) f q
+  val too_big = [QUOTE "0x100w : word8"]
+  val term_seq = TermParse.termS (term_grammar()) (type_grammar())
+in
+  val _ = tprint "Oversized word literal warns in batch"
+  val _ = warnings 1 (in_batch_mode Parse.Term) too_big
+
+  val _ = tprint "Word literals warn only for concrete oversized values"
+  val _ = warnings 0 Parse.Term
+                   [QUOTE "(255w : word8, 256w : 'a word,\
+                          \ n2w n : word8, -1w : word8)"]
+
+  val _ = tprint "Oversized word literal warns once in sequential parsing"
+  val _ = warnings 1 (seq.hd o term_seq) too_big
+
+  val _ = tprint "Oversized word literal warns in Define"
+  val _ = warns Define [QUOTE "wrap_test = (256w : word8)"]
+
+  val _ =
+    Parse.temp_overload_on ("byte_literal", Parse.Term `\n. n2w n : word8`)
+
+  val _ = tprint "Define warns for a literal formed by an overload"
+  val _ = warns Define [QUOTE "wrap_byte = byte_literal 256"]
+
+  val _ = tprint "Oversized word literal warning can be disabled"
+  val _ = warnings 0 (HOLFlags.trace ("words.oversized_literals", 0)
+                                      Parse.Term) too_big
+
+  val _ = shouldfail {checkexn = is_struct_HOL_ERR "wordspp",
+                      printarg = K "Oversized word literal strict mode",
+                      printresult = term_to_string,
+                      testfn = HOLFlags.trace ("words.oversized_literals", 2)
+                                             Parse.Term}
+                     [QUOTE "byte_literal 256"]
+end
+
 val prs = StringCvt.padRight #" "
 fun trunc w t = let
   val s = Lib.with_flag (Globals.linewidth, 10000) term_to_string t
