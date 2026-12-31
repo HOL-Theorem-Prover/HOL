@@ -1,0 +1,23 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `filter_shared`
+
+``` hol4
+Lib.filter_shared : ('a -> bool) -> 'a list -> 'a list
+```
+
+------------------------------------------------------------------------
+
+Filters a list, sharing the part of it that is kept whole.
+
+`filter_shared P l` returns the list that `filter P l` returns, and
+applies `P` once to each element of `l`, in order. The result ends with
+the part of `l` after the last element that `P` rejects, so it is `l`
+itself when `P` rejects none.
+
+### Failure
+
+If `P x` fails for some element `x` of `l`.
+
+### See also
+
+[`Lib.filter`](#Lib.filter)

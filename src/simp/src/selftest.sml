@@ -947,6 +947,20 @@ in
       thm_to_string (arguments []) fTpTq
   end;
   let
+    fun named (name, th) = ({Thy = "bool", Name = name}, Once th)
+    val ss = pureSimps.pure_ss ++
+             rewrites_with_names (map named [("keep", AND_CLAUSES),
+                                             ("drop", ASSUME “(q:bool) = p”)])
+    val {normalize, ...} =
+        prepare_child_first {charge = K (), keep_abstraction = K false}
+                            (ss -* ["drop"])
+  in
+    (* Two calls need two uses of "keep"; "drop" would rewrite q *)
+    convtest ("Each prepared normalize starts with the Once allowance of \
+              \a rule a deletion kept",
+              QCONV (normalize [] THENC normalize []), “T /\ T /\ q”, q)
+  end;
+  let
     val tm = “(g : bool -> bool)
                 ((f : (bool -> bool) -> bool -> bool) (\x. (h : bool -> bool) x)
                    T)”
@@ -1015,6 +1029,424 @@ in
             List.exists (fn (_, k) => k ~~ “(fv:'a -> 'a) x”) keys
           end) ab_ss
   end
+end
+
+local
+  val fa = ASSUME “(fa:'a -> 'a) x = y”
+  and fb = ASSUME “(fb:'a -> 'a) x = z”
+  and fc = ASSUME “(fc:'a -> 'a) x = w”
+  fun without th =
+      filter_rewrites (fn (_, th') => not (concl th' ~~ concl th))
+  fun handle_in handles th =
+      valOf (List.find (fn h => concl (#2 (source_rewrite h)) ~~ concl th)
+                       handles)
+in
+
+(* A replay compiles a fragment's rewrites again only where the rewrite
+   maker reaching the fragment has changed *)
+val _ = let
+  val calls = ref 0
+  fun fb_free (controlled as (th, _)) =
+      (calls := !calls + 1;
+       if fst (strip_comb (lhs (concl th))) ~~ “fb:'a -> 'a”
+       then [] else [controlled])
+      handle HOL_ERR _ => [controlled]
+  val ss = pureSimps.pure_ss ++
+           name_ss "fb_free" (SSFRAG {name = NONE, convs = [], rewrs = [],
+                                      ac = [], filter = SOME fb_free,
+                                      dprocs = [], congs = []}) ++
+           rewrites [fa, fb] ++ rewrites [Once fc]
+  val no_fa = without fa ss
+  val tm = “P ((fa:'a -> 'a) x) ((fb:'a -> 'a) x) ((fc:'a -> 'a) x) : bool”
+  val fcx = “R ((fc:'a -> 'a) x) : bool”
+in
+  convtest ("Filtering rewrites keeps a fragment's rewrite maker",
+            QCONV (SIMP_CONV no_fa []), tm,
+            “P ((fa:'a -> 'a) x) ((fb:'a -> 'a) x) (w:'a) : bool”);
+  convtest ("A filtered simpset passes the rewrite maker on",
+            QCONV (SIMP_CONV
+                     (no_fa ++ rewrites [ASSUME “(fb:'a -> 'a) y = x”]) []),
+            “Q ((fb:'a -> 'a) y) : bool”, “Q ((fb:'a -> 'a) y) : bool”);
+  tprint "Filtering rewrites compiles only the bounded rewrites again";
+  require (check_result I)
+    (fn () => let val previous = !calls
+              in ignore (without fa ss); !calls = previous + 1 end) ();
+  convtest ("Removing a rewrite maker compiles later rewrites again",
+            QCONV (SIMP_CONV (remove_ssfrags ["fb_free"] no_fa) []), tm,
+            “P ((fa:'a -> 'a) x) (z:'a) (w:'a) : bool”);
+  tprint "Filtering rewrites restores a spent bounded rewrite";
+  require (check_result I)
+    (fn () => (ignore (SIMP_CONV ss [] fcx);
+               rhs (concl (QCONV (SIMP_CONV ss []) fcx)) ~~ fcx andalso
+               rhs (concl (SIMP_CONV (without fa ss) [] fcx)) ~~
+                 “R (w:'a) : bool”)) ()
+end
+
+(* A replay makes a fragment's traversal rules again only where those it
+   is added to have changed *)
+val _ = let
+  val g = “g:'a -> 'a -> 'a”
+  val first_only = DISCH_ALL (AP_THM (AP_TERM g (ASSUME “(x:'a) = x'”))
+                                     “y:'a”)
+  val ab = ASSUME “(a:'a) = b” and cd = ASSUME “(c:'a) = d”
+  val ss = pureSimps.pure_ss ++
+           name_ss "first_only" (SSFRAG {name = NONE, convs = [], rewrs = [],
+                                         ac = [], filter = NONE, dprocs = [],
+                                         congs = [first_only]}) ++
+           rewrites [ab] ++ rewrites [cd]
+  val no_cd = without cd ss
+  val gaa = “Q ((g:'a -> 'a -> 'a) a a) : bool”
+in
+  convtest ("Filtering rewrites keeps the congruence rules",
+            QCONV (SIMP_CONV no_cd []), gaa,
+            “Q ((g:'a -> 'a -> 'a) b a) : bool”);
+  convtest ("Removing a congruence rule remakes traversal rules",
+            QCONV (SIMP_CONV (remove_ssfrags ["first_only"] no_cd) []), gaa,
+            “Q ((g:'a -> 'a -> 'a) b b) : bool”)
+end
+
+(* A replay gives the decision procedures added before a fragment that
+   fragment's rewrites again, less those filtered out *)
+val _ = let
+  exception Facts of term list
+  val seen = ref ([] : term list)
+  val facts = Traverse.REDUCER
+    {name = SOME "facts", initial = Facts [],
+     addcontext = fn (Facts l, ths) => Facts (map concl ths @ l)
+                   | (c, _) => c,
+     apply = fn {context = Facts l, ...} => (fn tm => (seen := l; NO_CONV tm))
+              | _ => NO_CONV}
+  val ss = pureSimps.pure_ss ++ dproc_ss facts ++ rewrites [fa, fb] ++
+           rewrites [fc]
+  fun gives ths ss =
+      (seen := [];
+       ignore (QCONV (SIMP_CONV ss []) “Q (x:'a) : bool”);
+       length (!seen) = length ths andalso
+       List.all (fn th => tmem (concl th) (!seen)) ths)
+in
+  tprint "Filtering rewrites withholds them from decision procedures";
+  require (check_result I)
+    (fn () => gives [fa, fb, fc] ss andalso gives [fa, fc] (without fb ss)
+              andalso gives [fa] (without fc (without fb ss))) ();
+  tprint "Suspending a rewrite withholds it from decision procedures";
+  require (check_result I)
+    (fn () =>
+        let
+          val handles =
+              List.filter (fn h => concl (#2 (source_rewrite h)) ~~ concl fa)
+                          (rewrite_source_handles ss)
+        in
+          gives [fb, fc] (suspend_rewrite_sources handles ss)
+        end) ()
+end
+
+(* A replay makes a relation's reducer again where it is given a bounded
+   fact, for a fresh count of its uses *)
+val _ = let
+  val _ = new_constant ("Rrel", “:bool -> bool -> bool”)
+  (* The weakening's variables must be free to instantiate *)
+  fun axiom t = mk_thm ([], t)
+  val rab = Once (ASSUME “Rrel a b”)
+  fun rsd rewrs =
+      {refl = axiom “!x:bool. Rrel x x”,
+       trans = axiom “!x y z:bool. Rrel x y /\ Rrel y z ==> Rrel x z”,
+       weakenings = [axiom “Rrel x0 x ==> (~x0 <=> ~x)”],
+       subsets = [], rewrs = rewrs}
+  val cd = ASSUME “(c:bool) = d”
+  fun result ss = rhs (concl (QCONV (SIMP_CONV ss []) “~a”))
+  val without_cd = without cd
+  fun check name ss =
+      (tprint ("Filtering rewrites renews a relation's bounded rewrite: " ^
+               name);
+       require (check_result I)
+         (fn () => result ss ~~ “~b” andalso result ss ~~ “~a” andalso
+                   result (without_cd ss) ~~ “~b” andalso
+                   result ss ~~ “~a”) ())
+in
+  check "own" (pureSimps.pure_ss ++ relsimp_ss (rsd [rab]) ++ rewrites [cd]);
+  check "later" (pureSimps.pure_ss ++ relsimp_ss (rsd []) ++
+                 rewrites [rab] ++ rewrites [cd]);
+  (* Specialising this fact renames its Q, free in its hypothesis, to
+     the Q' of the subset *)
+  convtest ("A relational reducer reads a fact as specialised",
+            QCONV (SIMP_CONV
+              (pureSimps.pure_ss ++
+               relsimp_ss
+                 {refl = #refl (rsd []), trans = #trans (rsd []),
+                  weakenings = #weakenings (rsd []),
+                  subsets = [axiom “!x y. Q' x y ==> Rrel x y”],
+                  rewrs = [mk_thm ([“Q (a:bool) (b:bool) : bool”],
+                                   “!Q. Q (a:bool) (b:bool) : bool”)]}) []),
+            “~a”, “~b”);
+  let
+    fun makes name subsets rewrs extra =
+        convtest ("A relational reducer makes a rule of " ^ name,
+                  QCONV (SIMP_CONV
+                    (pureSimps.pure_ss ++
+                     relsimp_ss
+                       {refl = #refl (rsd []), trans = #trans (rsd []),
+                        weakenings = #weakenings (rsd []),
+                        subsets = subsets, rewrs = rewrs} ++
+                     rewrites extra) []),
+                  “~a”, “~b”)
+  in
+    makes "a conditional fact" [] [ASSUME “c ==> Rrel a b”]
+          [ASSUME “c:bool”];
+    makes "a conjunct" [] [ASSUME “d /\ Rrel a b”] [];
+    makes "a subset's fact" [axiom “!x y. Qs x y ==> Rrel x y”]
+          [ASSUME “!z:'a. (Qs:bool -> bool -> bool) a b”] [];
+    new_constant ("Srel", “:bool -> bool -> bool”);
+    makes "a constant subset's fact" [axiom “!x y. Srel x y ==> Rrel x y”]
+          [ASSUME “!z:'a. Srel a b”] []
+  end;
+  convtest ("A relational reducer makes a rule of a variable relation's fact",
+            QCONV (SIMP_CONV
+              (pureSimps.pure_ss ++
+               relsimp_ss
+                 {refl = axiom “!x:bool. (r:bool -> bool -> bool) x x”,
+                  trans = axiom “!x y z:bool. (r:bool -> bool -> bool) x y /\
+                                             r y z ==> r x z”,
+                  weakenings = #weakenings (rsd []),
+                  subsets = [], rewrs = [ASSUME “!z:'a. Rrel a b”]}) []),
+            “~a”, “~b”);
+  new_constant ("Prel", “:'a -> 'a -> bool”);
+  convtest ("A relational reducer makes a rule of an instance's fact",
+            QCONV (SIMP_CONV
+              (pureSimps.pure_ss ++
+               relsimp_ss
+                 {refl = axiom “!x:'a. Prel x x”,
+                  trans = axiom “!x y z:'a. Prel x y /\ Prel y z ==> Prel x z”,
+                  weakenings = [axiom “Prel x0 x ==> (~x0 <=> ~x)”],
+                  subsets = [],
+                  rewrs = [ASSUME “!z:'a. Prel (a:bool) b”]}) []),
+            “~a”, “~b”)
+end
+
+(* A replay installs a fragment's rules, and applies rule exclusions,
+   again only where what they are applied to has changed *)
+val _ = let
+  val seen = ref false
+  val facts = Traverse.REDUCER
+    {name = SOME "facts", initial = Conv.UNCHANGED,
+     addcontext = fn (c, _) => c,
+     apply = fn _ => (fn tm => (seen := true; NO_CONV tm))}
+  val tm = “P ((fa:'a -> 'a) x) ((fb:'a -> 'a) x) ((fc:'a -> 'a) x) : bool”
+  val ss = pureSimps.pure_ss ++ rewrites [fa, fb]
+  val with_facts = ss ++ name_ss "facts" (dproc_ss facts) -* ["unknown"]
+in
+  convtest ("Filtering rewrites installs later rewrites again",
+            QCONV (SIMP_CONV (without fb (ss ++ rewrites [fc])) []), tm,
+            “P (y:'a) ((fb:'a -> 'a) x) (w:'a) : bool”);
+  convtest ("Filtering rewrites applies later exclusions again",
+            QCONV (SIMP_CONV (without fb (ss -* ["unknown"])) []), tm,
+            “P (y:'a) ((fb:'a -> 'a) x) ((fc:'a -> 'a) x) : bool”);
+  tprint "Removing a decision procedure applies later exclusions again";
+  require (check_result I)
+    (fn () => let
+                fun runs ss = (seen := false;
+                               ignore (QCONV (SIMP_CONV ss []) tm); !seen)
+              in
+                runs with_facts andalso
+                not (runs (remove_ssfrags ["facts"] with_facts))
+              end) ()
+end
+
+(* Each deletion of rules is kept in the simpset's history, which must
+   not hold a copy of the net, or of the lists of sources, for each.  The
+   lists are long enough to show in the size of a simpset with many
+   rewrites. *)
+val _ = let
+  val names = ["NOT_CLAUSES", "AND_CLAUSES", "OR_CLAUSES", "IMP_CLAUSES",
+               "EQ_CLAUSES", "COND_CLAUSES", "FORALL_SIMP", "EXISTS_SIMP",
+               "REFL_CLAUSE", "COND_ID"]
+  val unknown = List.tabulate (20, fn i => "unknown" ^ Int.toString i)
+  fun eq i =
+      ASSUME (mk_eq (mk_comb (mk_var ("h" ^ Int.toString (i mod 37),
+                                      “:'a -> 'a”), “x:'a”),
+                     mk_var ("y" ^ Int.toString i, “:'a”)))
+  val large = bool_ss ++ rewrites (List.tabulate (2000, eq))
+  fun delete_singly names ss = List.foldl (fn (n, ss) => ss -* [n]) ss names
+  fun keeps_size names ss =
+      let val size = PolyML.objSize ss
+      in PolyML.objSize (delete_singly names ss) < size + size div 50 end
+in
+  tprint "Deleting rules one name at a time keeps the simpset's size";
+  require (check_result I)
+    (fn () => keeps_size (unknown @ names) bool_ss andalso
+              keeps_size unknown large) ()
+end
+
+(* A replay of rewrite views, in a fragment of their own or with a
+   bundle, rewrites as the simpset replayed *)
+val _ = let
+  val a = ASSUME “(fa:'a -> 'a) x = y”
+  and b = ASSUME “(fb:'a -> 'a) x = z”
+  and c = ASSUME “(fc:'a -> 'a) x = w”
+  and d = ASSUME “(fd:'a -> 'a) x = u”
+  and e = ASSUME “(fe:'a -> 'a) x = v”
+  fun alias n th =
+      ASSUME (mk_eq (mk_comb (mk_var (n, “:'a -> 'a”), “x:'a”),
+                     rhs (concl th)))
+  val aliases = [("va", a), ("vb", b), ("vc", c), ("vd", d), ("ve", e)]
+  val tm = “P ((fa:'a -> 'a) x) ((va:'a -> 'a) x) ((vb:'a -> 'a) x)
+              ((vc:'a -> 'a) x) ((vd:'a -> 'a) x) ((ve:'a -> 'a) x) : bool”
+  fun result ss = rhs (concl (QCONV (SIMP_CONV ss []) tm))
+  fun later name = name_ss name (rewrites [ASSUME “(fg:'a -> 'a) x = x”])
+  fun views handles n =
+      map (fn (v, th) => (handle_in handles th, alias v th))
+          (List.take (aliases, n))
+  fun replays name ss =
+      let
+        val expected = result ss
+        val again = remove_ssfrags ["later"] ss
+        val twice = remove_ssfrags ["later2"] (again ++ later "later2")
+      in
+        tprint ("A replay of " ^ name ^ " rewrites as the simpset");
+        require (check_result I)
+          (fn () => result again ~~ expected andalso
+                    result twice ~~ expected) ()
+      end
+  val ab_ss = pureSimps.pure_ss ++ rewrites [CONJ a b, d, e, c]
+  val ab_handles = rewrite_source_handles ab_ss
+  val (pss, pths) =
+      prepare_rewrite_arguments pureSimps.pure_ss [CONJ a b, c, d, e]
+  fun bundled n =
+      let
+        val bundle = prepare_rewrite_bundle pss pths
+        val handles = List.concat (map #2 (rewrite_bundle_rules bundle))
+      in install_rewrite_bundle bundle (views handles n) pss ++ later "later"
+      end
+in
+  replays "two rewrite views"
+          (ab_ss ++ rewrite_views (views ab_handles 2) ++ later "later");
+  replays "five rewrite views"
+          (ab_ss ++ rewrite_views (views ab_handles 5) ++ later "later");
+  replays "a bundle's view" (bundled 1);
+  replays "a bundle's five views" (bundled 5)
+end
+
+(* Filtering rewrites leaves a simpset whose net is the one a fresh
+   build gives *)
+val _ = let
+  val fa' = ASSUME “(fa:'a -> 'a) x = z”
+  and gv = ASSUME “(gv:'a -> 'a) x = y”
+  val tm = “P ((fa:'a -> 'a) x) ((fb:'a -> 'a) x) ((fc:'a -> 'a) x)
+              ((gv:'a -> 'a) x) : bool”
+  fun same name ss fresh =
+      convtest (name, QCONV (SIMP_CONV ss []), tm,
+                rhs (concl (QCONV (SIMP_CONV fresh []) tm)))
+  val pure = pureSimps.pure_ss
+  val fa_ss = pure ++ rewrites [fa]
+  val handles = [handle_in (rewrite_source_handles fa_ss) fa]
+  val fd_ss = name_ss "fd" (rewrites [ASSUME “(fd:'a -> 'a) x = x”])
+in
+  let
+    val ss = pure ++ rewrites [fa, fb, fc]
+    val seen = ref []
+    fun keep (_, th) = (seen := concl th :: !seen; true)
+  in
+    tprint "A no-op filter visits each rewrite once and shares the simpset";
+    require (check_result I)
+      (fn () => Portable.pointer_eq (filter_rewrites keep ss, ss) andalso
+                list_eq aconv (rev (!seen)) (map concl [fa, fb, fc])) ();
+    same "Filtering out most rewrites keeps the survivor"
+         (filter_rewrites (fn (_, th) => concl th ~~ concl fb) ss)
+         (pure ++ rewrites [fb])
+  end;
+  same "Filtering rewrites keeps the order of the others"
+       (without fb (pure ++ rewrites [fa] ++ rewrites [fa'] ++
+                    rewrites [fb]))
+       (pure ++ rewrites [fa] ++ rewrites [fa']);
+  same "Filtering rewrites drops their views"
+       (without fa (fa_ss ++ rewrite_views (map (fn h => (h, gv)) handles) ++
+                    rewrites [fc]))
+       (pure ++ rewrites [fc]);
+  same "Filtering rewrites keeps the views of the others"
+       (let val ab_ss = pure ++ rewrites [fa, fb]
+            fun view th = (handle_in (rewrite_source_handles ab_ss) th, gv)
+        in without fb (ab_ss ++ rewrite_views [view fb, view fa] ++
+                       rewrites [fc])
+        end)
+       (fa_ss ++ rewrite_views (map (fn h => (h, gv)) handles) ++
+        rewrites [fc]);
+  same "A filtered simpset rebuilds as a fresh one"
+       (remove_ssfrags ["fd"]
+          (without fb (pure ++ rewrites [fb] ++ rewrites [fc] ++ fd_ss)))
+       (pure ++ rewrites [fc]);
+  same "A filtered simpset applies its exclusions when rebuilt"
+       (remove_ssfrags ["fd"]
+          (without fb (pure ++ rewrites [fb] ++ rewrites [fc] -* ["unknown"] ++
+                       fd_ss)))
+       (pure ++ rewrites [fc]);
+  convtest ("A filtered simpset removes excluded rules when rebuilt",
+            QCONV (SIMP_CONV
+              (remove_ssfrags ["fd"]
+                 (without fb (bool_ss ++ rewrites [fb] -* ["BETA_CONV"] ++
+                              fd_ss))) []),
+            “Q ((\x:'a. x) a) : bool”, “Q ((\x:'a. x) a) : bool”)
+end
+
+(* A deletion after a filtered rewrite removes the same sources as it
+   does in a fresh build, whether its sources are the ones it removed
+   from before or, with a bounded rewrite, compiled again.  It removes
+   rewrites of the same name from before and after the filtered one. *)
+val _ = let
+  fun named (name, th) = ({Thy = "bool", Name = name}, th)
+  val fo = ASSUME “(fo:'a -> 'a) x = z”
+  val earlier =
+      pureSimps.pure_ss ++
+      rewrites_with_names [named ("ga", ASSUME “(ha:'a -> 'a) x = x”)]
+  val later =
+      rewrites_with_names
+        (map named [("gb", ASSUME “(gb:'a -> 'a) x = x”),
+                    ("ga", ASSUME “(ga:'a -> 'a) x = x”),
+                    ("gc", ASSUME “(gc:'a -> 'a) x = x”)])
+  fun sources ss =
+      map (concl o #2) (#1 (rewrite_sources ss [])) @
+      map (concl o #2 o source_rewrite) (rewrite_source_handles ss)
+  fun same name ss fresh =
+      (tprint name;
+       require (check_result I)
+         (fn () => list_eq aconv (sources ss) (sources fresh)) ())
+in
+  same "Filtering rewrites keeps what a later deletion removed"
+       (without fb (earlier ++ rewrites [fb] ++ later -* ["bool.ga"]))
+       (earlier ++ later -* ["bool.ga"]);
+  same "Filtering bounded rewrites keeps what a later deletion removed"
+       (without fb (earlier ++ rewrites [fb] ++ rewrites [Once fo] ++ later
+                    -* ["bool.ga"]))
+       (earlier ++ rewrites [Once fo] ++ later -* ["bool.ga"]);
+  same "Deleting a name removes each of its sources"
+       (pureSimps.pure_ss ++
+        rewrites_with_names
+          (map named [("ga", ASSUME “(ga:'a -> 'a) x = x”),
+                      ("gb", ASSUME “(gb:'a -> 'a) x = x”),
+                      ("ga", ASSUME “(ha:'a -> 'a) x = x”)]) -* ["bool.ga"])
+       (pureSimps.pure_ss ++
+        rewrites_with_names
+          [named ("gb", ASSUME “(gb:'a -> 'a) x = x”)])
+end
+
+end
+
+(* A relational reducer makes rules only of the facts about its
+   relation *)
+val _ = let
+  val refl = ASSUME “!x:bool. Rrel x x”
+  and trans = ASSUME “!x y z:bool. Rrel x y /\ Rrel y z ==> Rrel x z”
+  val rel_ss = pureSimps.pure_ss ++
+               relsimp_ss {refl = refl, trans = trans, weakenings = [],
+                           subsets = [], rewrs = []}
+  val fa = ASSUME “!x:'a. (fa:'a -> 'a) x = x”
+  val pfa = ASSUME “p ==> !x:'a. (fa:'a -> 'a) x = x”
+  fun specs ss =
+      (Count.counting_thms true; Count.reset_thm_count ();
+       ignore (ss ++ rewrites [fa, pfa]);
+       #SPEC (Count.thm_count ()) before Count.counting_thms false)
+in
+  tprint "A relational reducer leaves other facts unspecialised";
+  require (check_result I)
+    (fn () => specs rel_ss = specs pureSimps.pure_ss) ()
 end
 
 (* User reducers *)

@@ -22,4 +22,5 @@ Identical to `List.filter` from the Standard ML Basis Library.
 
 ### See also
 
-[`Lib.mapfilter`](#Lib.mapfilter), [`Lib.partition`](#Lib.partition)
+[`Lib.filter_shared`](#Lib.filter_shared), [`Lib.mapfilter`](#Lib.mapfilter),
+[`Lib.partition`](#Lib.partition)

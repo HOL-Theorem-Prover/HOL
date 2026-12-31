@@ -167,16 +167,67 @@ fun fold' f n A =
         end
       | EMPTY vs => Portable.foldl' f vs A
 
-fun vfilter P n =
-    case n of
-        NODE (children, vals) =>
-        let
-          val children' = LabelTab.map (fn _ => fn a => vfilter P a) children
-          val vals' = List.filter P vals
-        in
-          if LabelTab.size children' = 0 then EMPTY vals'
-          else NODE (children', vals')
-        end
-      | EMPTY vs => EMPTY (List.filter P vs)
+(* Count changed value lists across the traversal. If the count stays
+   the same while visiting a subtree, reuse that subtree. *)
+fun vfilter P net =
+  let
+    val changes = ref 0
+    fun filter [] = []
+      | filter (vals as [v]) = if P v then vals else []
+      | filter vals = filter_shared P vals
+    fun walk n =
+      case n of
+          EMPTY vals =>
+            let val vals' = filter vals
+            in
+              if Portable.pointer_eq (vals,vals') then n
+              else (changes := !changes + 1;
+                    if null vals' then empty else EMPTY vals')
+            end
+        | NODE (children,vals) =>
+            let
+              val start = !changes
+              val children' = LabelTab.map visit children
+              val vals' = filter vals
+              val _ = if Portable.pointer_eq (vals,vals') then ()
+                      else changes := !changes + 1
+            in
+              if start = !changes then n else NODE (children',vals')
+            end
+    and visit _ child = walk child
+  in walk net end
+
+(* Filters only the entries [enter] stores under the key [(fvars,tm)]:
+   where [P] keeps every other entry, every lookup and fold gives what
+   [vfilter P] gives *)
+fun vfilter_at (fvars, tm) P net =
+    let
+      fun walk [] n =
+          let
+            val vals = tips n
+            val vals' = filter_shared P vals
+          in
+            if Portable.pointer_eq (vals, vals') then n
+            else
+              case n of
+                  NODE (children, _) => NODE (children, vals')
+                | EMPTY _ => EMPTY vals'
+          end
+        | walk (tm :: rtms) n =
+          let
+            val (label, ntms) = stored_label tm
+          in
+            case check_edge (n, label) of
+                NONE => n
+              | SOME child =>
+                let val child' = walk (ntms @ rtms) child
+                in
+                  if Portable.pointer_eq (child, child') then n
+                  else new_edge (n, label, child')
+                end
+          end
+    in
+      walk [(fvars, tm)] net
+    end
 
 end (* struct *)
