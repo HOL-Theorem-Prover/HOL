@@ -1,2 +1,1 @@
-Theory foo
-Theorem foo = TRUTH
+Theory foo[bare]

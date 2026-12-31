@@ -211,6 +211,9 @@ fun compute_for_deps g raw_deps =
             val tmpfile = OS.FileSys.tmpName ()
             val _ = let val out = TextIO.openOut tmpfile
                     in
+                      (* Poly/ML's named-project load order changed. *)
+                      (if Systeml.ML_SYSNAME = "poly" then
+                         TextIO.output (out, "v2\n") else ());
                       List.app (fn h => TextIO.output (out, h)) dep_hashes;
                       TextIO.closeOut out
                     end

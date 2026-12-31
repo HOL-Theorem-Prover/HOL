@@ -134,3 +134,49 @@ val _ = if not (OS.Process.isSuccess r3) andalso
                   \`holpath`; exit=" ^ Bool.toString (OS.Process.isSuccess r3) ^
                   " output:\n" ^ out3)
 val _ = rm_rf root3
+
+fun check_load_order named swapped expected =
+    let
+      val root = HMTestPaths.mk_root ()
+      val amber = if swapped then "b" else "a"
+      val quartz = if swapped then "a" else "b"
+      val appdir = root ++ "app"
+      val _ = List.app (OS.FileSys.mkDir o (fn dir => root ++ dir))
+                       [amber, quartz, "app"]
+      val _ = write_file (root ++ amber ++ "holproject.toml")
+                         "name = \"Amber\"\n"
+      val _ = write_file (root ++ quartz ++ "holproject.toml")
+                  (if named then "name = \"Quartz\"\n" else "holpath = \"Q\"\n")
+      val _ = write_file (appdir ++ "holproject.toml")
+          ("name = \"app\"\n[projects.amber]\npath = \"../" ^ amber ^ "\"\n" ^
+           "[projects.quartz]\npath = \"../" ^ quartz ^ "\"\n")
+      val _ = write_file (root ++ amber ++ "AmberInit.sml")
+          "structure AmberInit = struct val x = Globals.linewidth := 61 end\n"
+      val _ = write_file (root ++ quartz ++ "QuartzInit.sml")
+          "structure QuartzInit = struct val x = Globals.linewidth := 91 end\n"
+      val _ = write_file (appdir ++ "probeScript.sml")
+          ("Theory probe[bare]\nAncestors bool\nLibs AmberInit QuartzInit\n" ^
+           "val out = TextIO.openOut \"observed\"\n" ^
+           "val _ = TextIO.output (out, Int.toString (!Globals.linewidth))\n" ^
+           "val _ = TextIO.closeOut out\n")
+      val result = run_holmake_in appdir
+          ["--nolmbc", "--no-cache", "--holstate",
+           Globals.HOLDIR ++ "bin" ++ "hol.state0", "probeTheory.uo"]
+      val observed = if OS.Process.isSuccess result then
+                       read_file (appdir ++ "observed") else ""
+      val _ = rm_rf root
+    in
+      if OS.Process.isSuccess result andalso observed = expected then ()
+      else die ("expected " ^ expected ^ ", got \"" ^ observed ^ "\"")
+    end
+
+val _ =
+    if Systeml.ML_SYSNAME = "poly" then
+      (tprint "named siblings load in project order after relocation";
+       check_load_order true false "91";
+       check_load_order true true "91";
+       OK ();
+       tprint "unnamed sibling keeps the original load order";
+       check_load_order false true "61";
+       OK ())
+    else ()

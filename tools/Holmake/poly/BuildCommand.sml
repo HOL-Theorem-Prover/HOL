@@ -133,7 +133,8 @@ fun finish_compilation warn depMods0 filename tgt =
              Systeml.build_after_reloc_envvar ^ " environment variable");
        OS.Process.success)
 
-fun poly_compile warn diag quietp file I (deps : dep list) objs = let
+fun poly_compile warn diag quietp order_deps file I
+                 (deps : dep list) objs = let
   open hm_target
   val _ = diag (fn _ => "poly-compiling " ^ fromFile file ^ "\n  deps = [" ^
                         concatWithf tgt_toString ", " deps ^ "]\n  objs = [" ^
@@ -155,11 +156,11 @@ fun poly_compile warn diag quietp file I (deps : dep list) objs = let
     "Depfiles are " ^
     String.concatWith ", " (map HOLFS_dtype.fileToString depfiles))
   val objfiles = map toFile objs
-  fun mapthis (Unhandled _) = NONE
-    | mapthis (DAT _) = NONE
-    | mapthis f = SOME (fromFileNoSuf f)
-  val depMods = List.mapPartial mapthis depfiles
-  val objMods = List.map (addPath I) (List.mapPartial mapthis objfiles)
+  fun isModule (Unhandled _) = false
+    | isModule (DAT _) = false
+    | isModule _ = true
+  val depMods = map fromFileNoSuf (order_deps (List.filter isModule depfiles))
+  val objMods = map (addPath I o fromFileNoSuf) (List.filter isModule objfiles)
   fun usePathVars p = holpathdb.reverse_lookup {path = p}
   val depMods = List.map usePathVars (depMods @ map tgt_toString objMods)
   val say = if quietp then (fn s => ())
@@ -221,7 +222,7 @@ type 'a build_command = 'a HM_DepGraph.t ->
                         (dep,'a) Holmake_tools.buildcmds ->
                         File -> bool
 
-fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
+fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
   val {optv,actual_overlay,envlist,quit_on_failure,outs,...} =
       buildinfo
   val hmenv = #hmenv buildinfo
@@ -447,7 +448,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                     (warn ("Wanted to compile "^file^
                             ", but it wasn't there\n");
                      raise FileNotFound)
-            val res = poly_compile warn diag true arg include_flags deps []
+            val res = poly_compile warn diag true (order_deps file)
+                                   arg include_flags deps []
           in
             if OS.Process.isSuccess res then BR_OK else BR_Failed
           end
@@ -560,7 +562,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
         case process_mosml_args outs (if isHolmosmlcc then " -c " ^ c else c) of
             (Mosml_compile (objs, src), I) =>
             SOME (poly_compile warn diag (noecho orelse quiet_flag)
-                               (toFile src)
+                               (fn ds => ds) (toFile src)
                                I
                                deps
                                objs)

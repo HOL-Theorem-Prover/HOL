@@ -413,6 +413,85 @@ local
           NONE (!projects)
       end
 
+  fun project_name root =
+      Option.mapPartial
+        (fn (p : pctxt) => if #holmake (#cfg p) then #name (#cfg p) else NONE)
+        (Binarymap.peek (!projects, root))
+
+  val nearest_project_root =
+      memoise String.compare (fn dir => HMProject.find_root {start = dir})
+
+  val declared_project_roots =
+      memoise String.compare (fn source_root =>
+        let
+          fun visit (root, seen) =
+              if set_member seen root then seen
+              else
+                case Binarymap.peek (!projects, root) of
+                    NONE => seen
+                  | SOME p =>
+                    List.foldl visit (set_add root seen)
+                               (map #path (#externals (#cfg p)))
+        in
+          visit (source_root, empty_strset)
+        end)
+
+  fun order_module_deps holdir source deps =
+      if Binarymap.numItems (!projects) = 0 then deps else
+      let
+        val source_dir =
+            HMProject.abs_relative_to (cwd_abs ()) (Path.dir source)
+        fun named_root root =
+            Option.map (fn name => (name, root)) (project_name root)
+        fun root_key allowed dir =
+            let
+              val owner = nearest_project_root dir
+              val in_hol =
+                  HMProject.is_path_under holdir dir andalso
+                  (case owner of
+                       NONE => true
+                     | SOME root => HMProject.is_path_under root holdir)
+            in
+              if in_hol then SOME (0, ("", holdir))
+              else
+                Option.mapPartial
+                  (fn root =>
+                      if set_member allowed root then
+                        Option.map (fn key => (1, key)) (named_root root)
+                      else NONE)
+                  owner
+            end
+        val cmp =
+            pair_compare (Int.compare, pair_compare (String.compare,
+              pair_compare (String.compare,
+                pair_compare (String.compare, Int.compare))))
+        fun keys _ [] _ acc = SOME acc
+          | keys allowed (dep :: rest) index acc =
+            let val {dir,file} = Path.splitDirFile (fromFile dep)
+            in
+              case root_key allowed dir of
+                  NONE => NONE
+                | SOME (group, (name, root)) =>
+                  let
+                    val relative =
+                        Path.mkRelative {path = dir, relativeTo = root}
+                    (* Listsort does not preserve ties across merged runs. *)
+                    val dir = if relative = Path.currentArc then ""
+                              else relative
+                    val key = (group, (name, (dir, (file, index))))
+                  in
+                    keys allowed rest (index + 1) ((key, dep) :: acc)
+                  end
+            end
+      in
+        case Option.mapPartial named_root (nearest_project_root source_dir) of
+            NONE => deps
+          | SOME (_, root) =>
+            case keys (declared_project_roots root) deps 0 [] of
+                NONE => deps
+              | SOME ds => map #2 (Listsort.sort (inv_img_cmp #1 cmp) ds)
+      end
+
   (* The implicit INCLUDES that `absdir` gets from its owning project:
      the project's directory set plus its external_includes.  Empty
      for a directory no registered project owns, and for one owned by
@@ -675,6 +754,7 @@ val active_dirs_for = active_dirs_for
 val excludes_for = excludes_for
 val modep_for = modep_for
 val owning_root = owning_root
+val order_module_deps = order_module_deps
 
 (* `limit_for_dir' must not trigger a Holmakefile read here: reading a
    stranger Holmakefile speculatively would fire any `$(error ...)' in
@@ -1266,7 +1346,10 @@ val binfo : HM_Cline.t BuildCommand.buildinfo_t =
      hmenv = start_hmenv,
      quit_on_failure = quit_on_failure, outs = outputfns,
      SIGOBJ = SIGOBJ}
-val {extra_impl_deps,build_graph} = BuildCommand.make_build_command binfo
+val order_module_deps = order_module_deps
+    (HMProject.abs_relative_to (hmdir.toAbsPath original_dir) HOLDIR)
+val {extra_impl_deps,build_graph} =
+    BuildCommand.make_build_command order_module_deps binfo
 
 val _ = let
 in

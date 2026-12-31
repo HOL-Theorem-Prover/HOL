@@ -98,6 +98,8 @@ New features
     Projects nest: a sub-directory carrying its own `holproject.toml` heads a separate project, governed by its own file rather than the enclosing one's, and `Holmake -r` and `--dirs` account for that.
     Two diagnostics guard the nesting: a project that points into an enclosing project it has not declared with `[projects.<id>]` is warned about, and any key `holproject.toml` does not recognise is reported rather than quietly discarded — a `[project.<id>]` typo for `[projects.<id>]` otherwise reads as correct and behaves as absent.
 
+    Poly/ML Holmake now orders named-project module dependencies with HOL first, then by project name, root-relative directory and filename. Existing Poly/ML theory cache entries and local stamps miss under the new key format. Before upgrading, run `Holmake -r cleanAll` from every participating project root, then rebuild.
+
     See the *Project files* sub-section of *Maintaining HOL Formalizations with Holmake* in the DESCRIPTION manual.
 
 -   `tools/h4pedant` now also checks `Holmakefile`s: a `Holmakefile` that declares an `all` rule must leave `all` as the directory's *default goal*, which is to say `all` must be its first explicit target.

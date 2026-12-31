@@ -754,6 +754,27 @@ built-in registration such as `HOLDIR`, `Holmake` reports the
 collision at startup and exits.  The user resolves by renaming
 one of the projects.
 
+#### Module load order
+
+For built-in Poly/ML compilations in a named project, Holmake orders
+direct module dependencies in `.ui` and `.uo` files with HOL first,
+then by project name, directory relative to the project root, and
+filename. Exact ties keep their previous order. This can occur when
+projects with different `holpath` values share a name and relative
+module path. Every dependency outside HOL must belong to the source
+project or to a named external project it declares directly or
+indirectly. Otherwise Holmake keeps the original order for the whole
+list. Explicit compiler recipes also keep their original order.
+HOL-first ordering can change which definition of a shadowed module
+loads.
+
+Poly/ML theory cache entries and local stamps use a new key format.
+A change that only reorders load records can still reuse an entry from
+the same format. Before upgrading or changing the ordering policy,
+run `Holmake -r cleanAll` with project mode enabled from every
+participating root, including external projects. Then rebuild to
+regenerate the load lists.
+
 #### Cross-directory build order
 
 `Holmake` walks the project directories in classical post-order at
