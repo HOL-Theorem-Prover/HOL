@@ -693,6 +693,17 @@ val _ = let
   fun child_first charge = {charge = charge, keep_abstraction = K false}
   val f = “f : 'a -> 'a” and g = “g : 'a -> 'a” and h = “h : 'a -> 'a”
   val x = “x : 'a” and a = “a : 'a” and b = “b : 'a”
+  val F = “fF : bool -> bool” and G = “gG : bool -> bool -> bool”
+  val dup_rule = ASSUME “!z. ^F z = ^G z z”
+  val dup_ss = pureSimps.pure_ss ++ rewrites [dup_rule]
+  fun charged simpset t =
+      let
+        val charges = ref 0
+        val policy = child_first (fn () => charges := !charges + 1)
+      in
+        ignore (QCONV (SIMP_CONV_CHILD_FIRST policy simpset []) t);
+        !charges
+      end
   val Px = “(P : 'a -> bool) x”
   val fg_rule = ASSUME “!y:'a. ^f (^g y) = ^a”
   val g_rule = ASSUME “!y:'a. ^g y = ^b”
@@ -737,6 +748,66 @@ in
             QCONV (SIMP_CONV (set_subgoaler (fn _ => EQT_INTRO o ASSUME)
                                 (ss [cond_rule])) []),
             “^h ^x”, b);
+  (* After fF's rewrite, the traversal visits P a again.  Its first
+     visit failed: the side condition spent the Once rewrite of h, and
+     Q (k a) is not known.  Now Q (h a) is, so P a is rewritten. *)
+  let
+    val Q = “Q : 'a -> bool” and k = “k : 'a -> 'a”
+    val rules = [ASSUME “!y:'a. ^Q (^h y) ==> P y”,
+                 ASSUME “!y:'a. ^Q (^h y)”, dup_rule]
+  in
+    convtest ("Child-first traversal retries a side condition's failure",
+              QCONV (SIMP_CONV_CHILD_FIRST (child_first (fn () => ()))
+                       (ss rules) [Once (ASSUME “!y:'a. ^h y = ^k y”)]),
+              “^F (P ^a)”, “^G T T”)
+  end;
+  (* COND_CONG simplifies the else branch under ~c, which spends the Once
+     rewrite of ~c, and then the conditional is unchanged.  On the visit
+     after fF's rewrite, ~c rewrites c to F. *)
+  let
+    val X = “if c then (e:bool) else c”
+  in
+    convtest ("Child-first traversal retries a failure that spent a rewrite",
+              QCONV (SIMP_CONV_CHILD_FIRST (child_first (fn () => ()))
+                       dup_ss
+                       [Cong COND_CONG, Once (ASSUME “~c = (d:bool)”)]),
+              “^F ^X”, “^G (if c then e else F) (if c then e else F)”)
+  end;
+  (* Once fF's rewrite spends the limit, the attempts at the subterms of
+     its result fail before any reducer is offered them *)
+  tprint "Child-first traversal charges no reducers past the limit";
+  require_msg (check_result (equal 38)) Int.toString
+              (charged (limit 1 dup_ss)) “^F (j (l:bool))”;
+  let
+    fun visits tm =
+      let
+        val seen = ref 0
+        fun observe t = if t ~~ a then seen := !seen + 1 else ()
+        val conv = CHILD_FIRST_WITH_ABORT (fn () => ()) (SOME observe)
+                     (child_first (fn () => ()))
+                     (xtraversedata_for_ss pureSimps.pure_ss)
+                     {reducer_context = [], solver_context = []}
+      in
+        ignore (QCONV (TRY_CONV conv) tm);
+        !seen
+      end
+    val d = “d : 'a -> 'a -> 'a”
+    val once = visits “^d ^a ^b”
+  in
+    tprint "Child-first traversal reuses the first argument's failure";
+    require_msg (check_result (fn n => n > 0 andalso n = once))
+                Int.toString visits “^d ^a ^a”
+  end;
+  (* The count is that of a traversal visiting the copies of f (d x b)
+     anew *)
+  let
+    val d = “d : 'a -> 'a -> 'a”
+    val simpset = pureSimps.pure_ss ++ rewrites [ASSUME “!y:'a. ^f y = ^d y y”]
+  in
+    tprint "Child-first traversal charges a remembered failure in full";
+    require_msg (check_result (equal 175)) Int.toString
+                (charged simpset) “^f (^f (^d ^x ^b))”
+  end;
   escapes "Child-first charge exception escapes the traversal" budget
           (SIMP_CONV_CHILD_FIRST (child_first (fn () => raise budget))
                                  (ss [g_rule]) [])
@@ -873,6 +944,11 @@ in
   leaves "ExclX excludes a case split by its display name"
          (SIMP_TAC (bool_ss ++ split_ss) [ExclX "split.case bool"])
          ([], cond_goal) [cond_goal];
+  convtest ("A congruence rule opens its constant at another type",
+            QCONV (SIMP_CONV (pureSimps.pure_ss ++ rewrites [AND_CLAUSES])
+                             [Cong COND_CONG]),
+            “if c then (if c /\ d then (m:bool) else n) else k”,
+            “if c then (if d then (m:bool) else n) else k”);
   convtest ("Threaded congruence rule",
             QCONV (SIMP_CONV (bool_ss ++ threaded_cong_ss [threaded])
                              [ASSUME “!y:'a. bnd y ==> (bdy y <=> bdy' y)”]),
@@ -1053,6 +1129,24 @@ in
                            Lib.mem "context 2>" l andalso
                            List.exists (String.isPrefix "config none") l))
     (String.concatWith ", ") run ()
+end;
+
+(* The simplifier's default trace listener follows the level as it is set *)
+let
+  val printed = ref false
+  fun note _ = printed := true
+  fun traces level =
+      (printed := false;
+       Lib.with_flag (Feedback.MESG_outstream, note)
+         (Lib.with_flag (Feedback.INFO_outstream, note)
+            (HOLFlags.trace ("simplifier.trace", level)
+               (QCONV (SIMP_CONV bool_ss [])))) “p /\ T”;
+       !printed)
+in
+  tprint "Simplifier tracing follows the trace level";
+  require_msg (check_result (equal [false, true, false]))
+              (String.concatWith ", " o map Bool.toString)
+              (map traces) [0, 1, 0]
 end
 
 val _ = exit_count0 failcount

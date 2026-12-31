@@ -34,10 +34,28 @@ val say = Lib.say
               handle Portable.Interrupt => raise Portable.Interrupt | _ => ())
          | _ => ignore (Listener.call_listener trace_hook x)
 
-val {get = trace_level, ...} = HOLFlags.create_trace(
+val {flag = trace_flag, ...} = HOLFlags.create_trace(
       {group = "simplifier", name = "trace"},
       {max = 7, initial = 0}
     );
+
+(* The default listener reads the level at every event, and a context does
+   not change, so the level of the last context seen is kept with it.  That
+   context stays reachable until an event under another one replaces it. *)
+local
+  val last = ref (NONE : (Context.t * int) option)
+  fun read c =
+      let val n = HOLFlags.get_flagC c trace_flag
+      in last := SOME (c, n); n end
+in
+  fun trace_level () =
+      let val c = Context.snapshot ()
+      in
+        case !last of
+            SOME (c', n) => if Portable.pointer_eq (c, c') then n else read c
+          | NONE => read c
+      end
+end
 
 fun tty_trace (LZ_TEXT fs) = (say "  "; say (fs ()); say "\n")
   | tty_trace (TEXT s) = (say "  "; say s; say "\n")
