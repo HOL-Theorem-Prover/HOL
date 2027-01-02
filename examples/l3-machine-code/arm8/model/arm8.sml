@@ -3802,8 +3802,7 @@ fun Decode w =
      Data
        (CountLeading''32
           (BitsN.B(0x0,32),
-           ((not o L3.equal (BitsN.zero (1)))
-              (BitsN.fromBitstring([op'0],1)),
+           ((BitsN.fromBitstring([op'0],1)) = (BitsN.B(0x0,1)),
             (BitsN.fromBitstring([Rn'4,Rn'3,Rn'2,Rn'1,Rn'0],5),
              BitsN.fromBitstring([Rd'4,Rd'3,Rd'2,Rd'1,Rd'0],5)))))
    | (true,
@@ -3835,8 +3834,7 @@ fun Decode w =
      Data
        (CountLeading''64
           (BitsN.B(0x1,64),
-           ((not o L3.equal (BitsN.zero (1)))
-              (BitsN.fromBitstring([op'0],1)),
+           ((BitsN.fromBitstring([op'0],1)) = (BitsN.B(0x0,1)),
             (BitsN.fromBitstring([Rn'4,Rn'3,Rn'2,Rn'1,Rn'0],5),
              BitsN.fromBitstring([Rd'4,Rd'3,Rd'2,Rd'1,Rd'0],5)))))
    | (false,
@@ -6218,9 +6216,9 @@ fun e_data i =
           [BitsN.B(0x1,1),BitsN.fromBit op',BitsN.B(0xD4,9),rm,cd,
            BitsN.B(0x0,1),BitsN.fromBit o2,rn,rd])
    | CountLeading''32(_,(op',(rn,rd))) =>
-     ARM8(BitsN.concat[BitsN.B(0xB5802,21),BitsN.fromBit op',rn,rd])
+     ARM8(BitsN.concat[BitsN.B(0xB5802,21),BitsN.fromBit(not op'),rn,rd])
    | CountLeading''64(_,(op',(rn,rd))) =>
-     ARM8(BitsN.concat[BitsN.B(0x1B5802,21),BitsN.fromBit op',rn,rd])
+     ARM8(BitsN.concat[BitsN.B(0x1B5802,21),BitsN.fromBit(not op'),rn,rd])
    | ExtractRegister''32(_,(imms,(rm,(rn,rd)))) =>
      (if BitsN.bit(imms,5)
         then BadCode "ExtractRegister32"

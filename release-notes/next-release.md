@@ -189,6 +189,9 @@ New features
 
 Bugs fixed
 ----------
+-   The AArch64 `arm8` model and assembler now distinguish `CLZ` and `CLS`
+    correctly for both 32-bit and 64-bit registers.
+
 -   The real simplifier now terminates on comparisons such as
     `a / (1/3) <= x` and `(1/3) pow 2 * a <= x`.
 
