@@ -198,9 +198,9 @@ case ConditionalSelect@32 ((_, op, o2, cd, rm, rn, rd)) =>
 case ConditionalSelect@64 ((_, op, o2, cd, rm, rn, rd)) =>
       ARM8 (((1`1) : ([op]::bits(1)) : (212`9) : rm : cd : (0`1) : ([o2]::bits(1)) : rn : rd))
 case CountLeading@32 ((_, op, rn, rd)) =>
-      ARM8 (((743426`21) : ([op]::bits(1)) : rn : rd))
+      ARM8 (((743426`21) : ([(not op)]::bits(1)) : rn : rd))
 case CountLeading@64 ((_, op, rn, rd)) =>
-      ARM8 (((1792002`21) : ([op]::bits(1)) : rn : rd))
+      ARM8 (((1792002`21) : ([(not op)]::bits(1)) : rn : rd))
 case ExtractRegister@32 ((_, imms, rm, rn, rd)) =>
       if (imms)<0n5> then BadCode ("ExtractRegister32") else ARM8 (((156`11) : rm : imms : rn : rd))
 case ExtractRegister@64 ((_, imms, rm, rn, rd)) =>

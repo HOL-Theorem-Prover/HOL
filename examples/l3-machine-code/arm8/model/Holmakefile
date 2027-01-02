@@ -1,7 +1,17 @@
 INCLUDES = ../../common ../../lib
 
-all: $(DEFAULT_TARGETS)
+all: $(DEFAULT_TARGETS) selftest.exe
 .PHONY: all
+EXTRA_CLEANS = selftest.exe arm8-model-selftest.log
+
+selftest.exe: selftest.uo arm8Theory.uo arm8AssemblerLib.uo
+	$(HOLMOSMLC) -o $@ $<
+
+ifdef HOLSELFTESTLEVEL
+all: arm8-model-selftest.log
+arm8-model-selftest.log: selftest.exe
+	$(tee ./$<, $@)
+endif
 
 arm8.uo: ../../lib/assemblerLib.uo ../../lib/MutableMap16.uo arm8.sml arm8.ui
 	$(HOLMOSMLC) -c -toplevel assemblerLib.uo MutableMap16.ui arm8.sml

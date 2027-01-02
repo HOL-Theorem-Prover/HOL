@@ -1638,9 +1638,9 @@ instruction Decode (w::word) =
       -- CountLeading
       ------------------------
       case '0 10110101100000000010 op Rn Rd' =>
-         Data (CountLeading@32 (0, [op], Rn, Rd))
+         Data (CountLeading@32 (0, op == '0', Rn, Rd))
       case '1 10110101100000000010 op Rn Rd' =>
-         Data (CountLeading@64 (1, [op], Rn, Rd))
+         Data (CountLeading@64 (1, op == '0', Rn, Rd))
 
       ------------------------
       -- ExtractRegister
